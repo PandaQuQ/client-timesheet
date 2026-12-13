@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v1.7 (docs/contract.md, sha256 prefix 16b9ab147d0b).
+ * TypeScript types for the backend contract v1.8 (docs/contract.md, sha256 prefix 0b911956422d).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against

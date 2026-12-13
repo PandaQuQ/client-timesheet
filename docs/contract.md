@@ -1,7 +1,7 @@
-# client-timesheet 后端数据模型与 API 契约（v1.7）
+# client-timesheet 后端数据模型与 API 契约（v1.8）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
-状态：**v1.7**（待 PM 审批；在 v1.6 基础上为 M3 成员管理和展示页时区只增不改补充规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
+状态：**v1.8**（待 PM 审批；在 v1.7 基础上只增不改补充设置审计的 targetKind 和无会话可撤销时的审计规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
 
 **v1.1 变更**（只增不改，PM 2026-12-13 批准）：
 1. `429 too_many_attempts` 的所有返回都带响应头 `Retry-After`（秒）和 `details.retryAfterSeconds`（整数）；通用提示文案不变。
@@ -70,6 +70,10 @@
 5. **B5 `UserSummary` 增加 `hasOpenEntry`**：`UserSummary` 增加必填字段 `hasOpenEntry: boolean`，表示该成员当前有一条进行中的打卡（`status='open'`，即 `ended_at` 为空且未作废）。`GET /api/users` 的列表项和 `PATCH /api/users/:id` 的响应都带这个字段（见 §5.2）。
 6. **B7 对自己的操作**：管理员对自己重置二步、撤销会话或停用自己时，先返回成功响应（`204` 或 `200`），会话在响应之后失效；调用者的下一个请求返回 `401 unauthenticated`（见 §5.2）。
 7. **B11 展示页时区和 `users.timezone`**：展示页页头的 `timezone` 是当前账本时区 `settings.ledger_timezone`，按 D4 追溯，改账本时区后展示页页头和汇总都按新时区。`users.timezone` 保留为保留字段，只影响该用户自己界面的默认显示，M3 起不参与按天划分和任何汇总（见 §6.2、§7）。
+**v1.8 变更**（只增不改，M3；PM 2026-12-13 定）：
+1. **设置审计的 targetKind**：`settings.ledger_timezone_changed` 的审计行使用 `targetKind:'settings'`、`targetId:'ledger_timezone'`。`targetKind` 的取值因此增加 `settings`（见 §1.10、§5.6）。
+2. **没有会话可撤销时不写审计**：`POST /api/users/:id/sessions/revoke` 如果没有实际撤销任何会话（目标用户没有有效、未过期的会话），仍返回 `204`，但不写 `user.sessions_revoked` 审计行，与 D2「没变化就不写审计」一致；实际撤销了至少一个会话时，照常写 `user.sessions_revoked`（见 §5.2）。
+3. **CLI 重置二步的审计**：命令行 `reset-mfa` 与 HTTP 的 B2 规则相同：没有清除任何二步时不写 `mfa.reset_by_admin`；`user.sessions_revoked` 只在实际撤销了至少一个会话时写（见 §1.10）。
 ## 0. 已定事项与约定
 
 | 项 | 定案 |
@@ -258,7 +262,7 @@
 | 展示链接 | `share.created`、`share.revoked`、`share.updated` |
 | 设置 | `settings.ledger_timezone_changed` |
 
-**v1.6**：`settings.ledger_timezone_changed` 的 `before`/`after` 为 `{ledgerTimezone}` 的旧值和新值（规范化后的名字）；新值和当前值相同时不写。该 action 加入 v1.5 第 12 项的 `action` 枚举和 `AUDIT_ACTIONS`。**v1.7（B1）**：这一形状不变。**v1.7（B2）**：`POST /api/users/:id/mfa/reset` 的目标本来没有任何二步时，不写 `mfa.reset_by_admin`（见 §5.2）。
+**v1.6**：`settings.ledger_timezone_changed` 的 `before`/`after` 为 `{ledgerTimezone}` 的旧值和新值（规范化后的名字）；新值和当前值相同时不写。该 action 加入 v1.5 第 12 项的 `action` 枚举和 `AUDIT_ACTIONS`。**v1.7（B1）**：这一形状不变。**v1.7（B2）**：`POST /api/users/:id/mfa/reset` 的目标本来没有任何二步时，不写 `mfa.reset_by_admin`（见 §5.2）。**v1.8**：`settings.ledger_timezone_changed` 的 `target_kind` 为 `settings`，`target_id` 为 `ledger_timezone`；审计日志的 `targetKind` 取值因此包括 `settings`。命令行 `reset-mfa`（`actor_kind = cli`）的审计规则与 HTTP 的 B2 相同：目标本来没有任何二步时不写 `mfa.reset_by_admin`；`user.sessions_revoked` 只在实际撤销了至少一个会话时写，一个会话都没有撤销时不写。
 
 **v1.5**：修改申请的审计行（`change_request.created/withdrawn/approved/rejected`）挂在目标记录上：`target_kind` 和 `target_id` 是那条工时记录或报销（`time_entry` 或 `reimbursement`），不是修改申请本身；修改申请的 id 写在 `meta.change_request_id` 里。这样按 `targetKind`/`targetId` 查审计日志时，一条记录的历史（包括针对它的修改申请）是完整的。
 
@@ -408,6 +412,9 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 - `POST /api/users/:id/mfa/reset`：目标本来没有任何二步（没有 TOTP、没有未撤销的通行密钥、没有恢复码）时，仍返回 `204`，仍撤销该用户的全部会话，但不写 `mfa.reset_by_admin` 审计行；这次确实撤销了至少一个会话时写 `user.sessions_revoked`，一个会话都没有撤销时不写 `user.sessions_revoked`。目标原有任何一种二步时，照常写 `mfa.reset_by_admin`。
 - 对自己的操作：管理员对自己调用 `POST /api/users/:id/mfa/reset`、`POST /api/users/:id/sessions/revoke`，或用 `PATCH /api/users/:id` 停用自己时，服务端先完成写入并返回成功响应（前两个是 `204`，停用是 `200` 和修改后的 `UserSummary`），该管理员的会话（包括当前会话）在响应之后失效；调用者的下一个请求返回 `401 unauthenticated`。
 
+**v1.8 新增（PM 2026-12-13 定）**：
+- `POST /api/users/:id/sessions/revoke`：实际撤销了至少一个会话时，返回 `204`，照常写 `user.sessions_revoked`。如果目标用户没有有效、未过期的会话，因而没有实际撤销任何会话，仍返回 `204`，但不写 `user.sessions_revoked` 审计行。
+
 **v1.2 新增** registrationCode JSON（列表项）：`{id, kind, status, targetUserId, presetRole, presetDisplayName, note, expiresAt, createdBy, createdAt, usedAt, usedBy, revokedAt, revokedBy}`。
 - `kind`：`'signup' | 'password_reset'`；`targetUserId` 仅重置码非 null。
 - `status`：由列推导，`'active' | 'used' | 'revoked' | 'expired'`（见 §1.3）。
@@ -550,10 +557,12 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 | 二步验证 | `user`；`mfa.passkey.added`、`mfa.passkey.removed` 是 `webauthn_credential` | `mfa.totp.enrolled`、`mfa.totp.removed`、`mfa.passkey.added`、`mfa.passkey.removed`、`mfa.recovery.regenerated`、`mfa.recovery.used`、`mfa.reset_by_admin` |
 | 注册码 / 重置码 | `registration_code`；`regcode.failed` 没有 targetKind（为 `null`） | `regcode.created`、`regcode.redeemed`、`regcode.failed`、`regcode.revoked` |
 | 成员 | `user` | `user.created`、`user.display_name_changed`、`user.profile_updated`、`user.role_changed`、`user.password_reset`、`user.sessions_revoked`、`user.disabled`、`user.enabled` |
+| 设置（**v1.8**） | `settings`，`targetId` 为 `ledger_timezone` | `settings.ledger_timezone_changed` |
 
 - `reimbursement.approved` 和 `reimbursement.rejected` 由 `POST /api/admin/reimbursements/:id/decision` 写入，取请求里的 `decision`（只能是 `approved` 或 `rejected`）。
 - 批准 `op:'void'` 的修改申请使记录作废时，写的是 `change_request.approved`，不另写 `time_entry.voided`。
 - `user.disabled`、`user.enabled` 由管理员修改成员状态时写入。
+- **v1.8**：`settings.ledger_timezone_changed` 在 v1.6 加入 `action` 枚举，这里补上它的 `targetKind`：`settings`，`targetId` 为 `ledger_timezone`。审计日志的 `targetKind` 目前的取值有 `time_entry`、`reimbursement`、`user`、`webauthn_credential`、`registration_code`、`settings`，以及没有目标时的 `null`；`targetKind` 查询参数按这些值过滤。
 - 列表**只增不改**：以后只会新增 `action`，不会删除或改名。客户端遇到不认识的 `action` 时，退回只显示 before/after。
 
 **v1.2 新增** totals 接口的响应体：两个接口都**直接返回** §6.2 响应里的 `totals` 对象本身，不外包一层，也不带 §6.2 的 `page` 和 `users`；与展示页共用 §6.3 的同一个计算函数。
