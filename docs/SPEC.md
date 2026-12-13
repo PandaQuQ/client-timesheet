@@ -2,7 +2,7 @@
 
 仓库：`PandaQuQ/client-timesheet`（private）。
 
-状态：本版同步到后端契约 v1.5（#28，已合入 main `8c37d80`；#31，已合入 main `0a74689`；#37，已合入 main `47f537e`；契约文档 sha256 前 12 位 `8266104edbc6`，见 [docs/contract.md](contract.md)），此前同步到 v1.4（#23，已合入 main `506d307`，契约文档 sha256 前 12 位 `096b4e79a876`）以及 v1.2、v1.3；并合入 UI 线框（见 §12）。契约 §11 各项经 PM 审阅同意；原 3 个待定项按默认冻住；此前 SPEC 与契约的差异已由 PM 逐条定案。字段级细节以 `docs/contract.md` 为准。
+状态：本版同步到后端契约 v1.6（#39，已合入 main `bc0e42e`；此前 v1.5：#28，已合入 main `8c37d80`；#31，已合入 main `0a74689`；#37，已合入 main `47f537e`；契约文档 sha256 前 12 位 `8266104edbc6`，见 [docs/contract.md](contract.md)），此前同步到 v1.4（#23，已合入 main `506d307`，契约文档 sha256 前 12 位 `096b4e79a876`）以及 v1.2、v1.3；并合入 UI 线框（见 §12）。契约 §11 各项经 PM 审阅同意；原 3 个待定项按默认冻住；此前 SPEC 与契约的差异已由 PM 逐条定案。字段级细节以 `docs/contract.md` 为准。
 
 ## 1. 范围
 
@@ -114,6 +114,7 @@
 - 区间的起止日期按账本时区解释，含首尾，跨度最多 366 天。v1.4：列表接口的 `from`、`to` 各自可选，只有两个都给时才检查 `400 range_invalid`。区间边界上跨界的记录只计区间内的部分。
 - 夏令时按本地午夜的实际时刻切分。
 - 总计（v1.4）：在 M3 实现账本时区设置之前，总计和跨午夜切分都使用默认账本时区 `Europe/London`。
+- 改账本时区追溯全部历史（v1.6）：修改账本时区（`ledgerTimezone`）会按新时区重新划分所有历史记录的每日和每周汇总，包括已经分享出去的 M4 展示页的汇总。工时列表和审计日志的 `from`/`to` 边界、`GET /api/me` 返回的 `ledgerTimezone`、M4 展示页的汇总都按当前的 `ledgerTimezone` 计算。汇总不落库、按需计算，没有缓存。每天的分钟数保持整数，各天之和等于总分钟数（契约 §6.3 第 7 条、§5.6）。
 - 下班打卡使该记录 `version+1`（v1.4）。在进行中的记录上发起、下班前未处理的修改申请，批准时会得到 `409 target_changed`。
 
 ## 7. 注册码、注册引导与密码重置
@@ -393,7 +394,7 @@ PM 批准的 UI 决定：
 
 #### 修改记录的 action 中文名
 
-`GET /api/admin/audit-log` 返回的 `action` 取值见契约 §5.6 v1.5 第 12 项（`AUDIT_ACTIONS`，40 个，以后只增不改）。枚举在契约里，中文名只写在 SPEC，和报销类别的做法一样。中文名取自 `client/src/app/admin/auditActions.ts`（#36），由 UI 于 2026-12-13 定稿。
+`GET /api/admin/audit-log` 返回的 `action` 取值见契约 §5.6 v1.5 第 12 项（`AUDIT_ACTIONS`，v1.6 起 41 个，以后只增不改）。枚举在契约里，中文名只写在 SPEC，和报销类别的做法一样。中文名取自 `client/src/app/admin/auditActions.ts`（#36），由 UI 于 2026-12-13 定稿。
 
 记录类：
 
@@ -444,6 +445,12 @@ PM 批准的 UI 决定：
 | `user.sessions_revoked` | 强制下线 |
 | `user.disabled` | 停用成员 |
 | `user.enabled` | 恢复成员 |
+
+账本设置：
+
+| `action` | 中文名 |
+|---|---|
+| `settings.ledger_timezone_changed` | 改账本时区 |
 
 显示规则：
 
