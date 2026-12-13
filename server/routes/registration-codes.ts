@@ -1,6 +1,6 @@
 import { Router } from "express";
 import type { CreateRegistrationCodeResponse, RegistrationCodeStatus, Role } from "../../shared/contract";
-import { codeStatus, createCode, findCodeById, listCodes, revokeCode, toCodeItem } from "../codes/registration-codes";
+import { codeStatus, createCode, findCodeById, listCodes, revokeCode, toCodeItem, type CodeKind } from "../codes/registration-codes";
 import { tx } from "../db";
 import { authed, h } from "../http/context";
 import { ApiError, validationFailed } from "../http/errors";
@@ -12,6 +12,8 @@ import { cleanDisplayName, displayNameTaken } from "../users/users";
 import { audit } from "./shared";
 
 const STATUSES: RegistrationCodeStatus[] = ["active", "used", "revoked", "expired"];
+/** v1.6 item 10: optional ?kind= filter. */
+const KINDS: CodeKind[] = ["signup", "password_reset"];
 
 export function registrationCodeRoutes(s: Services): Router {
   const r = Router();
@@ -43,11 +45,12 @@ export function registrationCodeRoutes(s: Services): Router {
   }));
 
   r.get("/registration-codes", ...admin, h((req, res) => {
-    const q = parseQuery(req.query as Record<string, unknown>, ["status", "limit", "cursor"]);
+    const q = parseQuery(req.query as Record<string, unknown>, ["status", "kind", "limit", "cursor"]);
     if (q.status !== undefined && !STATUSES.includes(q.status as RegistrationCodeStatus)) throw validationFailed("status");
+    if (q.kind !== undefined && !KINDS.includes(q.kind as CodeKind)) throw validationFailed("kind");
     const limit = parseLimit(q.limit);
     const now = s.now();
-    const rows = listCodes(s.db, now, q.status as RegistrationCodeStatus | undefined, limit, decodeCursor(q.cursor));
+    const rows = listCodes(s.db, now, { status: q.status as RegistrationCodeStatus | undefined, kind: q.kind as CodeKind | undefined }, limit, decodeCursor(q.cursor));
     const p = page(rows, limit, (c) => [c.created_at, c.id]);
     res.json({ items: p.items.map((c) => toCodeItem(c, now)), nextCursor: p.nextCursor });
   }));

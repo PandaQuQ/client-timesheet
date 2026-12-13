@@ -16,6 +16,7 @@ import { clockRoutes } from "./routes/clock";
 import { timeEntryRoutes } from "./routes/time-entries";
 import { reimbursementRoutes } from "./routes/reimbursements";
 import { changeRequestRoutes } from "./routes/change-requests";
+import { settingsRoutes } from "./routes/settings";
 import { reportRoutes } from "./routes/reports";
 
 /**
@@ -56,6 +57,7 @@ function apiRouter(s: Services): express.Router {
   api.use(reimbursementRoutes(s));
   api.use(changeRequestRoutes(s));
   api.use(reportRoutes(s));
+  api.use(settingsRoutes(s));
   api.use((_req, _res, next) => next(new ApiError("not_found")));
   const onError: ErrorRequestHandler = (err, req, res, _next) => {
     const c = ctx(res);
