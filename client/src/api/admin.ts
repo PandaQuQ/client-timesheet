@@ -1,5 +1,14 @@
 import type {
   AdminPatchTimeEntryRequest,
+  AdminSettings,
+  AdminTimezonesResponse,
+  CreateRegistrationCodeRequest,
+  CreateRegistrationCodeResponse,
+  PasswordResetCodeRequest,
+  PasswordResetCodeResponse,
+  PatchUserRequest,
+  RegistrationCodeItem,
+  RegistrationCodeStatus,
   AuditRow,
   ChangeRequest,
   ChangeRequestResponse,
@@ -29,6 +38,21 @@ const seg = (id: string) => encodeURIComponent(id);
 export function createAdminApi(api: ApiClient) {
   return {
     users: () => api.get<Paged<UserSummary>>("/api/users", { query: { limit: 200 } }),
+    // ---- M3 (contract v1.6 / v1.7, §5.2 and §5.6) ----
+    /** v1.7 (B4): the response is the updated UserSummary. */
+    patchUser: (id: Id, body: PatchUserRequest) => api.patch<UserSummary>("/api/users/" + seg(id), body),
+    /** 204. On yourself the session ends after the response (v1.7 B7). */
+    resetMfa: (id: Id) => api.post<void>("/api/users/" + seg(id) + "/mfa/reset"),
+    revokeSessions: (id: Id) => api.post<void>("/api/users/" + seg(id) + "/sessions/revoke"),
+    passwordResetCode: (id: Id, body: PasswordResetCodeRequest) => api.post<PasswordResetCodeResponse>("/api/users/" + seg(id) + "/password-reset-code", body),
+    createCode: (body: CreateRegistrationCodeRequest) => api.post<CreateRegistrationCodeResponse>("/api/registration-codes", body),
+    codes: (kind: RegistrationCodeItem["kind"], status?: RegistrationCodeStatus) =>
+      api.get<Paged<RegistrationCodeItem>>("/api/registration-codes", { query: { kind, status, limit: 200 } }),
+    revokeCode: (id: Id) => api.post<void>("/api/registration-codes/" + seg(id) + "/revoke"),
+    settings: () => api.get<AdminSettings>("/api/admin/settings"),
+    /** Sends the value as given; the response carries the stored (canonical) name, which the UI uses from then on. */
+    patchSettings: (body: AdminSettings) => api.patch<AdminSettings>("/api/admin/settings", body),
+    timezones: () => api.get<AdminTimezonesResponse>("/api/admin/settings/timezones"),
     pendingChangeRequests: () => api.get<Paged<ChangeRequest>>("/api/change-requests", { query: { status: "pending", limit: 200 } }),
     approve: async (id: Id, body: ReviewRequest = {}) => unwrapChangeRequest(await api.post<ChangeRequestResponse>("/api/change-requests/" + seg(id) + "/approve", body)),
     reject: async (id: Id, body: ReviewRequest) => unwrapChangeRequest(await api.post<ChangeRequestResponse>("/api/change-requests/" + seg(id) + "/reject", body)),

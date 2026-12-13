@@ -4,6 +4,12 @@
  * independently.
  */
 import { overlapText } from "../copy";
+import { tzTimeLabel } from "../tz";
+
+/** 「时间按伦敦时间。」; from M3 the city follows the ledger timezone (SPEC §12.3): 「时间按上海时间。」 */
+export function auditTzLine(tz: string): string {
+  return "时间按" + tzTimeLabel(tz) + "。";
+}
 
 export const ADMIN_COPY = {
   reviewTitle: "审批",
@@ -52,7 +58,6 @@ export const ADMIN_COPY = {
   versionConflict: "这条记录刚被别人改过，请刷新后再改。",
   auditTitle: "修改记录",
   auditAdminOnly: "仅管理员可见",
-  auditTz: "时间按伦敦时间。",
   auditEmpty: "还没有修改记录。", // NEW
   adminRole: "管理员",
   start: "上班",

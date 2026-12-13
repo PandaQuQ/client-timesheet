@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ChangeRequest, TimeEntry, UserTotals } from "@shared/contract";
 import { ApiError } from "../api/errors";
-import { APP_COPY, splitNote, withdrawnLine } from "./copy";
+import { APP_COPY, splitDetail, splitNote, withdrawnLine } from "./copy";
 import { EntryChangeSheet } from "./ChangeRequestSheet";
 import { useEnv } from "./env";
 import { isRedirecting, pageErrorText } from "./errors";
@@ -126,7 +126,7 @@ export function RecordsPage() {
                       {split && (
                         <div className="split-note">
                           <SplitIcon />
-                          <span>{splitNote(split)}</span>
+                          <span>{splitNote(split, env.tz)}</span>
                         </div>
                       )}
                     </a>
@@ -243,7 +243,7 @@ export function RecordDetail({ id }: { id: string }) {
           <h2>{APP_COPY.splitTitle}</h2>
           <div className="split-note">
             <SplitIcon />
-            <span>{APP_COPY.splitDetail}</span>
+            <span>{splitDetail(env.tz)}</span>
           </div>
           <ul className="list">
             {split.map((p) => (

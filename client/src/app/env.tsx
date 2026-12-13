@@ -19,6 +19,13 @@ export interface AppEnv {
   /** Ledger timezone from GET /api/me (default Europe/London). */
   tz: string;
   navigate(hash: string): void;
+  /** M3: the ledger timezone just changed (PATCH /api/admin/settings); the name is the one the server returned. */
+  setLedgerTimezone(tz: string): void;
+  /** M3: you just ended your own session (SPEC §12.3): full-page load of /login?reason=signed_out, not 04e. */
+  signedOut(): void;
+  copyText(text: string): Promise<void>;
+  /** Page origin, for invite links (https://host). */
+  origin: string;
 }
 
 const Ctx = createContext<AppEnv | null>(null);

@@ -21,6 +21,8 @@ export interface AuthEnv {
   /** The browser's IANA time zone, or undefined. */
   timezone(): string | undefined;
   clockIn(): Promise<unknown>;
+  /** M3: the ledger timezone once signed in (GET /api/me); absent means Europe/London. */
+  ledgerTimezone?(): Promise<string>;
   copyText(text: string): Promise<void>;
   downloadText(filename: string, text: string): void;
 }

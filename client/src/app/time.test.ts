@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fmtMinutes, hm, localDate, rangeLabel, splitByDay, weekStart, zonedToUtcMs } from "./time";
-import { overlapText, splitNote, withdrawnLine } from "./copy";
+import { overlapText, splitDetail, splitNote, withdrawnLine } from "./copy";
 import { entryTag } from "./ui";
 
 const LON = "Europe/London";
@@ -22,9 +22,12 @@ test("time: an entry across local midnight splits by London day (12a)", () => {
     { date: "2026-12-10", minutes: 120 },
   ]);
   assert.equal(
-    splitNote(parts.map((p) => ({ date: p.date, label: fmtMinutes(p.minutes) }))),
+    splitNote(parts.map((p) => ({ date: p.date, label: fmtMinutes(p.minutes) })), LON),
     "跨过午夜：按伦敦时间，12-09 记 6h，12-10 记 2h。",
   );
+  // M3: the city follows the ledger timezone (SPEC §12.3); old ICU spellings show the current city
+  assert.equal(splitNote([{ date: "2026-12-10", label: "8h" }], "Asia/Shanghai"), "跨过午夜：按上海时间，12-10 记 8h。");
+  assert.equal(splitDetail("Europe/Kiev"), "跨过午夜，按基辅时间拆到两天。");
   assert.equal(rangeLabel("2026-12-09T18:00:00Z", "2026-12-10T02:00:00Z", LON), "18:00 至次日 02:00");
 });
 
