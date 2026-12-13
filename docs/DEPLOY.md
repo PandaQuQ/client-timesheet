@@ -33,7 +33,7 @@
 | `WEBAUTHN_RP_ID` | 通行密钥的 RP ID，必须与最终使用的主机名一致 | 是 | 非生产：`WEBAUTHN_ORIGIN` 的主机名 |
 | `WEBAUTHN_ORIGIN` | 通行密钥校验的来源 | 否，但设置后生产环境必须是 `https://` 开头 | `APP_ORIGIN` |
 | `DATABASE_PATH` | SQLite 文件路径 | 否 | 镜像：`/app/data/timesheet.db`；其他情况：`data/timesheet.db` |
-| `TRUSTED_PROXIES` | 允许设置 `CF-Connecting-IP` 的 TCP 对端，即 cloudflared 的地址，逗号分隔。只有请求来自这些地址时才采用该请求头，否则按对端地址计，防止伪造来源 IP | 否 | `127.0.0.1,::1` |
+| `TRUSTED_PROXIES` | 允许设置 `CF-Connecting-IP` 的连接来源地址，即 cloudflared 的地址，逗号分隔，每项可以是精确 IP 或 CIDR 网段（IPv4 或 IPv6）。只有连接的来源地址在列表内时才采用该请求头，否则按来源地址计，防止伪造来源 IP | 否 | `127.0.0.1,::1` |
 | `HOST` | 监听地址 | 否 | 镜像：`0.0.0.0`；其他情况：`127.0.0.1` |
 | `PORT` | 监听端口 | 否 | `8787` |
 | `STATIC_DIR` | 前端构建产物目录 | 否 | `dist/client` |
@@ -41,7 +41,10 @@
 说明：
 
 - 自 #15 起，服务端校验 Turnstile siteverify 返回的 `hostname` 等于 `APP_ORIGIN` 的主机名（忽略大小写，不含端口），不一致时返回 `400 turnstile_failed`。因此 Cloudflare 中该 Turnstile 组件允许的主机名必须包含 `APP_ORIGIN` 的主机名，否则登录、注册、兑换都会失败。
-- `TRUSTED_PROXIES` 按对端地址精确匹配，不支持网段写法。容器部署时 cloudflared 连到容器的来源地址通常不是回环地址，需要按实际填写，否则按 IP 的限频会把所有访客算成同一个地址。
+- `TRUSTED_PROXIES` 自 #18 起支持 CIDR 网段，IPv4 和 IPv6 都可以，例如 `172.16.0.0/12`（文档示例）。有非法条目时，服务启动失败并抛出 `ConfigError`，错误信息里写明是哪个条目。
+- IPv4 映射的来源地址（`::ffff:a.b.c.d`）按 IPv4 匹配，因此条目写成普通的 IPv4 地址或网段即可。写成 `::ffff:a.b.c.d/n` 的网段目前不会按预期工作，不应当使用：这种条目按 IPv6 前缀 `n` 解析，`n` 不超过 96 时会匹配所有 IPv4 来源，相当于放开伪造；`/128` 则匹配不上已转成 IPv4 的来源地址。后端之后可能会在启动时拒绝这类条目。
+- cloudflared 运行在容器里时，它的容器 IP 重启后可能变化，应填写覆盖其所在 Docker 网络的网段。网段要尽量窄：网段内的任何来源都能伪造客户端 IP，从而绕过按 IP 的限频。禁止使用 `0.0.0.0/0` 和 `::/0`；目前代码仍会接受这两项，后续后端 PR 会让它们在启动时失败。
+- cloudflared 连接应用时的来源地址不在列表内时，按 IP 的限频会把所有访客算成同一个地址。
 - 更换域名会使已注册的通行密钥失效，`WEBAUTHN_RP_ID` 和 `WEBAUTHN_ORIGIN` 要在上线前定好。
 - **`TOTP_ENC_KEY` 丢失或更换后，已存储的 TOTP 密钥无法解密**，已绑定验证器的用户将无法通过 TOTP 验证。该密钥要和数据库备份分开妥善保存；确需更换时，受影响用户需要由管理员重置二步验证。
 - 更换 `CSRF_HMAC_KEY` 会使已发出的 CSRF token 失效，前端重新获取即可，不影响数据。
@@ -126,7 +129,7 @@ EOF
 
 - [ ] 持久卷已挂载到 `/app/data`，属主为 `node` 用户。
 - [ ] 生产环境必需的变量都已设置，`APP_ORIGIN`（以及设置了的 `WEBAUTHN_ORIGIN`）是 https。
-- [ ] `TRUSTED_PROXIES` 填的是 cloudflared 连接应用时的来源地址。
+- [ ] `TRUSTED_PROXIES` 包含 cloudflared 连接应用时的来源地址，可以是精确 IP 或 CIDR 网段（IPv4/IPv6）；cloudflared 在容器里时填写覆盖其 Docker 网络的窄网段，不使用 `0.0.0.0/0`、`::/0`，也不使用 `::ffff:` 开头的网段写法。
 - [ ] `TOTP_ENC_KEY` 已单独妥善保存。
 - [ ] 应用前面是 Cloudflare Tunnel，应用端口不直接对外。
 - [ ] 不启用 Cloudflare Access；安全由应用自己负责。
