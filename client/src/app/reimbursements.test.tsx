@@ -125,7 +125,7 @@ test("15a: category and description are required, and the form page has no botto
   const n = t.backend.state.reimbursements.length;
   fireEvent.click(button("提交报销"));
   await screen.findByText("请写一下说明。");
-  assert.ok(screen.getByText("请选一个类别。"));
+  assert.ok(screen.getByText("请选类别。"));
   assert.equal(t.backend.state.reimbursements.length, n);
 });
 

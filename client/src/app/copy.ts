@@ -49,7 +49,7 @@ export const APP_COPY = {
   recordLocked: "提交后不能自己改。有错的话，发一个修改申请，等管理员处理。",
   rejectedTitle: "管理员驳回了这条申请",
   lastRejected: "上次修改申请被驳回",
-  endBeforeStart: "下班要晚于上班。",
+  endBeforeStart: "下班时间要晚于上班时间。",
   /** G2 (approved): 422 validation_failed for a time later than the current server minute. */
   notInFuture: "不能晚于现在。",
   crNotPending: "这条申请已经处理过了，请刷新。",
@@ -84,7 +84,7 @@ export const APP_COPY = {
   fieldInvalid: "这一项的格式不对，请检查。",
   category: "类别",
   categoryPick: "选一个类别",
-  categoryRequired: "请选一个类别。", // NEW
+  categoryRequired: "请选类别。", // NEW
   idempotencyRequired: "没保存成功，请再试一次。",
   idempotencyReuse: "没保存成功，请刷新后再试。",
 } as const;
@@ -132,7 +132,9 @@ const MIME_LABEL: Record<string, string> = { "application/pdf": "PDF", "image/jp
 /** 「1.2 MB」 / 「340 KB」 (binary units, as file managers show). */
 export function sizeLabel(bytes: number): string {
   if (bytes >= 1048576) return (Math.round((bytes / 1048576) * 10) / 10).toFixed(1) + " MB";
-  return Math.max(1, Math.round(bytes / 1024)) + " KB";
+  const kb = Math.max(1, Math.round(bytes / 1024));
+  if (kb >= 1024) return "1.0 MB";
+  return kb + " KB";
 }
 
 /** 17a detail: 「已附凭证（PDF，1.2 MB）」 from v1.5 receipt meta. */
