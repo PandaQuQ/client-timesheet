@@ -2,7 +2,7 @@
 
 仓库：`PandaQuQ/client-timesheet`（private）。
 
-状态：本版同步到后端契约 v1.5（#28，合入 main 的提交待填，契约文档 sha256 前 12 位待填，以 #28 最终合入的版本为准，见 [docs/contract.md](contract.md)），此前同步到 v1.4（#23，已合入 main `506d307`，契约文档 sha256 前 12 位 `096b4e79a876`）以及 v1.2、v1.3；并合入 UI 线框（见 §12）。契约 §11 各项经 PM 审阅同意；原 3 个待定项按默认冻住；此前 SPEC 与契约的差异已由 PM 逐条定案。字段级细节以 `docs/contract.md` 为准。
+状态：本版同步到后端契约 v1.5（#28，合入 main 的提交待填，契约文档 sha256 前 12 位待填；目标值为 `5bef3c46a12a`（#28 当前 head `4a17b27`），待 #28 最终合入后确认，见 [docs/contract.md](contract.md)），此前同步到 v1.4（#23，已合入 main `506d307`，契约文档 sha256 前 12 位 `096b4e79a876`）以及 v1.2、v1.3；并合入 UI 线框（见 §12）。契约 §11 各项经 PM 审阅同意；原 3 个待定项按默认冻住；此前 SPEC 与契约的差异已由 PM 逐条定案。字段级细节以 `docs/contract.md` 为准。
 
 ## 1. 范围
 
@@ -56,6 +56,7 @@
    实现：`display_name_norm` 由应用计算，即 `NFKC(trim(display_name)).toLowerCase()`；不用 SQLite 的 `lower()`，它只处理 ASCII（PM，2026-12-13；契约 v1.2 已改正）。
 7. 管理员专用接口对员工一律返回 `404 not_found`，与资源不存在相同，不泄露接口存在性（v1.3）。
 8. 员工的查询由服务端强制限定为自己的数据；访问别人的资源一律返回 `404 not_found`，不用 403，避免泄露存在性。前端隐藏按钮只是体验，不是权限控制。
+9. 列表接口的范围（v1.5）：员工调 `GET /api/time-entries`、`GET /api/reimbursements`、`GET /api/change-requests` 时，不传 `userId` 或 `requesterId` 只返回自己的记录；传自己的 id 可以；传别人的 `userId` 或 `requesterId` 返回 `404 not_found`。管理员调 `GET /api/time-entries` 不带 `userId` 时，返回全部用户的记录。
 
 ## 4. 数据模型概览
 
@@ -163,7 +164,7 @@ v1.3：重置码默认 24 小时有效，最长 72 小时。同一用户同一�
 - 管理员不能发起修改申请，需要改时直接改并写审计。v1.4：管理员调用 `POST /api/change-requests` 返回 `404 not_found`。撤回只看申请人，不看申请人当前的角色。
 - 对已经是 `void` 的目标（工时记录或报销）发起修改申请，返回 `422 validation_failed {field:'targetId'}`（v1.4）。
 - 批准 `op:'void'` 的申请（v1.4）：工时记录置为 `void`；报销置为 `status='void'`；两者都 `version+1`，并记录改前/改后和审计。管理员可以给自己打卡，也可以直接改自己的工时，以审计兜底。
-- 管理员不能批准自己的申请（`403 self_approval_forbidden`）。这一条只防一种情况：员工升为管理员后，批准自己当员工时提的旧申请。
+- 管理员不能批准自己的申请（`403 self_approval_forbidden`）。这一条只防一种情况：员工升为管理员后，批准自己当员工时提的旧申请。契约 §11 第 7 条原文保留这一说法，并补充：「v1.5：范围扩大为所有本人的修改申请和报销，批准、驳回都适用，见 §4。」
 - 本人的修改申请和本人的报销（v1.5）：管理员批准或驳回本人的修改申请，以及批准或驳回自己的报销，都返回 `403 self_approval_forbidden`，按契约 §4 执行。因此只有一个管理员时，他自己的修改申请和报销没有人能审批。
 - 申请可针对打卡记录或报销，操作可以是修改或作废。
 - v1.1 起，凡返回打卡记录的接口都带 `latestChangeRequest: {id, status, updatedAt} | null`，即该记录最近一条修改申请（任何状态），没有则为 `null`。「最近」按申请的创建时间取。`updatedAt` 是申请的处理时间，仍为 pending 时是提交时间。前端据此显示记录上的申请状态。
@@ -177,6 +178,9 @@ v1.3：重置码默认 24 小时有效，最长 72 小时。同一用户同一�
 - 报销类别和收据元数据（v1.5）：`POST /api/reimbursements` 必填 `category: 'transport' | 'meals' | 'lodging' | 'supplies' | 'other'`，缺失或不在枚举内返回 `422 validation_failed {field:'category'}`。所有返回报销的接口都带 `category`（不为空）和 `receipt: {mime, sizeBytes} | null`。`receipt` 是所附收据文件的类型和大小：`receiptFileId` 为 `null` 时 `receipt` 为 `null`；`mime` 是 `image/jpeg`、`image/png`、`image/webp`、`application/pdf` 之一；`sizeBytes` 是字节数。客户端提供的文件名仍然不存储、不返回。
 - 幂等键（v1.4）：`Idempotency-Key` 为 1–128 个字符，只含 `[A-Za-z0-9_-]`，UUID 满足要求；缺失或格式不符都返回 `400 idempotency_key_required`。
 - 管理员直接修改不经申请，必须填原因，写审计；若该记录上有 pending 申请，申请不会自动处理，之后批准会因 `target_changed` 失败。
+- 空的管理员修改（v1.5）：`PATCH /api/admin/time-entries/:id` 和 `PATCH /api/admin/reimbursements/:id` 的请求体里如果没有任何可改字段（工时：`startedAt`、`endedAt`、`project`、`note`；报销：§5.5 白名单里的字段），只有 `reason`（以及工时的 `expectedVersion`），返回 `422 validation_failed {field:'body'}`。与 §5.5 修改申请的规则（diff 必须至少改动一个值）一致：如果带上来的可改字段与当前值比较后都没变，也算空 PATCH，返回同样的 `422 validation_failed {field:'body'}`，目标不变，不写审计行。如果至少有一个字段的值真的变了，只更新真正变了的字段，审计的 before/after 也只记录这些字段。
+- 总计的 `userIds`（v1.5）：`GET /api/admin/totals` 的 `userIds` 里有不存在的用户 id 时，返回 `422 validation_failed {field:'userIds'}`；省略 `userIds` 表示统计全部用户。
+- 修改申请的审计归属（v1.5）：修改申请的审计行（`change_request.created/withdrawn/approved/rejected`）挂在目标记录上：`target_kind` 和 `target_id` 是那条工时记录或报销，不是修改申请本身；修改申请的 id 写在 `meta.change_request_id` 里。这样按 `targetKind`/`targetId` 查审计日志时，一条记录的历史（包括针对它的修改申请）是完整的（契约 §1.10）。
 
 ## 9. 会话
 
@@ -223,7 +227,7 @@ v1.3：重置码默认 24 小时有效，最长 72 小时。同一用户同一�
 | 422 | `weak_password` | 密码不合策略（12–128 字符，拒绝常见弱密码） |
 | 400 | `turnstile_failed` | 人机验证失败或不可用（不可用时拒绝） |
 | 400 | `range_invalid` | 日期区间非法（起晚于止，或超过 366 天） |
-| 422 | `validation_failed` | 参数校验失败；管理员新建/修改或修改申请中 `endedAt <= startedAt` 时 `field: endedAt`。v1.4 起还包括：时间晚于服务器当前分钟时 `field` 为 `startedAt` 或 `endedAt`；上传文件缺少或多出 part 时 `field:'file'`；收据文件不属于报销所有者时 `field:'receiptFileId'`；对已作废目标发起申请时 `field:'targetId'`；管理员操作已作废记录时 `field:'status'`。v1.5 起：`startedAt`/`endedAt` 的时间校验另带 `details.reason`（`'before_start'`：`endedAt <= startedAt`；`'after_now'`：晚于服务器当前分钟；两者都违反时先报 `after_now`）；报销的 `category` 缺失、不在枚举内或为 `null` 时 `field:'category'` |
+| 422 | `validation_failed` | 参数校验失败；管理员新建/修改或修改申请中 `endedAt <= startedAt` 时 `field: endedAt`。v1.4 起还包括：时间晚于服务器当前分钟时 `field` 为 `startedAt` 或 `endedAt`；上传文件缺少或多出 part 时 `field:'file'`；收据文件不属于报销所有者时 `field:'receiptFileId'`；对已作废目标发起申请时 `field:'targetId'`；管理员操作已作废记录时 `field:'status'`。v1.5 起：`startedAt`/`endedAt` 的时间校验另带 `details.reason`（`'before_start'`：`endedAt <= startedAt`；`'after_now'`：晚于服务器当前分钟；两者都违反时先报 `after_now`）；报销的 `category` 缺失、不在枚举内或为 `null` 时 `field:'category'`；管理员 PATCH 为空（没有可改字段，或带上来的字段值都没变）时 `field:'body'`；`GET /api/admin/totals` 的 `userIds` 含不存在的用户 id 时 `field:'userIds'` |
 | 400 | `idempotency_key_required` | 打卡请求缺 `Idempotency-Key`，或格式不符（v1.4：1–128 个字符，只含 `[A-Za-z0-9_-]`） |
 | 401 | `unauthenticated` | 没有会话、会话过期或被撤销；前端跳登录页 |
 | 401 | `invalid_credentials` | 登录失败（账号不存在、密码错、已停用，不区分） |
@@ -341,6 +345,7 @@ PM 批准的 UI 决定：
 | 与跨天记录重叠 | 「和 18:00–次日 02:00 那条记录重叠。」 |
 | 管理员批准时与跨天记录重叠（23d） | 前面加「没批准：」，即「没批准：和 18:00–次日 02:00 那条记录重叠。」 |
 | 17a 修改申请的改前改后对照 | 加一行「类别」，例如「餐饮 → 交通」；只在类别有改动时显示 |
+| 管理员保存时没有改动（25a，`422 validation_failed {field:'body'}`） | 显示「没有改动。改一下再保存。」，放在保存按钮上面，不弹 toast。前端最好在提交前就比较一下，没有改动时「保存」直接置灰 |
 | 管理员看到自己的报销或自己的修改申请（`403 self_approval_forbidden`） | 「批准」「驳回」两个按钮都不显示，原来按钮的位置只留一行灰字「不能批自己的，要另一位管理员来批。」。后端的 `403` 作为兜底保留；如果服务端仍返回 `403 self_approval_forbidden`，显示同一句，用平静的提示，不弹 toast |
 
 「不能晚于现在。」与上表 v1.4 的同一条文案一致，v1.5 只是让前端可以按 `details.reason` 区分这两种错误。
