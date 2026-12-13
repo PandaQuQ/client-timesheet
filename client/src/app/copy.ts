@@ -1,0 +1,143 @@
+import type { ReceiptMeta, ReimbursementCategory } from "@shared/contract";
+/**
+ * User-facing strings of the app screens (M2). Wording from the wireframe SPEC section 3 / 4 (client-worklog-design)
+ * and UI decisions posted in the project room. Entries marked NEW are not in the SPEC (see PR notes).
+ * The four G1-G3 lines were approved by the PM on 2026-12-13 together with contract changes G1-G3.
+ */
+import type { DateString } from "@shared/contract";
+import { hm, localDate, addDays, mdLabel } from "./time";
+
+export { COPY as AUTH_COPY, rateLimitText, formatMmSs } from "../auth/copy";
+
+export const APP_COPY = {
+  generic: "出了点问题，请稍后再试。",
+  notFound: "找不到这条内容，可能已被删除，或者你没有权限看。",
+  loading: "加载中…",
+  retry: "重试",
+
+  // punch (10a-10e)
+  notClockedYet: "还没上班打卡。",
+  systemTime: "时间由系统记，精确到分钟。",
+  clockIn: "上班打卡",
+  clockOut: "下班打卡",
+  clockAgain: "再打一段",
+  tooShort: "不到 1 分钟，没有记录。",
+  alreadyClockedIn: "你已经上班打卡了。",
+  notClockedIn: "现在没有上班中的记录。",
+  underAMinute: "不到 1 分钟",
+  notePlaceholder: "例如：现场巡检",
+  hintIdle: "提交后不能自己改。要改，在「记录」里发修改申请。",
+  hintRunning: "下班打卡后，这一段就提交了，不能自己改。",
+  adminSelfTitle: "管理员改自己的记录，直接改。",
+  adminSelfBody: "不用发修改申请。每次修改都会写进修改记录。",
+  noSegmentsToday: "还没有记录。",
+
+  // records and change requests (12a, 13a-13f)
+  recordsLede: "只显示你自己的。点一条可以看详情，或申请修改。",
+  submitted: "已提交",
+  crPendingTag: "修改申请中",
+  approvedTag: "已批",
+  rejectedTag: "已驳回",
+  inReview: "已在审批中",
+  requestChange: "申请修改",
+  requestAgain: "再发一个申请",
+  withdraw: "撤回申请",
+  submitRequest: "提交申请",
+  cancel: "取消",
+  crWaitRecord: "等管理员处理。处理前可以撤回，撤回后记录保持原样。",
+  crWaitReimbursement: "等管理员处理。处理前可以撤回，撤回后这笔报销保持原样。",
+  recordLocked: "提交后不能自己改。有错的话，发一个修改申请，等管理员处理。",
+  rejectedTitle: "管理员驳回了这条申请",
+  lastRejected: "上次修改申请被驳回",
+  endBeforeStart: "下班时间要晚于上班时间。",
+  /** G2 (approved): 422 validation_failed for a time later than the current server minute. */
+  notInFuture: "不能晚于现在。",
+  crNotPending: "这条申请已经处理过了，请刷新。",
+  viewConflict: "查看那条记录",
+  splitTitle: "按天拆开",
+  splitDetail: "跨过午夜，按伦敦时间拆到两天。",
+  openRecord: "这条记录还在进行中。下班打卡后才能申请修改。", // NEW
+  reasonRequired: "请写一下原因。", // NEW
+  noChange: "没有改动。改一下时间再提交。", // NEW
+  noRecords: "还没有记录。", // NEW
+
+  // reimbursements (15a, 16b, 17a)
+  reimbursementsLede: "只有你自己能看到。",
+  newReimbursement: "提交报销",
+  newReimbursementLede: "提交后不能自己改；要改请发修改申请。",
+  reimbursementLocked: "提交后不能自己改。要改，发修改申请，等管理员处理。",
+  statusLegend: "每行左边的标签是管理员对这笔报销的决定，右边的标签是你发的修改申请的进度。两个分开显示。",
+  reimbursementApproved: "已通过",
+  addReceipt: "添加图片或 PDF",
+  remove: "移除",
+  receiptAttached: "已附凭证", // NEW: the contract has no file name
+  noReceipt: "没有凭证", // NEW
+  /** G3 (approved): 413 file_too_large, also the client-side size check. */
+  fileTooLarge: "文件超过 5 MB，换一个小点的。",
+  /** G3 (approved): 415 unsupported_file_type, also the client-side type check. */
+  unsupportedFileType: "只支持 JPG、PNG、WebP 或 PDF。",
+  uploading: "正在上传…", // NEW
+  amountInvalid: "金额要大于 0，最多两位小数。", // NEW
+  dateRequired: "请选日期。", // NEW
+  descriptionRequired: "请写一下说明。", // NEW (description is NOT NULL in the contract)
+  noReimbursements: "还没有报销。", // NEW
+  fieldInvalid: "这一项的格式不对，请检查。",
+  category: "类别",
+  categoryPick: "选一个类别",
+  categoryRequired: "请选类别。", // NEW
+  idempotencyRequired: "没保存成功，请再试一次。",
+  idempotencyReuse: "没保存成功，请刷新后再试。",
+} as const;
+
+/** "你在 12-12 18:40 撤回了这条记录的修改申请，记录保持原样。" (13f) */
+export function withdrawnLine(updatedAt: string, tz: string, kind: "time_entry" | "reimbursement" = "time_entry"): string {
+  const when = mdLabel(localDate(updatedAt, tz)) + " " + hm(updatedAt, tz);
+  return kind === "time_entry"
+    ? "你在 " + when + " 撤回了这条记录的修改申请，记录保持原样。"
+    : "你在 " + when + " 撤回了这笔报销的修改申请，报销保持原样。";
+}
+
+/** "跨过午夜：按伦敦时间，12-09 记 6h，12-10 记 2h。" */
+export function splitNote(parts: { date: DateString; label: string }[]): string {
+  return "跨过午夜：按伦敦时间，" + parts.map((p) => mdLabel(p.date) + " 记 " + p.label).join("，") + "。";
+}
+
+/**
+ * entry_overlap copy from details.conflicting (13e, 25b, 23d). Times in the ledger timezone; an end on the next day
+ * is written 「次日 HH:MM」. G2 (approved): an in-progress conflicting entry has endedAt null and gets
+ * 「和 09:00 开始、还在进行的那条记录重叠。」. Null-safe even while the shared type still says IsoMinute.
+ */
+export function overlapText(conflicting: { startedAt: string; endedAt?: string | null }, tz: string): string {
+  const start = hm(conflicting.startedAt, tz);
+  const endIso = conflicting.endedAt ?? null;
+  if (!endIso) return "和 " + start + " 开始、还在进行的那条记录重叠。";
+  const sd = localDate(conflicting.startedAt, tz);
+  const ed = localDate(endIso, tz);
+  const end = ed === sd ? hm(endIso, tz) : ed === addDays(sd, 1) ? "次日 " + hm(endIso, tz) : mdLabel(ed) + " " + hm(endIso, tz);
+  return "和 " + start + "–" + end + " 那条记录重叠。";
+}
+
+/** Contract v1.5 ReimbursementCategory labels (UI final): 交通、餐饮、住宿、办公用品、其他. */
+export const CATEGORY_LABEL = {
+  transport: "交通",
+  meals: "餐饮",
+  lodging: "住宿",
+  supplies: "办公用品",
+  other: "其他",
+} as const satisfies Record<ReimbursementCategory, string>;
+export const CATEGORIES = Object.keys(CATEGORY_LABEL) as ReimbursementCategory[];
+
+const MIME_LABEL: Record<string, string> = { "application/pdf": "PDF", "image/jpeg": "JPG", "image/png": "PNG", "image/webp": "WebP" };
+
+/** 「1.2 MB」 / 「340 KB」 (binary units, as file managers show). */
+export function sizeLabel(bytes: number): string {
+  if (bytes >= 1048576) return (Math.round((bytes / 1048576) * 10) / 10).toFixed(1) + " MB";
+  const kb = Math.max(1, Math.round(bytes / 1024));
+  if (kb >= 1024) return "1.0 MB";
+  return kb + " KB";
+}
+
+/** 17a detail: 「已附凭证（PDF，1.2 MB）」 from v1.5 receipt meta. */
+export function receiptLine(receipt: ReceiptMeta): string {
+  return "已附凭证（" + (MIME_LABEL[receipt.mime] ?? "文件") + "，" + sizeLabel(receipt.sizeBytes) + "）";
+}

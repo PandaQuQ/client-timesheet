@@ -1,0 +1,50 @@
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import type { MeResponse } from "@shared/contract";
+import type { createClockApi } from "../api/clock";
+import type { ServerClock } from "../api/server-clock";
+import type { TimesheetApi } from "../api/timesheet";
+import { localDate } from "./time";
+
+/** Everything a page needs from the outside world; tests build one over the mock backend. */
+export interface AppEnv {
+  ts: TimesheetApi;
+  clock: ReturnType<typeof createClockApi>;
+  serverClock: ServerClock;
+  /** Device clock (epoch ms). Only ever used through serverClock for anything shown. */
+  now: () => number;
+  me: MeResponse;
+  /** Ledger timezone from GET /api/me (default Europe/London). */
+  tz: string;
+  navigate(hash: string): void;
+}
+
+const Ctx = createContext<AppEnv | null>(null);
+
+export function EnvProvider({ env, children }: { env: AppEnv; children: ReactNode }) {
+  return <Ctx.Provider value={env}>{children}</Ctx.Provider>;
+}
+
+export function useEnv(): AppEnv {
+  const env = useContext(Ctx);
+  if (!env) throw new Error("useEnv outside EnvProvider");
+  return env;
+}
+
+/** Server time now (epoch ms), corrected by the last serverNow seen. */
+export function serverNowMs(env: AppEnv): number {
+  return env.serverClock.now(env.now());
+}
+
+export function serverToday(env: AppEnv): string {
+  return localDate(serverNowMs(env), env.tz);
+}
+
+/** Re-renders every interval while mounted (running timer, wall clock). */
+export function useTick(intervalMs = 1000): number {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setN((x) => x + 1), intervalMs);
+    return () => clearInterval(id);
+  }, [intervalMs]);
+  return n;
+}

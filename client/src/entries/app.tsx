@@ -1,35 +1,35 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import type { MeResponse } from "@shared/contract";
-import { api, ApiError } from "../api";
-import { PageShell } from "../components/PageShell";
+import { api, serverClock } from "../api";
+import { App, type AppDeps } from "../app/App";
 import "../styles.css";
+import "../app.css";
 
-type State = { kind: "loading" } | { kind: "ready"; name: string } | { kind: "unavailable" };
+const deps: AppDeps = {
+  api,
+  serverClock,
+  hash: () => window.location.hash,
+  onHashChange: (cb) => {
+    window.addEventListener("hashchange", cb);
+    return () => window.removeEventListener("hashchange", cb);
+  },
+  navigate: (hash) => {
+    window.location.hash = hash;
+  },
+};
 
-function App() {
-  const [state, setState] = React.useState<State>({ kind: "loading" });
-  React.useEffect(() => {
-    api
-      .get<MeResponse>("/api/me")
-      .then((me) => setState({ kind: "ready", name: me.user.displayName }))
-      .catch((e: unknown) => {
-        // unauthenticated / mfa_required are already redirecting; anything else means the backend is not there yet.
-        if (e instanceof ApiError && (e.code === "unauthenticated" || e.code === "mfa_required")) return;
-        setState({ kind: "unavailable" });
-      });
-  }, []);
-  return (
-    <PageShell kicker="工时账本" title="工时账本">
-      {state.kind === "ready" && <p className="lede">你好，{state.name}。</p>}
-      {state.kind === "loading" && <p className="lede">加载中…</p>}
-      {state.kind === "unavailable" && <p className="notice">后端接口还没接入（占位页）。</p>}
-    </PageShell>
+async function boot() {
+  // Screenshot build only (VITE_TIMESHEET_MOCK=1): an in-browser mock backend answers /api. The default build
+  // replaces the flag with undefined, so this branch and the mock chunk are dropped (client/build.test.ts).
+  if (import.meta.env.VITE_TIMESHEET_MOCK === "1") {
+    const mock = await import("../mock/install");
+    mock.installMockBackend();
+  }
+  ReactDOM.createRoot(document.getElementById("root")!).render(
+    <React.StrictMode>
+      <App deps={deps} />
+    </React.StrictMode>,
   );
 }
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
-);
+void boot();
