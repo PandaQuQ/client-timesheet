@@ -11,6 +11,5 @@ export function hasClockedIn(db: Db, userId: string): boolean {
   return !!get(db, "SELECT 1 AS x FROM time_entries WHERE user_id=? LIMIT 1", userId);
 }
 
-export function ledgerTimezone(db: Db): string {
-  return get<{ value: string }>(db, "SELECT value FROM settings WHERE key='ledger_timezone'")?.value ?? "Europe/London";
-}
+/** The current ledger timezone; owned by settings/ledger-timezone (M3), re-exported for existing callers. */
+export { ledgerTimezone } from "../settings/ledger-timezone";
