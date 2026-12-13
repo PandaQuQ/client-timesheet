@@ -179,7 +179,7 @@
 - 第二步验证：管理员必开，用 TOTP 或通行密钥（passkey），注册引导里不能跳过；员工可选。
 - 会话：HttpOnly + Secure + SameSite cookie；写操作防 CSRF；管理员会话短过期，可一键登出所有设备。
 - 防爆破：登录、注册码兑换、二步验证限速，连续失败临时锁定；失败提示统一，不区分账号错还是密码错。v1.1 起，每个 `429 too_many_attempts` 都带响应头 `Retry-After`（秒）和 `details.retryAfterSeconds`（向上取整，至少 1；同时触发多个限制时取最长的等待），前端据此显示「请 N 分钟后再试」。按账号的锁定以规范化后的邮箱为键，账号不存在也照样计数和锁定，所以返回剩余秒数不会暴露账号是否存在。应用自己的限频必须有。Cloudflare 免费版限速规则是建议的外层，由 Panda 手动配置；应用不依赖外层。
-- Turnstile 只放在登录、注册、兑换三个入口，后端校验。密码重置码与注册码一样在 `/redeem` 兑换，因此也受 Turnstile 保护；没有单独的 `/reset` 入口。站点密钥在运行时从 `GET /api/config` 的 `turnstileSiteKey` 读取，不在构建时写入，因此同一个镜像可以部署到任何环境；密钥由 Panda 放进服务器环境变量，不进仓库。
+- Turnstile 只放在登录、注册、兑换三个入口，后端校验。密码重置码与注册码一样在 `/redeem` 兑换，因此也受 Turnstile 保护；没有单独的 `/reset` 入口。站点密钥在运行时从 `GET /api/config` 的 `turnstileSiteKey` 读取，不在构建时写入，因此同一个镜像可以部署到任何环境；密钥由 Panda 放进服务器环境变量，不进仓库。`GET /api/config` 失败或返回空 key 时，Turnstile 组件显示错误状态「人机验证暂时不可用，请稍后刷新页面重试。」，不产生 token，不放行。后端实现 `/api/config` 之前，登录、注册、兑换三个入口都会显示这一状态。
 - 注册码与展示链接：至少 128 位随机，只存哈希。展示页的 HTML 和 JSON 都带 `noindex`、`Referrer-Policy: no-referrer`、`no-store`，不引第三方资源；失效时统一显示「链接无效或已撤销」。
 - 全站：CSP 不允许 inline script，`frame-ancestors 'none'`，HSTS。`style-src-attr 'unsafe-inline'` 只放行元素上的 `style=` 属性，`<style>` 标签和内联脚本仍被挡。
 - CSP 按 HTML 入口分，不按前端路由分。入口为 `/`（应用）、`/login`、`/register`、`/redeem`、`/s/*`（展示页），入口之间整页跳转。只有 `/login`、`/register`、`/redeem` 的 CSP 放行 `challenges.cloudflare.com`；展示页入口不打包登录相关代码。
