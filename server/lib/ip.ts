@@ -1,8 +1,7 @@
 import type { IncomingMessage } from "node:http";
+import { normalizeMapped, type TrustedProxies } from "./trusted-proxies";
 
 const stripMapped = normalizeMapped;
-
-import { normalizeMapped, type TrustedProxies } from "./trusted-proxies";
 
 /**
  * Real client IP (contract section 8 #14): CF-Connecting-IP is trusted only when the TCP peer is one of

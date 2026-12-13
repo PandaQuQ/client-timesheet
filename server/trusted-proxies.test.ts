@@ -35,7 +35,7 @@ test("IPv4-mapped IPv6 peer addresses match IPv4 entries and ranges", () => {
   assert.equal(TrustedProxies.parse(["172.16.0.0/12"]).has("::ffff:172.18.0.3"), true);
   assert.equal(TrustedProxies.parse(["172.16.0.0/12"]).has("::ffff:192.168.0.3"), false);
   assert.equal(TrustedProxies.parse(["10.0.0.5"]).has("::ffff:10.0.0.5"), true);
-  assert.equal(TrustedProxies.parse(["::ffff:10.0.0.5"]).has("10.0.0.5"), true, "mapped entry");
+  assert.throws(() => TrustedProxies.parse(["::ffff:10.0.0.5"]), /IPv4-mapped IPv6 entries are not allowed/, "mapped entries are rejected");
   assert.equal(clientIp(req("::ffff:172.18.0.3", "203.0.113.9"), TrustedProxies.parse(["172.16.0.0/12"])), "203.0.113.9");
 });
 
@@ -73,4 +73,36 @@ test("CF-Connecting-IP from an untrusted source is ignored; from a trusted CIDR 
   assert.equal(clientIp(req("172.18.0.3", "  "), t), "172.18.0.3", "blank header: peer");
   assert.equal(TrustedProxies.parse([]).has("127.0.0.1"), false, "empty list trusts nobody");
   assert.equal(t.has("garbage"), false);
+});
+
+const rejects = (entry: string) =>
+  assert.throws(
+    () => loadConfig({ TRUSTED_PROXIES: "127.0.0.1," + entry }, () => {}),
+    (e: unknown) => e instanceof ConfigError && e.message.startsWith("TRUSTED_PROXIES:") && e.message.includes(entry),
+    entry,
+  );
+
+test("P1: IPv4-mapped IPv6 entries are rejected at startup, exact or range, any case", () => {
+  for (const e of ["::ffff:172.16.0.0/12", "::ffff:172.16.0.0/16", "::ffff:172.16.0.0/24", "::ffff:172.16.0.5/128", "::ffff:172.16.0.5", "::FFFF:10.0.0.0/104", "::ffff:ac10:5"]) rejects(e);
+});
+
+test("P1: /0 ranges are rejected (0.0.0.0/0, ::/0, and any other /0 spelling)", () => {
+  for (const e of ["0.0.0.0/0", "::/0", "10.0.0.0/0", "fd00::/0"]) rejects(e);
+});
+
+test("P1: IPv6 ranges that overlap the IPv4-mapped range are rejected (e.g. ::/8, ::/80, ::ffff-space sub-ranges)", () => {
+  for (const e of ["::/8", "::/64", "::/80", "::1/80", "::fffe:0:0/95", "::ffff:8000:0/97"]) rejects(e);
+  // Ranges that do not overlap stay accepted.
+  for (const e of ["::/81", "::/96", "::1/128", "::1", "fe80::/10", "2000::/3", "fd00::/8"]) assert.doesNotThrow(() => TrustedProxies.parse([e]), e);
+});
+
+test("P1: sources are matched only against rules of their own family", () => {
+  const v6 = TrustedProxies.parse(["fd00::/8", "::1", "fe80::/10"]);
+  for (const ip of ["10.0.0.1", "198.51.100.7", "127.0.0.1", "::ffff:10.0.0.1"]) assert.equal(v6.has(ip), false, ip);
+  assert.equal(v6.has("::1"), true, "::1 exact still works");
+  assert.equal(v6.has("fd00::9"), true);
+  const v4 = TrustedProxies.parse(["172.16.0.0/12"]);
+  assert.equal(v4.has("::ffff:172.18.0.3"), true, "mapped source matches the IPv4 range");
+  assert.equal(v4.has("fd00::1"), false);
+  assert.equal(clientIp(req("10.0.0.1", "203.0.113.9"), v6), "10.0.0.1", "IPv4 source not trusted through an IPv6 entry");
 });
