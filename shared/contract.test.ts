@@ -9,6 +9,7 @@ import {
   type AuditRow,
   type ChangeRequest,
   type Reimbursement,
+  type TimeEntryRange,
   type RegistrationCodeItem,
   type SessionUser,
   type SharePageItem,
@@ -112,4 +113,16 @@ test("v1.2 text the types rely on is present in docs/contract.md", () => {
   assert.match(doc, /拒绝常见弱密码表和与 email 相同；`422 weak_password`/);
   assert.equal(ERROR_STATUS.weak_password, 422);
   assert.match(doc, /\{perUser:\[\{userId, totalMinutes\}\], days:\[\{date, byUser:\{\[userId\]: minutes\}, totalMinutes\}\], grandTotalMinutes\}/);
+});
+
+test("v1.4: reimbursement status includes void, conflicting endedAt may be null, and the file error codes keep their status", () => {
+  const voided: Reimbursement["status"] = "void";
+  assert.equal(voided, "void");
+  assert.match(doc, /CHECK IN \('submitted','approved','rejected','void'\)/);
+  const openConflict: TimeEntryRange = { id: "e", startedAt: "2026-12-13T09:00:00Z", endedAt: null };
+  assert.equal(openConflict.endedAt, null);
+  assert.ok(doc.includes("冲突记录是 open 时，`details.conflicting.endedAt` 为 `null`"));
+  assert.equal(ERROR_STATUS.file_too_large, 413);
+  assert.equal(ERROR_STATUS.unsupported_file_type, 415);
+  assert.equal(ERROR_STATUS.idempotency_key_required, 400);
 });

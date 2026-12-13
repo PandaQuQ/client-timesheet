@@ -1,7 +1,7 @@
-# client-timesheet 后端数据模型与 API 契约（v1.3）
+# client-timesheet 后端数据模型与 API 契约（v1.4）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
-状态：**v1.3**（待 PM 审批；在 v1.2 基础上只增不改，补全 M1 实现中契约未定义的结构和规则；不改已有语义，唯一的权限调整是 `GET /api/users` 改为仅管理员，见 v1.3 变更第 4 条）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
+状态：**v1.4**（待 PM 审批；在 v1.3 基础上补全 M2 后端实现前缺的规则，PM 2026-12-13 批准内容。除 v1.4 变更第 2 条所述的一次性例外（`details.conflicting.endedAt` 可为 `null`）外，只增不改，不改已有语义）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
 
 **v1.1 变更**（只增不改，PM 2026-12-13 批准）：
 1. `429 too_many_attempts` 的所有返回都带响应头 `Retry-After`（秒）和 `details.retryAfterSeconds`（整数）；通用提示文案不变。
@@ -25,6 +25,17 @@
 5. 密码重置码默认 24 小时有效，最长 72 小时；签发新码时撤销该用户旧的有效重置码，每撤销一个写一条 `regcode.revoked`（`kind=password_reset`）。
 6. 会话每次升级为 `active`（`mfa_pending→active` 和 `enroll_required→active`）都换发新的会话 token，防会话固定；`POST /api/auth/totp/confirm` 和 `POST /api/auth/webauthn/register/verify` 的响应增加 `csrfToken`。
 7. 通用规则：管理员专用接口对员工一律返回 `404`。
+
+**v1.4 变更**（PM 2026-12-13 批准；M2）：
+1. **报销可作废（G1）**：报销状态增加 `'void'`（表 CHECK 和类型 `Reimbursement["status"]`）；批准针对报销的 `op:'void'` 修改申请后，状态置为 `void`，`version+1`；员工列表默认隐藏 void，与作废的工时记录一致。
+2. **打卡重叠与时间上限（G2）**：进行中（open）的记录按 `[startedAt, +∞)` 参与重叠判断；管理员新建/修改和修改申请 diff 里的 `startedAt`/`endedAt` 必须 ≤ 服务器当前分钟，否则 `422 validation_failed {field}`；因此上班/下班不会产生重叠；冲突记录是 open 时 `details.conflicting.endedAt` 为 `null`，共享类型 `TimeEntryRange.endedAt` 变为 `IsoMinute | null`。**这是对「只增不改」原则的一次性例外，经 PM 批准**：理由是目前没有任何部署，唯一的使用方是本仓库的前端，类型通过 `shared/contract.ts` 共享，类型检查会标出所有需要改的地方；此后的契约变更全部回到只增不改。
+3. **收据上传格式（G3）**：`POST /api/files` 的 multipart 格式、大小和类型判断、错误码、存储位置和下载文件名（见 §5.4、§1.6）。
+4. **里程碑范围（S1）**：M2 = §5.3、§5.4、§5.5 全部、§5.6 的工时和报销管理员接口、`GET /api/admin/audit-log`、§6.3 总计（`/api/me/totals`、`/api/admin/totals`）；M3 = 账本时区设置和成员管理；M4 = 展示页（见 §10）。
+5. **补全契约原来没写的规则（D1–D10）**：首尾相接不算重叠；下班使 `version+1`；管理员调 `POST /api/change-requests` 返回 404；对 void 目标发申请返回 `422 targetId`；`receiptFileId` 必须属于报销所有者；`Idempotency-Key` 格式；`range_invalid` 只在 `from` 和 `to` 都给时检查；管理员原因长度；报销审批可重复做；`expenseDate` 的校验。另外说明 `POST /api/files` 是 CSRF 规则 ③ 的唯一例外。
+6. **CSRF 例外的范围**：`POST /api/files` 的 multipart 例外**只**放宽 CSRF 规则 ③（只接受 `application/json`）这一条；第 ① 条的 `X-CSRF-Token` 和第 ② 条的 `Origin` 校验仍然必须通过（见 §3）。
+7. **M3 之前的账本时区**：在 M3 实现账本时区设置之前，§6.3 的总计和跨午夜切分都使用默认时区 `Europe/London`（见 §6.3）。
+8. **对已作废记录的管理员操作**：管理员修改或作废已经是 `void` 的工时记录或报销，返回 `422 validation_failed`，`details.field = 'status'`（见 §5.6）。
+9. **目标已作废时批准申请**：批准一条目标已经是 `void` 的修改申请，返回 `409 target_changed`，因为目标的 `version` 已经增加，沿用现有的版本检查逻辑（见 §5.5）。
 
 ## 0. 已定事项与约定
 
@@ -115,7 +126,7 @@
 | source | TEXT | CHECK IN ('clock','admin')：员工打卡 / 管理员代建 |
 | version | INTEGER | NOT NULL 默认 1，每次改动 +1（修改申请据此判过期） |
 | created_at, updated_at | TEXT | NOT NULL |
-索引：**UNIQUE(user_id) WHERE status='open'**（同一人最多一条进行中）；(user_id, started_at)；(started_at)。同一用户的 open/closed 记录不得时间重叠，由事务内检查保证 → `entry_overlap`。
+索引：**UNIQUE(user_id) WHERE status='open'**（同一人最多一条进行中）；(user_id, started_at)；(started_at)。同一用户的 open/closed 记录不得时间重叠，由事务内检查保证 → `entry_overlap`。**v1.4**：只有 open 和 closed 参与，void 不参与；重叠规则见 §5.3。
 为什么截到分钟：时长是整数分钟，各天拆分后的分钟数之和恒等于总分钟数。
 
 ### 1.5 `reimbursements`
@@ -128,7 +139,7 @@
 | expense_date | TEXT | NOT NULL，`YYYY-MM-DD`，员工自填的消费日 |
 | description | TEXT | NOT NULL，≤300 字 |
 | receipt_file_id | TEXT | FK files.id，可空 |
-| status | TEXT | CHECK IN ('submitted','approved','rejected')；提交即锁定 |
+| status | TEXT | CHECK IN ('submitted','approved','rejected','void')；提交即锁定。**v1.4**：增加 `void`（批准 `op:'void'` 修改申请的结果） |
 | decided_by, decided_at, decision_note | TEXT | 可空 |
 | version | INTEGER | 同上 |
 | created_at, updated_at | TEXT | NOT NULL |
@@ -142,8 +153,9 @@
 | sha256 | TEXT | NOT NULL |
 | mime | TEXT | CHECK IN ('image/jpeg','image/png','image/webp','application/pdf')，按魔数判断，不信客户端 |
 | size_bytes | INTEGER | NOT NULL，≤ 默认 5 MiB |
-| storage_key | TEXT | NOT NULL，磁盘相对路径（目录在 web 根之外） |
+| storage_key | TEXT | NOT NULL，磁盘相对路径（目录在 web 根之外）。**v1.4**：形如 `files/<ULID>`，不带扩展名，也**绝不**使用客户端提供的文件名 |
 | created_at | TEXT | NOT NULL |
+**v1.4**：文件存放在环境变量 `FILES_DIR` 指定的目录，默认是数据库文件所在目录下的 `files` 目录；该目录在 web 根之外，文件权限 `0600`。
 
 ### 1.7 `change_requests`
 | 列 | 类型 | 约束/说明 |
@@ -246,7 +258,7 @@
 | 防枚举 | 账号不存在也跑一次 argon2 校验（假哈希）；账号不存在 / 密码错 / 账号已停用都返回同一个 `401 invalid_credentials` |
 | 会话 token | 256 位随机，库里只存 SHA-256；cookie 名 `__Host-sid`：`HttpOnly; Secure; SameSite=Lax; Path=/`，不设 Domain |
 | 会话时长 | 管理员 **12 小时空闲 / 7 天绝对**；员工 7 天空闲 / 30 天绝对（PM 已同意）；`mfa_pending` / `enroll_required` 状态 10 分钟过期 |
-| CSRF | ①所有非 GET 请求必须带 `X-CSRF-Token`（= HMAC-SHA256(`CSRF_HMAC_KEY`, 会话id)，由 `GET /api/me` 或登录响应给出）；②校验 `Origin` 必须等于 `APP_ORIGIN`，缺失则拒绝；③只接受 `application/json`。登录/注册等无会话的写接口用 ②③ + Turnstile |
+| CSRF | ①所有非 GET 请求必须带 `X-CSRF-Token`（= HMAC-SHA256(`CSRF_HMAC_KEY`, 会话id)，由 `GET /api/me` 或登录响应给出）；②校验 `Origin` 必须等于 `APP_ORIGIN`，缺失则拒绝；③只接受 `application/json`（**v1.4**：唯一例外是 `POST /api/files`，它接受 `multipart/form-data`，这个例外**只**放宽第 ③ 条的 JSON Content-Type 规则，第 ① 条的 `X-CSRF-Token` 和第 ② 条的 `Origin` 校验仍然必须通过）。登录/注册等无会话的写接口用 ②③ + Turnstile |
 | 登出 | `POST /api/auth/logout` 撤销当前会话并清 cookie；`POST /api/auth/logout-all` 撤销该用户**所有**会话（含当前）；改密码、被停用、被重置二步时同样撤销（改密码时保留当前） |
 | 会话 token 轮换 | **v1.3**：会话每次升级为 `active` 都换发新的会话 token：`mfa_pending→active`（TOTP、恢复码或通行密钥验证通过）和 `enroll_required→active`（绑定第一种二步方式）都换。服务端在同一行会话上替换 `id_hash`，旧 token 立即失效，并通过 `Set-Cookie` 下发新 token；响应里的 `csrfToken` 是按新 token 计算的。防会话固定 |
 | 登录流程 | 密码对 → 若用户已有二步：会话 `mfa_pending`，返回可用方式；若是管理员且未绑：`enroll_required`；否则直接 `active`。`mfa_pending` 会话只能调二步验证接口 |
@@ -348,7 +360,7 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
 | POST /api/clock/in | 会话 | Header `Idempotency-Key`（必填）；`{project?, note?}` | `201 {entry, serverNow}`；`409 already_clocked_in`（`details:{entryId, startedAt}`） |
-| POST /api/clock/out | 会话 | Header `Idempotency-Key`；`{note?}`（仅当 note 为空时写入） | `200 {entry, serverNow}`（已 closed，含 duration_minutes）；`409 not_clocked_in`；**`409 entry_too_short`**：截断到分钟后 `ended_at <= started_at`（不满 1 分钟），open 记录保留不动，`details:{entryId, startedAt}`，前端提示「不到 1 分钟，没有记录」 |
+| POST /api/clock/out | 会话 | Header `Idempotency-Key`；`{note?}`（仅当 note 为空时写入） | `200 {entry, serverNow}`（已 closed，含 duration_minutes；**v1.4**：下班使该记录 `version+1`，所以在 open 记录上发起、下班前未处理的修改申请，批准时会得到 `409 target_changed`）；`409 not_clocked_in`；**`409 entry_too_short`**：截断到分钟后 `ended_at <= started_at`（不满 1 分钟），open 记录保留不动，`details:{entryId, startedAt}`，前端提示「不到 1 分钟，没有记录」 |
 | GET /api/clock/status | 会话 | — | `{open: entry|null, serverNow}` |
 | GET /api/time-entries | 会话 | `?userId=(仅admin)&from=&to=&status=&limit=&cursor=` | `{items:[entry], nextCursor}`；日期区间见 `7 |
 | GET /api/time-entries/:id | 会话 | — | entry（别人的 → `404`） |
@@ -358,7 +370,7 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 - 09:00:10 上班、09:00:50 下班 → `409 entry_too_short`，open 记录仍在，再次下班于 09:01:05 → `200`，`duration_minutes = 1`。
 - 同一 `Idempotency-Key` 重放 `entry_too_short` 的请求返回同样的 409，不产生记录。
 - 管理员 PATCH 使 `endedAt = startedAt` → `422`，库里记录不变。
-**幂等**：`Idempotency-Key` 为客户端生成的 UUID。相同 (user, endpoint, key) 且请求体相同 → 返回第一次的响应，加头 `Idempotent-Replay: true`；key 相同但请求体不同 → `422 idempotency_key_reuse`；缺失 → `400 idempotency_key_required`；只缓存 2xx，保留 24 小时。状态冲突（`already_clocked_in` / `not_clocked_in`）不缓存，因为是业务状态，不是网络重试。
+**幂等**：`Idempotency-Key` 为客户端生成的 UUID（**v1.4**：格式要求是 1–128 个字符，只含 `[A-Za-z0-9_-]`，UUID 满足；缺失或格式不符一律 `400 idempotency_key_required`；请求体哈希按规范化后的 JSON 计算）。相同 (user, endpoint, key) 且请求体相同 → 返回第一次的响应，加头 `Idempotent-Replay: true`；key 相同但请求体不同 → `422 idempotency_key_reuse`；缺失 → `400 idempotency_key_required`；只缓存 2xx，保留 24 小时。状态冲突（`already_clocked_in` / `not_clocked_in`）不缓存，因为是业务状态，不是网络重试。
 **忘记下班**：员工先 clock-out（时间不对）再发修改申请；open 记录也可以被申请修改（diff 里给 `endedAt`）；服务端**不会自动关闭** open 记录。
 
 `entry` JSON：`{id, userId, startedAt, endedAt, durationMinutes, project, note, status, source, version, createdAt, updatedAt}`。
@@ -367,24 +379,37 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 
 **v1.1 新增**：`409 entry_overlap` 的错误体 `details` 增加 `conflicting: {id, startedAt, endedAt}`，即与之冲突的那条记录；冲突记录必属同一用户，不会泄露别人的数据。适用于管理员新建、管理员修改和修改申请批准。
 
+**v1.4 新增（G2、D1、D2、D7）**：
+- 重叠按半开区间 `[startedAt, endedAt)` 判断，首尾相接（一条的结束等于另一条的开始）**不算**重叠。进行中（open）的记录按 `[startedAt, +∞)` 算。
+- 管理员新建、管理员修改，以及修改申请 `proposedDiff` 里的 `startedAt`、`endedAt`，都必须 ≤ 服务器当前分钟（秒截断后比较），否则 `422 validation_failed`，`details.field` 为 `startedAt` 或 `endedAt`；批准修改申请时再校验一次。所以上班和下班用的服务器时间不会与任何已存记录重叠，打卡接口没有 `entry_overlap`。
+- 冲突记录是 open 时，`details.conflicting.endedAt` 为 `null`；其余情况同 v1.1，冲突记录必属同一用户。这是 v1.4 对 v1.1 字段类型的唯一改动（见 v1.4 变更第 2 条）。
+- `GET /api/time-entries` 默认不含 `void` 记录（员工和管理员一样），显式带 `?status=void` 才列出；记录的所有者仍可以按 id 读取自己的 void 记录。
+- 列表接口的 `from`、`to` 各自可选；只有两个都给时才检查 `400 range_invalid`。
+
 ### 5.4 报销与收据（M2）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
 | POST /api/reimbursements | 会话 | `{amountMinor, currency, expenseDate, description, receiptFileId?}` | `201 {reimbursement}`，status=submitted，之后只读 |
 | GET /api/reimbursements | 会话 | `?userId=(仅admin)&status=&limit=&cursor=` | `{items, nextCursor}` |
 | GET /api/reimbursements/:id | 会话 | — | 同上 |
-| POST /api/files | 会话 | multipart，单文件 | `201 {id, mime, sizeBytes}`；`413 file_too_large`、`415 unsupported_file_type` |
-| GET /api/files/:id | 会话（本人或 admin） | — | 二进制，`Content-Disposition: attachment`、`X-Content-Type-Options: nosniff` |
+| POST /api/files | 会话 | `multipart/form-data`，**v1.4**：恰好一个名为 `file` 的文件 part，没有其他 part | `201 {id, mime, sizeBytes}`；`413 file_too_large`、`415 unsupported_file_type`；**v1.4** 缺少或多出 part → `422 validation_failed {field:'file'}` |
+| GET /api/files/:id | 会话（本人或 admin） | — | 二进制，`Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`；**v1.4**：下载文件名固定为 `receipt-<id>.<ext>`（`<ext>` 由已存的类型决定：jpg、png、webp、pdf） |
 reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,receiptFileId,status,decidedBy,decidedAt,decisionNote,version,createdAt}`。
 
 **v1.2 新增**：reimbursement 增加 `latestChangeRequest: {id, status, updatedAt} | null`，即针对这条报销（`target_kind='reimbursement'`）的最近一条修改申请，任何状态都算；语义与 v1.1 的 entry 完全相同：没有则为 `null`；`updatedAt` = 该申请的 `decided_at`，pending 时为 `created_at`；「最近」按申请的 `created_at` 取，相同则按 `id` 取大者。列表（`GET /api/reimbursements`）、详情（`GET /api/reimbursements/:id`）、`POST /api/reimbursements`、`PATCH /api/admin/reimbursements/:id`、`POST /api/admin/reimbursements/:id/decision` 都带。报销自身的 `status`（`submitted/approved/rejected`）是管理员对报销的审批结果，与 `latestChangeRequest.status` 是两回事。
 
+**v1.4 新增（G1、G3、D5、D9）**：
+- `POST /api/files`：单个文件最大 5 MiB（5,242,880 字节），超过返回 `413 file_too_large`；类型由文件内容（魔数）判断，不信客户端的 `Content-Type` 和文件名，只允许 jpeg、png、webp、pdf，其他返回 `415 unsupported_file_type`；缺少 `file` part 或带了多余的 part 返回 `422 validation_failed`，`details.field` 为 `file`。存储的文件名**绝不**使用客户端提供的名字。
+- `receiptFileId` 必须是报销所有者自己上传的文件，否则 `422 validation_failed {field:'receiptFileId'}`。
+- `expenseDate` 必须是真实存在的日历日期（`YYYY-MM-DD`）；不检查是否在未来，未来日期允许。
+- `GET /api/reimbursements` 默认不含 `void` 的报销（员工和管理员一样），显式带 `?status=void` 才列出；所有者仍可以按 id 读取。
+
 **v1.2 新增**：`GET /api/reimbursements/:id` 返回 reimbursement 本身（不是列表结构）；`PATCH /api/admin/reimbursements/:id` 和 `POST /api/admin/reimbursements/:id/decision` 的 `200` 返回修改或审批后的 reimbursement。
 
-### 5.5 修改申请（M2 发起/撤回/查看，M3 批准/驳回）
+### 5.5 修改申请（M2）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
-| POST /api/change-requests | employee | `{targetKind, targetId, op:'update'|'void', proposedDiff, reason}` | `201 {changeRequest}`；`409 change_request_pending`；目标不是自己的 → `404` |
+| POST /api/change-requests | employee | `{targetKind, targetId, op:'update'|'void', proposedDiff, reason}` | `201 {changeRequest}`；`409 change_request_pending`；目标不是自己的 → `404`；**v1.4** 管理员调用 → `404 not_found`；目标已是 void → `422 validation_failed {field:'targetId'}` |
 | GET /api/change-requests | 会话 | `?status=&targetKind=&targetId=&requesterId=(仅admin)&limit=&cursor=` | 员工只看到自己的 |
 | GET /api/change-requests/:id | 会话 | — | 含 `proposedDiff`、`appliedBefore`、`appliedAfter` |
 | POST /api/change-requests/:id/withdraw | employee（申请人） | — | `200`；`409 change_request_not_pending` |
@@ -399,7 +424,13 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 
 `proposedDiff` 字段白名单：time_entry →`startedAt, endedAt, project, note`；reimbursement →`amountMinor, currency, expenseDate, description, receiptFileId`。其他字段 → `422 validation_failed`。diff 必须至少改动一个值，且按直接修改相同的规则校验（区间、重叠、金额范围）。
 
-### 5.6 管理员审阅与直接修改（M3）
+**v1.4 新增（G1、D3、D4）**：
+- 管理员不发起修改申请，调 `POST /api/change-requests` 返回 `404 not_found`。撤回只看 `requester_id`，不看申请人当前的角色。
+- 目标已是 `void`（工时记录或报销）时发起申请，返回 `422 validation_failed {field:'targetId'}`；所有者仍可以按 id 读取 void 的记录。
+- 批准 `op:'void'` 的申请：工时记录置为 `void`（同直接作废）；报销置为 `status='void'`；两者都 `version+1`，写 `applied_before`/`applied_after` 和审计。
+- **v1.4**：批准一条修改申请时，如果它的目标（工时记录或报销）已经是 `void`，返回 `409 target_changed`。目标被作废时 `version` 已经增加，因此这沿用现有的 `baseVersion` 版本检查逻辑。
+
+### 5.6 管理员审阅与直接修改（M2；`GET/PATCH /api/admin/settings` 属 M3）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
 | POST /api/admin/time-entries | admin | `{userId, startedAt, endedAt, project?, note?, reason}` | `201 entry`（source=admin）；`409 entry_overlap`（**v1.1** 带 `details.conflicting`）|
@@ -409,8 +440,13 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 | POST /api/admin/reimbursements/:id/decision | admin | `{decision:'approved'|'rejected', note?}` | `200` |
 | GET /api/admin/audit-log | admin | `?actorUserId=&action=&targetKind=&targetId=&from=&to=&limit=&cursor=` | `{items:[auditRow], nextCursor}`，按时间倒序 |
 | GET /api/admin/totals | admin | `?userIds=a,b&from=&to=` | `totals` 结构（`6`），含真实 userId |
-| GET /api/admin/settings、PATCH | admin | `{ledgerTimezone}` | IANA 校验，写审计 |
+| GET /api/admin/settings、PATCH | admin | `{ledgerTimezone}` | IANA 校验，写审计（**v1.4**：M3） |
 | GET /api/me/totals | 会话 | `?from=&to=` | 只含自己的 `totals` |
+
+**v1.4 新增（G2、D8）**：
+- 管理员新建、修改、作废工时和修改报销时，`reason` 必填，1–500 个字符；管理员新建、修改的 `startedAt`、`endedAt` 受 §5.3 的「不得晚于当前分钟」规则约束。
+- `POST /api/admin/reimbursements/:id/decision` 可以重复做：已经 approved 或 rejected 的报销可以再次审批；每次决定都写审计，并使 `version+1`。
+- **v1.4**：管理员修改或作废已经是 `void` 的工时记录或报销（`PATCH /api/admin/time-entries/:id`、`POST /api/admin/time-entries/:id/void`、`PATCH /api/admin/reimbursements/:id`、`POST /api/admin/reimbursements/:id/decision`），返回 `422 validation_failed`，`details.field = 'status'`。
 
 **v1.2 新增** auditRow JSON：`{id, at, actorUserId, actorKind, action, targetKind, targetId, before, after, meta, ip, userAgent}`。`actorKind`：`'user' | 'cli' | 'system' | 'anonymous'`；`before`、`after`、`meta` 是 JSON 对象或 `null`；可空列为 `null`。审计内容本身按 §1.10 永不记录密码、token、注册码明文、TOTP 密钥、恢复码明文。
 
@@ -486,12 +522,13 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 - 只统计 `status='closed'` 的记录；open 和 void 不计入、不出现。
 - 契约测试：展示页响应的所有键名不得匹配 `/amount|rate|currency|pay|cost|price|money|email|reimb/i`。
 
-### 6.3 总计的计算（服务端，`GET /api/admin/totals` 与展示页共用同一函数）
+### 6.3 总计的计算（服务端，`GET /api/admin/totals` 与展示页共用同一函数；**v1.4**：函数和 `/api/me/totals`、`/api/admin/totals` 在 M2 实现，展示页在 M4）
 1. 区间 [from, to] 为账本时区的本地日期，含首尾，转成 UTC 窗口 `[from 00:00 local, (to+1天) 00:00 local)`。
 2. 取与窗口相交的 closed 记录，**裁剪**到窗口内（区间边界上的跨界记录只计窗口内的部分）。
 3. 按账本时区的本地午夜切分成日片段，每片分钟 = UTC 差值（夏令时当天 23/25 小时自然正确；英国午夜整分钟，不产生小数）。
 4. 每人、每天求和；每人合计 = 各天之和；全员每天合计 = 各人当天之和；`grandTotalMinutes` = 全部之和。三者在构造上一致，契约测试断言互相相等。
 5. 视图所在时区、用户自己的时区都**不参与**。
+6. **v1.4**：在 M3 实现账本时区设置之前，本节的总计和跨午夜切分都使用默认账本时区 `Europe/London`。
 
 ## 7. 时区与日期
 
@@ -500,7 +537,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 | 存储 | 全部 UTC ISO（秒固定 00）；日期字段（expense_date、区间）为纯日期串，不带时区 |
 | 账本时区 | `settings.ledger_timezone`，默认 `Europe/London`；所有「按天」归属、区间解释、展示页汇总都用它 |
 | 用户时区 | `users.timezone`，仅用于该用户自己界面的显示默认；不影响任何汇总 |
-| 区间 | `from`/`to` 为账本本地日期，**含首尾**；列表接口和展示页同规则；非法（from>to、>366 天）→ `400 range_invalid` |
+| 区间 | `from`/`to` 为账本本地日期，**含首尾**；列表接口和展示页同规则；非法（from>to、>366 天）→ `400 range_invalid`；**v1.4**：列表接口的 `from`、`to` 各自可选，只有两个都给时才检查 |
 | 跨午夜 | 一条 22:00–02:00 的记录在汇总里**拆成两天**（前一天 120 分钟 + 后一天 120 分钟）；记录本身仍是一条，`totalMinutes` 不变 |
 | 夏令时 | 切分按本地午夜的瞬时点，不按「+24 小时」；转冬令时当天 25 小时，夏令时当天 23 小时 |
 | 列表接口的 from/to | 返回「与该窗口相交」的记录（跨界的整条返回，不裁剪）；裁剪只发生在汇总里 |
@@ -554,9 +591,9 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 |---|---|---|
 | M0 | 契约冻结 | 本文 |
 | M1 账号、注册码、引导 | users、sessions、registration_codes、bootstrap CLI、登录/登出/登出所有设备、Turnstile、argon2id、CSRF、限频、**TOTP + passkey + 恢复码**、安全响应头、审计日志写入 | `5.1`、`5.2`、user_totp、webauthn_credentials、recovery_codes、auth_challenges、auth_throttle、audit_log |
-| M2 打卡、报销、修改申请 | 打卡/幂等、本人记录、报销提交、收据上传、修改申请发起/撤回/查看 | `5.3`、`5.4`、`5.5`（approve/reject 除外）、time_entries、reimbursements、files、change_requests、idempotency_keys |
-| M3 管理员审阅与修改 | 管理员看全员、直接改（写审计）、批准/驳回并应用 diff、审批报销、审计日志查询页、账本时区设置 | `5.5` approve/reject、`5.6` |
-| M4 展示页与总计 | 创建/撤销展示页、匿名接口、总计（每人 + 按天 + 全员）、限频、响应头 | `6`、share_pages、share_page_users |
+| M2 打卡、报销、修改申请 | **v1.4**：打卡/幂等、本人记录、报销提交、收据上传、修改申请发起/撤回/查看和批准/驳回、管理员对工时和报销的直接修改与审批、审计日志查询接口、总计（每人 + 按天 + 全员，含 `/api/me/totals`、`/api/admin/totals`） | `5.3`、`5.4`、`5.5`（全部）、`5.6` 中的工时和报销管理员接口和 `GET /api/admin/audit-log`、`6.3`、time_entries、reimbursements、files、change_requests、idempotency_keys |
+| M3 账本设置与成员管理 | **v1.4**：账本时区设置；成员管理的管理员界面（接口 `5.2` 已在 M1 实现） | `GET/PATCH /api/admin/settings`、`5.2` |
+| M4 展示页 | 创建/撤销展示页、匿名接口、限频、响应头；总计复用 M2 的 `6.3` 函数 | `6`、share_pages、share_page_users |
 | M5 部署 | 备份任务、隧道和 Turnstile 由 Panda 手动配置；部署需 Panda 批准 | `8` #13 |
 首次代码 PR 之前，main 的 CI 和保护规则要到位（PM 已定）。
 

@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v1.3 (docs/contract.md, sha256 prefix 0db4de9ba9bf).
+ * TypeScript types for the backend contract v1.4 (docs/contract.md, sha256 prefix 096b4e79a876).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -72,18 +72,28 @@ export interface ClockErrorDetails {
 export interface TimeEntryRange {
   id: Id;
   startedAt: IsoMinute;
-  endedAt: IsoMinute;
+  /** v1.4 (one-off loosening approved by the PM): null when the conflicting entry is still open (it counts as [startedAt, +inf)). */
+  endedAt: IsoMinute | null;
 }
 
 export interface ErrorDetailsMap {
   /** v1.1: integer seconds >= 1, rounded up, longest remaining lock. Also sent as the Retry-After header. */
   too_many_attempts: { retryAfterSeconds: number };
-  /** v1.1: the conflicting entry; always the same user's, so nothing about others leaks. */
+  /**
+   * v1.1: the conflicting entry; always the same user's, so nothing about others leaks.
+   * v1.4: conflicting.endedAt is null when the conflicting entry is open. Overlap uses half-open intervals, so touching
+   * ends (one ends exactly when the other starts) do not overlap.
+   */
   entry_overlap: { conflicting: TimeEntryRange };
   mfa_required: { state: "mfa_pending" | "enroll_required" };
   already_clocked_in: ClockErrorDetails;
   entry_too_short: ClockErrorDetails;
   not_clocked_in: { serverNow?: IsoMillis };
+  /**
+   * field names the offending field when known. v1.4: startedAt / endedAt when later than the server's current minute
+   * (admin create/patch and change-request diffs); 'file' when POST /api/files lacks the file part or has extra parts;
+   * 'receiptFileId' when the file is not the reimbursement owner's; 'targetId' when the change-request target is void.
+   */
   validation_failed: { field?: string };
 }
 
@@ -136,7 +146,8 @@ export interface Reimbursement {
   expenseDate: DateString;
   description: string;
   receiptFileId: Id | null;
-  status: "submitted" | "approved" | "rejected";
+  /** v1.4: 'void' is the result of an approved op:'void' change request. Lists hide void unless ?status=void. */
+  status: "submitted" | "approved" | "rejected" | "void";
   decidedBy: Id | null;
   decidedAt: IsoMinute | null;
   decisionNote: string | null;
@@ -415,7 +426,15 @@ export interface TimeEntryQuery extends ListQuery {
   userId?: Id;
   from?: DateString;
   to?: DateString;
+  /** v1.4: lists exclude void entries by default; pass 'void' to list them. */
   status?: TimeEntry["status"];
+}
+
+/** v1.4: GET /api/reimbursements query. Lists exclude void reimbursements by default; pass status 'void' to list them. */
+export interface ReimbursementQuery extends ListQuery {
+  /** admin only */
+  userId?: Id;
+  status?: Reimbursement["status"];
 }
 
 // ---------- 5.4 reimbursements ----------
@@ -429,11 +448,19 @@ export interface CreateReimbursementRequest {
 export interface CreateReimbursementResponse {
   reimbursement: Reimbursement;
 }
+/** 201 from POST /api/files. */
 export interface UploadedFile {
   id: Id;
   mime: "image/jpeg" | "image/png" | "image/webp" | "application/pdf";
   sizeBytes: number;
 }
+/**
+ * v1.4: POST /api/files is multipart/form-data with exactly one file part named "file" and no other parts (missing or
+ * extra parts: 422 validation_failed {field:'file'}). It is the only exception to the CSRF rule that bodies must be
+ * application/json; X-CSRF-Token and Origin are still required. Max 5 MiB (5,242,880 bytes), else 413 file_too_large.
+ * The type is detected from the file content, not the client Content-Type or filename, else 415 unsupported_file_type.
+ */
+export type UploadReceiptFieldName = "file";
 
 // ---------- 5.5 change requests ----------
 export type ChangeRequestStatus = "pending" | "approved" | "rejected" | "withdrawn";
