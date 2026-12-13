@@ -4,6 +4,7 @@ import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
 import { Toast, type ToastState } from "../components/Toast";
 import { APP_COPY } from "./copy";
+import { tzTimeLabel } from "./tz";
 import { serverNowMs, serverToday, useEnv, useTick } from "./env";
 import { isRedirecting, pageErrorText } from "./errors";
 import { addDays, fmtHoursShort, fmtMinutes, hm, longDayLabel, rangeLabel, WEEK_CHARS, weekStart, zonedToUtcMs } from "./time";
@@ -12,7 +13,7 @@ import { entryTag, LoadError, Loading, Notice, Tag } from "./ui";
 type Data = { open: TimeEntry | null; today: TimeEntry[]; week: UserTotals | null; date: string };
 
 export function tzLabel(tz: string): string {
-  return tz === "Europe/London" ? "伦敦时间" : "账本时间";
+  return tzTimeLabel(tz);
 }
 
 /** Today's segments on a 0-24 h axis (ledger timezone). The running one ends at server now and is gold. */

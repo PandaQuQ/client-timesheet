@@ -6,7 +6,10 @@ import { createClockApi } from "../api/clock";
 import type { ServerClock } from "../api/server-clock";
 import { createTimesheetApi } from "../api/timesheet";
 import { EditEntry } from "./admin/EditEntry";
-import { MemberHours, MembersPage } from "./admin/MemberHours";
+import { CodesPage, codesKind } from "./admin/Codes";
+import { MemberHours } from "./admin/MemberHours";
+import { MemberDetail, MembersPage } from "./admin/Members";
+import { SettingsPage } from "./admin/Settings";
 import { pendingCount, usePendingCount } from "./admin/pending";
 import { ReviewPage } from "./admin/ReviewPage";
 import { ClockPage } from "./ClockPage";
@@ -28,7 +31,10 @@ export type Route =
   | { name: "review" }
   | { name: "members" }
   | { name: "member"; userId: string }
-  | { name: "memberEntry"; userId: string; entryId: string };
+  | { name: "memberEntry"; userId: string; entryId: string }
+  | { name: "memberManage"; userId: string }
+  | { name: "codes"; kind: "signup" | "password_reset" }
+  | { name: "settings" };
 
 /**
  * Client routes live in the hash: the server only serves the app HTML at "/" (server/security-headers.ts
@@ -42,14 +48,17 @@ export function parseRoute(hash: string): Route {
     return parts[1] ? { name: "reimbursement", id: parts[1] } : { name: "reimbursements" };
   }
   if (parts[0] === "review") return { name: "review" };
+  if (parts[0] === "codes") return { name: "codes", kind: codesKind(hash) };
+  if (parts[0] === "settings") return { name: "settings" };
   if (parts[0] === "members") {
     if (parts[1] && parts[2] === "entries" && parts[3]) return { name: "memberEntry", userId: parts[1], entryId: parts[3] };
+    if (parts[1] && parts[2] === "manage") return { name: "memberManage", userId: parts[1] };
     return parts[1] ? { name: "member", userId: parts[1] } : { name: "members" };
   }
   return { name: "clock" };
 }
 
-const ADMIN_ROUTES = new Set<Route["name"]>(["review", "members", "member", "memberEntry"]);
+const ADMIN_ROUTES = new Set<Route["name"]>(["review", "members", "member", "memberEntry", "memberManage", "codes", "settings"]);
 
 const EMPLOYEE_NAV = [
   { href: "#/", label: "今天", match: ["clock"] },
@@ -59,7 +68,7 @@ const EMPLOYEE_NAV = [
 /** Admin: 打卡 (10e), 成员 (24a/25a), 审批 (23a-d). Codes and share pages arrive with M3/M4. */
 const ADMIN_NAV = [
   { href: "#/", label: "打卡", match: ["clock"] },
-  { href: "#/members", label: "成员", match: ["members", "member", "memberEntry"] },
+  { href: "#/members", label: "成员", match: ["members", "member", "memberEntry", "memberManage", "codes", "settings"] },
   { href: "#/review", label: "审批", match: ["review"], badge: true },
 ];
 
@@ -80,6 +89,9 @@ export function Shell({ env, route }: { env: AppEnv; route: Route }) {
   else if (isAdmin && route.name === "review") page = <ReviewPage />;
   else if (isAdmin && route.name === "members") page = <MembersPage />;
   else if (isAdmin && route.name === "member") page = <MemberHours userId={route.userId} />;
+  else if (isAdmin && route.name === "memberManage") page = <MemberDetail userId={route.userId} />;
+  else if (isAdmin && route.name === "codes") page = <CodesPage kind={route.kind} />;
+  else if (isAdmin && route.name === "settings") page = <SettingsPage />;
   else if (isAdmin && route.name === "memberEntry") page = <EditEntry userId={route.userId} entryId={route.entryId} />;
   else if (isAdmin) page = <ClockPage />;
   else if (route.name === "records") page = <RecordsPage />;
@@ -123,6 +135,10 @@ export interface AppDeps {
   hash(): string;
   onHashChange(cb: () => void): () => void;
   navigate(hash: string): void;
+  /** Full-page navigation (location.assign), used to leave the app for /login. */
+  assign?(url: string): void;
+  copyText?(text: string): Promise<void>;
+  origin?: string;
 }
 
 /** Loads GET /api/me (role, ledger timezone, CSRF token), then renders the hash route. */
@@ -155,6 +171,10 @@ export function App({ deps }: { deps: AppDeps }) {
         me,
         tz: me.ledgerTimezone || DEFAULT_LEDGER_TZ,
         navigate: deps.navigate,
+        setLedgerTimezone: (ledgerTimezone: string) => setMe((m) => (m ? { ...m, ledgerTimezone } : m)),
+        signedOut: () => (deps.assign ?? ((u: string) => window.location.assign(u)))("/login?reason=signed_out"),
+        copyText: deps.copyText ?? ((t: string) => navigator.clipboard.writeText(t)),
+        origin: deps.origin ?? window.location.origin,
       },
     [me, deps],
   );

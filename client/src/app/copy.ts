@@ -1,4 +1,5 @@
 import type { ReceiptMeta, ReimbursementCategory } from "@shared/contract";
+import { tzTimeLabel } from "./tz";
 /**
  * User-facing strings of the app screens (M2). Wording from the wireframe SPEC section 3 / 4 (client-worklog-design)
  * and UI decisions posted in the project room. Entries marked NEW are not in the SPEC (see PR notes).
@@ -55,7 +56,6 @@ export const APP_COPY = {
   crNotPending: "这条申请已经处理过了，请刷新。",
   viewConflict: "查看那条记录",
   splitTitle: "按天拆开",
-  splitDetail: "跨过午夜，按伦敦时间拆到两天。",
   openRecord: "这条记录还在进行中。下班打卡后才能申请修改。", // NEW
   reasonRequired: "请写一下原因。", // NEW
   noChange: "没有改动。改一下时间再提交。", // NEW
@@ -97,9 +97,14 @@ export function withdrawnLine(updatedAt: string, tz: string, kind: "time_entry" 
     : "你在 " + when + " 撤回了这笔报销的修改申请，报销保持原样。";
 }
 
-/** "跨过午夜：按伦敦时间，12-09 记 6h，12-10 记 2h。" */
-export function splitNote(parts: { date: DateString; label: string }[]): string {
-  return "跨过午夜：按伦敦时间，" + parts.map((p) => mdLabel(p.date) + " 记 " + p.label).join("，") + "。";
+/** SPEC §12.3: 「跨过午夜，按伦敦时间拆到两天。」, the city following the ledger timezone from M3 on. */
+export function splitDetail(tz: string): string {
+  return "跨过午夜，按" + tzTimeLabel(tz) + "拆到两天。";
+}
+
+/** "跨过午夜：按伦敦时间，12-09 记 6h，12-10 记 2h。" (city follows the ledger timezone) */
+export function splitNote(parts: { date: DateString; label: string }[], tz: string): string {
+  return "跨过午夜：按" + tzTimeLabel(tz) + "，" + parts.map((p) => mdLabel(p.date) + " 记 " + p.label).join("，") + "。";
 }
 
 /**

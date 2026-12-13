@@ -111,6 +111,7 @@ export function baseState(): MockState {
       { id: "01JFILE00000000000000000F2", mime: "image/jpeg", sizeBytes: 204800, ownerUserId: U_B },
     ],
     audit: [],
+    codes: [],
   };
 }
 
@@ -120,6 +121,8 @@ export interface Scenario {
   serverAt: string;
   hash: string;
   state: MockState;
+  /** Ledger timezone the mock server starts with (default Europe/London). */
+  ledgerTimezone?: string;
 }
 
 const at = (hhmmss: string) => "2026-12-13T" + hhmmss + "Z";
@@ -193,7 +196,7 @@ export function scenario(id: string): Scenario {
 export function backendFor(sc: Scenario, deviceNow: () => number = () => Date.now()): MockBackend {
   const t0 = deviceNow();
   const start = Date.parse(sc.serverAt);
-  return createMockBackend({ meId: sc.meId, now: () => start + (deviceNow() - t0), state: sc.state });
+  return createMockBackend({ meId: sc.meId, now: () => start + (deviceNow() - t0), state: sc.state, ledgerTimezone: sc.ledgerTimezone });
 }
 
 export const A = {

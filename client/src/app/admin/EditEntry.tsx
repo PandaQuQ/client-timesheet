@@ -8,7 +8,7 @@ import { serverNowMs, useEnv } from "../env";
 import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "../errors";
 import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, stampLabel, toIsoMinute, zonedToUtcMs } from "../time";
 import { Back, Diff, LoadError, Loading, Notice } from "../ui";
-import { ADMIN_COPY } from "./copy";
+import { ADMIN_COPY, auditTzLine } from "./copy";
 import { memberHref } from "./MemberHours";
 import { memberEntryHref, nameOf } from "./ReviewPage";
 
@@ -226,7 +226,7 @@ export function EditEntry({ userId, entryId }: { userId: string; entryId: string
                 {ADMIN_COPY.refresh}
               </button>
             </Notice>
-          ) : entry.status === "open" ? (
+          ) : entry.status === "open" && users.get(entry.userId)?.status !== "disabled" ? (
             <p className="hintline">{APP_COPY.openRecord}</p>
           ) : (
             <form className="sheet-form" onSubmit={(e) => void save(e)} noValidate>
@@ -283,7 +283,7 @@ export function EditEntry({ userId, entryId }: { userId: string; entryId: string
               ))}
             </ol>
           )}
-          <p className="hintline">{ADMIN_COPY.auditTz}</p>
+          <p className="hintline">{auditTzLine(tz)}</p>
         </div>
       </div>
     </main>

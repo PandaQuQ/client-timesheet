@@ -88,6 +88,7 @@ export function LoginPage({ env }: { env: AuthEnv }) {
       <Credentials
         env={env}
         expired={params.get("reason") === "expired"}
+        signedOut={params.get("reason") === "signed_out"}
         resetDone={params.get("reset") === "done"}
         onState={(state, m) => {
           if (state === "active") done();
@@ -105,11 +106,13 @@ export function LoginPage({ env }: { env: AuthEnv }) {
 function Credentials({
   env,
   expired,
+  signedOut,
   resetDone,
   onState,
 }: {
   env: AuthEnv;
   expired: boolean;
+  signedOut?: boolean;
   resetDone: boolean;
   onState(state: "active" | "mfa_pending" | "enroll_required", methods: MfaMethod[]): void;
 }) {
@@ -180,6 +183,11 @@ function Credentials({
         {!error && countdown.text === "" && !resetDone && expired && (
           <Notice tone="info">
             <b>{COPY.expired}</b>
+          </Notice>
+        )}
+        {!error && countdown.text === "" && !resetDone && !expired && signedOut && (
+          <Notice tone="info">
+            <b>{COPY.signedOut}</b>
           </Notice>
         )}
         <TextField label="邮箱" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} value={email} onChange={setEmail} />

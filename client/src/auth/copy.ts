@@ -12,6 +12,8 @@ export const COPY = {
   generic: "出了点问题，请稍后再试。",
   mfaRequired: "请先完成二步验证，再继续。",
   expired: "登录已过期，请重新登录。",
+  /** SPEC §12.3: after disabling, demoting, resetting the second step of or signing out yourself (M3). */
+  signedOut: "你已登出。",
   passwordResetDone: "密码已重设，所有设备已退出。请用新密码登录。",
   resetCodeNotice: "这是密码重置码，设一个新密码。",
   codeKept: "你的码仍然有效，已经帮你留着",

@@ -17,6 +17,7 @@ import type {
   LatestChangeRequest,
   MeResponse,
   Paged,
+  RegistrationCodeItem,
   Reimbursement,
   SessionUser,
   TimeEntry,
@@ -33,6 +34,15 @@ export type MockReimbursement = Reimbursement;
 
 export interface MockUser extends SessionUser {
   status: "active" | "disabled";
+  /** M3: defaults to true for admins, false for employees. */
+  mfaEnrolled?: boolean;
+  /** M3: admin promoted without a second step (enroll_required on next login). */
+  createdAt?: string;
+}
+
+/** M3: a registration or password reset code as the server stores it (plaintext kept only for the mock). */
+export interface MockCode extends RegistrationCodeItem {
+  code: string;
 }
 
 export interface MockState {
@@ -42,6 +52,8 @@ export interface MockState {
   changeRequests: ChangeRequest[];
   files: (UploadedFile & { ownerUserId: Id })[];
   audit: AuditRow[];
+  /** M3 (contract §5.2): registration and password reset codes. */
+  codes: MockCode[];
 }
 
 export interface Fault {
@@ -84,7 +96,7 @@ class HttpError extends Error {
 }
 
 export function createMockBackend(opts: MockBackendOptions) {
-  const tz = opts.ledgerTimezone ?? "Europe/London";
+  let tz = opts.ledgerTimezone ?? "Europe/London";
   const state: MockState = {
     users: opts.state?.users ?? [],
     entries: opts.state?.entries ?? [],
@@ -92,7 +104,10 @@ export function createMockBackend(opts: MockBackendOptions) {
     changeRequests: opts.state?.changeRequests ?? [],
     files: opts.state?.files ?? [],
     audit: opts.state?.audit ?? [],
+    codes: opts.state?.codes ?? [],
   };
+  /** M3: true after the signed-in admin ended their own sessions (v1.7 B7): every later request is 401. */
+  let signedOut = false;
   const faults = new Map<string, Fault[]>();
   const idempotency = new Map<string, { body: string; status: number; json: unknown }>();
   let seq = 0;
@@ -268,9 +283,193 @@ export function createMockBackend(opts: MockBackendOptions) {
     return { before, after: { ...r } };
   }
 
+
+  const userOut = (u: MockUser): UserSummary => ({
+    id: u.id,
+    email: u.email,
+    displayName: u.displayName,
+    role: u.role,
+    status: u.status,
+    mfaEnrolled: u.mfaEnrolled ?? u.role === "admin",
+    createdAt: u.createdAt ?? "2026-11-01T09:00:00Z",
+    hasOpenEntry: state.entries.some((e) => e.userId === u.id && e.status === "open"),
+  });
+  const norm = (n: string) => n.trim().normalize("NFKC").toLowerCase();
+  const nameTaken = (name: string, exceptId?: Id) => state.users.some((u) => u.id !== exceptId && norm(u.displayName) === norm(name));
+  const activeAdmins = () => state.users.filter((u) => u.role === "admin" && u.status === "active");
+  const codeStatus = (c: MockCode): RegistrationCodeItem["status"] =>
+    c.usedAt ? "used" : c.revokedAt ? "revoked" : Date.parse(c.expiresAt) <= opts.now() ? "expired" : "active";
+  const codeOut = (c: MockCode): RegistrationCodeItem => {
+    const { code: _plain, ...rest } = c;
+    return { ...rest, status: codeStatus(c) };
+  };
+  const plainCode = () => {
+    const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let out = "";
+    for (let i = 0; i < 12; i++) out += A[(seq * 7 + i * 13 + i * i) % A.length];
+    return out.slice(0, 4) + "-" + out.slice(4, 8) + "-" + out.slice(8);
+  };
+  const expiryAt = (hours: number) => new Date(Math.floor(opts.now() / 60000) * 60000 + hours * 3600000).toISOString().slice(0, 17) + "00Z";
+  /** Revokes every session of a user; ends the mock's own session when it is the signed-in admin (v1.7 B7). */
+  function revokeAll(userId: Id, reason: string) {
+    audit("user.sessions_revoked", "user", userId, null, null, { reason });
+    if (userId === meId) signedOut = true;
+  }
+  function targetUser(id: string): MockUser {
+    const u = state.users.find((x) => x.id === decodeURIComponent(id));
+    if (!u) throw new HttpError("not_found");
+    return u;
+  }
+  /** Contract v1.6 §5.6 acceptance rules, with the browser's ICU standing in for the server's. */
+  function canonicalTz(input: unknown): string {
+    if (typeof input !== "string" || input === "" || input.length > 64 || !input.includes("/")) throw new HttpError("validation_failed", { field: "ledgerTimezone" });
+    let resolved: string;
+    try {
+      resolved = new Intl.DateTimeFormat("en", { timeZone: input }).resolvedOptions().timeZone;
+    } catch {
+      throw new HttpError("validation_failed", { field: "ledgerTimezone" });
+    }
+    if (!Intl.supportedValuesOf("timeZone").includes(resolved)) throw new HttpError("validation_failed", { field: "ledgerTimezone" });
+    return resolved;
+  }
+
+  /** M3 endpoints (contract v1.6 / v1.7 §5.2, §5.6). Returns null for paths it does not own. */
+  function handleM3(method: string, path: string, q: URLSearchParams, body: unknown): [number, unknown] | null {
+    let m: RegExpExecArray | null;
+    const admin = () => {
+      if (!isAdmin()) throw new HttpError("not_found");
+    };
+    if (method === "PATCH" && (m = /^\/api\/users\/([^/]+)$/.exec(path))) {
+      admin();
+      const u = targetUser(m[1]);
+      const b = (body ?? {}) as { role?: unknown; status?: unknown; displayName?: unknown };
+      if (b.role === undefined && b.status === undefined && b.displayName === undefined) throw new HttpError("validation_failed", { field: "body" });
+      if (b.role !== undefined && b.role !== "admin" && b.role !== "employee") throw new HttpError("validation_failed", { field: "role" });
+      if (b.status !== undefined && b.status !== "active" && b.status !== "disabled") throw new HttpError("validation_failed", { field: "status" });
+      if (b.displayName !== undefined && (typeof b.displayName !== "string" || b.displayName.trim().length < 1 || b.displayName.trim().length > 60))
+        throw new HttpError("validation_failed", { field: "displayName" });
+      // v1.7 B3: a disabled member's role cannot change (also when the same request restores them)
+      if (u.status === "disabled" && b.role !== undefined && b.role !== u.role) throw new HttpError("validation_failed", { field: "status" });
+      const name = typeof b.displayName === "string" ? b.displayName.trim() : undefined;
+      if (name !== undefined && name !== u.displayName && nameTaken(name, u.id)) throw new HttpError("display_name_taken");
+      const nextRole = (b.role as MockUser["role"] | undefined) ?? u.role;
+      const nextStatus = (b.status as MockUser["status"] | undefined) ?? u.status;
+      const wasActiveAdmin = u.role === "admin" && u.status === "active";
+      if (wasActiveAdmin && (nextRole !== "admin" || nextStatus !== "active") && activeAdmins().length <= 1) throw new HttpError("last_admin");
+      const before = { role: u.role, status: u.status, displayName: u.displayName };
+      const roleChanged = nextRole !== u.role;
+      const statusChanged = nextStatus !== u.status;
+      const nameChanged = name !== undefined && name !== u.displayName;
+      u.role = nextRole;
+      u.status = nextStatus;
+      if (nameChanged) u.displayName = name!;
+      if (roleChanged) {
+        if (nextRole === "admin" && u.mfaEnrolled === undefined) u.mfaEnrolled = false;
+        audit("user.role_changed", "user", u.id, { role: before.role }, { role: nextRole });
+        revokeAll(u.id, "role_changed");
+      }
+      if (statusChanged) {
+        audit(nextStatus === "disabled" ? "user.disabled" : "user.enabled", "user", u.id, { status: before.status }, { status: nextStatus });
+        if (nextStatus === "disabled") revokeAll(u.id, "disabled");
+      }
+      if (nameChanged) audit("user.display_name_changed", "user", u.id, { displayName: before.displayName }, { displayName: u.displayName });
+      return [200, userOut(u)];
+    }
+    if (method === "POST" && (m = /^\/api\/users\/([^/]+)\/(mfa\/reset|sessions\/revoke|password-reset-code)$/.exec(path))) {
+      admin();
+      const u = targetUser(m[1]);
+      if (m[2] === "mfa/reset") {
+        // v1.7 B2: no second step at all -> 204 without mfa.reset_by_admin
+        if (u.mfaEnrolled ?? u.role === "admin") audit("mfa.reset_by_admin", "user", u.id, null, null, { target_user_id: u.id });
+        u.mfaEnrolled = false;
+        revokeAll(u.id, "mfa_reset");
+        return [204, null];
+      }
+      if (m[2] === "sessions/revoke") {
+        revokeAll(u.id, "admin");
+        return [204, null];
+      }
+      if (u.status === "disabled") throw new HttpError("validation_failed", { field: "status" });
+      const b = (body ?? {}) as { expiresInHours?: unknown };
+      const hours = b.expiresInHours === undefined ? 24 : b.expiresInHours;
+      if (typeof hours !== "number" || !Number.isInteger(hours) || hours < 1 || hours > 72) throw new HttpError("validation_failed", { field: "expiresInHours" });
+      for (const c of state.codes) {
+        if (c.kind === "password_reset" && c.targetUserId === u.id && codeStatus(c) === "active") {
+          c.revokedAt = nowStamp();
+          c.revokedBy = meId;
+          audit("regcode.revoked", "registration_code", c.id, null, null);
+        }
+      }
+      const code: MockCode = {
+        id: newId(), kind: "password_reset", status: "active", targetUserId: u.id, presetRole: null, presetDisplayName: null, note: null,
+        expiresAt: expiryAt(hours), createdBy: meId, createdAt: nowStamp(), usedAt: null, usedBy: null, revokedAt: null, revokedBy: null, code: plainCode(),
+      };
+      state.codes.unshift(code);
+      audit("regcode.created", "registration_code", code.id, null, null, { kind: "password_reset" });
+      return [201, { code: code.code, expiresAt: code.expiresAt }];
+    }
+    if (method === "POST" && path === "/api/registration-codes") {
+      admin();
+      const b = (body ?? {}) as { presetRole?: unknown; presetDisplayName?: unknown; expiresInHours?: unknown; note?: unknown };
+      if (b.presetRole !== undefined && b.presetRole !== "admin" && b.presetRole !== "employee") throw new HttpError("validation_failed", { field: "presetRole" });
+      const hours = b.expiresInHours === undefined ? 72 : b.expiresInHours;
+      if (typeof hours !== "number" || !Number.isInteger(hours) || hours < 1 || hours > 720) throw new HttpError("validation_failed", { field: "expiresInHours" });
+      const name = typeof b.presetDisplayName === "string" && b.presetDisplayName.trim() ? b.presetDisplayName.trim() : null;
+      if (name && name.length > 60) throw new HttpError("validation_failed", { field: "presetDisplayName" });
+      if (name && nameTaken(name)) throw new HttpError("display_name_taken");
+      const note = typeof b.note === "string" && b.note.trim() ? b.note.trim() : null;
+      if (note && note.length > 200) throw new HttpError("validation_failed", { field: "note" });
+      const code: MockCode = {
+        id: newId(), kind: "signup", status: "active", targetUserId: null, presetRole: (b.presetRole as MockUser["role"]) ?? "employee", presetDisplayName: name, note,
+        expiresAt: expiryAt(hours), createdBy: meId, createdAt: nowStamp(), usedAt: null, usedBy: null, revokedAt: null, revokedBy: null, code: plainCode(),
+      };
+      state.codes.unshift(code);
+      audit("regcode.created", "registration_code", code.id, null, null, { kind: "signup" });
+      return [201, { id: code.id, code: code.code, expiresAt: code.expiresAt }];
+    }
+    if (method === "GET" && path === "/api/registration-codes") {
+      admin();
+      const kind = q.get("kind");
+      const status = q.get("status");
+      if (kind !== null && kind !== "signup" && kind !== "password_reset") throw new HttpError("validation_failed", { field: "kind" });
+      if (status !== null && !["active", "used", "expired", "revoked"].includes(status)) throw new HttpError("validation_failed", { field: "status" });
+      const items = state.codes.filter((c) => (!kind || c.kind === kind) && (!status || codeStatus(c) === status)).map(codeOut);
+      return [200, page(items, q)];
+    }
+    if (method === "POST" && (m = /^\/api\/registration-codes\/([^/]+)\/revoke$/.exec(path))) {
+      admin();
+      const c = state.codes.find((x) => x.id === decodeURIComponent(m![1]));
+      if (!c) throw new HttpError("not_found");
+      if (codeStatus(c) !== "active") throw new HttpError("code_not_active");
+      c.revokedAt = nowStamp();
+      c.revokedBy = meId;
+      audit("regcode.revoked", "registration_code", c.id, null, null);
+      return [204, null];
+    }
+    if (path === "/api/admin/settings" && (method === "GET" || method === "PATCH")) {
+      admin();
+      if (method === "PATCH") {
+        const next = canonicalTz(((body ?? {}) as { ledgerTimezone?: unknown }).ledgerTimezone);
+        if (next !== tz) {
+          audit("settings.ledger_timezone_changed", "settings", "ledger_timezone", { ledgerTimezone: tz }, { ledgerTimezone: next });
+          tz = next;
+        }
+      }
+      return [200, { ledgerTimezone: tz }];
+    }
+    if (method === "GET" && path === "/api/admin/settings/timezones") {
+      admin();
+      return [200, { timezones: Intl.supportedValuesOf("timeZone") }];
+    }
+    return null;
+  }
+
   async function handle(method: string, path: string, q: URLSearchParams, headers: Record<string, string>, body: unknown): Promise<[number, unknown]> {
     let m: RegExpExecArray | null;
+    if (signedOut) throw new HttpError("unauthenticated");
     const user = me();
+    const m3 = handleM3(method, path, q, body);
+    if (m3) return m3;
 
     if (method === "GET" && path === "/api/me") {
       const res: MeResponse = {
@@ -540,22 +739,20 @@ export function createMockBackend(opts: MockBackendOptions) {
     if (method === "GET" && path === "/api/admin/audit-log") {
       if (!isAdmin()) throw new HttpError("not_found");
       const items = state.audit.filter(
-        (a) => (!q.get("targetKind") || a.targetKind === q.get("targetKind")) && (!q.get("targetId") || a.targetId === q.get("targetId")),
+        (a) =>
+          (!q.get("targetKind") || a.targetKind === q.get("targetKind")) &&
+          (!q.get("targetId") || a.targetId === q.get("targetId")) &&
+          (!q.get("action") || a.action === q.get("action")),
       );
       return [200, page(items, q)];
     }
     if (method === "GET" && path === "/api/users") {
       if (!isAdmin()) throw new HttpError("not_found");
-      const items: UserSummary[] = state.users.map((u) => ({
-        id: u.id,
-        email: u.email,
-        displayName: u.displayName,
-        role: u.role,
-        status: u.status,
-        mfaEnrolled: u.role === "admin",
-        createdAt: "2026-11-01T09:00:00Z",
-        hasOpenEntry: state.entries.some((e) => e.userId === u.id && e.status === "open"),
-      }));
+      const status = q.get("status");
+      const role = q.get("role");
+      if (status !== null && status !== "active" && status !== "disabled") throw new HttpError("validation_failed", { field: "status" });
+      if (role !== null && role !== "admin" && role !== "employee") throw new HttpError("validation_failed", { field: "role" });
+      const items = state.users.filter((u) => (!status || u.status === status) && (!role || u.role === role)).map(userOut);
       return [200, page(items, q)];
     }
     if (method === "GET" && path === "/api/admin/totals") {
@@ -602,7 +799,12 @@ export function createMockBackend(opts: MockBackendOptions) {
   return {
     fetch: fetchImpl as typeof fetch,
     state,
-    tz,
+    get tz() {
+      return tz;
+    },
+    get signedOut() {
+      return signedOut;
+    },
     /** Queue a canned answer for the next "METHOD /api/path" call (path without query). */
     failNext(route: string, fault: Fault) {
       const list = faults.get(route) ?? [];
