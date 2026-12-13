@@ -47,6 +47,9 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   "user.disabled": "停用成员",
   "user.enabled": "恢复成员",
   "settings.ledger_timezone_changed": "改账本时区",
+  "share.created": "新建展示页",
+  "share.updated": "修改展示页",
+  "share.revoked": "撤销展示页",
 };
 
 const KNOWN = new Set<string>(AUDIT_ACTIONS);
