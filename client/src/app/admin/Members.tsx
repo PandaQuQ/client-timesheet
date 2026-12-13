@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { PasswordResetCodeResponse, UserSummary } from "@shared/contract";
 import { ApiError } from "../../api/errors";
 import { useEnv } from "../env";
@@ -24,7 +24,7 @@ import {
   signoutTitle,
   validUntil,
 } from "./m3copy";
-import { Chips, ConfirmSheet, CopyButton, OnceCode, PanelSheet } from "./m3ui";
+import { ChevR, Chips, ConfirmSheet, CopyButton, Lines, OnceCode, PanelSheet, Seg } from "./m3ui";
 
 export const manageHref = (userId: string) => "#/members/" + encodeURIComponent(userId) + "/manage";
 export const settingsHref = "#/settings";
@@ -33,6 +33,10 @@ export const settingsHref = "#/settings";
 function mfaState(u: UserSummary): string {
   if (u.mfaEnrolled) return M3_COPY.mfaOn;
   return u.role === "admin" ? M3_COPY.mfaPending : M3_COPY.mfaOff;
+}
+
+export function RoleTag({ role }: { role: UserSummary["role"] }) {
+  return <Tag tone={role === "admin" ? "" : "mute"}>{ROLE_LABEL[role]}</Tag>;
 }
 
 type Filter = "all" | "employee" | "admin" | "disabled";
@@ -72,7 +76,7 @@ export function MembersPage() {
     <main className="shell mid">
       <div className="head row">
         <h1>{M3_COPY.membersTitle}</h1>
-        <button type="button" className="btn" onClick={() => setAdding(true)}>
+        <button type="button" className="btn sm" onClick={() => setAdding(true)}>
           {M3_COPY.addMember}
         </button>
       </div>
@@ -82,25 +86,27 @@ export function MembersPage() {
       ) : !users ? (
         <Loading />
       ) : (
-        <div className="card">
-          <ul className="list members">
+        <section className="card">
+          <ul className="list">
             {shown.map((u) => {
               const off = u.status === "disabled";
               return (
-                <li key={u.id} className={off ? "click off" : "click"} onClick={() => env.navigate(memberHref(u.id))}>
+                <li key={u.id} className={off ? "click faded" : "click"} onClick={() => env.navigate(memberHref(u.id))}>
                   <div className="main">
-                    <a className="t row-link" href={memberHref(u.id)} onClick={(e) => e.stopPropagation()}>
-                      {u.displayName}
-                      {u.id === env.me.user.id ? M3_COPY.you : ""}
-                    </a>
-                    <span className="s meta-line">
-                      <Tag tone={u.role === "admin" ? "" : "mute"}>{ROLE_LABEL[u.role]}</Tag>
-                      {off && <Tag tone="bad">{M3_COPY.disabledTag}</Tag>}
+                    <span className="t">
+                      <a className="row-link" href={memberHref(u.id)} onClick={(e) => e.stopPropagation()}>
+                        {u.displayName}
+                      </a>
+                      {u.id === env.me.user.id && <span className="you">{M3_COPY.you}</span>}
+                      <RoleTag role={u.role} />
+                      {off && <Tag tone="warn">{M3_COPY.disabledTag}</Tag>}
+                    </span>
+                    <span className="s meta">
                       <span>{mfaState(u)}</span>
                       <span>{joinedLabel(localDate(u.createdAt, env.tz))}</span>
                     </span>
                   </div>
-                  <div className="row-act">
+                  <div className="end">
                     <a className="btn ghost sm" href={manageHref(u.id)} onClick={(e) => e.stopPropagation()} aria-label={M3_COPY.manage + " " + u.displayName}>
                       {M3_COPY.manage}
                     </a>
@@ -109,24 +115,52 @@ export function MembersPage() {
               );
             })}
           </ul>
-        </div>
+        </section>
       )}
-      <div className="entries">
-        <a className="card entry" href={codesHref("signup")}>
-          <span className="t">{M3_COPY.codesEntry}</span>
-          <span className="s">{M3_COPY.codesEntryLine}</span>
-        </a>
-        <a className="card entry" href={settingsHref}>
-          <span className="t">{M3_COPY.settingsEntry}</span>
-          <span className="s">{ledgerTzEntryLine(tzIana(env.tz))}</span>
-        </a>
-      </div>
+      <section className="card entries">
+        <ul className="list">
+          <li>
+            <a className="row-link" href={codesHref("signup")}>
+              <span className="main">
+                <span className="t">{M3_COPY.codesEntry}</span>
+                <span className="s">{M3_COPY.codesEntryLine}</span>
+              </span>
+              <span className="go">
+                <ChevR />
+              </span>
+            </a>
+          </li>
+          <li>
+            <a className="row-link" href={settingsHref}>
+              <span className="main">
+                <span className="t">{M3_COPY.settingsEntry}</span>
+                <span className="s">{ledgerTzEntryLine(tzIana(env.tz))}</span>
+              </span>
+              <span className="go">
+                <ChevR />
+              </span>
+            </a>
+          </li>
+        </ul>
+      </section>
       {adding && <CreateCodeSheet onClose={() => setAdding(false)} />}
     </main>
   );
 }
 
 type Dialog = "disable" | "mfa" | "signout" | "promote" | "demote" | "resetCode";
+
+function SetRow({ title, line, muted, children }: { title: string; line: string; muted?: boolean; children?: ReactNode }) {
+  return (
+    <div className="setrow">
+      <div className="txt">
+        <h3>{title}</h3>
+        <p className={muted ? "muted" : undefined}>{line}</p>
+      </div>
+      {children && <div className="act">{children}</div>}
+    </div>
+  );
+}
 
 /** 20d (+ 20b, 20e, 20c): one member's profile, role, sign-in and account status. */
 export function MemberDetail({ userId }: { userId: string }) {
@@ -135,7 +169,7 @@ export function MemberDetail({ userId }: { userId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [nameError, setNameError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<"lastAdmin" | string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -202,7 +236,7 @@ export function MemberDetail({ userId }: { userId: string }) {
     } catch (e) {
       setDialog(null);
       if (e instanceof ApiError && e.code === "last_admin") {
-        setNotice("lastAdmin");
+        setNotice(M3_COPY.lastAdminNotice);
         return;
       }
       if (e instanceof ApiError && e.code === "not_found") {
@@ -244,42 +278,44 @@ export function MemberDetail({ userId }: { userId: string }) {
   const patch = (body: Parameters<typeof env.admin.patchUser>[1], endsOwn: boolean) => void run(() => env.admin.patchUser(user.id, body), endsOwn);
   const mfaLine = user.mfaEnrolled ? M3_COPY.mfaOnLine : user.role === "admin" ? M3_COPY.mfaPendingLine : M3_COPY.mfaOffLine;
   const n = user.displayName;
+  const lastAdminNotice = notice === M3_COPY.lastAdminNotice;
 
   return (
-    <main className="shell mid member-detail">
+    <main className={off ? "shell mid is-disabled" : "shell mid"}>
       {back}
       {notice && (
-        <Notice tone={notice === "lastAdmin" ? "warn" : "bad"}>
-          <b>{notice === "lastAdmin" ? M3_COPY.lastAdminNotice : notice}</b>{" "}
-          {notice === "lastAdmin" && (
+        <Notice tone={lastAdminNotice ? "warn" : "bad"} icon="warn">
+          <b>{notice}</b>
+          {lastAdminNotice && (
             <button type="button" className="link" onClick={() => void load().then(() => setNotice(null))}>
               {M3_COPY.refresh}
             </button>
           )}
         </Notice>
       )}
-      <div className={off ? "head off" : "head"}>
-        <h1>
-          {n}
-          {self ? M3_COPY.you : ""}
-        </h1>
-        <p className="meta-line">
-          <Tag tone={user.role === "admin" ? "" : "mute"}>{ROLE_LABEL[user.role]}</Tag>
-          {off && <Tag tone="bad">{M3_COPY.disabledTag}</Tag>}
-        </p>
-        <p className="lede">{emailLabel(user.email)}</p>
-        <p className="lede">{joinedLabel(localDate(user.createdAt, env.tz))}</p>
-        <a className="btn ghost sm" href={memberHref(user.id)}>
-          {M3_COPY.viewHours}
-        </a>
-      </div>
-      {self && (
+      {self && !notice && (
         <Notice tone="info">
           <b>{M3_COPY.selfTitle}</b>
-          <br />
-          {M3_COPY.selfBody}
+          <span>{M3_COPY.selfBody}</span>
         </Notice>
       )}
+      <div className="head">
+        <h1 className="title-tags">
+          {n}
+          {self && <span className="you">{M3_COPY.you}</span>}
+          <RoleTag role={user.role} />
+          {off && <Tag tone="warn">{M3_COPY.disabledTag}</Tag>}
+        </h1>
+        <p className="meta muted">
+          <span>{emailLabel(user.email)}</span>
+          <span>{joinedLabel(localDate(user.createdAt, env.tz))}</span>
+        </p>
+        <p>
+          <a className="link" href={memberHref(user.id)}>
+            {M3_COPY.viewHours}
+          </a>
+        </p>
+      </div>
       <div className="cols">
         <div className="stack">
           <section className="card">
@@ -303,8 +339,8 @@ export function MemberDetail({ userId }: { userId: string }) {
                   </div>
                 )}
               </div>
-              <div className="actions end">
-                <button type="submit" className="btn" disabled={busy || name.trim() === user.displayName}>
+              <div className="actions">
+                <button type="submit" className="btn sm" disabled={busy || (name.trim() === user.displayName && !nameError)}>
                   {M3_COPY.save}
                 </button>
               </div>
@@ -313,59 +349,78 @@ export function MemberDetail({ userId }: { userId: string }) {
           <section className="card">
             <h2>{M3_COPY.role}</h2>
             {off ? (
-              <p className="hintline">{M3_COPY.disabledRole}</p>
+              <p className="muted">{M3_COPY.disabledRole}</p>
             ) : user.role === "employee" ? (
-              <ActionRow line={M3_COPY.employeeRoleLine}>
-                <button type="button" className="btn" disabled={busy} onClick={() => setDialog("promote")}>
-                  {M3_COPY.promote}
-                </button>
-              </ActionRow>
+              <>
+                <p>{M3_COPY.employeeRoleLine}</p>
+                <div className="actions">
+                  <button type="button" className="btn ghost sm" disabled={busy} onClick={() => setDialog("promote")}>
+                    {M3_COPY.promote}
+                  </button>
+                </div>
+              </>
             ) : (
-              <ActionRow line={M3_COPY.adminRoleLine} blocked={lastAdmin ? M3_COPY.lastAdmin : undefined}>
-                <button type="button" className="btn ghost" disabled={busy || lastAdmin} onClick={() => setDialog("demote")}>
-                  {M3_COPY.demote}
-                </button>
-              </ActionRow>
+              <>
+                <p>{M3_COPY.adminRoleLine}</p>
+                <div className="actions">
+                  <button type="button" className="btn ghost sm" disabled={busy || lastAdmin} onClick={() => setDialog("demote")}>
+                    {M3_COPY.demote}
+                  </button>
+                  {lastAdmin && <span className="aside">{M3_COPY.lastAdmin}</span>}
+                </div>
+              </>
             )}
           </section>
         </div>
         <div className="stack">
           <section className="card">
             <h2>{M3_COPY.security}</h2>
-            <ActionRow line={M3_COPY.signoutLine}>
-              <button type="button" className="btn ghost" disabled={busy} onClick={() => setDialog("signout")}>
-                {M3_COPY.signout}
-              </button>
-            </ActionRow>
-            <ActionRow line={mfaLine} blocked={user.mfaEnrolled ? undefined : M3_COPY.mfaNone}>
-              <button type="button" className="btn ghost" disabled={busy || !user.mfaEnrolled} onClick={() => setDialog("mfa")}>
+            <SetRow title={M3_COPY.mfaRowTitle} line={mfaLine}>
+              <button type="button" className="btn danger sm" disabled={busy || !user.mfaEnrolled} onClick={() => setDialog("mfa")}>
                 {M3_COPY.mfaReset}
               </button>
-            </ActionRow>
-            {off ? (
-              <p className="hintline">{M3_COPY.disabledNoReset}</p>
+              {!user.mfaEnrolled && <span className="aside">{M3_COPY.mfaNone}</span>}
+            </SetRow>
+            {/* WF 20d-disabled: a disabled member has no sessions, so no 强制下线 */}
+            {!off && (
+              <SetRow title={M3_COPY.signoutRowTitle} line={M3_COPY.signoutLine}>
+                <button type="button" className="btn danger sm" disabled={busy} onClick={() => setDialog("signout")}>
+                  {M3_COPY.signout}
+                </button>
+              </SetRow>
+            )}
+            {/* B8: no reset code entry on your own account */}
+            {self ? null : off ? (
+              <SetRow title={M3_COPY.resetRowTitle} line={M3_COPY.disabledNoReset} muted />
             ) : (
-              <ActionRow line={M3_COPY.resetCodeLine}>
-                <button type="button" className="btn ghost" disabled={busy} onClick={() => setDialog("resetCode")}>
+              <SetRow title={M3_COPY.resetRowTitle} line={M3_COPY.resetCodeLine}>
+                <button type="button" className="btn ghost sm" disabled={busy} onClick={() => setDialog("resetCode")}>
                   {M3_COPY.resetCode}
                 </button>
-              </ActionRow>
+              </SetRow>
             )}
           </section>
           <section className="card">
             <h2>{M3_COPY.status}</h2>
             {off ? (
-              <ActionRow line={M3_COPY.enableLine}>
-                <button type="button" className="btn" disabled={busy} onClick={() => patch({ status: "active" }, false)}>
-                  {M3_COPY.enable}
-                </button>
-              </ActionRow>
+              <>
+                <p>{M3_COPY.enableLine}</p>
+                <div className="actions">
+                  <button type="button" className="btn sm" disabled={busy} onClick={() => patch({ status: "active" }, false)}>
+                    {M3_COPY.enable}
+                  </button>
+                </div>
+              </>
             ) : (
-              <ActionRow line={M3_COPY.disableLine} blocked={lastAdmin ? M3_COPY.lastAdmin : undefined}>
-                <button type="button" className="btn ghost" disabled={busy || lastAdmin} onClick={() => setDialog("disable")}>
-                  {M3_COPY.disable}
-                </button>
-              </ActionRow>
+              <>
+                <p>{M3_COPY.disableLine}</p>
+                <div className="actions">
+                  <button type="button" className="btn danger sm" disabled={busy || lastAdmin} onClick={() => setDialog("disable")}>
+                    {M3_COPY.disable}
+                  </button>
+                  {lastAdmin && <span className="aside">{M3_COPY.lastAdmin}</span>}
+                </div>
+              </>
             )}
           </section>
         </div>
@@ -380,17 +435,10 @@ export function MemberDetail({ userId }: { userId: string }) {
           onClose={() => setDialog(null)}
           onConfirm={() => patch({ status: "disabled" }, self)}
         >
-          {self ? (
-            <>
-              <p className="strong-line">{M3_COPY.youSignOut}</p>
-              <p>{M3_COPY.disableSelfBody}</p>
-            </>
-          ) : (
-            <p>{M3_COPY.disableBody}</p>
-          )}
+          <Lines lines={self ? [M3_COPY.youSignOut, M3_COPY.disableSelfBody] : [M3_COPY.disableBody]} />
           {user.hasOpenEntry && (
-            <Notice>
-              <span>{M3_COPY.openEntry}</span>{" "}
+            <Notice icon="warn">
+              <b>{M3_COPY.openEntry}</b>
               <a href={memberHref(user.id)}>{M3_COPY.viewHours}</a>
             </Notice>
           )}
@@ -398,43 +446,26 @@ export function MemberDetail({ userId }: { userId: string }) {
       )}
       {dialog === "mfa" && (
         <ConfirmSheet title={mfaResetTitle(n)} action={M3_COPY.mfaReset} danger busy={busy} onClose={() => setDialog(null)} onConfirm={() => void run(() => env.admin.resetMfa(user.id), self)}>
-          <p>{M3_COPY.mfaResetBody}</p>
-          <p>{user.role === "admin" ? M3_COPY.mfaResetAdmin : M3_COPY.mfaResetEmployee}</p>
-          {self && <p className="strong-line">{M3_COPY.youSignOut}</p>}
+          <Lines lines={[M3_COPY.mfaResetBody, user.role === "admin" ? M3_COPY.mfaResetAdmin : M3_COPY.mfaResetEmployee, ...(self ? [M3_COPY.youSignOut] : [])]} />
         </ConfirmSheet>
       )}
       {dialog === "signout" && (
         <ConfirmSheet title={signoutTitle(n)} action={M3_COPY.signout} danger busy={busy} onClose={() => setDialog(null)} onConfirm={() => void run(() => env.admin.revokeSessions(user.id), self)}>
-          <p>{M3_COPY.signoutBody}</p>
-          {self && <p className="strong-line">{M3_COPY.youSignOut}</p>}
+          <Lines lines={[M3_COPY.signoutBody, ...(self ? [M3_COPY.youSignOut] : [])]} />
         </ConfirmSheet>
       )}
       {dialog === "promote" && (
         <ConfirmSheet title={promoteTitle(n)} action={M3_COPY.promote} busy={busy} onClose={() => setDialog(null)} onConfirm={() => patch({ role: "admin" }, false)}>
-          {M3_COPY.promoteBody.map((l) => (
-            <p key={l}>{l}</p>
-          ))}
+          <Lines lines={M3_COPY.promoteBody} />
         </ConfirmSheet>
       )}
       {dialog === "demote" && (
         <ConfirmSheet title={demoteTitle(n)} action={M3_COPY.demote} busy={busy} onClose={() => setDialog(null)} onConfirm={() => patch({ role: "employee" }, self)}>
-          {self ? <p className="strong-line">{M3_COPY.youSignOut}</p> : <p>{M3_COPY.demoteBody}</p>}
+          <Lines lines={[self ? M3_COPY.youSignOut : M3_COPY.demoteBody]} />
         </ConfirmSheet>
       )}
       {dialog === "resetCode" && <ResetCodeSheet user={user} onClose={() => setDialog(null)} onStale={() => void load()} />}
     </main>
-  );
-}
-
-function ActionRow({ line, blocked, children }: { line: string; blocked?: string; children: React.ReactNode }) {
-  return (
-    <div className="act-row">
-      <p className="hintline">{line}</p>
-      <div className="act-btn">
-        {children}
-        {blocked && <span className="muted small">{blocked}</span>}
-      </div>
-    </div>
   );
 }
 
@@ -453,7 +484,7 @@ function ResetCodeSheet({ user, onClose, onStale }: { user: UserSummary; onClose
     try {
       setMade(await env.admin.passwordResetCode(user.id, { expiresInHours: hours }));
     } catch (e) {
-      // 422 {field:'status'}: he was disabled meanwhile; the page reloads into 20d-disabled
+      // 422 {field:'status'}: disabled meanwhile; the page reloads into 20d-disabled
       if (failedField(e) === "status" || (e instanceof ApiError && e.code === "not_found")) {
         onClose();
         onStale();
@@ -467,15 +498,11 @@ function ResetCodeSheet({ user, onClose, onStale }: { user: UserSummary; onClose
   if (made)
     return (
       <PanelSheet title={resetCodeShownTitle(user.displayName)} onClose={onClose}>
-        <OnceCode code={made.code} />
-        <p>{M3_COPY.resetShownBody}</p>
-        <p className="muted small">
-          {M3_COPY.resetCodeKind}，{validUntil(stampLabel(made.expiresAt, env.tz), env.tz)}
-        </p>
-        <p className="hintline">{M3_COPY.resetShownHow}</p>
+        <OnceCode body={M3_COPY.resetShownBody} kind={M3_COPY.resetCodeKind} code={made.code} until={validUntil(stampLabel(made.expiresAt, env.tz), env.tz)} />
+        <p className="muted">{M3_COPY.resetShownHow}</p>
         <div className="actions end">
-          <CopyButton label={M3_COPY.copyResetCode} text={made.code} copy={env.copyText} />
-          <button type="button" className="btn" onClick={onClose}>
+          <CopyButton label={M3_COPY.copyResetCode} text={made.code} copy={env.copyText} primary />
+          <button type="button" className="btn ghost" onClick={onClose}>
             {M3_COPY.done}
           </button>
         </div>
@@ -496,14 +523,11 @@ function ResetCodeSheet({ user, onClose, onStale }: { user: UserSummary; onClose
         ) : undefined
       }
     >
-      <p>{M3_COPY.resetCodeBody}</p>
+      <p className="muted">{M3_COPY.resetCodeBody}</p>
       <div className="fld">
-        <span className="lbl">{M3_COPY.expiry}</span>
-        <Chips<(typeof RESET_HOURS)[number]> label={M3_COPY.expiry} value={hours} options={RESET_HOURS.map((h) => [h, hoursOption(h)] as const)} onChange={setHours} />
+        <span className="lab">{M3_COPY.expiry}</span>
+        <Seg<(typeof RESET_HOURS)[number]> label={M3_COPY.expiry} value={hours} options={RESET_HOURS.map((h) => [h, hoursOption(h)] as const)} onChange={setHours} />
       </div>
     </ConfirmSheet>
   );
 }
-
-/** Ledger timezone as stored (used by 20a's bottom entry). */
-export const ledgerIana = tzIana;

@@ -73,12 +73,18 @@ export function MemberHours({ userId }: { userId: string }) {
     <main className="shell mid">
       <Back href="#/members">{ADMIN_COPY.membersTitle}</Back>
       <div className="head">
-        <h1>
+        <h1 className="title-tags">
           {name ? name + " 的工时" : "工时"}
-          {off && <Tag tone="bad">{M3_COPY.disabledTag}</Tag>}
+          {off && <Tag tone="warn">{M3_COPY.disabledTag}</Tag>}
         </h1>
         <p className="lede">{ADMIN_COPY.hoursLede}</p>
       </div>
+      {openEntry && (
+        <Notice icon="warn">
+          <b>{M3_COPY.openEntry}</b>
+          <span>{M3_COPY.openEntryDisabled}</span>
+        </Notice>
+      )}
       <div className="chips" role="group" aria-label="时间范围">
         {(
           [
@@ -98,13 +104,6 @@ export function MemberHours({ userId }: { userId: string }) {
         <Loading />
       ) : (
         <>
-          {openEntry && (
-            <Notice>
-              <b>{M3_COPY.openEntry}</b>
-              <br />
-              {M3_COPY.openEntryDisabled}
-            </Notice>
-          )}
           {totalsNotice && (
             <Notice>
               <span>{totalsNotice === "gone" ? ADMIN_COPY.userGone : APP_COPY.generic}</span>{" "}

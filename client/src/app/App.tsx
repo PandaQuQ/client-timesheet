@@ -181,7 +181,7 @@ export function App({ deps }: { deps: AppDeps }) {
 
   const route = parseRoute(hash);
   // form pages (15a, and the admin edit form 25a/25b) show no bottom nav
-  const formPage = route.name === "reimbursementNew" || route.name === "memberEntry";
+  const formPage = route.name === "reimbursementNew" || route.name === "memberEntry" || route.name === "settings";
   const hasNav = !!me && !formPage;
   useEffect(() => {
     document.body.classList.toggle("has-nav", hasNav);

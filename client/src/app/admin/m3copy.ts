@@ -43,6 +43,9 @@ export const M3_COPY = {
   lastAdminNotice: "没有改成：至少要留一个管理员。",
   refresh: "刷新",
   security: "登录和安全",
+  mfaRowTitle: "两步验证", // WF
+  signoutRowTitle: "强制下线", // WF
+  resetRowTitle: "重置码", // WF
   signoutLine: "他会在所有设备上退出。",
   signout: "强制下线",
   mfaOnLine: "已开启。重置后他要重新设置。",
@@ -165,3 +168,8 @@ export const tzNowLine = (stamp: string) => "这个时区现在是 " + stamp + "
 export const confirmTzTitle = (city: string) => "改成 " + city + "？";
 /** 29e: 「已保存。账本时区现在是 上海，Asia/Shanghai。」 */
 export const tzSaved = (city: string, iana: string) => "已保存。账本时区现在是 " + city + "，" + iana + "。";
+
+/** 29b caption (WF): 「一段班次：伦敦时间 12-09 18:00 至次日 02:00，8h。」 */
+export const whatIfShift = (tzLabel: string, range: string, duration: string) => "一段班次：" + tzLabel + " " + range + "，" + duration + "。";
+/** 29b column labels (WF): 「按伦敦分天」「按上海分天」 */
+export const splitByLabel = (city: string) => "按" + city + "分天";

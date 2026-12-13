@@ -5,8 +5,9 @@ import { useEnv } from "../env";
 import { failedField, pageErrorText } from "../errors";
 import { stampLabel } from "../time";
 import { Back, FieldMessage, LoadError, Loading, Notice, Sheet, Tag, type Tone } from "../ui";
+import { RoleTag } from "./Members";
 import { M3_COPY, hoursOption, resetCodeShownTitle, ROLE_LABEL, signupKindLine, validUntil } from "./m3copy";
-import { Chips, CopyButton, OnceCode, PanelSheet } from "./m3ui";
+import { Chips, CopyButton, OnceCode, PanelSheet, Seg } from "./m3ui";
 
 type Kind = RegistrationCodeItem["kind"];
 export const codesHref = (kind: Kind) => "#/codes?kind=" + kind;
@@ -78,15 +79,13 @@ export function CodesPage({ kind }: { kind: Kind }) {
     <main className="shell mid">
       <Back href="#/members">{M3_COPY.membersTitle}</Back>
       <div className="head row">
-        <div>
+        <div className="head">
           <h1>{M3_COPY.codesTitle}</h1>
           <p className="lede">{M3_COPY.codesLede}</p>
         </div>
-        {kind === "signup" && (
-          <button type="button" className="btn" onClick={() => setCreating(true)}>
-            {M3_COPY.createCode}
-          </button>
-        )}
+        <button type="button" className="btn sm" onClick={() => setCreating(true)}>
+          {M3_COPY.createCode}
+        </button>
       </div>
       <div className="seg" role="tablist">
         {(
@@ -100,36 +99,30 @@ export function CodesPage({ kind }: { kind: Kind }) {
           </a>
         ))}
       </div>
-      {kind === "password_reset" && <p className="hintline">{M3_COPY.resetTabLede}</p>}
+      {kind === "password_reset" && <p className="lede">{M3_COPY.resetTabLede}</p>}
       <Chips<StatusFilter> label={M3_COPY.codesTitle} value={status} options={STATUS} onChange={setStatus} />
       {error ? (
         <LoadError text={error} onRetry={() => void load()} />
       ) : !items ? (
         <Loading />
       ) : (
-        <div className="card">
+        <section className="card">
           <ul className="list">
             {items.map((c) => {
               const tag = STATUS_TAG[c.status];
+              // 22a row title: the preset name; a code without one shows 「注册码」 (not in SPEC or wireframes, see PR notes)
               const title =
-                c.kind === "password_reset"
-                  ? resetCodeShownTitle(users.get(c.targetUserId ?? "")?.displayName ?? "")
-                  : (c.presetDisplayName ?? signupKindLine(c.presetRole ?? "employee"));
+                c.kind === "password_reset" ? resetCodeShownTitle(users.get(c.targetUserId ?? "")?.displayName ?? "") : (c.presetDisplayName ?? M3_COPY.tabSignup);
               return (
-                <li key={c.id} className={c.status === "active" ? "stack-m" : "stack-m off"}>
+                <li key={c.id} className="stack-m">
                   <div className="main">
                     <span className="t">
                       {title}
+                      {c.kind === "signup" && <RoleTag role={c.presetRole ?? "employee"} />}
                       <Tag tone={tag.tone}>{tag.text}</Tag>
                     </span>
-                    {c.kind === "signup" && c.presetDisplayName && <span className="s">{signupKindLine(c.presetRole ?? "employee")}</span>}
                     {c.status === "active" && <span className="s">{validUntil(stampLabel(c.expiresAt, env.tz), env.tz)}</span>}
                     {c.note && <span className="s">{c.note}</span>}
-                    {rowNotice?.id === c.id && (
-                      <Notice>
-                        <span>{rowNotice.text}</span>
-                      </Notice>
-                    )}
                   </div>
                   {c.status === "active" && (
                     <div className="row-act">
@@ -138,11 +131,18 @@ export function CodesPage({ kind }: { kind: Kind }) {
                       </button>
                     </div>
                   )}
+                  {rowNotice?.id === c.id && (
+                    <div className="full">
+                      <Notice>
+                        <span>{rowNotice.text}</span>
+                      </Notice>
+                    </div>
+                  )}
                 </li>
               );
             })}
           </ul>
-        </div>
+        </section>
       )}
       {creating && (
         <CreateCodeSheet
@@ -199,15 +199,11 @@ export function CreateCodeSheet({ onClose }: { onClose(): void }) {
   if (made)
     return (
       <PanelSheet title={M3_COPY.createTitle} onClose={onClose}>
-        <OnceCode code={made.code} />
-        <p>{M3_COPY.codeShownBody}</p>
-        <p className="muted small">
-          {signupKindLine(made.role)}，{validUntil(stampLabel(made.expiresAt, env.tz), env.tz)}
-        </p>
-        <div className="actions end wrap">
-          <CopyButton label={M3_COPY.copyCode} text={made.code} copy={env.copyText} />
+        <OnceCode body={M3_COPY.codeShownBody} kind={signupKindLine(made.role)} code={made.code} until={validUntil(stampLabel(made.expiresAt, env.tz), env.tz)} />
+        <div className="actions end">
+          <CopyButton label={M3_COPY.copyCode} text={made.code} copy={env.copyText} primary />
           <CopyButton label={M3_COPY.copyInvite} text={inviteLink(env.origin, made.code)} copy={env.copyText} />
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn ghost" onClick={onClose}>
             {M3_COPY.done}
           </button>
         </div>
@@ -224,19 +220,22 @@ export function CreateCodeSheet({ onClose }: { onClose(): void }) {
           void submit();
         }}
       >
-        <div className="sheet-head">
+        <div className="sheet-title">
           <h2>{M3_COPY.createTitle}</h2>
         </div>
+        <p className="muted">{M3_COPY.createHow}</p>
         <div className="fld">
-          <span className="lbl">{M3_COPY.presetRole}</span>
-          <div className="seg" role="radiogroup" aria-label={M3_COPY.presetRole}>
-            {(["employee", "admin"] as const).map((r) => (
-              <button key={r} type="button" role="radio" aria-checked={role === r} className={role === r ? "on" : undefined} onClick={() => setRole(r)}>
-                {ROLE_LABEL[r]}
-              </button>
-            ))}
-          </div>
-          {role === "admin" && <div className="hint">{M3_COPY.adminNeedsMfa}</div>}
+          <span className="lab">{M3_COPY.presetRole}</span>
+          <Seg<Role>
+            label={M3_COPY.presetRole}
+            value={role}
+            options={[
+              ["employee", ROLE_LABEL.employee],
+              ["admin", ROLE_LABEL.admin],
+            ]}
+            onChange={setRole}
+          />
+          <div className="hint">{M3_COPY.adminNeedsMfa}</div>
         </div>
         <div className={nameError ? "fld err" : "fld"}>
           <label htmlFor="cc-name">{M3_COPY.presetName}</label>
@@ -250,14 +249,13 @@ export function CreateCodeSheet({ onClose }: { onClose(): void }) {
           )}
         </div>
         <div className="fld">
-          <span className="lbl">{M3_COPY.expiry}</span>
-          <Chips<number> label={M3_COPY.expiry} value={hours} options={EXPIRY} onChange={setHours} />
+          <span className="lab">{M3_COPY.expiry}</span>
+          <Seg<number> label={M3_COPY.expiry} value={hours} options={EXPIRY} onChange={setHours} />
         </div>
         <div className="fld">
           <label htmlFor="cc-note">{M3_COPY.note}</label>
-          <textarea id="cc-note" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
+          <textarea id="cc-note" rows={2} value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} />
         </div>
-        <p className="hintline">{M3_COPY.createHow}</p>
         {error && (
           <Notice tone="bad">
             <b>{error}</b>
