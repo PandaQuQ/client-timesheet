@@ -1,7 +1,14 @@
-# client-timesheet 后端数据模型与 API 契约（v1.0 冻结版）
+# client-timesheet 后端数据模型与 API 契约（v1.1 冻结版）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
-状态：**v1.0 冻结**（M0，PM 2026-12-13 定）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
+状态：**v1.1 冻结**（在 v1.0 基础上只增字段，不改、不删已有行为；PM 2026-12-13 批准）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
+
+**v1.1 变更**（只增不改，PM 2026-12-13 批准）：
+1. `429 too_many_attempts` 的所有返回都带响应头 `Retry-After`（秒）和 `details.retryAfterSeconds`（整数）；通用提示文案不变。
+2. `entry` JSON 增加 `latestChangeRequest: {id, status, updatedAt} | null`，凡返回 entry 的地方都带。
+3. `POST /api/auth/register/check` 响应增加 `kind: 'signup'|'password_reset'`；`presetRole`、`presetDisplayName` 只在 `signup` 时出现。
+4. `409 entry_overlap` 增加 `details.conflicting: {id, startedAt, endedAt}`（冲突记录必属同一用户）。
+5. 显示名在全部用户（含已停用）里唯一：新增列 `display_name_norm`；冲突返回 `409 display_name_taken`。
 
 ## 0. 已定事项与约定
 
@@ -38,6 +45,7 @@
 | id | TEXT | PK，ULID |
 | email | TEXT | NOT NULL，UNIQUE COLLATE NOCASE；只用于登录，**绝不出现在展示页** |
 | display_name | TEXT | NOT NULL，1–60 字；展示页只用它 |
+| display_name_norm | TEXT | **v1.1 新增**。NOT NULL，= `lower(trim(display_name))`，由应用在每次写入 display_name 时同步写入；UNIQUE 索引。显示名在**全部**用户里唯一，**已停用的也算**：展示页的成员创建后不可改，停用的人仍会出现在旧展示页上，名字被别人复用的话甲方分不清是谁 |
 | role | TEXT | NOT NULL，CHECK IN ('admin','employee') |
 | status | TEXT | NOT NULL，CHECK IN ('active','disabled')，默认 active |
 | password_hash | TEXT | NOT NULL，argon2id 编码串 |
@@ -45,7 +53,7 @@
 | mfa_required | INTEGER | NOT NULL，0/1；admin 恒为 1（由应用保证，CHECK (role<>'admin' OR mfa_required=1)） |
 | created_at / updated_at | TEXT | NOT NULL |
 | created_via_code_id | TEXT | FK registration_codes.id，可空（bootstrap 也走注册码，故通常非空） |
-索引：UNIQUE(email)；(role,status)（查最后管理员）。**不做物理删除**，只停用。
+索引：UNIQUE(email)；**v1.1 新增** UNIQUE(display_name_norm)；(role,status)（查最后管理员）。**不做物理删除**，只停用。
 
 ### 1.2 `sessions`
 | 列 | 类型 | 约束/说明 |
@@ -67,7 +75,7 @@
 | kind | TEXT | CHECK IN ('signup','password_reset')，默认 signup |
 | target_user_id | TEXT | FK users.id；仅 password_reset 用，signup 为空 |
 | preset_role | TEXT | 可空，admin/employee；空则按 employee |
-| preset_display_name | TEXT | 可空 |
+| preset_display_name | TEXT | 可空；**v1.1**：填写时须在全部用户（含已停用）里按 trim 后不区分大小写不重名，否则 `409 display_name_taken` |
 | note | TEXT | 管理员备注，≤200 字 |
 | expires_at | TEXT | NOT NULL，默认创建后 72h，最长 30 天 |
 | created_by, created_at | TEXT | NOT NULL（bootstrap 为 NULL + audit actor 'cli'） |
@@ -194,13 +202,13 @@
 1. `UPDATE registration_codes SET used_at=now WHERE code_hash=? AND kind='signup' AND used_at IS NULL AND revoked_at IS NULL AND expires_at>now`；影响行数必须为 1，否则回滚并返回 `invalid_code`；
 2. 插入 `users`（角色取 preset_role，显示名取用户填的、预设仅作默认）；
 3. 回填 `used_by`；写审计 `regcode.redeemed`、`user.created`。
-任一步失败整体回滚，码不会被白白烧掉（例如 `409 email_taken`）。未知、已用、已撤、已过期**统一** `400 invalid_code`，不区分。
-**限频**：兑换和预检都算「失败」；每 IP 10 次失败 → 锁 15 分钟（`429 too_many_attempts`）；另外必须过 Turnstile。
+任一步失败整体回滚，码不会被白白烧掉（例如 `409 email_taken`）。**v1.1**：显示名重名同样整体回滚，返回 `409 display_name_taken`，码不被消耗；兑换时会再次检查显示名是否重名。未知、已用、已撤、已过期**统一** `400 invalid_code`，不区分。
+**限频**：兑换和预检都算「失败」；每 IP 10 次失败 → 锁 15 分钟（`429 too_many_attempts`）；另外必须过 Turnstile。**v1.1**：注册码和重置码的预检、兑换共用同一按 IP 的计数；429 带 `Retry-After` 和 `details.retryAfterSeconds`。
 
 **引导流程（三步）**：
 | 步骤 | 前端页 | 接口 |
 |---|---|---|
-| 1 输码 | 注册码输入 | `POST /api/auth/register/check`（只校验，不消耗，返回预设角色和显示名） |
+| 1 输码 | 注册码输入 | `POST /api/auth/register/check`（只校验，不消耗，返回预设角色和显示名；**v1.1** 另返回 `kind`） |
 | 2 设账号和密码（管理员紧接着绑二步） | 邮箱、显示名、密码、时区；管理员再进「绑定 TOTP 或通行密钥 + 保存恢复码」，**不可跳过** | `POST /api/auth/register`；管理员得到 `enroll_required` 会话，只能调绑定接口 |
 | 3 第一次打卡 | 打卡页引导 | `POST /api/clock/in`；`GET /api/me` 的 `onboarding` 字段驱动进度 |
 员工二步为可选，可在设置里随时开启。
@@ -275,8 +283,8 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
 | GET /api/config | — | — | `{turnstileSiteKey, appName}`（只放公开值） |
-| POST /api/auth/register/check | — | `{code, turnstileToken}` | `{presetRole, presetDisplayName}`；`invalid_code`、`turnstile_failed`、`too_many_attempts` |
-| POST /api/auth/register | — | `{code, email, displayName, password, timezone, turnstileToken}` | `201 {user, session:{state}, csrfToken}`；`400 invalid_code`、`409 email_taken`、`422 weak_password`、`422 validation_failed` |
+| POST /api/auth/register/check | — | `{code, turnstileToken}` | `{presetRole, presetDisplayName}`；`invalid_code`、`turnstile_failed`、`too_many_attempts`。**v1.1**：响应增加 `kind: 'signup'|'password_reset'`；`presetRole`、`presetDisplayName` 只在 `kind='signup'` 时出现（`password_reset` 时省略，不返回 null）。本接口接受两种码；两种码的未知、已用、已撤、已过期仍统一 `400 invalid_code`，不区分；两种码的失败计入同一个按 IP 的限频。`kind` 只有持有效码的人才能看到 |
+| POST /api/auth/register | — | `{code, email, displayName, password, timezone, turnstileToken}` | `201 {user, session:{state}, csrfToken}`；`400 invalid_code`、`409 email_taken`、`422 weak_password`、`422 validation_failed`；**v1.1** `409 display_name_taken` |
 | POST /api/auth/login | — | `{email, password, turnstileToken}` | `{state:'active'|'mfa_pending'|'enroll_required', methods:['totp','webauthn','recovery'], csrfToken}`；`invalid_credentials`、`turnstile_failed`、`too_many_attempts` |
 | POST /api/auth/mfa/totp、/mfa/recovery | mfa_pending | `{code}` | `{state:'active', csrfToken}`；`invalid_mfa_code`、`too_many_attempts` |
 | POST /api/auth/webauthn/authenticate/options、/verify | mfa_pending | WebAuthn 标准结构 | 同上 |
@@ -285,16 +293,16 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 | POST /api/auth/password | 会话 | `{currentPassword, newPassword}` | `204`，撤销其他会话 |
 | POST /api/auth/password/reset | — | `{code, newPassword, turnstileToken}` | `204`；`invalid_code` |
 | GET /api/me | 会话 | — | `{user:{id,email,displayName,role,timezone}, csrfToken, mfa:{required,enrolled,methods}, onboarding:{mfaDone, hasClockedIn}, ledgerTimezone}` |
-| PATCH /api/me | 会话 | `{displayName?, timezone?}` | 更新后的 user |
+| PATCH /api/me | 会话 | `{displayName?, timezone?}` | 更新后的 user；**v1.1** `409 display_name_taken` |
 
 ### 5.2 成员与注册码（M1）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
 | GET /api/users | admin | `?status=&role=&limit=&cursor=` | `{items:[{id,email,displayName,role,status,mfaEnrolled,createdAt}], nextCursor}` |
-| PATCH /api/users/:id | admin | `{role?, status?, displayName?}` | 用户对象；**`409 last_admin`**：此操作会让 active 管理员数变成 0（包括停用或降级自己）；检查与写入在同一 `BEGIN IMMEDIATE` 事务内 |
+| PATCH /api/users/:id | admin | `{role?, status?, displayName?}` | 用户对象；**`409 last_admin`**：此操作会让 active 管理员数变成 0（包括停用或降级自己）；检查与写入在同一 `BEGIN IMMEDIATE` 事务内；**v1.1** `409 display_name_taken` |
 | POST /api/users/:id/mfa/reset、/sessions/revoke | admin | — | `204` |
 | POST /api/users/:id/password-reset-code | admin | `{expiresInHours?}` | `201 {code, expiresAt}`（明文一次） |
-| POST /api/registration-codes | admin | `{presetRole?, presetDisplayName?, expiresInHours?(默认72,≤720), note?}` | `201 {id, code, expiresAt}`，**code 仅此一次** |
+| POST /api/registration-codes | admin | `{presetRole?, presetDisplayName?, expiresInHours?(默认72,≤720), note?}` | `201 {id, code, expiresAt}`，**code 仅此一次**；**v1.1** 给了 `presetDisplayName` 且与任一用户（含已停用）的显示名重复 → `409 display_name_taken` |
 | GET /api/registration-codes | admin | `?status=active|used|expired|revoked` | 列表（无明文，无 hash） |
 | POST /api/registration-codes/:id/revoke | admin | — | `204`；已用的 `409 code_not_active` |
 
@@ -317,6 +325,10 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 
 `entry` JSON：`{id, userId, startedAt, endedAt, durationMinutes, project, note, status, source, version, createdAt, updatedAt}`。
 
+**v1.1 新增**：entry 增加 `latestChangeRequest: {id, status, updatedAt} | null`，即针对这条记录（`target_kind='time_entry'`）的最近一条修改申请，任何状态（`pending` / `approved` / `rejected` / `withdrawn`）都算；没有则为 `null`。`updatedAt` = 该申请的 `decided_at`，尚未处理（pending）时为 `created_at`；「最近」按申请的 `created_at` 取，相同则按 `id` 取大者。列表（`GET /api/time-entries`）、详情（`GET /api/time-entries/:id`），以及所有返回 entry 的地方（clock in/out、`clock/status` 的 `open`、管理员新建和修改）都带。
+
+**v1.1 新增**：`409 entry_overlap` 的错误体 `details` 增加 `conflicting: {id, startedAt, endedAt}`，即与之冲突的那条记录；冲突记录必属同一用户，不会泄露别人的数据。适用于管理员新建、管理员修改和修改申请批准。
+
 ### 5.4 报销与收据（M2）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
@@ -334,15 +346,15 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 | GET /api/change-requests | 会话 | `?status=&targetKind=&targetId=&requesterId=(仅admin)&limit=&cursor=` | 员工只看到自己的 |
 | GET /api/change-requests/:id | 会话 | — | 含 `proposedDiff`、`appliedBefore`、`appliedAfter` |
 | POST /api/change-requests/:id/withdraw | employee（申请人） | — | `200`；`409 change_request_not_pending` |
-| POST /api/change-requests/:id/approve | admin | `{note?}` | `200`；`409 target_changed`、`409 change_request_not_pending`、`403 self_approval_forbidden` |
+| POST /api/change-requests/:id/approve | admin | `{note?}` | `200`；`409 target_changed`、`409 change_request_not_pending`、`403 self_approval_forbidden`；**v1.1** 应用 diff 后与同一用户其他记录重叠 → `409 entry_overlap`，`details.conflicting:{id, startedAt, endedAt}`，申请保持 pending |
 | POST /api/change-requests/:id/reject | admin | `{note}`（必填） | `200`；`409 change_request_not_pending` |
 `proposedDiff` 字段白名单：time_entry →`startedAt, endedAt, project, note`；reimbursement →`amountMinor, currency, expenseDate, description, receiptFileId`。其他字段 → `422 validation_failed`。diff 必须至少改动一个值，且按直接修改相同的规则校验（区间、重叠、金额范围）。
 
 ### 5.6 管理员审阅与直接修改（M3）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
-| POST /api/admin/time-entries | admin | `{userId, startedAt, endedAt, project?, note?, reason}` | `201 entry`（source=admin）；`409 entry_overlap` |
-| PATCH /api/admin/time-entries/:id | admin | `{startedAt?, endedAt?, project?, note?, reason, expectedVersion?}` | `200 entry`；写审计 before/after；`409 entry_overlap`、`409 version_conflict` |
+| POST /api/admin/time-entries | admin | `{userId, startedAt, endedAt, project?, note?, reason}` | `201 entry`（source=admin）；`409 entry_overlap`（**v1.1** 带 `details.conflicting`）|
+| PATCH /api/admin/time-entries/:id | admin | `{startedAt?, endedAt?, project?, note?, reason, expectedVersion?}` | `200 entry`；写审计 before/after；`409 entry_overlap`（**v1.1** 带 `details.conflicting`）、`409 version_conflict` |
 | POST /api/admin/time-entries/:id/void | admin | `{reason}` | `200`，status=void，不参与汇总 |
 | PATCH /api/admin/reimbursements/:id | admin | 同 `5.5 白名单 + `reason` | `200`，写审计 |
 | POST /api/admin/reimbursements/:id/decision | admin | `{decision:'approved'|'rejected', note?}` | `200` |
@@ -384,7 +396,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 - 响应里**没有任何金额字段**（也没有邮箱、userId、备注、报销、审计）。成员用页内临时 `key`（如 `u1`）代替真实 ID，显示用 `displayName`。
 - 未知、已撤销、已过期的 token **同一个** `404`：相同状态码、相同 JSON 体 `{"error":{"code":"not_found","message":"链接无效或已撤销"}}`、相同响应头，处理耗时也不应可区分（统一走一次索引查询后再判断）。
 - 响应头：`Cache-Control: no-store`（撤销要立刻生效；Cloudflare 不会缓存带 no-store 的 JSON）、`Referrer-Policy: no-referrer`、`X-Robots-Tag: noindex, nofollow`、`X-Content-Type-Options: nosniff`。
-- 限频：每 IP 5 分钟内 30 次 404 → 10 分钟 `429 too_many_attempts`（429 与某个 token 的状态无关，所以不泄露信息）。
+- 限频：每 IP 5 分钟内 30 次 404 → 10 分钟 `429 too_many_attempts`（429 与某个 token 的状态无关，所以不泄露信息）。**v1.1**：此处的 429 同样带 `Retry-After` 和 `details.retryAfterSeconds`。
 - 日志里把路径里的 token 打码。
 
 响应：
@@ -442,7 +454,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 | 4 | 二步验证 | **管理员必须**有 TOTP 或 passkey，引导里不可跳过，无二步的管理员会话停在 `enroll_required`；员工可选；恢复码哈希存储；最后一种二步不可删 |
 | 5 | 会话策略 | 管理员 12h 空闲 / 7d 绝对；「登出所有设备」；改密码 / 停用 / 重置二步即撤销会话 |
 | 6 | Turnstile | **只**在三个入口：登录 `/login`、注册 `/register`、兑换 `/redeem`（`/redeem` 同时承接注册码和密码重置码的兑换，没有单独的 `/reset` 入口）；服务端用 `TURNSTILE_SECRET` 调 `siteverify` 校验 token（附 remoteip），失败 → `400 turnstile_failed`，Turnstile 不可用时**拒绝**（fail closed）；`TURNSTILE_SECRET` 只来自环境变量，不进仓库、不进群、不进日志；站点密钥（公开）经 `GET /api/config` 下发；由 Panda 在自己的 Cloudflare 里创建 |
-| 7 | 限频与锁定 | 见下表；所有锁定返回**同一条**通用提示 `429 too_many_attempts`「尝试太频繁，请稍后再试」，不透露是账号错还是密码错、账号存不存在 |
+| 7 | 限频与锁定 | 见下表；所有锁定返回**同一条**通用提示 `429 too_many_attempts`「尝试太频繁，请稍后再试」，不透露是账号错还是密码错、账号存不存在。**v1.1**：每个 `429 too_many_attempts` 都带响应头 `Retry-After: <秒>` 和 `details.retryAfterSeconds`（整数秒，向上取整，至少 1），前端据此显示「请 N 分钟后再试」；通用提示文案不变 |
 | 8 | 注册码 / 展示 token | 注册码 150 位、展示 token 256 位，均 CSPRNG；库里只存 SHA-256；展示页未知与已撤销都 `404`、同一响应 |
 | 9 | 展示页响应头 | **`/s/*` 页面的 HTML** 和 `GET /api/share/:token` 的 JSON 都加 `Referrer-Policy: no-referrer`、`X-Robots-Tag: noindex, nofollow`、`Cache-Control: no-store`（token 在页面自己的 URL 里，泄露主要从这个 HTML 发生）；全站其他页面默认 `Referrer-Policy: strict-origin-when-cross-origin`；页面**不加载任何第三方资源**（字体、统计、CDN 全部自托管） |
 | 10 | 全站响应头 | `Content-Security-Policy`：`default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`（**无 inline script**；`style-src-attr 'unsafe-inline'` 只放行元素上的 `style=` 属性，给 React 的 `style={}` 用，`<style>` 标签和内联脚本仍然被挡）；`Strict-Transport-Security: max-age=31536000; includeSubDomains`（暂不加 preload）；`X-Content-Type-Options: nosniff`；`Permissions-Policy` 关掉不用的能力；`Cross-Origin-Opener-Policy: same-origin`。**CSP 按 HTML 入口分，不按前端路由分**（CSP 只对首次加载的 HTML 生效）。前端用 Vite 多入口：`/`（应用）、`/login`、`/register`、`/redeem`、`/s/*`（展示页），入口之间整页跳转。只有 `/login`、`/register`、`/redeem` 三个 HTML 的 CSP 额外放行 `script-src https://challenges.cloudflare.com` 和 `frame-src https://challenges.cloudflare.com`；`/` 和 `/s/*` 不放行。展示页入口不打包登录相关代码。服务端按请求路径给对应 HTML 发对应 CSP 头 |
@@ -462,6 +474,8 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 | 注册码预检和兑换 | 每 IP | 10 次失败 | 锁 15 分钟 |
 | 展示页 token | 每 IP | 5 分钟内 30 次 404 | 锁 10 分钟 |
 说明：①按账号锁定会让攻击者能故意锁住别人 15 分钟，这是公开登录的已知取舍，Turnstile 和按 IP 限频用来压低这种滥用；②外层由 Panda 在 Cloudflare 免费版里手动配一层限速规则；应用自己的限频照样生效，不依赖外层。
+
+**v1.1 新增**：上表所有场景触发的 `429 too_many_attempts` 都带 `Retry-After`（秒）和 `details.retryAfterSeconds`。按账号的限频以规范化后的 email 为键（`login:acct:<sha256(规范化email)>`），账号不存在也照样计数、照样锁定，所以返回剩余秒数不会暴露账号是否存在。同时被多个键锁定时，取剩余时间最长的那个。
 
 ## 9. 默认已冻结（PM 2026-12-13 定，Panda 要改再说）
 
