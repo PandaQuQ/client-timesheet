@@ -1,7 +1,7 @@
 # client-timesheet 后端数据模型与 API 契约（v1.4）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
-状态：**v1.4**（待 PM 审批；在 v1.3 基础上补全 M2 后端实现前缺的规则，PM 2026-12-13 批准内容。除 v1.4 变更第 2 条所述的一次性例外（`details.conflicting.endedAt` 可为 `null`）外，只增不改，不改已有语义）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
+状态：**v1.4**（PM 已批准，2026-12-13，#23；在 v1.3 基础上补全 M2 后端实现前缺的规则，PM 2026-12-13 批准内容。除 v1.4 变更第 2 条所述的一次性例外（`details.conflicting.endedAt` 可为 `null`）外，只增不改，不改已有语义）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
 
 **v1.1 变更**（只增不改，PM 2026-12-13 批准）：
 1. `429 too_many_attempts` 的所有返回都带响应头 `Retry-After`（秒）和 `details.retryAfterSeconds`（整数）；通用提示文案不变。
