@@ -3,7 +3,7 @@
  * Names and emails are placeholders («成员 A», «成员 B», example.test), never real people.
  */
 import type { ChangeRequest, TimeEntry } from "@shared/contract";
-import { createMockBackend, type MockBackend, type MockReimbursement, type MockState, type MockUser } from "./backend";
+import { createMockBackend, type MockBackend, type Fault, type MockCode, type MockReimbursement, type MockState, type MockUser } from "./backend";
 
 export const U_ADMIN = "01JUSERADMIN0000000000000A";
 export const U_B = "01JUSEREMPLOYEE00000000000B";
@@ -121,6 +121,8 @@ export interface Scenario {
   serverAt: string;
   hash: string;
   state: MockState;
+  /** Faults queued on the backend before the page loads ("METHOD /path", fault): error screens in the screenshot build. */
+  faults?: [string, Fault][];
   /** Ledger timezone the mock server starts with (default Europe/London). */
   ledgerTimezone?: string;
 }
@@ -188,6 +190,7 @@ export function scenario(id: string): Scenario {
     case "25a-void":
       return adminScenario(id, s, base);
     default:
+      if (id.startsWith("m3-")) return m3Scenario(id, s, base);
       return base;
   }
 }
@@ -196,7 +199,9 @@ export function scenario(id: string): Scenario {
 export function backendFor(sc: Scenario, deviceNow: () => number = () => Date.now()): MockBackend {
   const t0 = deviceNow();
   const start = Date.parse(sc.serverAt);
-  return createMockBackend({ meId: sc.meId, now: () => start + (deviceNow() - t0), state: sc.state, ledgerTimezone: sc.ledgerTimezone });
+  const backend = createMockBackend({ meId: sc.meId, now: () => start + (deviceNow() - t0), state: sc.state, ledgerTimezone: sc.ledgerTimezone });
+  for (const [route, fault] of sc.faults ?? []) backend.failNext(route, fault);
+  return backend;
 }
 
 export const A = {
@@ -252,5 +257,86 @@ function adminScenario(id: string, s: MockState, base: Scenario): Scenario {
       return { ...admin, hash: "#/members/" + U_B + "/entries/" + E.fri };
     default:
       return admin;
+  }
+}
+
+export const U_D = "01JUSERADMIN0000000000000D";
+export const U_E = "01JUSEREMPLOYEE00000000000E";
+export const M3E = { eOpen: "01JENTRYE0000000000000OPEN", eThu: "01JENTRYE00000000000001210", eWed: "01JENTRYE00000000000001209" };
+
+/**
+ * M3 screens (wireframes docs/wireframes/m3): 成员 A (admin, you), B and C (employees), D (admin, second step not set up
+ * yet), E (disabled, with a running clock-in). Interaction states (dialogs, errors) are reached by clicking.
+ */
+function m3Scenario(id: string, s: MockState, base: Scenario): Scenario {
+  const created = { [U_ADMIN]: "2026-11-01T09:00:00Z", [U_B]: "2026-11-08T09:00:00Z", [U_C]: "2026-11-20T09:00:00Z" } as Record<string, string>;
+  for (const u of s.users) {
+    u.createdAt = created[u.id];
+    if (u.id === U_B) u.mfaEnrolled = true;
+  }
+  s.users.push(
+    { id: U_D, email: "member.d@example.test", displayName: "成员 D", role: "admin", timezone: "Europe/London", status: "active", mfaEnrolled: false, createdAt: "2026-12-10T09:00:00Z" },
+    { id: U_E, email: "member.e@example.test", displayName: "成员 E", role: "employee", timezone: "Europe/London", status: "disabled", mfaEnrolled: false, createdAt: "2026-11-12T09:00:00Z" },
+  );
+  s.entries.push(
+    entry(M3E.eOpen, U_E, "2026-12-11T09:00:00Z", null),
+    entry(M3E.eThu, U_E, "2026-12-10T09:00:00Z", "2026-12-10T17:00:00Z"),
+    entry(M3E.eWed, U_E, "2026-12-09T09:00:00Z", "2026-12-09T17:00:00Z"),
+  );
+  const code = (over: Partial<MockCode> & Pick<MockCode, "id" | "code" | "kind" | "expiresAt">): MockCode => ({
+    status: "active", targetUserId: null, presetRole: "employee", presetDisplayName: null, note: null, createdBy: U_ADMIN, createdAt: "2026-12-12T11:40:00Z",
+    usedAt: null, usedBy: null, revokedAt: null, revokedBy: null, ...over,
+  });
+  s.codes.push(
+    code({ id: "01JCODE000000000000000000F", code: "K7PM-3XQD-W9RT", kind: "signup", presetDisplayName: "成员 F", expiresAt: "2026-12-16T11:40:00Z" }),
+    code({ id: "01JCODE000000000000000000G", code: "M2KD-7QWE-PL4X", kind: "signup", presetRole: "admin", presetDisplayName: "成员 G", expiresAt: "2026-12-15T09:00:00Z" }),
+    code({ id: "01JCODE000000000000000000B", code: "B8NV-2RTY-QW1Z", kind: "signup", presetDisplayName: "成员 B", expiresAt: "2026-11-11T09:00:00Z", usedAt: "2026-11-08T09:00:00Z", usedBy: U_B }),
+    code({ id: "01JCODE000000000000000000H", code: "H5TR-9KLM-ZX2C", kind: "signup", presetDisplayName: "成员 H", expiresAt: "2026-12-01T09:00:00Z" }),
+    code({ id: "01JCODE000000000000000000J", code: "J3WE-4RTY-UI8O", kind: "signup", presetDisplayName: "成员 J", expiresAt: "2026-12-20T09:00:00Z", revokedAt: "2026-12-12T10:00:00Z", revokedBy: U_ADMIN }),
+    code({ id: "01JCODE0000000000000000RB", code: "R4HN-8VKC-2MXP", kind: "password_reset", presetRole: null, targetUserId: U_B, expiresAt: "2026-12-14T16:40:00Z" }),
+    code({ id: "01JCODE0000000000000000RC", code: "C9LK-1MNB-VC7X", kind: "password_reset", presetRole: null, targetUserId: U_C, expiresAt: "2026-12-10T09:00:00Z", usedAt: "2026-12-09T12:00:00Z", usedBy: U_C }),
+    code({ id: "01JCODE0000000000000000RE", code: "E6PO-3IUY-TR5E", kind: "password_reset", presetRole: null, targetUserId: U_E, expiresAt: "2026-12-12T09:00:00Z", revokedAt: "2026-12-11T09:00:00Z", revokedBy: U_ADMIN }),
+  );
+  const admin = { ...base, meId: U_ADMIN, serverAt: "2026-12-14T00:20:00Z" };
+  const manage = (u: string) => "#/members/" + u + "/manage";
+  switch (id) {
+    case "m3-20d":
+    case "m3-20d-name-taken":
+    case "m3-20e-disable":
+    case "m3-20e-signout":
+    case "m3-20e-mfa-reset":
+    case "m3-20e-role-promote":
+    case "m3-20c-reset-new":
+    case "m3-20c-reset-shown":
+      if (id === "m3-20e-disable") s.entries.push(entry("01JENTRYB0000000000000OPEN", U_B, "2026-12-13T23:50:00Z", null));
+      return { ...admin, hash: manage(U_B) };
+    case "m3-20d-self":
+    case "m3-20e-disable-self":
+      return { ...admin, hash: manage(U_ADMIN) };
+    case "m3-20d-last-admin":
+      s.users = s.users.filter((u) => u.id !== U_D);
+      return { ...admin, hash: manage(U_ADMIN) };
+    case "m3-20b-last-admin-409":
+      // the page still counts D as an active admin; meanwhile D was demoted elsewhere, so the server refuses
+      return { ...admin, hash: manage(U_ADMIN), faults: [["PATCH /api/users/" + U_ADMIN, { status: 409, code: "last_admin" }]] };
+    case "m3-20d-disabled":
+      return { ...admin, hash: manage(U_E) };
+    case "m3-22a":
+      return { ...admin, hash: "#/codes?kind=signup" };
+    case "m3-22b":
+      return { ...admin, hash: "#/codes?kind=password_reset" };
+    case "m3-24b":
+      return { ...admin, hash: "#/members/" + U_E };
+    case "m3-29d":
+      return { ...admin, hash: "#/settings", faults: [["PATCH /api/admin/settings", { status: 422, code: "validation_failed", details: { field: "ledgerTimezone" } }]] };
+    case "m3-29a":
+    case "m3-29b":
+    case "m3-29c":
+    case "m3-29e":
+    case "m3-29f":
+    case "m3-29g":
+      return { ...admin, hash: "#/settings" };
+    default:
+      return { ...admin, hash: "#/members" };
   }
 }
