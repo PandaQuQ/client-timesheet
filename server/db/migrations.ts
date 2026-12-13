@@ -240,4 +240,34 @@ CREATE TABLE idempotency_keys (
 CREATE INDEX idempotency_keys_created ON idempotency_keys(created_at);
 `,
   },
+  {
+    version: 3,
+    name: "m4_share_pages",
+    sql: `
+CREATE TABLE share_pages (
+  id TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 80),
+  range_start TEXT NOT NULL,
+  range_end TEXT NOT NULL,
+  expires_at TEXT,
+  revoked_at TEXT,
+  revoked_by TEXT REFERENCES users(id),
+  created_by TEXT NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  last_accessed_at TEXT,
+  access_count INTEGER NOT NULL DEFAULT 0,
+  CHECK (range_start <= range_end),
+  CHECK (julianday(range_end) - julianday(range_start) <= 365)
+);
+CREATE INDEX share_pages_created ON share_pages(created_at, id);
+
+CREATE TABLE share_page_users (
+  share_page_id TEXT NOT NULL REFERENCES share_pages(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  sort_order INTEGER NOT NULL,
+  PRIMARY KEY (share_page_id, user_id)
+);
+`,
+  },
 ];
