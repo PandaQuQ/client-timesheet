@@ -8,6 +8,7 @@
  */
 import type {
   ApiErrorBody,
+  AuditAction,
   AuditRow,
   ChangeRequest,
   ClockResponse,
@@ -556,7 +557,7 @@ export function createMockBackend(opts: MockBackendOptions) {
       const id = newId();
       const token = "mock" + id.slice(-6) + "TokenQ7mK2xV9dL4rTn8YbH3uZc0WfA6sPjE1oGi";
       state.shares.unshift({ id, token, title, userIds: ids, from: b.from, to: b.to, expiresAt, revokedAt: null, revokedBy: null, createdBy: meId, createdAt: nowStamp(), lastAccessedAt: null, accessCount: 0 });
-      audit("share.created", "share_page", id, null, { title, userIds: ids, from: b.from, to: b.to, expiresAt });
+      audit("share.created" satisfies AuditAction, "share_page", id, null, { title, userIds: ids, from: b.from, to: b.to, expiresAt });
       return [201, { id, token, url: MOCK_APP_ORIGIN + "/s/" + token, expiresAt } satisfies CreateSharePageResponse];
     }
     if (method === "GET" && path === "/api/share-pages") {
@@ -576,7 +577,7 @@ export function createMockBackend(opts: MockBackendOptions) {
         if (b.expiresAt !== null && !isWholeMinuteFuture(b.expiresAt)) throw new HttpError("validation_failed", { field: "expiresAt" });
         p.expiresAt = b.expiresAt as string | null;
       }
-      audit("share.updated", "share_page", p.id, null, { title: p.title, expiresAt: p.expiresAt });
+      audit("share.updated" satisfies AuditAction, "share_page", p.id, null, { title: p.title, expiresAt: p.expiresAt });
       return [200, shareItem(p)];
     }
     if (method === "POST" && (m = /^\/api\/share-pages\/([^/]+)\/revoke$/.exec(path))) {
@@ -584,7 +585,7 @@ export function createMockBackend(opts: MockBackendOptions) {
       if (!p.revokedAt) {
         p.revokedAt = nowStamp();
         p.revokedBy = meId;
-        audit("share.revoked", "share_page", p.id, null, { revokedAt: p.revokedAt });
+        audit("share.revoked" satisfies AuditAction, "share_page", p.id, null, { revokedAt: p.revokedAt });
       }
       return [204, null];
     }

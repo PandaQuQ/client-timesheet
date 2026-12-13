@@ -63,7 +63,7 @@ export const SHARE_COPY = {
   linkKind: "展示链接，只读",
   copyLink: "复制链接",
   copied: "已复制",
-  copyFailed: "没复制成功，请手动选中上面的码复制。",
+  copyFailed: "没复制成功，请手动选中上面的链接复制。",
   done: "完成",
   editTitle: "编辑展示页",
   until: "有效至",

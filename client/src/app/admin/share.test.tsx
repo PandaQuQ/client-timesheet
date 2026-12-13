@@ -51,6 +51,8 @@ test("26a: filters ask the server by status; 26b: an empty list says so", async 
   cleanup();
   renderApp("m4-26b");
   await screen.findByText("还没有展示页");
+  assert.ok(!screen.queryByRole("button", { name: "已撤销" }), "no filters on an empty list");
+  assert.ok(screen.getByRole("button", { name: "新建展示页" }));
   assert.ok(screen.getByText("新建一个，把链接发给甲方。"));
 });
 
@@ -135,7 +137,7 @@ test("27e: when copying fails the button stays and a line says so", async () => 
   fireEvent.click(within(dialog()).getByRole("button", { name: "生成链接" }));
   await screen.findByText("只显示这一次");
   fireEvent.click(within(dialog()).getByRole("button", { name: "复制链接" }));
-  assert.ok(await within(dialog()).findByText("没复制成功，请手动选中上面的码复制。"));
+  assert.ok(await within(dialog()).findByText("没复制成功，请手动选中上面的链接复制。"));
   assert.ok(within(dialog()).getByRole("button", { name: "复制链接" }));
 });
 

@@ -123,7 +123,7 @@ export function SharePagesPage() {
         </button>
       </div>
       <p className="lede">{C.listLine}</p>
-      <Chips<Filter> label={C.listTitle} value={filter} options={FILTERS} onChange={setFilter} />
+      {!(filter === "all" && items?.length === 0 && !error) && <Chips<Filter> label={C.listTitle} value={filter} options={FILTERS} onChange={setFilter} />}
       {error ? (
         <LoadError text={error} onRetry={() => void load()} />
       ) : items === null ? (
