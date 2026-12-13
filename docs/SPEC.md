@@ -174,7 +174,7 @@ v1.3：重置码默认 24 小时有效，最长 72 小时。同一用户同一�
 - 作废记录的列表（v1.4）：`GET /api/time-entries` 和 `GET /api/reimbursements` 默认不含 `void` 的记录（员工和管理员一样），显式带 `?status=void` 才列出；记录的所有者仍可以按 id 读取自己的 void 记录。
 - 管理员对已作废的记录（v1.4）：管理员修改或作废已经是 `void` 的工时记录或报销（`PATCH /api/admin/time-entries/:id`、`POST /api/admin/time-entries/:id/void`、`PATCH /api/admin/reimbursements/:id`、`POST /api/admin/reimbursements/:id/decision`），返回 `422 validation_failed`，`details.field = 'status'`。
 - 管理员新建、修改、作废工时和修改报销时，`reason` 必填，1–500 个字符（v1.4）。报销审批可以重复做：已 approved 或 rejected 的报销可以再次审批，每次决定都写审计并使 `version+1`；已 void 的除外。
-- 收据（v1.4）：`POST /api/files` 使用 `multipart/form-data`，恰好一个名为 `file` 的文件 part，没有其他 part；缺少或多出 part 返回 `422 validation_failed {field:'file'}`。单个文件最大 5 MiB（5,242,880 字节），超过返回 `413 file_too_large`。类型按文件内容（魔数）判断，不信客户端的 `Content-Type` 和文件名，只允许 jpeg、png、webp、pdf，其他返回 `415 unsupported_file_type`。存储的文件名绝不使用客户端提供的名字。下载文件名固定为 `receipt-<id>.<ext>`。`receiptFileId` 必须是报销所有者自己上传的文件，否则 `422 validation_failed {field:'receiptFileId'}`。`expenseDate` 必须是真实存在的日历日期，允许未来日期。
+- 收据（v1.4）：`POST /api/files` 使用 `multipart/form-data`，恰好一个名为 `file` 的文件 part，没有其他 part；缺少或多出 part 返回 `422 validation_failed {field:'file'}`。单个文件最大 5 MiB（5,242,880 字节），超过返回 `413 file_too_large`。类型按文件内容（魔数）判断，不信客户端的 `Content-Type` 和文件名，只允许 jpeg、png、webp、pdf，其他返回 `415 unsupported_file_type`。存储的文件名绝不使用客户端提供的名字。下载文件名固定为 `receipt-<id>.<ext>`。`receiptFileId` 必须是报销所有者自己上传的文件，否则 `422 validation_failed {field:'receiptFileId'}`。`expenseDate` 必须是真实存在的日历日期，允许未来日期。上传被提前中止时（`413 file_too_large`，或上传的 `422 validation_failed {field:'file'}`），响应带 `Connection: close`；服务不再读取剩余的请求体，完整发出 JSON 错误后先半关闭连接，约 2 秒后销毁连接（#34）。
 - 报销类别和收据元数据（v1.5）：`POST /api/reimbursements` 必填 `category: 'transport' | 'meals' | 'lodging' | 'supplies' | 'other'`，缺失或不在枚举内返回 `422 validation_failed {field:'category'}`。所有返回报销的接口都带 `category`（不为空）和 `receipt: {mime, sizeBytes} | null`。`receipt` 是所附收据文件的类型和大小：`receiptFileId` 为 `null` 时 `receipt` 为 `null`；`mime` 是 `image/jpeg`、`image/png`、`image/webp`、`application/pdf` 之一；`sizeBytes` 是字节数。客户端提供的文件名仍然不存储、不返回。
 - 幂等键（v1.4）：`Idempotency-Key` 为 1–128 个字符，只含 `[A-Za-z0-9_-]`，UUID 满足要求；缺失或格式不符都返回 `400 idempotency_key_required`。
 - 管理员直接修改不经申请，必须填原因，写审计；若该记录上有 pending 申请，申请不会自动处理，之后批准会因 `target_changed` 失败。
@@ -347,7 +347,12 @@ PM 批准的 UI 决定：
 | 管理员批准时与跨天记录重叠（23d） | 前面加「没批准：」，即「没批准：和 18:00–次日 02:00 那条记录重叠。」 |
 | 17a 修改申请的改前改后对照 | 加一行「类别」，例如「餐饮 → 交通」；只在类别有改动时显示 |
 | 管理员保存时没有改动（25a，`422 validation_failed {field:'body'}`） | 显示「没有改动。改一下再保存。」，放在保存按钮上面，不弹 toast。前端最好在提交前就比较一下，没有改动时「保存」直接置灰 |
+| 总计选择超过 200 人（`422 validation_failed {field:'userIds'}`，超过 200 个 id） | 「最多选 200 人。」。选择框也会拦住第 201 个人，显示「已选 200/200」，其余选项置灰；前端不会发送超过 200 个 id |
+| 总计选择里有不存在的员工（`422 validation_failed {field:'userIds'}`，未知 id） | 「有的员工已经不在了，刷新后重新选。」，另附「刷新」按钮 |
+| 总计的 `userIds` 为空（`422 validation_failed {field:'userIds'}`，给了但去掉空白后为空） | 前端不会发送 `?userIds=`，没选人时不带这个参数。如果后端仍返回这个错误，显示通用文案「出了点问题，请稍后再试。」 |
 | 管理员看到自己的报销或自己的修改申请（`403 self_approval_forbidden`） | 「批准」「驳回」两个按钮都不显示，原来按钮的位置只留一行灰字「不能批自己的，要另一位管理员来批。」。后端的 `403` 作为兜底保留；如果服务端仍返回 `403 self_approval_forbidden`，显示同一句，用平静的提示，不弹 toast |
+
+上述三种 `userIds` 的提示都在列表上方显示为平静的提示，不弹 toast，当前的筛选选择保留。
 
 「不能晚于现在。」与上表 v1.4 的同一条文案一致，v1.5 只是让前端可以按 `details.reason` 区分这两种错误。
 
