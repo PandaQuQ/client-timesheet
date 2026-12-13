@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect Node project
+        id: node
+        run: |
+          if [ -f package.json ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; echo "No package.json yet; skipping Node steps."; fi
+      - uses: actions/setup-node@v4
+        if: steps.node.outputs.present == 'true'
+        with:
+          node-version: 24
+          cache: npm
+      - if: steps.node.outputs.present == 'true'
+        run: npm ci
+      - if: steps.node.outputs.present == 'true'
+        run: npm run typecheck
+      - if: steps.node.outputs.present == 'true'
+        run: npm test
+      - if: steps.node.outputs.present == 'true'
+        run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: |
+          if [ -f Dockerfile ]; then docker build --no-cache -t client-timesheet:ci .; else echo "No Dockerfile yet; skipping image build."; fi
+
+  pr-title:
+    # Squash merges use the PR title as the commit message, so it must follow Conventional Commits.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Conventional Commits title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if printf '%s' "$TITLE" | grep -Eq '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?!?: .+'; then
+            echo "Title OK: $TITLE"
+          else
+            echo "PR title must follow Conventional Commits, e.g. 'feat(auth): add invite codes'. Got: $TITLE"; exit 1
+          fi
