@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build image
         run: |
-          if [ -f Dockerfile ]; then docker build --no-cache -t client-timesheet:ci .; else echo "No Dockerfile yet; skipping image build."; fi
+          if [ -f Dockerfile ]; then docker build --no-cache -t worklog-team:ci .; else echo "No Dockerfile yet; skipping image build."; fi
 
   pr-title:
     # Squash merges use the PR title as the commit message, so it must follow Conventional Commits.
