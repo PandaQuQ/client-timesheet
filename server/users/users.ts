@@ -95,8 +95,13 @@ export function toSessionUser(u: UserRow): SessionUser {
   return { id: u.id, email: u.email, displayName: u.display_name, role: u.role, timezone: u.timezone };
 }
 
-export function toUserSummary(u: UserRow, mfaEnrolled: boolean): UserSummary {
-  return { id: u.id, email: u.email, displayName: u.display_name, role: u.role, status: u.status, mfaEnrolled, createdAt: u.created_at };
+export function toUserSummary(u: UserRow, mfaEnrolled: boolean, hasOpenEntry: boolean): UserSummary {
+  return { id: u.id, email: u.email, displayName: u.display_name, role: u.role, status: u.status, mfaEnrolled, createdAt: u.created_at, hasOpenEntry };
+}
+
+/** Contract 5.2 v1.7 (B5): true when the user has an open clock-in (time_entries.status = 'open'). */
+export function hasOpenEntry(db: Db, userId: string): boolean {
+  return get<{ n: number }>(db, "SELECT EXISTS(SELECT 1 FROM time_entries WHERE user_id = ? AND status = 'open') AS n", userId)!.n === 1;
 }
 
 export function activeAdminCount(db: Db): number {
