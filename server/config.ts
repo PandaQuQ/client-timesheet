@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { TrustedProxies } from "./lib/trusted-proxies";
 
 export interface Argon2Params {
   memoryCost: number;
@@ -18,17 +19,32 @@ export interface AppConfig {
   /** 32-byte AES-256-GCM key for TOTP secrets. */
   totpEncKey: Buffer;
   turnstileSiteKey: string;
+  /** Hostname of appOrigin (no port); Turnstile siteverify hostname must equal it. */
+  appHost: string;
   /** Server only. Never logged, never returned. null = Turnstile always fails (fail closed). */
   turnstileSecret: string | null;
   webauthnRpId: string;
   webauthnOrigin: string;
   databasePath: string;
-  /** TCP peers allowed to set CF-Connecting-IP (the tunnel). */
-  trustedProxies: string[];
+  /** TCP peers allowed to set CF-Connecting-IP (the tunnel): exact IPs or CIDR ranges, parsed once. */
+  trustedProxies: TrustedProxies;
   argon2: Argon2Params;
 }
 
 export class ConfigError extends Error {}
+
+/** TRUSTED_PROXIES: comma-separated exact IPs or CIDR ranges; default 127.0.0.1,::1. Invalid entries stop startup. */
+function parseTrustedProxies(raw: string | undefined): TrustedProxies {
+  const entries = (raw ?? "127.0.0.1,::1")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  try {
+    return TrustedProxies.parse(entries);
+  } catch (e) {
+    throw new ConfigError(e instanceof Error ? e.message : String(e));
+  }
+}
 
 function parseKey32(name: string, raw: string): Buffer {
   const v = raw.trim();
@@ -68,6 +84,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, warn: (msg: str
     production,
     appName: env.APP_NAME?.trim() || "工时账本",
     appOrigin,
+    appHost: new URL(appOrigin).hostname.toLowerCase(),
     csrfHmacKey: Buffer.from(csrf),
     totpEncKey: parseKey32("TOTP_ENC_KEY", need("TOTP_ENC_KEY", () => randomBytes(32).toString("hex"))),
     turnstileSiteKey: env.TURNSTILE_SITE_KEY?.trim() ?? "",
@@ -75,10 +92,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, warn: (msg: str
     webauthnRpId,
     webauthnOrigin,
     databasePath: env.DATABASE_PATH?.trim() || "data/timesheet.db",
-    trustedProxies: (env.TRUSTED_PROXIES ?? "127.0.0.1,::1")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean),
+    trustedProxies: parseTrustedProxies(env.TRUSTED_PROXIES),
     argon2: DEFAULT_ARGON2,
   };
 }

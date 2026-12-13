@@ -1,17 +1,17 @@
 import type { IncomingMessage } from "node:http";
 
-function stripMapped(ip: string): string {
-  return ip.startsWith("::ffff:") && ip.includes(".") ? ip.slice(7) : ip;
-}
+const stripMapped = normalizeMapped;
+
+import { normalizeMapped, type TrustedProxies } from "./trusted-proxies";
 
 /**
  * Real client IP (contract section 8 #14): CF-Connecting-IP is trusted only when the TCP peer is one of
- * TRUSTED_PROXIES (the cloudflared tunnel). Otherwise the peer address is used, so the header cannot be spoofed.
+ * TRUSTED_PROXIES (the cloudflared tunnel; exact IPs or CIDR ranges). Otherwise the peer address is used, so the header cannot be spoofed.
  */
-export function clientIp(req: IncomingMessage, trustedProxies: readonly string[]): string {
+export function clientIp(req: IncomingMessage, trustedProxies: TrustedProxies): string {
   const peer = stripMapped(req.socket.remoteAddress ?? "");
   const header = req.headers["cf-connecting-ip"];
-  if (typeof header === "string" && header.trim() && trustedProxies.includes(peer)) return stripMapped(header.trim());
+  if (typeof header === "string" && header.trim() && trustedProxies.has(peer)) return stripMapped(header.trim());
   return peer || "unknown";
 }
 

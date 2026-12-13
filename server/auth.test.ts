@@ -158,7 +158,7 @@ test("Turnstile with no secret configured rejects every login (real verifier, fa
       const r = await new Client(h).post("/api/auth/login", { email: "a@b.test", password: PASSWORD, turnstileToken: "tok" });
       assert.equal(r.body.error.code, "turnstile_failed");
     },
-    { turnstile: createTurnstileVerifier(null) },
+    { turnstile: createTurnstileVerifier(null, "ts.example.test") },
   ));
 
 test("login lockout: 5 failures per account -> 429 with Retry-After and details.retryAfterSeconds; unknown accounts too", () =>
