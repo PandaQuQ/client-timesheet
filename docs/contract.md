@@ -42,7 +42,7 @@
 2. **修改申请响应包装**：§5.5 中所有返回单个修改申请的成功响应（创建的 `201`，详情、撤回、批准、驳回的 `200`）都包装为 `{changeRequest}`；列表仍为 `{items, nextCursor}`（见 §5.5）。
 3. **收据元数据**：reimbursement JSON 增加 `receipt: {mime, sizeBytes} | null`，没有 `receiptFileId` 时为 `null`；`mime` 是 `image/jpeg`、`image/png`、`image/webp`、`application/pdf` 之一。客户端文件名仍然不存储、不返回（见 §5.4）。
 4. **时间校验 422 的原因**：`startedAt`/`endedAt` 的时间校验 `422 validation_failed`（结束不晚于开始、晚于服务器当前分钟）在 `details.field` 之外增加 `details.reason: 'before_start' | 'after_now'`：`endedAt <= startedAt` → `before_start`；任何时间晚于服务器当前分钟 → `after_now`。适用于管理员新建、管理员修改和修改申请 `proposedDiff`（见 §5.3、§5.5、§5.6）。
-5. **管理员不能批自己的报销**：`POST /api/admin/reimbursements/:id/decision` 中，管理员**批准**自己的报销返回 `403 self_approval_forbidden`；**驳回**自己的报销可以。只有一个管理员时，他自己的报销没有人能批准（见 §5.6）。
+5. **管理员不能审自己的修改申请和报销**：本人的修改申请和本人的报销，**批准和驳回**都返回 `403 self_approval_forbidden`，按 §4 执行。只有一个管理员时，他自己的修改申请和报销没有人能审批（见 §5.5、§5.6）。
 6. **管理员修改没有可改字段**：管理员 PATCH 工时或报销时，如果请求体里没有任何可改字段、只有 `reason`（以及 `expectedVersion`），返回 `422 validation_failed {field:'body'}`（见 §5.6）。
 7. **总计的 `userIds`**：`GET /api/admin/totals` 的 `userIds` 里有不存在的用户 id 时，返回 `422 validation_failed {field:'userIds'}`；省略 `userIds` 表示统计全部用户（见 §5.6）。
 8. **员工在列表接口里传别人的 id**：员工在列表接口里传别人的 `userId` 或 `requesterId`，返回 `404 not_found`；传自己的 id 可以；员工不传时只返回自己的记录（见 §5.3、§5.4、§5.5）。
@@ -434,7 +434,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 | GET /api/change-requests/:id | 会话 | — | 含 `proposedDiff`、`appliedBefore`、`appliedAfter` |
 | POST /api/change-requests/:id/withdraw | employee（申请人） | — | `200`；`409 change_request_not_pending` |
 | POST /api/change-requests/:id/approve | admin | `{note?}` | `200`；`409 target_changed`、`409 change_request_not_pending`、`403 self_approval_forbidden`；**v1.1** 应用 diff 后与同一用户其他记录重叠 → `409 entry_overlap`，`details.conflicting:{id, startedAt, endedAt}`，申请保持 pending |
-| POST /api/change-requests/:id/reject | admin | `{note}`（必填） | `200`；`409 change_request_not_pending` |
+| POST /api/change-requests/:id/reject | admin | `{note}`（必填） | `200`；`409 change_request_not_pending`；**v1.5**：驳回本人的修改申请 → `403 self_approval_forbidden` |
 
 **v1.2 新增** changeRequest JSON：`{id, requesterId, targetKind, targetId, op, proposedDiff, baseVersion, reason, status, reviewerId, reviewNote, appliedBefore, appliedAfter, createdAt, decidedAt}`。
 - `targetKind`：`'time_entry' | 'reimbursement'`；`op`：`'update' | 'void'`；`status`：`'pending' | 'approved' | 'rejected' | 'withdrawn'`。
@@ -442,6 +442,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 - `reviewerId` 即审批的管理员（approved/rejected 时非 null）；`reviewNote` 是审批备注（rejected 时非 null）。未写入的可空字段为 `null`。
 - 创建、列表项、详情，以及撤回、批准、驳回的 `200` 都返回 changeRequest；列表为 `{items:[changeRequest], nextCursor}`。
 - **v1.5**：所有返回单个修改申请的成功响应都包装为 `{changeRequest}`：创建返回 `201 {changeRequest}`；详情（`GET /api/change-requests/:id`）、撤回、批准、驳回返回 `200 {changeRequest}`。列表仍为 `{items:[changeRequest], nextCursor}`，列表项是 changeRequest 本身。
+- **v1.5**：管理员批准或驳回本人的修改申请（申请的 `requesterId` 是调用者自己），都返回 `403 self_approval_forbidden`。因此只有一个管理员时，他自己的修改申请没有人能审批。
 - **v1.5**：reimbursement 的 `proposedDiff` 白名单增加 `category`，规则同创建（必须在枚举内，不能为 `null`），否则 `422 validation_failed {field:'category'}`。
 
 `proposedDiff` 字段白名单：time_entry →`startedAt, endedAt, project, note`；reimbursement →`amountMinor, currency, expenseDate, description, receiptFileId`（**v1.5**：加 `category`）。其他字段 → `422 validation_failed`。diff 必须至少改动一个值，且按直接修改相同的规则校验（区间、重叠、金额范围）。
@@ -459,7 +460,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 | PATCH /api/admin/time-entries/:id | admin | `{startedAt?, endedAt?, project?, note?, reason, expectedVersion?}` | `200 entry`；写审计 before/after；`409 entry_overlap`（**v1.1** 带 `details.conflicting`）、`409 version_conflict` |
 | POST /api/admin/time-entries/:id/void | admin | `{reason}` | `200`，status=void，不参与汇总 |
 | PATCH /api/admin/reimbursements/:id | admin | 同 `5.5 白名单 + `reason`（**v1.5**：白名单含 `category`，可以修改） | `200`，写审计 |
-| POST /api/admin/reimbursements/:id/decision | admin | `{decision:'approved'|'rejected', note?}` | `200` |
+| POST /api/admin/reimbursements/:id/decision | admin | `{decision:'approved'|'rejected', note?}` | `200`；**v1.5**：批准或驳回自己的报销 → `403 self_approval_forbidden` |
 | GET /api/admin/audit-log | admin | `?actorUserId=&action=&targetKind=&targetId=&from=&to=&limit=&cursor=` | `{items:[auditRow], nextCursor}`，按时间倒序 |
 | GET /api/admin/totals | admin | `?userIds=a,b&from=&to=` | `totals` 结构（`6`），含真实 userId |
 | GET /api/admin/settings、PATCH | admin | `{ledgerTimezone}` | IANA 校验，写审计（**v1.4**：M3） |
@@ -469,7 +470,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 - 管理员新建、修改、作废工时和修改报销时，`reason` 必填，1–500 个字符；管理员新建、修改的 `startedAt`、`endedAt` 受 §5.3 的「不得晚于当前分钟」规则约束。
 - **v1.5**：管理员新建、修改工时时，时间校验的 `422 validation_failed` 带 `details.reason`（`'before_start'` 或 `'after_now'`），规则见 §5.3 的 v1.5 说明。
 - `POST /api/admin/reimbursements/:id/decision` 可以重复做：已经 approved 或 rejected 的报销可以再次审批；每次决定都写审计，并使 `version+1`。
-- **v1.5**：`POST /api/admin/reimbursements/:id/decision` 中，管理员**批准**自己的报销（报销的 `userId` 是调用者自己）返回 `403 self_approval_forbidden`；管理员**驳回**自己的报销可以。因此只有一个管理员时，他自己的报销没有人能批准。
+- **v1.5**：`POST /api/admin/reimbursements/:id/decision` 中，管理员审批自己的报销（报销的 `userId` 是调用者自己）时，`decision` 为 `approved` 或 `rejected` 都返回 `403 self_approval_forbidden`。因此只有一个管理员时，他自己的报销没有人能审批。
 - **v1.5**：`PATCH /api/admin/time-entries/:id` 和 `PATCH /api/admin/reimbursements/:id` 的请求体里如果没有任何可改字段（工时：`startedAt`、`endedAt`、`project`、`note`；报销：§5.5 白名单里的字段），只有 `reason`（以及工时的 `expectedVersion`），返回 `422 validation_failed`，`details.field = 'body'`。
 - **v1.5**：`GET /api/admin/totals` 的 `userIds` 里有不存在的用户 id 时，返回 `422 validation_failed`，`details.field = 'userIds'`；省略 `userIds` 表示统计全部用户。
 - **v1.4**：管理员修改或作废已经是 `void` 的工时记录或报销（`PATCH /api/admin/time-entries/:id`、`POST /api/admin/time-entries/:id/void`、`PATCH /api/admin/reimbursements/:id`、`POST /api/admin/reimbursements/:id/decision`），返回 `422 validation_failed`，`details.field = 'status'`。
