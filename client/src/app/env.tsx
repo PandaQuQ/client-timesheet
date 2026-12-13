@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { MeResponse } from "@shared/contract";
+import type { AdminApi } from "../api/admin";
 import type { createClockApi } from "../api/clock";
 import type { ServerClock } from "../api/server-clock";
 import type { TimesheetApi } from "../api/timesheet";
@@ -9,6 +10,8 @@ import { localDate } from "./time";
 export interface AppEnv {
   ts: TimesheetApi;
   clock: ReturnType<typeof createClockApi>;
+  /** Admin endpoints; the server answers 404 to employees, and employees never reach the admin routes. */
+  admin: AdminApi;
   serverClock: ServerClock;
   /** Device clock (epoch ms). Only ever used through serverClock for anything shown. */
   now: () => number;

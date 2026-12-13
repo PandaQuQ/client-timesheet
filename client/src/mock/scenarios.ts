@@ -7,10 +7,12 @@ import { createMockBackend, type MockBackend, type MockReimbursement, type MockS
 
 export const U_ADMIN = "01JUSERADMIN0000000000000A";
 export const U_B = "01JUSEREMPLOYEE00000000000B";
+export const U_C = "01JUSEREMPLOYEE00000000000C";
 
 const users: MockUser[] = [
   { id: U_ADMIN, email: "admin.a@example.test", displayName: "成员 A", role: "admin", timezone: "Europe/London", status: "active" },
   { id: U_B, email: "member.b@example.test", displayName: "成员 B", role: "employee", timezone: "Europe/London", status: "active" },
+  { id: U_C, email: "member.c@example.test", displayName: "成员 C", role: "employee", timezone: "Europe/London", status: "active" },
 ];
 
 export function entry(id: string, userId: string, startedAt: string, endedAt: string | null, version = 1): TimeEntry {
@@ -160,6 +162,16 @@ export function scenario(id: string): Scenario {
       Object.assign(c, { status: "rejected", reviewerId: U_ADMIN, reviewNote: "饮料不在报销范围内。", decidedAt: "2026-12-12T20:05:00Z" });
       return { ...base, hash: "#/reimbursements/" + R.dinner };
     }
+    case "23a":
+    case "23b":
+    case "23c":
+    case "23d":
+    case "23d-open":
+    case "24a":
+    case "25a":
+    case "25b":
+    case "25a-void":
+      return adminScenario(id, s, base);
     default:
       return base;
   }
@@ -170,4 +182,59 @@ export function backendFor(sc: Scenario, deviceNow: () => number = () => Date.no
   const t0 = deviceNow();
   const start = Date.parse(sc.serverAt);
   return createMockBackend({ meId: sc.meId, now: () => start + (deviceNow() - t0), state: sc.state });
+}
+
+export const A = {
+  cThu: "01JENTRYC00000000000001210",
+  cReimb: "01JREIMBC000000000000000C1",
+  aFri: "01JENTRYA00000000000001205",
+  bEarly: "01JENTRYB0000000000000EARL",
+  bOpen: "01JENTRYB0000000000000OPEN",
+  crCThu: "01JCRC000000000000000C1210",
+  crCReimb: "01JCRC0000000000000000CR01",
+  crAFri: "01JCRA000000000000000A1205",
+};
+
+/**
+ * Admin screens (PR B): 成员 A reviews. Queue as drawn in 23a: B's 12-09 shift, C's 12-10 shift, C's 12-11
+ * reimbursement and an old request of A's own (made before A became admin), which A cannot decide.
+ */
+function adminScenario(id: string, s: MockState, base: Scenario): Scenario {
+  s.changeRequests = s.changeRequests.filter((c) => c.id === CR.wed || c.status !== "pending");
+  s.entries.push(entry(A.cThu, U_C, "2026-12-10T09:30:00Z", "2026-12-10T14:30:00Z"));
+  s.entries.push(entry(A.aFri, U_ADMIN, "2026-12-05T09:00:00Z", "2026-12-05T17:00:00Z"));
+  s.reimbursements.push({ ...reimb(A.cReimb, 840, "2026-12-11", "回程车票", "submitted", "2026-12-11T20:00:00Z"), userId: U_C });
+  s.changeRequests.push(
+    cr({ id: A.crCThu, requesterId: U_C, targetId: A.cThu, proposedDiff: { startedAt: "2026-12-10T09:00:00Z" }, reason: "早到了半小时。", status: "pending", createdAt: "2026-12-12T09:10:00Z" }),
+    cr({ id: A.crCReimb, requesterId: U_C, targetKind: "reimbursement", targetId: A.cReimb, proposedDiff: { amountMinor: 1240 }, reason: "漏了回程车票。", status: "pending", createdAt: "2026-12-12T09:30:00Z" }),
+    cr({ id: A.crAFri, requesterId: U_ADMIN, targetId: A.aFri, proposedDiff: { endedAt: "2026-12-05T17:30:00Z" }, reason: "会后留了一会儿。", status: "pending", createdAt: "2026-12-04T20:15:00Z" }),
+  );
+  s.audit.push(
+    { id: "01JAUDIT000000000000000002", at: "2026-12-12T14:05:00Z", actorUserId: U_ADMIN, actorKind: "user", action: "time_entry.updated", targetKind: "time_entry", targetId: E.fri, before: { startedAt: "2026-12-11T08:30:00Z", endedAt: "2026-12-11T17:00:00Z" }, after: { startedAt: "2026-12-11T09:00:00Z", endedAt: "2026-12-11T17:00:00Z" }, meta: { reason: "按现场签到表更正。" }, ip: null, userAgent: null },
+    { id: "01JAUDIT000000000000000001", at: "2026-12-11T17:02:00Z", actorUserId: U_B, actorKind: "user", action: "time_entry.clock_out", targetKind: "time_entry", targetId: E.fri, before: null, after: { startedAt: "2026-12-11T08:30:00Z", endedAt: "2026-12-11T17:00:00Z" }, meta: null, ip: null, userAgent: null },
+  );
+  const admin = { ...base, meId: U_ADMIN, hash: "#/review" };
+  switch (id) {
+    case "23c":
+      s.entries.find((e) => e.id === E.wed)!.version = 2;
+      return admin;
+    case "23d":
+      s.entries.push(entry(A.bEarly, U_B, "2026-12-10T02:00:00Z", "2026-12-10T02:45:00Z"));
+      return admin;
+    case "23d-open":
+      s.entries.push(entry(A.bOpen, U_B, "2026-12-10T02:10:00Z", null));
+      return admin;
+    case "24a":
+      return { ...admin, hash: "#/members/" + U_B };
+    case "25a":
+      return { ...admin, hash: "#/members/" + U_B + "/entries/" + E.fri };
+    case "25b":
+      s.entries.push(entry(E.extra, U_B, "2026-12-11T17:15:00Z", "2026-12-11T18:00:00Z"));
+      return { ...admin, hash: "#/members/" + U_B + "/entries/" + E.fri };
+    case "25a-void":
+      s.entries.find((e) => e.id === E.fri)!.status = "void";
+      return { ...admin, hash: "#/members/" + U_B + "/entries/" + E.fri };
+    default:
+      return admin;
+  }
 }
