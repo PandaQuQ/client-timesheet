@@ -406,3 +406,18 @@ test("passkey enrol sends {response} and options {}; the rotated csrfToken from 
   assert.deepEqual(JSON.parse(t.net.calls[2].body!), { response: { id: "cred-1", type: "public-key", response: { attestationObject: "att" } } });
   assert.equal(t.net.api.getCsrfToken(), "rotated");
 });
+
+test("register turnstile_failed: SPEC copy, the code is kept, widget reset, the retry carries a fresh token", async () => {
+  const t = makeEnv({ replies: [errorReply(400, "turnstile_failed"), errorReply(409, "email_taken")] });
+  withHandoff(t);
+  render(<RegisterPage env={t.env} />);
+  await fillAccount();
+  fireEvent.click(btn("下一步"));
+  await screen.findByText("人机验证没通过，请刷新页面再试。");
+  assert.notEqual(t.env.storage.getItem("timesheet.signup"), null, "the signup code stays for the retry");
+  await waitFor(() => assert.equal(btn("下一步").disabled, false));
+  fireEvent.click(btn("下一步"));
+  await screen.findByText("这个邮箱已经注册过了。");
+  assert.equal(JSON.parse(t.net.calls[0].body!).turnstileToken, "tok-1");
+  assert.equal(JSON.parse(t.net.calls[1].body!).turnstileToken, "tok-2");
+});

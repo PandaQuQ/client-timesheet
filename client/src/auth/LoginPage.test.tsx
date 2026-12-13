@@ -439,3 +439,15 @@ test("passkey failures: a server 500 gets the fallback line, a bad assertion get
   fireEvent.click(screen.getByRole("button", { name: "用通行密钥验证" }));
   assert.equal((await screen.findByRole("alert")).textContent, "通行密钥没有验证通过，请再试一次。");
 });
+
+test("login turnstile_failed (e.g. hostname mismatch on the server): SPEC copy, widget reset, the retry carries a fresh token", async () => {
+  const t = makeEnv({ replies: [errorReply(400, "turnstile_failed"), errorReply(401, "invalid_credentials")] });
+  render(<LoginPage env={t.env} />);
+  await fillAndLogin();
+  assert.equal((await screen.findByRole("alert")).textContent, "人机验证没通过，请刷新页面再试。");
+  await waitFor(() => assert.equal(submitButton("登录").disabled, false));
+  fireEvent.click(submitButton("登录"));
+  await waitFor(() => assert.equal(t.net.calls.length, 2));
+  assert.equal(JSON.parse(t.net.calls[0].body!).turnstileToken, "tok-1");
+  assert.equal(JSON.parse(t.net.calls[1].body!).turnstileToken, "tok-2");
+});

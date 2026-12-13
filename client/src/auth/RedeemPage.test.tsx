@@ -171,3 +171,17 @@ test("turnstile_failed and network failures are shown, the code stays", async ()
   await waitFor(() => assert.equal(screen.getByRole("alert").textContent, "出了点问题，请稍后再试。"));
   assert.equal((screen.getByLabelText("码") as HTMLInputElement).value, CODE);
 });
+
+test("redeem turnstile_failed: SPEC copy, widget reset, the retry carries a fresh token", async () => {
+  const t = makeEnv({ replies: [errorReply(400, "turnstile_failed"), errorReply(400, "invalid_code")] });
+  render(<RedeemPage env={t.env} />);
+  type("码", CODE);
+  await waitFor(() => assert.equal(btn("下一步").disabled, false));
+  fireEvent.click(btn("下一步"));
+  assert.equal((await screen.findByRole("alert")).textContent, "人机验证没通过，请刷新页面再试。");
+  await waitFor(() => assert.equal(btn("下一步").disabled, false));
+  fireEvent.click(btn("下一步"));
+  await waitFor(() => assert.equal(t.net.calls.length, 2));
+  assert.equal(JSON.parse(t.net.calls[0].body!).turnstileToken, "tok-1");
+  assert.equal(JSON.parse(t.net.calls[1].body!).turnstileToken, "tok-2");
+});
