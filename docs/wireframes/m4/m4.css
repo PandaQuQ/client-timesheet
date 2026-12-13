@@ -1,0 +1,73 @@
+/* Hallmark · v2.0.0 · shape: app screen · copy: verbatim from SPEC, gaps listed in README · theme: custom (by request: the shipped client of PandaQuQ/client-timesheet, every token from client/src/styles.css) · posture: restrained · nav: none on the share page, the client's three-item nav on admin pages · footer: none · hero: settled · surface: absolute */
+/* critique: wireframes of a read-only page for a client and its admin screens, inside an existing system; nothing is re-themed, only the layout rules the client does not have yet (tabs, day table, bars, check rows). Dashed gold tags are wireframe annotations, not UI. */
+/* Hallmark · answered · 15: the client's own CSS (client.css) is copied untouched and carries no stamp; this file holds the stamp. */
+/* Hallmark · waive · 24b: spacing follows the shipped client's own scale (6, 10, 14, 18px), not the 4px scale; wireframes must match the client. */
+/* Hallmark · answered · F3: .dayhead and .dayrow are table rows, not display heads. */
+
+.wf { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px dashed var(--gold); border-radius: 6px; font-size: 11px; line-height: 1.6; font-weight: 600; color: var(--warn); vertical-align: middle; white-space: nowrap; }
+.card > .wf, .dialog > .wf, .codebox .wf { justify-self: start; margin-left: 0; }
+
+/* share page: its own narrower frame, no app nav */
+.shell.share { max-width: 920px; }
+body.public .top { max-width: 920px; }
+.shell.share .head h1 { overflow-wrap: anywhere; }
+
+.ptabs { display: flex; gap: 4px; padding: 4px; max-width: 100%; background: var(--tab-bg); border-radius: 999px; overflow-x: auto; scrollbar-width: none; justify-self: start; }
+.ptabs a { flex: none; display: inline-flex; align-items: center; padding: 8px 16px; border-radius: 999px; color: var(--ink); text-decoration: none; font-size: 14px; white-space: nowrap; }
+.ptabs a.on { background: var(--navy); color: var(--on-navy); font-weight: 600; }
+@media (max-width: 719px) { .ptabs { justify-self: stretch; } }
+
+.dbar { display: block; height: 4px; border-radius: 2px; background: var(--tab-bg); overflow: clip; }
+.dbar > i { display: block; height: 100%; width: var(--w); border-radius: 2px; background: var(--navy); }
+.list > li .dbar.full { margin-top: 4px; }
+.sumline.grand { padding-top: 14px; border-top: 1px solid var(--line); }
+.sumline .big { font-variant-numeric: tabular-nums; }
+
+/* day table: one markup, a list on phones and a table from 720px */
+.daytable { display: grid; gap: 0; }
+.dayhead { display: none; }
+.dayrows { list-style: none; margin: 0; padding: 0; }
+.dayrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; align-items: baseline; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.dayrow:first-child { padding-top: 2px; }
+.dayrow:last-child { border-bottom: 0; padding-bottom: 2px; }
+.dayrow .dd { grid-column: 1; grid-row: 1; font-weight: 600; }
+.dayrow .dt { grid-column: 2; grid-row: 1; font-weight: 700; text-align: right; }
+.dayrow .ucs { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; gap: 0 14px; font-size: 13px; color: var(--muted); }
+.dayrow .uc.z { display: none; }
+.dayrow .uc b { font-weight: 600; color: var(--ink); }
+.dayrow.zero .dd, .dayrow.zero .dt { color: var(--muted); font-weight: 400; }
+.dayrow.zero .ucs { display: none; }
+@media (min-width: 720px) {
+  .dayhead, .dayrow { grid-template-columns: 6rem repeat(var(--n), minmax(0, 1fr)) 5rem; gap: 0 10px; align-items: baseline; }
+  .dayhead { display: grid; padding: 0 0 8px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+  .dayhead .hc, .dayrow .uc, .dayrow .dt { text-align: right; }
+  .dayrow .ucs { display: contents; }
+  .dayrow .dd, .dayrow .dt { grid-column: auto; grid-row: auto; }
+  .dayrow .uc { font-size: 14px; color: var(--ink); white-space: nowrap; }
+  .dayrow .uc b { font-weight: 400; }
+  .dayrow .uc .un { display: none; }
+  .dayrow .uc.z { display: block; }
+  .dayrow .uc.z b { color: var(--muted); font-weight: 400; }
+  .dayrow.zero .ucs { display: contents; }
+  .dayrow.zero .uc { color: var(--muted); }
+}
+
+.empty p { max-width: 44ch; }
+.split-note { margin-top: 2px; }
+.card.calm { gap: 8px; padding: 28px 22px; }
+.card.calm h1 { font-size: 24px; }
+
+/* admin: check rows, link box, list rows */
+.chklist { display: grid; gap: 6px; }
+.chk { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); }
+.chk .box { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid var(--muted); background: var(--field); color: var(--on-navy); }
+.chk.on { border-color: var(--navy); background: var(--info-bg); }
+.chk.on .box { background: var(--navy); border-color: var(--navy); }
+.chk .tag { margin-left: auto; }
+.fld .chk { margin-top: 2px; }
+.url-code { font-size: 15px; font-weight: 600; color: var(--ink); line-height: 1.5; }
+.lede { max-width: 52ch; text-wrap: balance; }
+.entries .t .wf { margin-left: 8px; }
+.list .s.meta + .s.meta { margin-top: 0; }
+.card > .wf { margin-top: -4px; }
+.dialog .actions.end .copywrap { align-items: stretch; }
