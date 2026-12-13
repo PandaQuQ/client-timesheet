@@ -3,6 +3,7 @@ import path from "node:path";
 import { baseHeaders, entryForPath, htmlHeaders, API_HEADERS, type Entry } from "./security-headers";
 import type { Services } from "./services";
 import { contextMiddleware, ctx } from "./http/context";
+import { closeAbandonedUpload } from "./files/upload";
 import { ApiError } from "./http/errors";
 import { logServerError } from "./http/logger";
 import { authRoutes } from "./routes/auth";
@@ -62,6 +63,7 @@ function apiRouter(s: Services): express.Router {
     if (!(err instanceof ApiError)) logServerError(s.log, c?.requestId ?? "-", req.method, req.originalUrl, err);
     if (res.headersSent) return;
     if (e.headers) res.set(e.headers);
+    if (e.status === 413 || e.status === 422) closeAbandonedUpload(req, res);
     res.status(e.status).json({ error: { code: e.code, message: e.message, requestId: c?.requestId, ...(e.details ? { details: e.details } : {}) } });
   };
   api.use(onError);
