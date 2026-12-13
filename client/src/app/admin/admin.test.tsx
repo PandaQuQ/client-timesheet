@@ -43,7 +43,7 @@ test("23a: approve applies the change, removes the card and updates the badge", 
   const t = renderApp("23a");
   await waitFor(() => assert.ok(card(A.crCThu)));
   fireEvent.click(within(card(A.crCThu)).getByRole("button", { name: "批准" }));
-  await waitFor(() => assert.equal(screen.queryByTestId("cr-" + A.crCThu), null));
+  await waitFor(() => assert.ok(screen.queryByTestId("cr-" + A.crCThu) === null, "card should be gone"));
   assert.equal(t.backend.state.entries.find((e) => e.id === A.cThu)!.startedAt, "2026-12-10T09:00:00Z");
   const nav = screen.getByRole("navigation", { name: "主导航" });
   assert.match(within(nav).getByRole("link", { name: /审批/ }).textContent!, /审批3/);
@@ -58,7 +58,7 @@ test("23b: reject needs a note (contract), and the note goes to the member", asy
   await screen.findByText("请写一下驳回理由。");
   fireEvent.change(within(card(CR.wed)).getByLabelText("驳回理由（必填）"), { target: { value: "现场签到表上是 02:00。" } });
   fireEvent.click(within(card(CR.wed)).getByRole("button", { name: "确认驳回" }));
-  await waitFor(() => assert.equal(screen.queryByTestId("cr-" + CR.wed), null));
+  await waitFor(() => assert.ok(screen.queryByTestId("cr-" + CR.wed) === null, "card should be gone"));
   const c = t.backend.state.changeRequests.find((x) => x.id === CR.wed)!;
   assert.equal(c.status, "rejected");
   assert.equal(c.reviewNote, "现场签到表上是 02:00。");

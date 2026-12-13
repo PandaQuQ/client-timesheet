@@ -48,7 +48,17 @@ function cr(over: Partial<ChangeRequest> & Pick<ChangeRequest, "id" | "targetId"
   };
 }
 
-function reimb(id: string, amountMinor: number, expenseDate: string, description: string, status: MockReimbursement["status"], createdAt: string, receipt: string | null = null): MockReimbursement {
+function reimb(
+  id: string,
+  amountMinor: number,
+  expenseDate: string,
+  description: string,
+  status: MockReimbursement["status"],
+  createdAt: string,
+  receipt: string | null = null,
+  category: MockReimbursement["category"] = "other",
+  meta: MockReimbursement["receipt"] = null,
+): MockReimbursement {
   return {
     id,
     userId: U_B,
@@ -57,6 +67,8 @@ function reimb(id: string, amountMinor: number, expenseDate: string, description
     expenseDate,
     description,
     receiptFileId: receipt,
+    category,
+    receipt: receipt ? (meta ?? { mime: "image/jpeg", sizeBytes: 348160 }) : null,
     status,
     decidedBy: status === "submitted" ? null : U_ADMIN,
     decidedAt: status === "submitted" ? null : createdAt,
@@ -88,14 +100,14 @@ export function baseState(): MockState {
       cr({ id: CR.dinner, targetKind: "reimbursement", targetId: R.dinner, proposedDiff: { amountMinor: 1620 }, reason: "漏算了一杯饮料。", status: "pending", createdAt: "2026-12-12T18:20:00Z" }),
     ],
     reimbursements: [
-      reimb(R.tube, 840, "2026-12-11", "去现场的地铁票", "submitted", "2026-12-11T19:00:00Z", "01JFILE00000000000000000F1"),
-      reimb(R.dinner, 1420, "2026-12-09", "加班晚餐", "approved", "2026-12-10T08:00:00Z", "01JFILE00000000000000000F2"),
-      reimb(R.taxi, 2200, "2026-12-08", "打车回家", "approved", "2026-12-09T08:00:00Z"),
-      reimb(R.print, 650, "2026-12-05", "打印材料", "rejected", "2026-12-06T08:00:00Z"),
+      reimb(R.tube, 840, "2026-12-11", "去现场的地铁票", "submitted", "2026-12-11T19:00:00Z", "01JFILE00000000000000000F1", "transport", { mime: "application/pdf", sizeBytes: 1258291 }),
+      reimb(R.dinner, 1420, "2026-12-09", "加班晚餐", "approved", "2026-12-10T08:00:00Z", "01JFILE00000000000000000F2", "meals", { mime: "image/jpeg", sizeBytes: 204800 }),
+      reimb(R.taxi, 2200, "2026-12-08", "打车回家", "approved", "2026-12-09T08:00:00Z", null, "transport"),
+      reimb(R.print, 650, "2026-12-05", "打印材料", "rejected", "2026-12-06T08:00:00Z", null, "supplies"),
       reimb(R.voided, 990, "2026-12-04", "重复提交", "void", "2026-12-05T08:00:00Z"),
     ],
     files: [
-      { id: "01JFILE00000000000000000F1", mime: "image/jpeg", sizeBytes: 319488, ownerUserId: U_B },
+      { id: "01JFILE00000000000000000F1", mime: "application/pdf", sizeBytes: 1258291, ownerUserId: U_B },
       { id: "01JFILE00000000000000000F2", mime: "image/jpeg", sizeBytes: 204800, ownerUserId: U_B },
     ],
     audit: [],

@@ -5,18 +5,22 @@ import { useCountdown } from "../../auth/countdown";
 import { Fld } from "../ChangeRequestSheet";
 import { APP_COPY, overlapText } from "../copy";
 import { serverNowMs, useEnv } from "../env";
-import { failedField, isRedirecting, overlapOf, pageErrorText } from "../errors";
+import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "../errors";
 import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, stampLabel, toIsoMinute, zonedToUtcMs } from "../time";
 import { Back, Diff, LoadError, Loading, Notice } from "../ui";
 import { ADMIN_COPY } from "./copy";
 import { memberHref } from "./MemberHours";
 import { memberEntryHref, nameOf } from "./ReviewPage";
 
+/** Fields the change log shows; durationMinutes and status are derived and appear only when they really changed (v1.5). */
 const TIME_KEYS: [keyof TimeEntry, string][] = [
   ["startedAt", ADMIN_COPY.start],
   ["endedAt", ADMIN_COPY.end],
   ["note", ADMIN_COPY.note],
+  ["durationMinutes", ADMIN_COPY.duration],
+  ["status", ADMIN_COPY.status],
 ];
+const STATUS_LABEL: Record<string, string> = { open: "进行中", closed: "已结束", void: "已作废" };
 /**
  * Audit action names are not listed in the contract (PR notes); these are the ones the screens know. Unknown actions
  * show only their before/after changes.
@@ -31,6 +35,8 @@ const ACTION_LABEL: Record<string, string> = {
 function show(key: string, v: unknown, tz: string): string {
   if (v == null || v === "") return "—";
   if ((key === "startedAt" || key === "endedAt") && typeof v === "string") return hm(v, tz);
+  if (key === "durationMinutes" && typeof v === "number") return fmtMinutes(v);
+  if (key === "status" && typeof v === "string") return STATUS_LABEL[v] ?? v;
   return String(v);
 }
 
@@ -172,7 +178,6 @@ export function EditEntry({ userId, entryId }: { userId: string; entryId: string
       if (isRedirecting(err)) return;
       const conflict = overlapOf(err);
       const field = failedField(err);
-      const why = err instanceof ApiError ? err.details?.reason : undefined;
       if (conflict) {
         setErrors({
           end: (
@@ -193,8 +198,7 @@ export function EditEntry({ userId, entryId }: { userId: string; entryId: string
       } else if (field === "status") {
         setVoided(true);
       } else if (field === "startedAt" || field === "endedAt") {
-        const value = field === "startedAt" ? startMs : endMs;
-        const text = why === "after_now" || (why === undefined && value > nowMinute) ? APP_COPY.notInFuture : field === "endedAt" ? APP_COPY.endBeforeStart : APP_COPY.fieldInvalid;
+        const text = timeErrorText(err);
         setErrors(field === "startedAt" ? { start: text } : { end: text });
       } else if (field === "reason") {
         setErrors({ reason: ADMIN_COPY.reasonRequired });

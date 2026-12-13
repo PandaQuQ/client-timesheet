@@ -1,4 +1,5 @@
 import type {
+  ChangeRequestResponse,
   ChangeRequest,
   CreateChangeRequestRequest,
   CreateReimbursementRequest,
@@ -28,9 +29,9 @@ export interface ChangeRequestQuery {
  * Contract 5.5 wraps the create response as {changeRequest}; for withdraw / approve / reject it only says "200 returns
  * changeRequest". Accept both the bare object and the wrapper until the contract pins it (PR notes).
  */
-export function unwrapChangeRequest(body: unknown): ChangeRequest {
-  if (body && typeof body === "object" && "changeRequest" in body) return (body as { changeRequest: ChangeRequest }).changeRequest;
-  return body as ChangeRequest;
+/** v1.5: every single-change-request response is {changeRequest}; lists stay Paged<ChangeRequest>. */
+export function unwrapChangeRequest(body: ChangeRequestResponse): ChangeRequest {
+  return body.changeRequest;
 }
 
 const seg = (id: string) => encodeURIComponent(id);
@@ -52,10 +53,10 @@ export function createTimesheetApi(api: ApiClient) {
       form.append("file", file, name);
       return api.post<UploadedFile>("/api/files", form);
     },
-    createChangeRequest: async (body: CreateChangeRequestRequest) => unwrapChangeRequest(await api.post<unknown>("/api/change-requests", body)),
+    createChangeRequest: async (body: CreateChangeRequestRequest) => unwrapChangeRequest(await api.post<ChangeRequestResponse>("/api/change-requests", body)),
     listChangeRequests: (q: ChangeRequestQuery = {}) => api.get<Paged<ChangeRequest>>("/api/change-requests", { query: { ...q } }),
-    getChangeRequest: async (id: Id) => unwrapChangeRequest(await api.get<unknown>("/api/change-requests/" + seg(id))),
-    withdrawChangeRequest: async (id: Id) => unwrapChangeRequest(await api.post<unknown>("/api/change-requests/" + seg(id) + "/withdraw", {})),
+    getChangeRequest: async (id: Id) => unwrapChangeRequest(await api.get<ChangeRequestResponse>("/api/change-requests/" + seg(id))),
+    withdrawChangeRequest: async (id: Id) => unwrapChangeRequest(await api.post<ChangeRequestResponse>("/api/change-requests/" + seg(id) + "/withdraw", {})),
   };
 }
 

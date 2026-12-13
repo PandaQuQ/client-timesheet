@@ -3,9 +3,9 @@ import type { ChangeRequest, Reimbursement, TimeEntry, UserSummary } from "@shar
 import { ApiError } from "../../api/errors";
 import { useCountdown } from "../../auth/countdown";
 import { Fld } from "../ChangeRequestSheet";
-import { APP_COPY } from "../copy";
+import { APP_COPY, CATEGORY_LABEL, receiptLine } from "../copy";
 import { useEnv } from "../env";
-import { failedField, isRedirecting, overlapOf, pageErrorText } from "../errors";
+import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "../errors";
 import { dayLabel, fmtMinutes, hm, localDate, mdLabel, rangeLabel, stampLabel } from "../time";
 import { Diff, LoadError, Loading, money, Notice, Tag } from "../ui";
 import { ADMIN_COPY, notApprovedOverlap } from "./copy";
@@ -47,10 +47,12 @@ function diffRows(cr: ChangeRequest, target: Target, tz: string): { k: string; b
   if (target?.kind === "reimbursement") {
     const r = target.reimbursement;
     if (cr.op === "void") return [{ k: "报销", before: money(r.amountMinor, r.currency), after: ADMIN_COPY.voidAfter }];
+    if (typeof d.category === "string" && d.category !== r.category && d.category in CATEGORY_LABEL)
+      rows.push({ k: "类别", before: CATEGORY_LABEL[r.category], after: CATEGORY_LABEL[d.category as keyof typeof CATEGORY_LABEL] });
     if (typeof d.amountMinor === "number") rows.push({ k: "金额", before: money(r.amountMinor, r.currency), after: money(d.amountMinor, typeof d.currency === "string" ? d.currency : r.currency) });
     if (typeof d.expenseDate === "string") rows.push({ k: "日期", before: mdLabel(r.expenseDate), after: mdLabel(d.expenseDate) });
     if (typeof d.description === "string") rows.push({ k: "说明", before: r.description, after: d.description });
-    if ("receiptFileId" in d) rows.push({ k: "凭证", before: r.receiptFileId ? APP_COPY.receiptAttached : APP_COPY.noReceipt, after: d.receiptFileId ? APP_COPY.receiptAttached : APP_COPY.noReceipt });
+    if ("receiptFileId" in d) rows.push({ k: "凭证", before: r.receipt ? receiptLine(r.receipt) : r.receiptFileId ? APP_COPY.receiptAttached : APP_COPY.noReceipt, after: d.receiptFileId ? APP_COPY.receiptAttached : APP_COPY.noReceipt });
   }
   return rows;
 }
@@ -94,7 +96,7 @@ function RequestCard({ item, users, onDone, onRefresh }: { item: Item; users: Ma
     else if (e instanceof ApiError && e.is("self_approval_forbidden")) setSelfRefused(true);
     else if (e instanceof ApiError && e.is("too_many_attempts")) countdown.start(e.retryAfterSeconds);
     else if (field === "startedAt" || field === "endedAt")
-      setNotice({ kind: "text", text: "没批准：" + (e instanceof ApiError && e.details?.reason === "after_now" ? APP_COPY.notInFuture : APP_COPY.fieldInvalid) });
+      setNotice({ kind: "text", text: "没批准：" + timeErrorText(e) });
     else setNotice({ kind: "text", text: pageErrorText(e) ?? APP_COPY.generic });
   };
 
@@ -139,6 +141,11 @@ function RequestCard({ item, users, onDone, onRefresh }: { item: Item; users: Ma
         <div className="who2">
           <h2>{titleOf(item, who, env.tz)}</h2>
           <span className="muted small">{stampLabel(cr.createdAt, env.tz)} 提交</span>
+          {target?.kind === "reimbursement" && (
+            <span className="muted small">
+              {CATEGORY_LABEL[target.reimbursement.category]} · {target.reimbursement.receipt ? receiptLine(target.reimbursement.receipt) : APP_COPY.noReceipt}
+            </span>
+          )}
         </div>
         <Tag tone="warn">{ADMIN_COPY.pendingTag}</Tag>
       </div>
@@ -263,12 +270,11 @@ export function ReviewPage() {
     void load();
   }, [load]);
 
-  const done = (id: string) =>
-    setItems((xs) => {
-      const next = (xs ?? []).filter((x) => x.cr.id !== id);
-      pendingCount.set(next.length);
-      return next;
-    });
+  const done = (id: string) => {
+    const next = (items ?? []).filter((x) => x.cr.id !== id);
+    setItems(next);
+    pendingCount.set(next.length);
+  };
 
   return (
     <main className="shell">

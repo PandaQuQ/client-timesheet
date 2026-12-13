@@ -128,6 +128,20 @@ test("13a: a server 422 {field:'endedAt'} lands under 下班 without the backend
   assert.doesNotMatch(document.body.textContent ?? "", /mock|req_/);
 });
 
+test("13a: 422 copy comes from details.reason (v1.5), not from the device clock", async () => {
+  const t = renderApp("13d");
+  fireEvent.click(await screen.findByRole("button", { name: "申请修改" }));
+  const sheet = await screen.findByRole("dialog");
+  fireEvent.change(within(sheet).getByLabelText("下班"), { target: { value: "17:30" } });
+  fireEvent.change(within(sheet).getByLabelText("原因（必填）"), { target: { value: "x" } });
+  t.backend.failNext("POST /api/change-requests", { status: 422, code: "validation_failed", details: { field: "endedAt", reason: "after_now" } });
+  fireEvent.click(within(sheet).getByRole("button", { name: "提交申请" }));
+  await within(sheet).findByText("不能晚于现在。");
+  t.backend.failNext("POST /api/change-requests", { status: 422, code: "validation_failed", details: { field: "endedAt", reason: "before_start" } });
+  fireEvent.click(within(sheet).getByRole("button", { name: "提交申请" }));
+  await within(sheet).findByText("下班时间要晚于上班时间。");
+});
+
 test("13f: withdrawn request puts the tag back to 已提交 and shows the withdrawn line", async () => {
   renderApp("13f");
   await screen.findByRole("button", { name: "申请修改" });

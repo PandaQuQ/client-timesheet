@@ -56,6 +56,8 @@ export const ADMIN_COPY = {
   start: "上班",
   end: "下班",
   note: "备注",
+  duration: "时长",
+  status: "状态",
 } as const;
 
 /** 23d: 「没批准：和 02:00–02:45 那条记录重叠。」 / 「没批准：和 09:00 开始、还在进行的那条记录重叠。」 (SPEC §12.2) */

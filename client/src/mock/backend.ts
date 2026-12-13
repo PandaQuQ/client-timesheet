@@ -118,7 +118,13 @@ export function createMockBackend(opts: MockBackendOptions) {
     return { id: c.id, status: c.status, updatedAt: (c.decidedAt ?? c.createdAt).slice(0, 17) + "00Z" };
   }
   const entryOut = (e: TimeEntry): TimeEntry => ({ ...e, latestChangeRequest: latest("time_entry", e.id) });
-  const reimbOut = (r: MockReimbursement): MockReimbursement => ({ ...r, latestChangeRequest: latest("reimbursement", r.id) });
+  /** v1.5 receipt meta follows receiptFileId (seeded rows may carry their own meta for files not in state.files). */
+  const receiptOf = (r: MockReimbursement) => {
+    if (!r.receiptFileId) return null;
+    const f = state.files.find((x) => x.id === r.receiptFileId);
+    return f ? { mime: f.mime, sizeBytes: f.sizeBytes } : r.receipt;
+  };
+  const reimbOut = (r: MockReimbursement): MockReimbursement => ({ ...r, receipt: receiptOf(r), latestChangeRequest: latest("reimbursement", r.id) });
 
   function ownEntry(id: Id): TimeEntry {
     const e = state.entries.find((x) => x.id === id);
@@ -147,10 +153,11 @@ export function createMockBackend(opts: MockBackendOptions) {
 
   function checkTimes(startedAt: string, endedAt: string | null) {
     const minute = Date.parse(nowMinute());
-    if (Date.parse(startedAt) > minute) throw new HttpError("validation_failed", { field: "startedAt" });
+    // v1.5: after_now wins over before_start.
+    if (Date.parse(startedAt) > minute) throw new HttpError("validation_failed", { field: "startedAt", reason: "after_now" });
     if (endedAt !== null) {
-      if (Date.parse(endedAt) <= Date.parse(startedAt)) throw new HttpError("validation_failed", { field: "endedAt" });
-      if (Date.parse(endedAt) > minute) throw new HttpError("validation_failed", { field: "endedAt" });
+      if (Date.parse(endedAt) > minute) throw new HttpError("validation_failed", { field: "endedAt", reason: "after_now" });
+      if (Date.parse(endedAt) <= Date.parse(startedAt)) throw new HttpError("validation_failed", { field: "endedAt", reason: "before_start" });
     }
   }
 
@@ -207,9 +214,11 @@ export function createMockBackend(opts: MockBackendOptions) {
   }
 
   const ENTRY_DIFF = ["startedAt", "endedAt", "project", "note"];
-  const REIMB_DIFF = ["amountMinor", "currency", "expenseDate", "description", "receiptFileId"];
+  const REIMB_DIFF = ["amountMinor", "currency", "expenseDate", "description", "receiptFileId", "category"];
+  const CATEGORY_VALUES = ["transport", "meals", "lodging", "supplies", "other"];
 
   function validateReimbFields(r: Partial<MockReimbursement>) {
+    if (r.category !== undefined && !CATEGORY_VALUES.includes(r.category)) throw new HttpError("validation_failed", { field: "category" });
     if (r.amountMinor !== undefined && (!Number.isInteger(r.amountMinor) || r.amountMinor <= 0 || r.amountMinor > 100000000))
       throw new HttpError("validation_failed", { field: "amountMinor" });
     if (r.currency !== undefined && !/^[A-Z]{3}$/.test(r.currency)) throw new HttpError("validation_failed", { field: "currency" });
@@ -364,7 +373,7 @@ export function createMockBackend(opts: MockBackendOptions) {
     if (method === "POST" && path === "/api/reimbursements") {
       const b = (body ?? {}) as Partial<MockReimbursement>;
       for (const k of Object.keys(b)) if (!REIMB_DIFF.includes(k)) throw new HttpError("validation_failed", { field: k });
-      for (const k of ["amountMinor", "currency", "expenseDate", "description"] as const)
+      for (const k of ["amountMinor", "currency", "expenseDate", "description", "category"] as const)
         if (b[k] === undefined) throw new HttpError("validation_failed", { field: k });
       validateReimbFields(b);
       const r: MockReimbursement = {
@@ -374,7 +383,9 @@ export function createMockBackend(opts: MockBackendOptions) {
         currency: b.currency!,
         expenseDate: b.expenseDate!,
         description: b.description!,
+        category: b.category!,
         receiptFileId: b.receiptFileId ?? null,
+        receipt: null,
         status: "submitted",
         decidedBy: null,
         decidedAt: null,
@@ -461,13 +472,13 @@ export function createMockBackend(opts: MockBackendOptions) {
       const cr = state.changeRequests.find((c) => c.id === decodeURIComponent(crPath[1]));
       if (!cr || (!isAdmin() && cr.requesterId !== meId)) throw new HttpError("not_found");
       const action = crPath[2];
-      if (method === "GET" && !action) return [200, cr];
+      if (method === "GET" && !action) return [200, { changeRequest: cr }];
       if (method === "POST" && action === "withdraw") {
         if (cr.requesterId !== meId) throw new HttpError("not_found");
         if (cr.status !== "pending") throw new HttpError("change_request_not_pending");
         cr.status = "withdrawn";
         cr.decidedAt = nowStamp();
-        return [200, cr];
+        return [200, { changeRequest: cr }];
       }
       if (method === "POST" && (action === "approve" || action === "reject")) {
         if (!isAdmin()) throw new HttpError("not_found");
@@ -481,7 +492,7 @@ export function createMockBackend(opts: MockBackendOptions) {
           cr.reviewerId = meId;
           cr.reviewNote = note;
           cr.decidedAt = nowStamp();
-          return [200, cr];
+          return [200, { changeRequest: cr }];
         }
         if (cr.requesterId === meId) throw new HttpError("self_approval_forbidden");
         const { before, after } = applyDiff(cr);
@@ -492,7 +503,7 @@ export function createMockBackend(opts: MockBackendOptions) {
         cr.appliedAfter = after;
         cr.decidedAt = nowStamp();
         audit("change_request.approved", cr.targetKind, cr.targetId, before, after, { change_request_id: cr.id });
-        return [200, cr];
+        return [200, { changeRequest: cr }];
       }
     }
 
@@ -513,12 +524,17 @@ export function createMockBackend(opts: MockBackendOptions) {
       // v1.5: nothing that actually changes -> 422 {field:'body'}, no audit row
       const changedKeys = ENTRY_DIFF.filter((k) => b[k] !== undefined && b[k] !== (e as unknown as Record<string, unknown>)[k]);
       if (changedKeys.length === 0) throw new HttpError("validation_failed", { field: "body" });
-      const before = { ...e };
+      const prev = { ...e } as unknown as Record<string, unknown>;
       for (const k of changedKeys) (e as unknown as Record<string, unknown>)[k] = b[k];
+      if (e.endedAt && e.status === "open") e.status = "closed";
       if (e.endedAt) e.durationMinutes = Math.round((Date.parse(e.endedAt) - Date.parse(e.startedAt)) / 60000);
       e.version += 1;
       e.updatedAt = nowMinute();
-      audit("time_entry.updated", "time_entry", e.id, before, { ...e }, { reason: b.reason });
+      // v1.5 + PM: audit only values that really changed, derived durationMinutes / status included only when they changed
+      const next = e as unknown as Record<string, unknown>;
+      const logged = [...changedKeys, "durationMinutes", "status"].filter((k) => prev[k] !== next[k]);
+      const pick = (o: Record<string, unknown>) => Object.fromEntries(logged.map((k) => [k, o[k] ?? null]));
+      audit("time_entry.updated", "time_entry", e.id, pick(prev), pick(next), { reason: b.reason });
       return [200, entryOut(e)];
     }
     if (method === "GET" && path === "/api/admin/audit-log") {

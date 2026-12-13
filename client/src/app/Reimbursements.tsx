@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import type { ChangeRequest, Reimbursement } from "@shared/contract";
+import type { ChangeRequest, Reimbursement, ReimbursementCategory } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
-import { APP_COPY, withdrawnLine } from "./copy";
+import { APP_COPY, CATEGORIES, CATEGORY_LABEL, receiptLine, withdrawnLine } from "./copy";
 import { Fld, parseAmount, ReimbursementChangeSheet } from "./ChangeRequestSheet";
 import { serverToday, useEnv } from "./env";
 import { failedField, isRedirecting, pageErrorText } from "./errors";
@@ -23,7 +23,7 @@ export function reimbursementStatus(status: string): { text: string; tone: Tone 
 const visible = (r: Reimbursement) => r.status !== "void";
 
 function titleOf(r: Reimbursement): { title: string; sub: string } {
-  return { title: r.description || "报销", sub: mdLabel(r.expenseDate) };
+  return { title: r.description || "报销", sub: CATEGORY_LABEL[r.category] + " · " + mdLabel(r.expenseDate) };
 }
 
 /** 16b: left tag = the reimbursement's own status, right tag only while a change request is pending. */
@@ -120,7 +120,8 @@ export function ReimbursementNew() {
   const [text, setText] = useState("");
   const [receipt, setReceipt] = useState<{ id: string; name: string; size: number } | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [errors, setErrors] = useState<{ date?: string; amount?: string; text?: string; receipt?: string; form?: string }>({});
+  const [category, setCategory] = useState<ReimbursementCategory | "">("");
+  const [errors, setErrors] = useState<{ date?: string; amount?: string; category?: string; text?: string; receipt?: string; form?: string }>({});
   const [busy, setBusy] = useState(false);
   const countdown = useCountdown(env.now);
 
@@ -149,15 +150,17 @@ export function ReimbursementNew() {
     const next: typeof errors = {};
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) next.date = APP_COPY.dateRequired;
     if (minor === null) next.amount = APP_COPY.amountInvalid;
+    if (!category) next.category = APP_COPY.categoryRequired;
     if (!text.trim()) next.text = APP_COPY.descriptionRequired;
     setErrors(next);
-    if (Object.keys(next).length || minor === null) return;
+    if (Object.keys(next).length || minor === null || !category) return;
     setBusy(true);
     try {
       const r = await env.ts.createReimbursement({
         amountMinor: minor,
         currency: "GBP",
         expenseDate: date,
+        category,
         description: text.trim(),
         ...(receipt ? { receiptFileId: receipt.id } : {}),
       });
@@ -168,6 +171,7 @@ export function ReimbursementNew() {
       if (field === "amountMinor") setErrors({ amount: APP_COPY.amountInvalid });
       else if (field === "expenseDate") setErrors({ date: APP_COPY.fieldInvalid });
       else if (field === "description") setErrors({ text: APP_COPY.fieldInvalid });
+      else if (field === "category") setErrors({ category: APP_COPY.categoryRequired });
       else if (field === "receiptFileId") setErrors({ receipt: APP_COPY.fieldInvalid });
       else if (e instanceof ApiError && e.is("too_many_attempts")) countdown.start(e.retryAfterSeconds);
       else setErrors({ form: pageErrorText(e) ?? APP_COPY.generic });
@@ -197,6 +201,20 @@ export function ReimbursementNew() {
             )}
           </Fld>
         </div>
+        <Fld label={APP_COPY.category} error={errors.category}>
+          {(id, d) => (
+            <select id={id} value={category} onChange={(e) => setCategory(e.target.value as ReimbursementCategory)} aria-describedby={d} aria-invalid={errors.category ? true : undefined}>
+              <option value="" disabled>
+                {APP_COPY.categoryPick}
+              </option>
+              {CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {CATEGORY_LABEL[c]}
+                </option>
+              ))}
+            </select>
+          )}
+        </Fld>
         <Fld label="说明" error={errors.text}>
           {(id, d) => <textarea id={id} value={text} maxLength={280} onChange={(e) => setText(e.target.value)} aria-describedby={d} />}
         </Fld>
@@ -264,8 +282,10 @@ export function ReimbursementNew() {
 }
 
 function crMoneyDiff(cr: ChangeRequest, r: Reimbursement) {
-  const d = cr.proposedDiff as { amountMinor?: number; expenseDate?: string; description?: string };
+  const d = cr.proposedDiff as { amountMinor?: number; expenseDate?: string; description?: string; category?: ReimbursementCategory };
   const rows: { k: string; ka: string; before: string; after: string }[] = [];
+  /* Only when the category actually changes: 「餐饮 → 交通」. */
+  if (d.category && d.category !== r.category) rows.push({ k: "类别 改前", ka: "类别 改后", before: CATEGORY_LABEL[r.category], after: CATEGORY_LABEL[d.category] });
   if (typeof d.amountMinor === "number") rows.push({ k: "金额 改前", ka: "金额 改后", before: money(r.amountMinor, r.currency), after: money(d.amountMinor, r.currency) });
   if (d.expenseDate) rows.push({ k: "日期 改前", ka: "日期 改后", before: mdLabel(r.expenseDate), after: mdLabel(d.expenseDate) });
   if (typeof d.description === "string") rows.push({ k: "说明 改前", ka: "说明 改后", before: r.description || "—", after: d.description || "—" });
@@ -349,10 +369,14 @@ export function ReimbursementDetail({ id }: { id: string }) {
       <div className="card">
         <ul className="list">
           <li>
+            <span className="t">{APP_COPY.category}</span>
+            <span className="s">{CATEGORY_LABEL[item.category]}</span>
+          </li>
+          <li>
             <span className="t">凭证</span>
             {item.receiptFileId ? (
               <a className="s" href={"/api/files/" + encodeURIComponent(item.receiptFileId)} download>
-                {APP_COPY.receiptAttached}
+                {item.receipt ? receiptLine(item.receipt) : APP_COPY.receiptAttached}
               </a>
             ) : (
               <span className="s">{APP_COPY.noReceipt}</span>

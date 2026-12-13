@@ -144,7 +144,7 @@ export function MemberHours({ userId }: { userId: string }) {
                     <div className="main">
                       <span className="t">
                         {dayLabel(localDate(e.startedAt, env.tz))}
-                        {open ? <Tag tone="info">{ADMIN_COPY.running}</Tag> : <Tag tone={tag.tone}>{tag.text}</Tag>}
+                        {open ? <Tag tone="warn">{ADMIN_COPY.running}</Tag> : <Tag tone={tag.tone}>{tag.text}</Tag>}
                       </span>
                       <span className="s">
                         {rangeLabel(e.startedAt, e.endedAt, env.tz)}

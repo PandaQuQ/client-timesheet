@@ -2,6 +2,7 @@ import type {
   AdminPatchTimeEntryRequest,
   AuditRow,
   ChangeRequest,
+  ChangeRequestResponse,
   DateString,
   Id,
   Paged,
@@ -29,8 +30,8 @@ export function createAdminApi(api: ApiClient) {
   return {
     users: () => api.get<Paged<UserSummary>>("/api/users", { query: { limit: 200 } }),
     pendingChangeRequests: () => api.get<Paged<ChangeRequest>>("/api/change-requests", { query: { status: "pending", limit: 200 } }),
-    approve: async (id: Id, body: ReviewRequest = {}) => unwrapChangeRequest(await api.post<unknown>("/api/change-requests/" + seg(id) + "/approve", body)),
-    reject: async (id: Id, body: ReviewRequest) => unwrapChangeRequest(await api.post<unknown>("/api/change-requests/" + seg(id) + "/reject", body)),
+    approve: async (id: Id, body: ReviewRequest = {}) => unwrapChangeRequest(await api.post<ChangeRequestResponse>("/api/change-requests/" + seg(id) + "/approve", body)),
+    reject: async (id: Id, body: ReviewRequest) => unwrapChangeRequest(await api.post<ChangeRequestResponse>("/api/change-requests/" + seg(id) + "/reject", body)),
     /** v1.4: void entries are excluded unless status 'void' is passed (admin lists too). */
     entries: (userId: Id, from: DateString, to: DateString) =>
       api.get<Paged<TimeEntry>>("/api/time-entries", { query: { userId, from, to, limit: 200 } }),
