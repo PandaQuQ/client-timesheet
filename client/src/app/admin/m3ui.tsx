@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Notice, Sheet, Tag } from "../ui";
 import { M3_COPY } from "./m3copy";
 
@@ -91,21 +91,40 @@ export function OnceCode({ body, kind, code, until }: { body: string; kind: stri
 
 /** Copy button; after copying it shows a tick (no extra wording). */
 export function CopyButton({ label, text, copy, primary }: { label: string; text: string; copy(t: string): Promise<void>; primary?: boolean }) {
-  const [done, setDone] = useState(false);
+  const [state, setState] = useState<"idle" | "done" | "failed">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
   return (
-    <button
-      type="button"
-      className={primary ? "btn" : "btn ghost"}
-      onClick={() => {
-        void copy(text).then(
-          () => setDone(true),
-          () => setDone(false),
-        );
-      }}
-    >
-      {done && <Svg d="M5 12.5l4.5 4.5L19 7.5" />}
-      {label}
-    </button>
+    <span className="copywrap">
+      <button
+        type="button"
+        className={primary ? "btn" : "btn ghost"}
+        onClick={() => {
+          void copy(text).then(
+            () => {
+              setState("done");
+              if (timer.current) clearTimeout(timer.current);
+              timer.current = setTimeout(() => setState("idle"), 2000);
+            },
+            () => setState("failed"),
+          );
+        }}
+      >
+        {state === "done" && <Svg d="M5 12.5l4.5 4.5L19 7.5" />}
+        {state === "done" ? M3_COPY.copied : label}
+      </button>
+      {/* Screen readers hear 「已复制」 from this hidden live region; the button itself stays a normal button. */}
+      <span className="sr-only" role="status">
+        {state === "done" ? M3_COPY.copied : ""}
+      </span>
+      {state === "failed" && (
+        <span className="small muted copyfail" role="status">
+          {M3_COPY.copyFailed}
+        </span>
+      )}
+    </span>
   );
 }
 

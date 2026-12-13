@@ -6,7 +6,7 @@ import { failedField, pageErrorText } from "../errors";
 import { stampLabel } from "../time";
 import { Back, FieldMessage, LoadError, Loading, Notice, Sheet, Tag, type Tone } from "../ui";
 import { RoleTag } from "./Members";
-import { M3_COPY, hoursOption, resetCodeShownTitle, ROLE_LABEL, signupKindLine, validUntil } from "./m3copy";
+import { M3_COPY, hoursOption, resetRowTitle, ROLE_LABEL, signupKindLine, validUntil } from "./m3copy";
 import { Chips, CopyButton, OnceCode, PanelSheet, Seg } from "./m3ui";
 
 type Kind = RegistrationCodeItem["kind"];
@@ -112,7 +112,7 @@ export function CodesPage({ kind }: { kind: Kind }) {
               const tag = STATUS_TAG[c.status];
               // 22a row title: the preset name; a code without one shows 「注册码」 (not in SPEC or wireframes, see PR notes)
               const title =
-                c.kind === "password_reset" ? resetCodeShownTitle(users.get(c.targetUserId ?? "")?.displayName ?? "") : (c.presetDisplayName ?? M3_COPY.tabSignup);
+                c.kind === "password_reset" ? resetRowTitle(users.get(c.targetUserId ?? "")?.displayName) : (c.presetDisplayName ?? M3_COPY.tabSignup);
               return (
                 <li key={c.id} className="stack-m">
                   <div className="main">

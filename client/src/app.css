@@ -180,6 +180,8 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
 .tz-field:focus-visible, .search:focus-within, .tzlist .tz:focus-visible { outline: 2px solid var(--navy-2); outline-offset: 2px; }
 .tz-field:active, .tzlist .tz:active { opacity: 0.85; }
 @media (max-width: 719px) {
+  .dialog .actions.end .copywrap { flex: 1 1 auto; }
+  .copywrap > .btn { width: 100%; }
   .setrow { grid-template-columns: minmax(0, 1fr); }
   .setrow .act { justify-items: start; text-align: left; }
   .dialog .actions.end { justify-content: stretch; }
@@ -187,3 +189,7 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
 }
 .seg > button { border: 0; background: transparent; color: inherit; font: inherit; }
 .seg > a { text-decoration: none; color: inherit; }
+
+/* M3 copy button: tick + 「已复制」 for 2s; failure line under the button */
+.copywrap { display: inline-flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; }
+.copyfail { display: block; max-width: 220px; }

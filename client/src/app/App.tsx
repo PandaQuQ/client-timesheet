@@ -89,7 +89,7 @@ export function Shell({ env, route }: { env: AppEnv; route: Route }) {
   else if (isAdmin && route.name === "review") page = <ReviewPage />;
   else if (isAdmin && route.name === "members") page = <MembersPage />;
   else if (isAdmin && route.name === "member") page = <MemberHours userId={route.userId} />;
-  else if (isAdmin && route.name === "memberManage") page = <MemberDetail userId={route.userId} />;
+  else if (isAdmin && route.name === "memberManage") page = <MemberDetail key={route.userId} userId={route.userId} />;
   else if (isAdmin && route.name === "codes") page = <CodesPage kind={route.kind} />;
   else if (isAdmin && route.name === "settings") page = <SettingsPage />;
   else if (isAdmin && route.name === "memberEntry") page = <EditEntry userId={route.userId} entryId={route.entryId} />;

@@ -3,6 +3,7 @@ import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { U_B } from "../../mock/scenarios";
+import { resetRowTitle } from "./m3copy";
 import { renderApp } from "../test-support";
 import { pendingCount } from "./pending";
 import { inviteLink } from "./Codes";
@@ -374,4 +375,59 @@ test("tzChangeLine shows old ICU names in the current spelling", () => {
   assert.equal(tzChangeLine({ before: { ledgerTimezone: "Europe/Kiev" }, after: { ledgerTimezone: "Asia/Calcutta" } }), "基辅 → 加尔各答");
   assert.equal(tzChangeLine({ before: null, after: null }), null);
   assert.equal(tzChangeIanaLine({ before: { ledgerTimezone: "Europe/Kiev" }, after: { ledgerTimezone: "Asia/Calcutta" } }), "Europe/Kyiv → Asia/Kolkata");
+});
+
+test("review: switching member clears the previous member's name error", async () => {
+  const t = renderApp("m3-20d-disabled");
+  await screen.findByText("登录邮箱 member.e@example.test");
+  fireEvent.change(screen.getByLabelText("显示名"), { target: { value: "成员 B" } });
+  fireEvent.click(btn("保存"));
+  await screen.findByText(/这个名字已经有人用了/);
+  t.go("#/members/" + U_B + "/manage");
+  await screen.findByText("登录邮箱 member.b@example.test");
+  assert.ok(!screen.queryByText(/这个名字已经有人用了/));
+  assert.equal((screen.getByLabelText("显示名") as HTMLInputElement).value, "成员 B");
+});
+
+test("review: 最近的修改 failing to load does not fail the settings page", async () => {
+  renderApp("m3-29e", { setup: (b) => b.failNext("GET /api/admin/audit-log", { status: 500, code: "internal_error" }) });
+  await screen.findByText(/这个时区现在是/);
+  assert.ok(screen.getByText("会影响什么"));
+  assert.ok(!screen.queryByText("出了点问题，请稍后再试。"));
+});
+
+test("review: a reset code whose member name is unknown is titled 重置码", () => {
+  assert.equal(resetRowTitle(undefined), "重置码");
+  assert.equal(resetRowTitle("成员 B"), "成员 B 的重置码");
+});
+
+async function openResetShown() {
+  await screen.findByText("登录邮箱 member.b@example.test");
+  fireEvent.click(btn("生成重置码"));
+  fireEvent.click(within(dialog()).getByRole("button", { name: "生成重置码" }));
+  await screen.findByText("只显示这一次");
+}
+
+test("review: copy shows the tick and 已复制 for 2s, then the label returns", async () => {
+  renderApp("m3-20c-reset-new");
+  await openResetShown();
+  fireEvent.click(within(dialog()).getByRole("button", { name: "复制重置码" }));
+  await within(dialog()).findByText("已复制", { selector: "button" });
+  const button = within(dialog()).getByRole("button", { name: "已复制" });
+  assert.equal(button.getAttribute("role"), null);
+  assert.ok(!button.querySelector("[role=status]"));
+  assert.ok(button.querySelector("svg"));
+  const live = button.parentElement!.querySelector('[role="status"]')!;
+  assert.ok(live && live !== button && live.classList.contains("sr-only"));
+  assert.equal(live.textContent, "已复制");
+  await within(dialog()).findByRole("button", { name: "复制重置码" }, { timeout: 3500 });
+});
+
+test("review: a failed copy shows the manual-copy line under the button", async () => {
+  renderApp("m3-20c-reset-new", { copyFails: true });
+  await openResetShown();
+  fireEvent.click(within(dialog()).getByRole("button", { name: "复制重置码" }));
+  const line = await within(dialog()).findByText("没复制成功，请手动选中上面的码复制。");
+  assert.equal(line.getAttribute("role"), "status");
+  assert.ok(within(dialog()).getByRole("button", { name: "复制重置码" }));
 });

@@ -60,7 +60,8 @@ export function SettingsPage() {
       setPicked(s.ledgerTimezone);
       setZones(orderTimezones(tz.timezones));
       setUsers(new Map(us.items.map((u) => [u.id, u])));
-      await loadAudit();
+      // 「最近的修改」 failing must not take down the rest of the page.
+      await loadAudit().catch(() => setAudit([]));
     } catch (e) {
       const t = pageErrorText(e);
       if (t) setError(t);

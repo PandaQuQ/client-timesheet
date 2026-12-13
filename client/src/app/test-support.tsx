@@ -10,6 +10,8 @@ export interface RenderOptions {
   deviceSkewMs?: number;
   hash?: string;
   setup?(backend: MockBackend): void;
+  /** Make copying reject, to test the copy-failure line. */
+  copyFails?: boolean;
 }
 
 /** Renders the whole app over the typed mock backend for a screen scenario (client/src/mock/scenarios.ts). */
@@ -44,7 +46,10 @@ export function renderApp(id: string, opts: RenderOptions = {}) {
       listeners.forEach((f) => f());
     },
     assign: (u) => navigations.push(u),
-    copyText: async (t) => void copied.push(t),
+    copyText: async (t) => {
+      if (opts.copyFails) throw new Error("denied");
+      copied.push(t);
+    },
     origin: "https://timesheet.example.test",
   };
   render(<App deps={deps} />);

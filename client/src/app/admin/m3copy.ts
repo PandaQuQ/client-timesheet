@@ -104,6 +104,8 @@ export const M3_COPY = {
   codeShownBody: "关掉后看不到完整的码。现在复制，或直接复制邀请链接。",
   copyCode: "复制注册码",
   copyInvite: "复制邀请链接",
+  copied: "已复制",
+  copyFailed: "没复制成功，请手动选中上面的码复制。",
 
   // 22a / 22b
   codesTitle: "注册码",
@@ -159,6 +161,8 @@ export const promoteTitle = (name: string) => "把 " + name + " 设为管理员�
 export const demoteTitle = (name: string) => "把 " + name + " 降为员工？";
 export const resetCodeTitle = (name: string) => "给 " + name + " 生成重置码";
 export const resetCodeShownTitle = (name: string) => name + " 的重置码";
+/** 22b row title; a code whose member name is unknown shows 「重置码」. */
+export const resetRowTitle = (name: string | undefined) => (name ? resetCodeShownTitle(name) : "重置码");
 /** 21b: 「注册码，员工，一次性」 */
 export const signupKindLine = (role: "employee" | "admin") => "注册码，" + ROLE_LABEL[role] + "，一次性";
 /** 20c / 21b: 「12-14 16:40 前有效（伦敦时间）」, the bracket following the ledger timezone from M3 on. */
