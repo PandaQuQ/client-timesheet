@@ -49,6 +49,7 @@
 9. **管理员的工时列表**：管理员调 `GET /api/time-entries` 不带 `userId` 时，返回全部用户的记录（见 §5.3）。
 10. **修改申请的审计归属**：修改申请的审计行挂在目标记录上（`target_kind`/`target_id` 是那条工时记录或报销），修改申请的 id 写在 `meta` 里，这样一条记录的历史是完整的（见 §1.10）。
 11. **总计 `userIds` 的上限**：`GET /api/admin/totals` 的 `userIds` 最多 200 个 id（去重后计数），超过返回 `422 validation_failed {field:'userIds'}`；给了 `userIds` 但去掉空白后为空时，也返回同样的 `422 validation_failed {field:'userIds'}`（见 §5.6）。
+12. **审计日志的 `action` 枚举**：列出 `GET /api/admin/audit-log` 会返回的全部 `action` 值，共 40 个，按 `server/` 实际写入的值列出，并注明各组的 `targetKind`；列表只增不改，以后只会新增；客户端遇到不认识的 `action` 时，退回只显示 before/after（见 §5.6）。
 
 ## 0. 已定事项与约定
 
@@ -478,6 +479,23 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 - **v1.4**：管理员修改或作废已经是 `void` 的工时记录或报销（`PATCH /api/admin/time-entries/:id`、`POST /api/admin/time-entries/:id/void`、`PATCH /api/admin/reimbursements/:id`、`POST /api/admin/reimbursements/:id/decision`），返回 `422 validation_failed`，`details.field = 'status'`。
 
 **v1.2 新增** auditRow JSON：`{id, at, actorUserId, actorKind, action, targetKind, targetId, before, after, meta, ip, userAgent}`。`actorKind`：`'user' | 'cli' | 'system' | 'anonymous'`；`before`、`after`、`meta` 是 JSON 对象或 `null`；可空列为 `null`。审计内容本身按 §1.10 永不记录密码、token、注册码明文、TOTP 密钥、恢复码明文。
+
+**v1.5 新增（第 12 项）** `action` 的取值：`GET /api/admin/audit-log` 返回的 `action` 目前是下面 40 个值之一，按 `server/`（main `7d51df8`）实际写入的值列出。共享类型里对应 `AUDIT_ACTIONS` 和 `AuditAction`；`auditRow.action` 的类型仍是 `string`，因为以后可能新增。
+
+| 类别 | `targetKind` | `action` |
+|---|---|---|
+| 工时 | `time_entry` | `time_entry.clock_in`、`time_entry.clock_out`、`time_entry.admin_created`、`time_entry.admin_edited`、`time_entry.voided` |
+| 报销 | `reimbursement` | `reimbursement.submitted`、`reimbursement.admin_edited`、`reimbursement.approved`、`reimbursement.rejected` |
+| 修改申请 | 目标记录，即 `time_entry` 或 `reimbursement`（v1.5 第 10 项） | `change_request.created`、`change_request.withdrawn`、`change_request.approved`、`change_request.rejected` |
+| 登录与会话 | `user`；`auth.login.failure` 和登录阶段的 `auth.lockout` 没有 targetKind（为 `null`） | `auth.login.success`、`auth.login.failure`、`auth.lockout`、`auth.logout`、`auth.logout_all`、`auth.password_changed`、`auth.mfa.success`、`auth.mfa.failure` |
+| 二步验证 | `user`；`mfa.passkey.added`、`mfa.passkey.removed` 是 `webauthn_credential` | `mfa.totp.enrolled`、`mfa.totp.removed`、`mfa.passkey.added`、`mfa.passkey.removed`、`mfa.recovery.regenerated`、`mfa.recovery.used`、`mfa.reset_by_admin` |
+| 注册码 / 重置码 | `registration_code`；`regcode.failed` 没有 targetKind（为 `null`） | `regcode.created`、`regcode.redeemed`、`regcode.failed`、`regcode.revoked` |
+| 成员 | `user` | `user.created`、`user.display_name_changed`、`user.profile_updated`、`user.role_changed`、`user.password_reset`、`user.sessions_revoked`、`user.disabled`、`user.enabled` |
+
+- `reimbursement.approved` 和 `reimbursement.rejected` 由 `POST /api/admin/reimbursements/:id/decision` 写入，取请求里的 `decision`（只能是 `approved` 或 `rejected`）。
+- 批准 `op:'void'` 的修改申请使记录作废时，写的是 `change_request.approved`，不另写 `time_entry.voided`。
+- `user.disabled`、`user.enabled` 由管理员修改成员状态时写入。
+- 列表**只增不改**：以后只会新增 `action`，不会删除或改名。客户端遇到不认识的 `action` 时，退回只显示 before/after。
 
 **v1.2 新增** totals 接口的响应体：两个接口都**直接返回** §6.2 响应里的 `totals` 对象本身，不外包一层，也不带 §6.2 的 `page` 和 `users`；与展示页共用 §6.3 的同一个计算函数。
 - 结构：`{perUser:[{userId, totalMinutes}], days:[{date, byUser:{[userId]: minutes}, totalMinutes}], grandTotalMinutes}`。

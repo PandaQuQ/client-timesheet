@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v1.5 (docs/contract.md, sha256 prefix ebeb433ba902).
+ * TypeScript types for the backend contract v1.5 (docs/contract.md, sha256 prefix f2c08d4c1cd3).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -655,3 +655,59 @@ export interface AuditRow {
   ip: string | null;
   userAgent: string | null;
 }
+
+/**
+ * v1.5 item 12: every `action` value that GET /api/admin/audit-log can return, as written by server/ on main 7d51df8.
+ * The list only grows (add-only). AuditRow.action stays `string`, so clients must handle unknown actions by falling
+ * back to showing before/after only.
+ */
+export const AUDIT_ACTIONS = [
+  // time entries
+  "time_entry.clock_in",
+  "time_entry.clock_out",
+  "time_entry.admin_created",
+  "time_entry.admin_edited",
+  "time_entry.voided",
+  // reimbursements
+  "reimbursement.submitted",
+  "reimbursement.admin_edited",
+  "reimbursement.approved",
+  "reimbursement.rejected",
+  // change requests (targetKind is the target record)
+  "change_request.created",
+  "change_request.withdrawn",
+  "change_request.approved",
+  "change_request.rejected",
+  // login and sessions
+  "auth.login.success",
+  "auth.login.failure",
+  "auth.lockout",
+  "auth.logout",
+  "auth.logout_all",
+  "auth.password_changed",
+  "auth.mfa.success",
+  "auth.mfa.failure",
+  // second factor
+  "mfa.totp.enrolled",
+  "mfa.totp.removed",
+  "mfa.passkey.added",
+  "mfa.passkey.removed",
+  "mfa.recovery.regenerated",
+  "mfa.recovery.used",
+  "mfa.reset_by_admin",
+  // registration and reset codes
+  "regcode.created",
+  "regcode.redeemed",
+  "regcode.failed",
+  "regcode.revoked",
+  // users
+  "user.created",
+  "user.display_name_changed",
+  "user.profile_updated",
+  "user.role_changed",
+  "user.password_reset",
+  "user.sessions_revoked",
+  "user.disabled",
+  "user.enabled",
+] as const;
+export type AuditAction = (typeof AUDIT_ACTIONS)[number];
