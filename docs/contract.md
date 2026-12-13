@@ -1,7 +1,7 @@
-# client-timesheet 后端数据模型与 API 契约（v1.2）
+# client-timesheet 后端数据模型与 API 契约（v1.3）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
-状态：**v1.2**（待 PM 审批；在 v1.1 基础上只增字段、补全未定义的响应结构，另修正两处笔误和不一致：`weak_password` 统一为 422、`display_name_norm` 的计算方式；不改已有语义）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
+状态：**v1.3**（待 PM 审批；在 v1.2 基础上只增不改，补全 M1 实现中契约未定义的结构和规则；不改已有语义，唯一的权限调整是 `GET /api/users` 改为仅管理员，见 v1.3 变更第 4 条）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
 
 **v1.1 变更**（只增不改，PM 2026-12-13 批准）：
 1. `429 too_many_attempts` 的所有返回都带响应头 `Retry-After`（秒）和 `details.retryAfterSeconds`（整数）；通用提示文案不变。
@@ -16,6 +16,15 @@
 3. 修正：§1.1 `display_name_norm` 改为由应用计算 `NFKC(trim(display_name)).toLowerCase()`，不用 SQLite 的 `lower()`（PM 2026-12-13 定）。
 4. 补全此前未定义的响应结构：注册码列表项、展示页列表项、`changeRequest`、`auditRow`、注册返回的 `user`、两个 totals 接口的响应体、TOTP confirm 的响应。
 5. 补全 `POST /api/auth/webauthn/register/verify` 的响应：`200 {id, createdAt, recoveryCodes: string[] | null}`，规则同 TOTP confirm。
+
+**v1.3 变更**（只增不改，PM 2026-12-13 批准）：
+1. 补全 M1 实现中契约未定义的请求和响应结构：WebAuthn 四个接口的请求、通行密钥列表、重新生成恢复码、`DELETE /api/auth/totp` 的 JSON body（见 §3.1、§3.2、§5.1）。
+2. 新增 `GET /api/auth/session`：`mfa_pending`、`enroll_required`、`active` 三种会话都能调，只返回 `{state, methods, csrfToken}`；没有有效会话时返回 `401 unauthenticated`。`GET /api/me` 不变。
+3. 新增 `500 internal_error`：响应不带堆栈和任何内部信息。
+4. `GET /api/users` 仅管理员可用，员工调用返回 `404`；员工看自己的资料走 `GET /api/me`。
+5. 密码重置码默认 24 小时有效，最长 72 小时；签发新码时撤销该用户旧的有效重置码，每撤销一个写一条 `regcode.revoked`（`kind=password_reset`）。
+6. 会话每次升级为 `active`（`mfa_pending→active` 和 `enroll_required→active`）都换发新的会话 token，防会话固定；`POST /api/auth/totp/confirm` 和 `POST /api/auth/webauthn/register/verify` 的响应增加 `csrfToken`。
+7. 通用规则：管理员专用接口对员工一律返回 `404`。
 
 ## 0. 已定事项与约定
 
@@ -42,6 +51,8 @@
   - CSRF 校验失败（token 不对或缺失、`Origin` 不对）：`403 csrf_invalid`。前端只在收到这个码时重新拉 `/api/me` 再重试一次。
   - 判断顺序：先 401，再 csrf_invalid，再 mfa_required，最后才是资源和角色检查（404 或 403 self_approval_forbidden）。
 - 删除最后一种二步方式另用 `409 mfa_last_method`，不和 `403 mfa_required` 混用。
+- **v1.3**：管理员专用接口（Role 列为 admin 的接口），员工的 active 会话调用一律返回 `404 not_found`，与资源不存在相同，不泄露接口存在性。
+- **v1.3**：未预期的服务端错误返回 `500 internal_error`，错误体仍是统一格式 `{"error":{"code":"internal_error","message":"服务器出错了，请稍后再试","requestId":"..."}}`，**不带**堆栈、SQL、文件路径或任何内部信息；详细错误只写进服务端日志（已脱敏）。
 - SQLite：WAL，`foreign_keys=ON`，`busy_timeout`；金额只存整数最小单位。
 
 ## 1. 实体与表
@@ -224,6 +235,8 @@
 
 **忘记密码**：无邮件通道，管理员生成 `kind=password_reset` 的一次性码（`POST /api/users/:id/password-reset-code`），用户在 `POST /api/auth/password/reset` 兑换；成功后撤销该用户所有会话，下次登录照常过二步。
 
+**v1.3**：密码重置码默认 **24 小时**有效，`expiresInHours` 最长 **72** 小时。为同一用户签发新的重置码时，先撤销该用户旧的、仍有效的重置码；每撤销一个写一条审计 `regcode.revoked`，`details.kind=password_reset`，带 `target_user_id`。因此同一用户同一时刻最多只有一个有效的重置码。
+
 ## 3. 认证
 
 | 项 | 规则 |
@@ -235,6 +248,7 @@
 | 会话时长 | 管理员 **12 小时空闲 / 7 天绝对**；员工 7 天空闲 / 30 天绝对（PM 已同意）；`mfa_pending` / `enroll_required` 状态 10 分钟过期 |
 | CSRF | ①所有非 GET 请求必须带 `X-CSRF-Token`（= HMAC-SHA256(`CSRF_HMAC_KEY`, 会话id)，由 `GET /api/me` 或登录响应给出）；②校验 `Origin` 必须等于 `APP_ORIGIN`，缺失则拒绝；③只接受 `application/json`。登录/注册等无会话的写接口用 ②③ + Turnstile |
 | 登出 | `POST /api/auth/logout` 撤销当前会话并清 cookie；`POST /api/auth/logout-all` 撤销该用户**所有**会话（含当前）；改密码、被停用、被重置二步时同样撤销（改密码时保留当前） |
+| 会话 token 轮换 | **v1.3**：会话每次升级为 `active` 都换发新的会话 token：`mfa_pending→active`（TOTP、恢复码或通行密钥验证通过）和 `enroll_required→active`（绑定第一种二步方式）都换。服务端在同一行会话上替换 `id_hash`，旧 token 立即失效，并通过 `Set-Cookie` 下发新 token；响应里的 `csrfToken` 是按新 token 计算的。防会话固定 |
 | 登录流程 | 密码对 → 若用户已有二步：会话 `mfa_pending`，返回可用方式；若是管理员且未绑：`enroll_required`；否则直接 `active`。`mfa_pending` 会话只能调二步验证接口 |
 | 二步 | TOTP 或 passkey 二选一即可；恢复码是兜底。管理员必须至少一种，**不能删除最后一种**（`409 mfa_last_method`） |
 
@@ -242,7 +256,7 @@
 RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_KEY` 加密入库；同一步长的码只能用一次（`last_used_step`）。
 绑定：`POST /api/auth/totp/enroll` → 返回 `secret` 和 `otpauthUri`（二维码由前端本地生成，不引第三方）；`POST /api/auth/totp/confirm` {code} → 置 confirmed_at，若这是第一种二步则同时返回 10 个恢复码（明文仅此一次）。
 登录验证：`POST /api/auth/mfa/totp` {code}；恢复码：`POST /api/auth/mfa/recovery` {code}（用掉即作废）。
-移除：`DELETE /api/auth/totp` 需当前密码。管理员重置他人二步：`POST /api/users/:id/mfa/reset`（撤销其会话，下次登录进 `enroll_required`，写审计）。
+移除：`DELETE /api/auth/totp` 需当前密码。**v1.3**：当前密码放在 JSON body `{currentPassword}` 里（`Content-Type: application/json`，照常带 CSRF）。管理员重置他人二步：`POST /api/users/:id/mfa/reset`（撤销其会话，下次登录进 `enroll_required`，写审计）。
 
 ### 3.2 Passkey（WebAuthn，一期做，作为第二因素）
 `WEBAUTHN_RP_ID`、`WEBAUTHN_ORIGIN` 由环境变量配置；挑战存 `auth_challenges`（5 分钟、一次性）；`userVerification: required`；校验 `sign_count` 与 origin/rpId；凭据可命名、可撤销；换域名会使 passkey 失效，所以主机名要在上线前定。
@@ -252,6 +266,14 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 | 登录时验证 | `POST /api/auth/webauthn/authenticate/options` → `POST /api/auth/webauthn/authenticate/verify`（需 `mfa_pending` 会话） |
 | 列表 / 删除 | `GET /api/auth/webauthn/credentials`、`DELETE /api/auth/webauthn/credentials/:id` |
 | 恢复码 | `POST /api/auth/recovery-codes/regenerate`（需当前密码 + 一次有效二步）|
+
+**v1.3 新增** WebAuthn 与恢复码接口的请求和响应结构：
+- `POST /api/auth/webauthn/register/options`：请求 `{}`；响应是 WebAuthn 标准的 `PublicKeyCredentialCreationOptions` JSON（由 `@simplewebauthn/server` 生成的格式，二进制字段为 base64url）。
+- `POST /api/auth/webauthn/register/verify`：请求 `{response, name?}`。`response` 是浏览器返回的注册凭据 JSON（`RegistrationResponseJSON`）；`name` 可选，≤60 字，可为 `null`，是用户给这把通行密钥起的名字。响应见 §5.1。
+- `POST /api/auth/webauthn/authenticate/options`：请求 `{}`；响应是 WebAuthn 标准的 `PublicKeyCredentialRequestOptions` JSON。登录二步时需 `mfa_pending` 会话；**v1.3** 重新生成恢复码时，`active` 会话也可以调它来取得挑战。
+- `POST /api/auth/webauthn/authenticate/verify`：请求 `{response}`，`response` 是浏览器返回的断言 JSON（`AuthenticationResponseJSON`）；需 `mfa_pending` 会话。响应同 §5.1 的二步验证：`{state:'active', csrfToken}`。
+- `GET /api/auth/webauthn/credentials`：`{items:[{id, name, transports, createdAt, lastUsedAt}], nextCursor:null}`。`id` 是凭据行 id；`name` 可为 `null`；`transports` 是字符串数组，没有时为 `[]`；`lastUsedAt` 可为 `null`。只列未撤销的凭据，按 `created_at DESC, id DESC` 排序；不分页，`nextCursor` 恒为 `null`。
+- `POST /api/auth/recovery-codes/regenerate`：请求 `{currentPassword, totpCode}` 或 `{currentPassword, webauthnResponse}`，二者必须且只能给一个，否则 `422 validation_failed`。需 `active` 会话。响应 `{recoveryCodes: string[]}`（10 个，明文仅此一次，旧恢复码全部作废）。走通行密钥时，先用 active 会话调 `authenticate/options` 取得挑战，再把断言放进 `webauthnResponse`。
 
 ## 4. 权限矩阵
 
@@ -269,7 +291,7 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 | 撤回修改申请 | — | ○（仅 pending） | — |
 | 批准 / 驳回修改申请、审批报销 | ●（不能批自己的 → `self_approval_forbidden`） | — | — |
 | 成员：加（发码）、改角色、停用/启用 | ● | — | — |
-| 查看成员列表 | ●（全部） | ○（只有自己） | — |
+| 查看成员列表 | ●（全部） | ○（只有自己）→ **v1.3 改为 —**（见下） | — |
 | 注册码：生成 / 查看 / 撤销 | ● | — | — |
 | 展示页：创建 / 查看列表 / 改标题和过期 / 撤销 | ● | — | — |
 | 读展示页内容 | — | — | ◐（只读，仅时长） |
@@ -279,6 +301,8 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 | 改账本时区 | ● | — | — |
 | 汇总（自己） | ● | ○ | — |
 | 汇总（任意成员） | ● | — | — |
+
+**v1.3**：「查看成员列表」改为仅管理员；员工调 `GET /api/users` 返回 `404`，员工看自己的资料走 `GET /api/me`（PM 2026-12-13 定）。
 
 规则：员工的所有查询由服务端在仓储层强制带 `WHERE user_id = :actor`；管理员接口统一挂 `requireRole('admin')`；两者之外的判断（如目标是否属于自己）在每个 handler 内做，**不依赖前端隐藏按钮**。
 
@@ -294,21 +318,22 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 | POST /api/auth/register | — | `{code, email, displayName, password, timezone, turnstileToken}` | `201 {user, session:{state}, csrfToken}`（**v1.2**：`user` = `{id,email,displayName,role,timezone}`，与 `GET /api/me` 的 `user` 相同）；`400 invalid_code`、`409 email_taken`、`422 weak_password`、`422 validation_failed`；**v1.1** `409 display_name_taken` |
 | POST /api/auth/login | — | `{email, password, turnstileToken}` | `{state:'active'|'mfa_pending'|'enroll_required', methods:['totp','webauthn','recovery'], csrfToken}`；`invalid_credentials`、`turnstile_failed`、`too_many_attempts` |
 | POST /api/auth/mfa/totp、/mfa/recovery | mfa_pending | `{code}` | `{state:'active', csrfToken}`；`invalid_mfa_code`、`too_many_attempts` |
-| POST /api/auth/webauthn/authenticate/options、/verify | mfa_pending | WebAuthn 标准结构 | 同上 |
-| POST /api/auth/totp/enroll、/confirm；webauthn/register/*；GET/DELETE credentials；DELETE /api/auth/totp | 会话（含 enroll_required） | 见 `3.1–3.2 | `409 mfa_last_method`（想删最后一种）。**v1.2**：`POST /api/auth/totp/confirm` 成功返回 `200 {confirmedAt, recoveryCodes: string[] | null}`；只有 TOTP 是该用户第一种二步方式时，`recoveryCodes` 才非 null（10 个恢复码，明文仅此一次），否则为 `null`。管理员在 `enroll_required` 状态下 confirm 成功后，会话转为 `active`。**v1.2**：`POST /api/auth/webauthn/register/verify` 成功返回 `200 {id, createdAt, recoveryCodes: string[] | null}`；只有这次绑定的通行密钥是该用户第一种二步方式时，`recoveryCodes` 才非 null（10 个恢复码，明文仅此一次），否则为 `null`；会话处于 `enroll_required` 时，verify 成功后转为 `active` |
+| POST /api/auth/webauthn/authenticate/options、/verify | mfa_pending | WebAuthn 标准结构 | 同上。**v1.3**：请求和响应结构见 §3.2；`options` 在重新生成恢复码时也允许 `active` 会话 |
+| POST /api/auth/totp/enroll、/confirm；webauthn/register/*；GET/DELETE credentials；DELETE /api/auth/totp | 会话（含 enroll_required） | 见 `3.1–3.2 | `409 mfa_last_method`（想删最后一种）。**v1.2**：`POST /api/auth/totp/confirm` 成功返回 `200 {confirmedAt, recoveryCodes: string[] | null}`；只有 TOTP 是该用户第一种二步方式时，`recoveryCodes` 才非 null（10 个恢复码，明文仅此一次），否则为 `null`。管理员在 `enroll_required` 状态下 confirm 成功后，会话转为 `active`。**v1.2**：`POST /api/auth/webauthn/register/verify` 成功返回 `200 {id, createdAt, recoveryCodes: string[] | null}`；只有这次绑定的通行密钥是该用户第一种二步方式时，`recoveryCodes` 才非 null（10 个恢复码，明文仅此一次），否则为 `null`；会话处于 `enroll_required` 时，verify 成功后转为 `active`。**v1.3**：`POST /api/auth/totp/confirm` 和 `POST /api/auth/webauthn/register/verify` 成功响应**总是**带 `csrfToken`：会话由 `enroll_required` 升级为 `active` 时，会话 token 换新，`csrfToken` 是按新 token 计算的；会话本来就是 `active` 时，token 不变，`csrfToken` 是当前的。`DELETE /api/auth/totp` 的 body 为 `{currentPassword}` |
 | POST /api/auth/logout、/logout-all | 会话 | — | `204` |
 | POST /api/auth/password | 会话 | `{currentPassword, newPassword}` | `204`，撤销其他会话 |
 | POST /api/auth/password/reset | — | `{code, newPassword, turnstileToken}` | `204`；`invalid_code` |
-| GET /api/me | 会话 | — | `{user:{id,email,displayName,role,timezone}, csrfToken, mfa:{required,enrolled,methods}, onboarding:{mfaDone, hasClockedIn}, ledgerTimezone}` |
+| GET /api/auth/session | 会话（`mfa_pending`、`enroll_required`、`active`） | — | **v1.3 新增**。`{state:'mfa_pending'|'enroll_required'|'active', methods, csrfToken}`。`methods` 在 `mfa_pending` 时是可用的二步方式（同登录响应），其他状态为 `[]`。不含任何用户资料。没有会话、会话过期或被撤销：`401 unauthenticated`。用途：刷新页面后恢复登录进度（包括 CSRF token）。GET 不需要 CSRF |
+| GET /api/me | 会话 | — | **v1.3 说明**：仍只接受 `active` 会话，`mfa_pending` / `enroll_required` 继续返回 `403 mfa_required`。`{user:{id,email,displayName,role,timezone}, csrfToken, mfa:{required,enrolled,methods}, onboarding:{mfaDone, hasClockedIn}, ledgerTimezone}` |
 | PATCH /api/me | 会话 | `{displayName?, timezone?}` | 更新后的 user；**v1.1** `409 display_name_taken` |
 
 ### 5.2 成员与注册码（M1）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
-| GET /api/users | admin | `?status=&role=&limit=&cursor=` | `{items:[{id,email,displayName,role,status,mfaEnrolled,createdAt}], nextCursor}` |
+| GET /api/users | admin | `?status=&role=&limit=&cursor=` | `{items:[{id,email,displayName,role,status,mfaEnrolled,createdAt}], nextCursor}`。**v1.3**：仅管理员；员工调用返回 `404 not_found`，员工看自己的资料走 `GET /api/me` |
 | PATCH /api/users/:id | admin | `{role?, status?, displayName?}` | 用户对象；**`409 last_admin`**：此操作会让 active 管理员数变成 0（包括停用或降级自己）；检查与写入在同一 `BEGIN IMMEDIATE` 事务内；**v1.1** `409 display_name_taken` |
 | POST /api/users/:id/mfa/reset、/sessions/revoke | admin | — | `204` |
-| POST /api/users/:id/password-reset-code | admin | `{expiresInHours?}` | `201 {code, expiresAt}`（明文一次） |
+| POST /api/users/:id/password-reset-code | admin | `{expiresInHours?}` | `201 {code, expiresAt}`（明文一次）。**v1.3**：默认 24 小时，最长 72 小时；签发时撤销该用户旧的有效重置码，每个写 `regcode.revoked` |
 | POST /api/registration-codes | admin | `{presetRole?, presetDisplayName?, expiresInHours?(默认72,≤720), note?}` | `201 {id, code, expiresAt}`，**code 仅此一次**；**v1.1** 给了 `presetDisplayName` 且与任一用户（含已停用）的显示名重复 → `409 display_name_taken` |
 | GET /api/registration-codes | admin | `?status=active|used|expired|revoked` | 列表（无明文，无 hash）。**v1.2**：`{items:[registrationCode], nextCursor}`，列表项见下 |
 | POST /api/registration-codes/:id/revoke | admin | — | `204`；已用的 `409 code_not_active` |

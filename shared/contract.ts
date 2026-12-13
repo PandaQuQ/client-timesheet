@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v1.2 (docs/contract.md, sha256 prefix df8204ed3f15).
+ * TypeScript types for the backend contract v1.3 (docs/contract.md, sha256 prefix 0db4de9ba9bf).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -55,6 +55,8 @@ export const ERROR_STATUS = {
   validation_failed: 422,
   idempotency_key_reuse: 422,
   too_many_attempts: 429,
+  /** v1.3: unexpected server error; standard error body, no stack or internal details. */
+  internal_error: 500,
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_STATUS;
@@ -201,6 +203,17 @@ export interface LoginResponse {
   csrfToken: string;
 }
 
+/**
+ * v1.3: 200 from GET /api/auth/session. Callable in all three session states; used after a page reload to restore the
+ * login progress and the CSRF token. Carries no user profile. No session, expired or revoked: 401 unauthenticated.
+ */
+export interface SessionResponse {
+  state: SessionState;
+  /** Available second-step methods (same as the login response) in mfa_pending; [] in enroll_required and active. */
+  methods: MfaMethod[];
+  csrfToken: string;
+}
+
 export interface MfaCodeRequest {
   code: string;
 }
@@ -213,11 +226,16 @@ export interface TotpEnrollResponse {
   secret: string;
   otpauthUri: string;
 }
-/** v1.2: 200 from POST /api/auth/totp/confirm. An enroll_required session becomes active on success. */
+/**
+ * v1.2: 200 from POST /api/auth/totp/confirm. An enroll_required session becomes active on success.
+ * v1.3: always carries csrfToken. When the session is upgraded from enroll_required to active the session token is
+ * rotated (new cookie) and csrfToken is computed from the new token; otherwise it is the current one.
+ */
 export interface TotpConfirmResponse {
   confirmedAt: IsoTimestamp;
   /** 10 plaintext codes, shown once, only when TOTP is the user's first second-step method; otherwise null. */
   recoveryCodes: string[] | null;
+  csrfToken: string;
 }
 
 /** v1.2: 200 from POST /api/auth/webauthn/register/verify. `id` is the credential row id (same as DELETE /api/auth/webauthn/credentials/:id). */
@@ -226,6 +244,72 @@ export interface WebauthnRegisterVerifyResponse {
   createdAt: IsoTimestamp;
   /** Same rule as TotpConfirmResponse. */
   recoveryCodes: string[] | null;
+  /** v1.3: always present; same rotation rule as TotpConfirmResponse. */
+  csrfToken: string;
+}
+
+// ---------- 3.1 / 3.2 v1.3: TOTP removal, WebAuthn and recovery codes ----------
+/** v1.3: JSON body of DELETE /api/auth/totp (Content-Type application/json, CSRF as usual). */
+export interface DeleteTotpRequest {
+  currentPassword: string;
+}
+
+/**
+ * WebAuthn JSON from the browser or @simplewebauthn/server. The contract refers to the standard structures
+ * (PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON,
+ * AuthenticationResponseJSON) without restating their fields, so they are typed as JSON objects here.
+ */
+export type WebauthnJson = Record<string, unknown>;
+
+/** v1.3: POST /api/auth/webauthn/register/options and POST /api/auth/webauthn/authenticate/options take {}. */
+export type WebauthnOptionsRequest = Record<string, never>;
+/** v1.3: register/options response: standard PublicKeyCredentialCreationOptions JSON, binary fields base64url. */
+export type WebauthnRegisterOptionsResponse = WebauthnJson;
+/**
+ * v1.3: authenticate/options response: standard PublicKeyCredentialRequestOptions JSON. Needs mfa_pending for login;
+ * an active session may also call it to get a challenge for recovery-codes/regenerate.
+ */
+export type WebauthnAuthenticateOptionsResponse = WebauthnJson;
+
+/** v1.3: POST /api/auth/webauthn/register/verify request. */
+export interface WebauthnRegisterVerifyRequest {
+  /** RegistrationResponseJSON from the browser. */
+  response: WebauthnJson;
+  /** Optional name for this passkey, at most 60 characters; may be null. */
+  name?: string | null;
+}
+/** v1.3: POST /api/auth/webauthn/authenticate/verify request (needs mfa_pending). Response is MfaResponse. */
+export interface WebauthnAuthenticateVerifyRequest {
+  /** AuthenticationResponseJSON from the browser. */
+  response: WebauthnJson;
+}
+
+/** v1.3: item of GET /api/auth/webauthn/credentials. Non-revoked credentials only, ordered created_at DESC, id DESC. */
+export interface WebauthnCredentialItem {
+  /** Credential row id. */
+  id: Id;
+  name: string | null;
+  /** Empty array when there are none. */
+  transports: string[];
+  createdAt: IsoTimestamp;
+  lastUsedAt: IsoTimestamp | null;
+}
+/** v1.3: GET /api/auth/webauthn/credentials. Not paginated, so nextCursor is always null. */
+export interface WebauthnCredentialsResponse {
+  items: WebauthnCredentialItem[];
+  nextCursor: null;
+}
+
+/**
+ * v1.3: POST /api/auth/recovery-codes/regenerate request (active session). Exactly one of totpCode / webauthnResponse,
+ * otherwise 422 validation_failed. With a passkey, call authenticate/options with the active session first.
+ */
+export type RecoveryCodesRegenerateRequest =
+  | { currentPassword: string; totpCode: string; webauthnResponse?: never }
+  | { currentPassword: string; webauthnResponse: WebauthnJson; totpCode?: never };
+/** v1.3: 10 plaintext codes, shown once; all old recovery codes are invalidated. */
+export interface RecoveryCodesRegenerateResponse {
+  recoveryCodes: string[];
 }
 
 export interface ChangePasswordRequest {
@@ -278,6 +362,10 @@ export interface CreateRegistrationCodeResponse {
   id: Id;
   code: string;
   expiresAt: IsoMinute;
+}
+/** v1.3: expiresInHours defaults to 24, max 72. Issuing a new code revokes the user's older active reset codes. */
+export interface PasswordResetCodeRequest {
+  expiresInHours?: number;
 }
 export interface PasswordResetCodeResponse {
   code: string;

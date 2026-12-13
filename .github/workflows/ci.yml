@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         if: steps.node.outputs.present == 'true'
         with:
-          node-version: 24
+          node-version-file: .nvmrc
           cache: npm
       - if: steps.node.outputs.present == 'true'
         run: npm ci
