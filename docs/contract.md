@@ -1,7 +1,7 @@
-# client-timesheet 后端数据模型与 API 契约（v1.1 冻结版）
+# client-timesheet 后端数据模型与 API 契约（v1.2）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
-状态：**v1.1 冻结**（在 v1.0 基础上只增字段，不改、不删已有行为；PM 2026-12-13 批准）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
+状态：**v1.2**（待 PM 审批；在 v1.1 基础上只增字段、补全未定义的响应结构，另修正两处笔误和不一致：`weak_password` 统一为 422、`display_name_norm` 的计算方式；不改已有语义）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
 
 **v1.1 变更**（只增不改，PM 2026-12-13 批准）：
 1. `429 too_many_attempts` 的所有返回都带响应头 `Retry-After`（秒）和 `details.retryAfterSeconds`（整数）；通用提示文案不变。
@@ -9,6 +9,12 @@
 3. `POST /api/auth/register/check` 响应增加 `kind: 'signup'|'password_reset'`；`presetRole`、`presetDisplayName` 只在 `signup` 时出现。
 4. `409 entry_overlap` 增加 `details.conflicting: {id, startedAt, endedAt}`（冲突记录必属同一用户）。
 5. 显示名在全部用户（含已停用）里唯一：新增列 `display_name_norm`；冲突返回 `409 display_name_taken`。
+
+**v1.2 变更**（只增不改，另有两处修正）：
+1. reimbursement JSON 增加 `latestChangeRequest: {id, status, updatedAt} | null`（`target_kind='reimbursement'`），语义同 v1.1 的 entry；所有返回报销的接口都带。
+2. 修正：§3 密码策略里的 `400 weak_password` 改为 `422 weak_password`，与 §5.1 一致。
+3. 修正：§1.1 `display_name_norm` 改为由应用计算 `NFKC(trim(display_name)).toLowerCase()`，不用 SQLite 的 `lower()`（PM 2026-12-13 定）。
+4. 补全此前未定义的响应结构：注册码列表项、展示页列表项、`changeRequest`、`auditRow`、注册返回的 `user`、两个 totals 接口的响应体、TOTP confirm 的响应。
 
 ## 0. 已定事项与约定
 
@@ -45,7 +51,7 @@
 | id | TEXT | PK，ULID |
 | email | TEXT | NOT NULL，UNIQUE COLLATE NOCASE；只用于登录，**绝不出现在展示页** |
 | display_name | TEXT | NOT NULL，1–60 字；展示页只用它 |
-| display_name_norm | TEXT | **v1.1 新增**。NOT NULL，= `lower(trim(display_name))`，由应用在每次写入 display_name 时同步写入；UNIQUE 索引。显示名在**全部**用户里唯一，**已停用的也算**：展示页的成员创建后不可改，停用的人仍会出现在旧展示页上，名字被别人复用的话甲方分不清是谁 |
+| display_name_norm | TEXT | **v1.1 新增**。NOT NULL，= `lower(trim(display_name))`**（v1.2 修正：由应用计算 `NFKC(trim(display_name)).toLowerCase()`，即 JS `String.prototype.normalize('NFKC')` 后再 `toLowerCase()`；不用 SQLite 的 `lower()`，它只处理 ASCII）**，由应用在每次写入 display_name 时同步写入；UNIQUE 索引。显示名在**全部**用户里唯一，**已停用的也算**：展示页的成员创建后不可改，停用的人仍会出现在旧展示页上，名字被别人复用的话甲方分不清是谁 |
 | role | TEXT | NOT NULL，CHECK IN ('admin','employee') |
 | status | TEXT | NOT NULL，CHECK IN ('active','disabled')，默认 active |
 | password_hash | TEXT | NOT NULL，argon2id 编码串 |
@@ -222,7 +228,7 @@
 | 项 | 规则 |
 |---|---|
 | 密码哈希 | argon2id，m=64 MiB、t=3、p=1（参数写进编码串，可平滑升级）；登录成功且参数落后时重哈希 |
-| 密码策略 | 12–128 字符，不限制字符类别；拒绝常见弱密码表和与 email 相同；`400 weak_password` |
+| 密码策略 | 12–128 字符，不限制字符类别；拒绝常见弱密码表和与 email 相同；`422 weak_password` |
 | 防枚举 | 账号不存在也跑一次 argon2 校验（假哈希）；账号不存在 / 密码错 / 账号已停用都返回同一个 `401 invalid_credentials` |
 | 会话 token | 256 位随机，库里只存 SHA-256；cookie 名 `__Host-sid`：`HttpOnly; Secure; SameSite=Lax; Path=/`，不设 Domain |
 | 会话时长 | 管理员 **12 小时空闲 / 7 天绝对**；员工 7 天空闲 / 30 天绝对（PM 已同意）；`mfa_pending` / `enroll_required` 状态 10 分钟过期 |
@@ -284,11 +290,11 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 |---|---|---|---|
 | GET /api/config | — | — | `{turnstileSiteKey, appName}`（只放公开值） |
 | POST /api/auth/register/check | — | `{code, turnstileToken}` | `{presetRole, presetDisplayName}`；`invalid_code`、`turnstile_failed`、`too_many_attempts`。**v1.1**：响应增加 `kind: 'signup'|'password_reset'`；`presetRole`、`presetDisplayName` 只在 `kind='signup'` 时出现（`password_reset` 时省略，不返回 null）。本接口接受两种码；两种码的未知、已用、已撤、已过期仍统一 `400 invalid_code`，不区分；两种码的失败计入同一个按 IP 的限频。`kind` 只有持有效码的人才能看到 |
-| POST /api/auth/register | — | `{code, email, displayName, password, timezone, turnstileToken}` | `201 {user, session:{state}, csrfToken}`；`400 invalid_code`、`409 email_taken`、`422 weak_password`、`422 validation_failed`；**v1.1** `409 display_name_taken` |
+| POST /api/auth/register | — | `{code, email, displayName, password, timezone, turnstileToken}` | `201 {user, session:{state}, csrfToken}`（**v1.2**：`user` = `{id,email,displayName,role,timezone}`，与 `GET /api/me` 的 `user` 相同）；`400 invalid_code`、`409 email_taken`、`422 weak_password`、`422 validation_failed`；**v1.1** `409 display_name_taken` |
 | POST /api/auth/login | — | `{email, password, turnstileToken}` | `{state:'active'|'mfa_pending'|'enroll_required', methods:['totp','webauthn','recovery'], csrfToken}`；`invalid_credentials`、`turnstile_failed`、`too_many_attempts` |
 | POST /api/auth/mfa/totp、/mfa/recovery | mfa_pending | `{code}` | `{state:'active', csrfToken}`；`invalid_mfa_code`、`too_many_attempts` |
 | POST /api/auth/webauthn/authenticate/options、/verify | mfa_pending | WebAuthn 标准结构 | 同上 |
-| POST /api/auth/totp/enroll、/confirm；webauthn/register/*；GET/DELETE credentials；DELETE /api/auth/totp | 会话（含 enroll_required） | 见 `3.1–3.2 | `409 mfa_last_method`（想删最后一种）|
+| POST /api/auth/totp/enroll、/confirm；webauthn/register/*；GET/DELETE credentials；DELETE /api/auth/totp | 会话（含 enroll_required） | 见 `3.1–3.2 | `409 mfa_last_method`（想删最后一种）。**v1.2**：`POST /api/auth/totp/confirm` 成功返回 `200 {confirmedAt, recoveryCodes: string[] | null}`；只有 TOTP 是该用户第一种二步方式时，`recoveryCodes` 才非 null（10 个恢复码，明文仅此一次），否则为 `null`。管理员在 `enroll_required` 状态下 confirm 成功后，会话转为 `active` |
 | POST /api/auth/logout、/logout-all | 会话 | — | `204` |
 | POST /api/auth/password | 会话 | `{currentPassword, newPassword}` | `204`，撤销其他会话 |
 | POST /api/auth/password/reset | — | `{code, newPassword, turnstileToken}` | `204`；`invalid_code` |
@@ -303,8 +309,14 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 | POST /api/users/:id/mfa/reset、/sessions/revoke | admin | — | `204` |
 | POST /api/users/:id/password-reset-code | admin | `{expiresInHours?}` | `201 {code, expiresAt}`（明文一次） |
 | POST /api/registration-codes | admin | `{presetRole?, presetDisplayName?, expiresInHours?(默认72,≤720), note?}` | `201 {id, code, expiresAt}`，**code 仅此一次**；**v1.1** 给了 `presetDisplayName` 且与任一用户（含已停用）的显示名重复 → `409 display_name_taken` |
-| GET /api/registration-codes | admin | `?status=active|used|expired|revoked` | 列表（无明文，无 hash） |
+| GET /api/registration-codes | admin | `?status=active|used|expired|revoked` | 列表（无明文，无 hash）。**v1.2**：`{items:[registrationCode], nextCursor}`，列表项见下 |
 | POST /api/registration-codes/:id/revoke | admin | — | `204`；已用的 `409 code_not_active` |
+
+**v1.2 新增** registrationCode JSON（列表项）：`{id, kind, status, targetUserId, presetRole, presetDisplayName, note, expiresAt, createdBy, createdAt, usedAt, usedBy, revokedAt, revokedBy}`。
+- `kind`：`'signup' | 'password_reset'`；`targetUserId` 仅重置码非 null。
+- `status`：由列推导，`'active' | 'used' | 'revoked' | 'expired'`（见 §1.3）。
+- `createdBy` 在 bootstrap 生成的码上为 null。其余可空列未写入时为 `null`。
+- **不含**明文码和 `code_hash`。
 
 ### 5.3 打卡（M2）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
@@ -339,6 +351,10 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 | GET /api/files/:id | 会话（本人或 admin） | — | 二进制，`Content-Disposition: attachment`、`X-Content-Type-Options: nosniff` |
 reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,receiptFileId,status,decidedBy,decidedAt,decisionNote,version,createdAt}`。
 
+**v1.2 新增**：reimbursement 增加 `latestChangeRequest: {id, status, updatedAt} | null`，即针对这条报销（`target_kind='reimbursement'`）的最近一条修改申请，任何状态都算；语义与 v1.1 的 entry 完全相同：没有则为 `null`；`updatedAt` = 该申请的 `decided_at`，pending 时为 `created_at`；「最近」按申请的 `created_at` 取，相同则按 `id` 取大者。列表（`GET /api/reimbursements`）、详情（`GET /api/reimbursements/:id`）、`POST /api/reimbursements`、`PATCH /api/admin/reimbursements/:id`、`POST /api/admin/reimbursements/:id/decision` 都带。报销自身的 `status`（`submitted/approved/rejected`）是管理员对报销的审批结果，与 `latestChangeRequest.status` 是两回事。
+
+**v1.2 新增**：`GET /api/reimbursements/:id` 返回 reimbursement 本身（不是列表结构）；`PATCH /api/admin/reimbursements/:id` 和 `POST /api/admin/reimbursements/:id/decision` 的 `200` 返回修改或审批后的 reimbursement。
+
 ### 5.5 修改申请（M2 发起/撤回/查看，M3 批准/驳回）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
@@ -348,6 +364,13 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 | POST /api/change-requests/:id/withdraw | employee（申请人） | — | `200`；`409 change_request_not_pending` |
 | POST /api/change-requests/:id/approve | admin | `{note?}` | `200`；`409 target_changed`、`409 change_request_not_pending`、`403 self_approval_forbidden`；**v1.1** 应用 diff 后与同一用户其他记录重叠 → `409 entry_overlap`，`details.conflicting:{id, startedAt, endedAt}`，申请保持 pending |
 | POST /api/change-requests/:id/reject | admin | `{note}`（必填） | `200`；`409 change_request_not_pending` |
+
+**v1.2 新增** changeRequest JSON：`{id, requesterId, targetKind, targetId, op, proposedDiff, baseVersion, reason, status, reviewerId, reviewNote, appliedBefore, appliedAfter, createdAt, decidedAt}`。
+- `targetKind`：`'time_entry' | 'reimbursement'`；`op`：`'update' | 'void'`；`status`：`'pending' | 'approved' | 'rejected' | 'withdrawn'`。
+- `proposedDiff`、`appliedBefore`、`appliedAfter` 是 JSON **对象**（不是字符串）；`op='void'` 时 `proposedDiff` 为 `{}`；`appliedBefore`/`appliedAfter` 仅 approved 时非 null。
+- `reviewerId` 即审批的管理员（approved/rejected 时非 null）；`reviewNote` 是审批备注（rejected 时非 null）。未写入的可空字段为 `null`。
+- 创建、列表项、详情，以及撤回、批准、驳回的 `200` 都返回 changeRequest；列表为 `{items:[changeRequest], nextCursor}`。
+
 `proposedDiff` 字段白名单：time_entry →`startedAt, endedAt, project, note`；reimbursement →`amountMinor, currency, expenseDate, description, receiptFileId`。其他字段 → `422 validation_failed`。diff 必须至少改动一个值，且按直接修改相同的规则校验（区间、重叠、金额范围）。
 
 ### 5.6 管理员审阅与直接修改（M3）
@@ -362,6 +385,15 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 | GET /api/admin/totals | admin | `?userIds=a,b&from=&to=` | `totals` 结构（`6`），含真实 userId |
 | GET /api/admin/settings、PATCH | admin | `{ledgerTimezone}` | IANA 校验，写审计 |
 | GET /api/me/totals | 会话 | `?from=&to=` | 只含自己的 `totals` |
+
+**v1.2 新增** auditRow JSON：`{id, at, actorUserId, actorKind, action, targetKind, targetId, before, after, meta, ip, userAgent}`。`actorKind`：`'user' | 'cli' | 'system' | 'anonymous'`；`before`、`after`、`meta` 是 JSON 对象或 `null`；可空列为 `null`。审计内容本身按 §1.10 永不记录密码、token、注册码明文、TOTP 密钥、恢复码明文。
+
+**v1.2 新增** totals 接口的响应体：两个接口都**直接返回** §6.2 响应里的 `totals` 对象本身，不外包一层，也不带 §6.2 的 `page` 和 `users`；与展示页共用 §6.3 的同一个计算函数。
+- 结构：`{perUser:[{userId, totalMinutes}], days:[{date, byUser:{[userId]: minutes}, totalMinutes}], grandTotalMinutes}`。
+- 与展示页的唯一区别：展示页用页内临时 `key`（如 `u1`），这两个接口用**真实 userId**，`perUser[].key` 改为 `userId`，`byUser` 的键也是真实 userId。
+- `GET /api/admin/totals`：`userIds` 省略时统计全部用户；给了 `userIds` 时只统计这些用户。
+- `GET /api/me/totals`：只含调用者自己，`perUser` 只有一项，`grandTotalMinutes` 等于自己的合计。
+- 两个接口的响应都**不含任何金额**。
 
 ### 5.7 分页、排序、校验
 - 列表统一 **游标分页**：`?limit=50&cursor=<opaque>`，`limit` 1–200，默认 50；响应 `{items, nextCursor}`，`nextCursor=null` 表示到底。游标是 (排序键, id) 的 base64url，不可解析依赖。
@@ -386,10 +418,15 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
 | POST /api/share-pages | admin | `{title, userIds:[...], from, to, expiresAt?(默认+30天; null=永不)}` | `201 {id, token, url, expiresAt}`；**token 与 url 仅此一次**；`400 range_invalid`、`404`（有不存在的 userId） |
-| GET /api/share-pages | admin | `?status=active|expired|revoked&limit&cursor` | 元数据 + `accessCount` + `lastAccessedAt`；**不含 token** |
+| GET /api/share-pages | admin | `?status=active|expired|revoked&limit&cursor` | 元数据 + `accessCount` + `lastAccessedAt`；**不含 token**。**v1.2**：`{items:[sharePage], nextCursor}`，列表项见下 |
 | PATCH /api/share-pages/:id | admin | `{title?, expiresAt?}` | 更新后的元数据 |
 | POST /api/share-pages/:id/revoke | admin | — | `204`，立即生效 |
 前端链接形如 `https://<host>/s/<token>`（页面壳），数据来自 `GET /api/share/:token`。
+
+**v1.2 新增** sharePage JSON（列表项）：`{id, title, status, userIds, from, to, expiresAt, revokedAt, revokedBy, createdBy, createdAt, lastAccessedAt, accessCount}`。
+- `status`：由列推导，`'active' | 'expired' | 'revoked'`；`userIds` 按 `share_page_users.sort_order` 排序；`from`/`to` 即 `range_start`/`range_end`。
+- **不含** token、`token_hash` 和 url；明文 token 和链接只在创建响应里出现一次（见上）。
+- `PATCH /api/share-pages/:id` 返回更新后的同一个 sharePage。
 
 ### 6.2 `GET /api/share/:token`（匿名、只读）
 - 无会话、无 cookie、无 CSRF；只响应 GET/HEAD；只返回创建时选定的成员和区间。
