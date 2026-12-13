@@ -72,6 +72,8 @@ export function userRoutes(s: Services): Router {
       if (!target) throw new ApiError("not_found");
       const role = b.role ?? target.role;
       const status = b.status ?? target.status;
+      // v1.7 (B3): no role change on a disabled member, also not together with restoring them; nothing is written.
+      if (target.status === "disabled" && role !== target.role) throw validationFailed("status");
       const wasActiveAdmin = target.role === "admin" && target.status === "active";
       if (wasActiveAdmin && (role !== "admin" || status !== "active") && activeAdminCount(s.db) <= 1) throw new ApiError("last_admin");
       if (name !== undefined && name !== target.display_name) {
@@ -103,10 +105,13 @@ export function userRoutes(s: Services): Router {
     tx(s.db, () => {
       const target = findUserById(s.db, String(req.params.id));
       if (!target) throw new ApiError("not_found");
-      resetMfa(s.db, s.now(), target.id);
-      const count = s.sessions.revokeAll(target.id);
-      audit(s, res, { action: "mfa.reset_by_admin", targetKind: "user", targetId: target.id, meta: { target_user_id: target.id } });
-      audit(s, res, { action: "user.sessions_revoked", targetKind: "user", targetId: target.id, meta: { count, reason: "mfa_reset" } });
+      // v1.7 (B2): sessions are always revoked; each audit row is written only when something really changed.
+      // revokeAll also marks expired sessions, so the audited count is the number of sessions that were still valid.
+      const hadSecondFactor = resetMfa(s.db, s.now(), target.id);
+      const count = s.sessions.liveCount(target.id);
+      s.sessions.revokeAll(target.id);
+      if (hadSecondFactor) audit(s, res, { action: "mfa.reset_by_admin", targetKind: "user", targetId: target.id, meta: { target_user_id: target.id } });
+      if (count > 0) audit(s, res, { action: "user.sessions_revoked", targetKind: "user", targetId: target.id, meta: { count, reason: "mfa_reset" } });
     });
     res.status(204).end();
   }));
@@ -129,6 +134,8 @@ export function userRoutes(s: Services): Router {
       const now = s.now();
       const target = findUserById(s.db, String(req.params.id));
       if (!target) throw new ApiError("not_found");
+      // v1.6 item 8: a disabled member cannot get a reset code. Issuing one to yourself is allowed (v1.7 B8).
+      if (target.status === "disabled") throw validationFailed("status");
       // Only one live reset code per user: issuing a new one revokes the old ones.
       for (const old of activeResetCodes(s.db, now, target.id)) {
         revokeCode(s.db, now, old.id, user.id);

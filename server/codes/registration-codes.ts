@@ -122,12 +122,23 @@ const STATUS_SQL: Record<RegistrationCodeStatus, string> = {
 };
 
 /** created_at DESC, id DESC; fetches limit+1 rows for the cursor. */
-export function listCodes(db: Db, nowMs: number, status: RegistrationCodeStatus | undefined, limit: number, after: { sortKey: string; id: string } | null): CodeRow[] {
+export interface CodeListFilter {
+  status?: RegistrationCodeStatus;
+  /** v1.6 item 10: only codes of this kind. */
+  kind?: CodeKind;
+}
+
+export function listCodes(db: Db, nowMs: number, filter: CodeListFilter, limit: number, after: { sortKey: string; id: string } | null): CodeRow[] {
   const where: string[] = [];
   const params: Record<string, string | number> = {};
+  const { status, kind } = filter;
   if (status) {
     where.push(STATUS_SQL[status]);
     if (STATUS_SQL[status].includes(":now")) params.now = isoSeconds(nowMs);
+  }
+  if (kind) {
+    where.push("kind = :kind");
+    params.kind = kind;
   }
   if (after) {
     where.push("(created_at < :ck OR (created_at = :ck AND id < :cid))");
