@@ -1,7 +1,7 @@
 # client-timesheet 后端数据模型与 API 契约（v1.5）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
-状态：**v1.5**（待 PM 审批；在 v1.4 基础上只增不改补 10 项）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
+状态：**v1.5**（待 PM 审批；在 v1.4 基础上只增不改补 11 项）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
 
 **v1.1 变更**（只增不改，PM 2026-12-13 批准）：
 1. `429 too_many_attempts` 的所有返回都带响应头 `Retry-After`（秒）和 `details.retryAfterSeconds`（整数）；通用提示文案不变。
@@ -48,6 +48,7 @@
 8. **员工在列表接口里传别人的 id**：员工在列表接口里传别人的 `userId` 或 `requesterId`，返回 `404 not_found`；传自己的 id 可以；员工不传时只返回自己的记录（见 §5.3、§5.4、§5.5）。
 9. **管理员的工时列表**：管理员调 `GET /api/time-entries` 不带 `userId` 时，返回全部用户的记录（见 §5.3）。
 10. **修改申请的审计归属**：修改申请的审计行挂在目标记录上（`target_kind`/`target_id` 是那条工时记录或报销），修改申请的 id 写在 `meta` 里，这样一条记录的历史是完整的（见 §1.10）。
+11. **总计 `userIds` 的上限**：`GET /api/admin/totals` 的 `userIds` 最多 200 个 id（去重后计数），超过返回 `422 validation_failed {field:'userIds'}`（见 §5.6）。
 
 ## 0. 已定事项与约定
 
@@ -473,6 +474,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 - **v1.5**：`POST /api/admin/reimbursements/:id/decision` 中，管理员审批自己的报销（报销的 `userId` 是调用者自己）时，`decision` 为 `approved` 或 `rejected` 都返回 `403 self_approval_forbidden`。因此只有一个管理员时，他自己的报销没有人能审批。
 - **v1.5**：`PATCH /api/admin/time-entries/:id` 和 `PATCH /api/admin/reimbursements/:id` 的请求体里如果没有任何可改字段（工时：`startedAt`、`endedAt`、`project`、`note`；报销：§5.5 白名单里的字段），只有 `reason`（以及工时的 `expectedVersion`），返回 `422 validation_failed`，`details.field = 'body'`。与 §5.5 修改申请的规则（diff 必须至少改动一个值）一致：如果带上来的可改字段与当前值比较后都没变，也算空 PATCH，返回同样的 `422 validation_failed {field:'body'}`，目标不变，不写审计行。如果至少有一个字段的值真的变了，只更新真正变了的字段，审计的 before/after 也只记录这些字段。
 - **v1.5**：`GET /api/admin/totals` 的 `userIds` 里有不存在的用户 id 时，返回 `422 validation_failed`，`details.field = 'userIds'`；省略 `userIds` 表示统计全部用户。
+- **v1.5**：`GET /api/admin/totals` 的 `userIds` 最多 200 个 id（按逗号拆分、去掉空白并去重后计数）；超过 200 个返回 `422 validation_failed`，`details.field = 'userIds'`。
 - **v1.4**：管理员修改或作废已经是 `void` 的工时记录或报销（`PATCH /api/admin/time-entries/:id`、`POST /api/admin/time-entries/:id/void`、`PATCH /api/admin/reimbursements/:id`、`POST /api/admin/reimbursements/:id/decision`），返回 `422 validation_failed`，`details.field = 'status'`。
 
 **v1.2 新增** auditRow JSON：`{id, at, actorUserId, actorKind, action, targetKind, targetId, before, after, meta, ip, userAgent}`。`actorKind`：`'user' | 'cli' | 'system' | 'anonymous'`；`before`、`after`、`meta` 是 JSON 对象或 `null`；可空列为 `null`。审计内容本身按 §1.10 永不记录密码、token、注册码明文、TOTP 密钥、恢复码明文。
