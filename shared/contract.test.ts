@@ -9,6 +9,13 @@ import {
   type AuditRow,
   type ChangeRequest,
   type Reimbursement,
+  type ReimbursementCategory,
+  type ReceiptMeta,
+  type TimeValidationReason,
+  type ErrorDetailsMap,
+  type ChangeRequestResponse,
+  type CreateReimbursementRequest,
+  type ReimbursementDiff,
   type TimeEntryRange,
   type RegistrationCodeItem,
   type SessionUser,
@@ -125,4 +132,39 @@ test("v1.4: reimbursement status includes void, conflicting endedAt may be null,
   assert.equal(ERROR_STATUS.file_too_large, 413);
   assert.equal(ERROR_STATUS.unsupported_file_type, 415);
   assert.equal(ERROR_STATUS.idempotency_key_required, 400);
+});
+
+const reimbursement: Reimbursement = {
+  id: "r", userId: "u", amountMinor: 100, currency: "GBP", expenseDate: "2026-12-13", description: "d", receiptFileId: "f",
+  category: "transport", receipt: { mime: "application/pdf", sizeBytes: 1258291 }, status: "submitted", decidedBy: null, decidedAt: null,
+  decisionNote: null, version: 1, latestChangeRequest: null, createdAt: "2026-12-13T09:00:00Z",
+};
+
+test("v1.5: reimbursement category and receipt, time-check reason, and the {changeRequest} wrapper match docs/contract.md", () => {
+  assert.deepEqual(
+    keys(reimbursement),
+    [...documentedKeys("reimbursement JSON："), "latestChangeRequest", "category", "receipt"].sort(),
+  );
+  const categories: ReimbursementCategory[] = ["transport", "meals", "lodging", "supplies", "other"];
+  assert.equal(categories.length, 5);
+  assert.match(doc, /CHECK IN \('transport','meals','lodging','supplies','other'\)/);
+  const receipt: ReceiptMeta = { mime: "image/png", sizeBytes: 240 * 1024 };
+  assert.deepEqual(keys(receipt), ["mime", "sizeBytes"]);
+  const none: Reimbursement["receipt"] = null;
+  assert.equal(none, null);
+  assert.match(doc, /receipt: \{mime, sizeBytes\} \| null/);
+  const create: CreateReimbursementRequest = {
+    amountMinor: 100, currency: "GBP", expenseDate: "2026-12-13", description: "d", category: "other",
+  };
+  assert.equal(create.category, "other");
+  const diff: ReimbursementDiff = { category: "meals" };
+  assert.equal(diff.category, "meals");
+  assert.match(doc, /proposedDiff` 白名单增加 `category`/);
+  const reasons: TimeValidationReason[] = ["before_start", "after_now"];
+  const failed: ErrorDetailsMap["validation_failed"] = { field: "endedAt", reason: reasons[0] };
+  assert.equal(failed.reason, "before_start");
+  assert.match(doc, /details\.reason: 'before_start' \| 'after_now'/);
+  const wrapped: ChangeRequestResponse = { changeRequest };
+  assert.deepEqual(keys(wrapped), ["changeRequest"]);
+  assert.match(doc, /所有返回单个修改申请的成功响应都包装为 `\{changeRequest\}`/);
 });
