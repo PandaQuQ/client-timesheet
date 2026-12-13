@@ -180,3 +180,13 @@ test("admin routes are not reachable for employees", async () => {
   t.go("#/members/" + U_B);
   await screen.findByRole("button", { name: "上班打卡" });
 });
+
+test("25a: derived durationMinutes and status appear in the change history only when logged", async () => {
+  renderApp("25a");
+  await screen.findByRole("heading", { name: "12-11 周五" });
+  await screen.findByText("说明：忘了打下班卡，补上。");
+  const log = document.querySelector("ol.audit") as HTMLElement;
+  assert.match(log.textContent!, /时长—8h 30m/);
+  assert.match(log.textContent!, /状态进行中已结束/);
+  assert.match(log.textContent!, /下班—17:00/);
+});
