@@ -13,7 +13,7 @@ import type { Services } from "../services";
 import { activeAdminCount, cleanDisplayName, findUserById, toUserSummary, updateDisplayName, type UserRow } from "../users/users";
 import { audit } from "./shared";
 
-/** Reset codes: default 24 h, at most 72 h (not fixed by the contract; see PR notes). */
+/** Reset codes: default 24 h, at most 72 h (PM 2026-12-13). */
 const RESET_DEFAULT_HOURS = 24;
 const RESET_MAX_HOURS = 72;
 
@@ -23,20 +23,15 @@ export function userRoutes(s: Services): Router {
 
   const summary = (u: UserRow): UserSummary => toUserSummary(u, hasSecondFactor(mfaState(s.db, u.id)));
 
-  /** Admins see everyone; an employee sees only themself (contract section 4 matrix). */
-  r.get("/users", requireSession(s), h((req, res) => {
+  /** Admin-only (contract 5.2; PM 2026-12-13): employees get 404 and read their own profile via GET /api/me. */
+  r.get("/users", ...admin, h((req, res) => {
     const q = parseQuery(req.query as Record<string, unknown>, ["status", "role", "limit", "cursor"]);
     if (q.status !== undefined && q.status !== "active" && q.status !== "disabled") throw validationFailed("status");
     if (q.role !== undefined && q.role !== "admin" && q.role !== "employee") throw validationFailed("role");
     const limit = parseLimit(q.limit);
     const after = decodeCursor(q.cursor);
-    const { user } = authed(res);
     const where: string[] = [];
     const params: Record<string, string | number> = { lim: limit + 1 };
-    if (user.role !== "admin") {
-      where.push("id = :self");
-      params.self = user.id;
-    }
     if (q.status) {
       where.push("status = :status");
       params.status = q.status;

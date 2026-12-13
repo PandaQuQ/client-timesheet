@@ -71,16 +71,13 @@ export class Sessions {
   }
 
   /**
-   * Partial session -> active with full lifetimes from now. With rotate=true the token changes
-   * (after an MFA login step, whose response carries the new csrfToken).
+   * Partial session -> active with full lifetimes from now. The session token ALWAYS changes on an upgrade to
+   * active (from mfa_pending or enroll_required), against session fixation; the response carries the new csrfToken.
+   * The old token stops working at once.
    */
-  activate(row: SessionRow, role: Role, rotate: boolean): { token: string | null; idHash: string } {
+  activate(row: SessionRow, role: Role): { token: string; idHash: string } {
     const now = this.now();
     const e = this.expiries(role, "active", now);
-    if (!rotate) {
-      run(this.db, "UPDATE sessions SET state='active', last_seen_at=?, idle_expires_at=?, absolute_expires_at=? WHERE id_hash=?", isoSeconds(now), e.idle, e.absolute, row.id_hash);
-      return { token: null, idHash: row.id_hash };
-    }
     const token = randomToken(32);
     const idHash = sha256Hex(token);
     run(this.db, "UPDATE sessions SET id_hash=?, state='active', last_seen_at=?, idle_expires_at=?, absolute_expires_at=? WHERE id_hash=?", idHash, isoSeconds(now), e.idle, e.absolute, row.id_hash);

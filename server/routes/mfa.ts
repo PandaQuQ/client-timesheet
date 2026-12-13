@@ -22,15 +22,28 @@ import type { Services } from "../services";
 import { RULES, keys } from "../throttle/throttle";
 import type { UserRow } from "../users/users";
 import { assertMfaNotLocked, mfaFailure, mfaSuccess } from "./auth";
-import { audit } from "./shared";
+import { audit, setRotatedCookie } from "./shared";
+import { csrfTokenFor } from "../auth/csrf";
 
 const ENROLL_STATES: SessionState[] = ["enroll_required", "active"];
 
-/** After the first factor is stored: an enroll_required session becomes active (same token; /api/me gives the CSRF token). */
-function finishEnrolment(s: Services, res: Response): void {
+/**
+ * After a factor is stored. An enroll_required session becomes active with a NEW session token (session
+ * fixation, PM 2026-12-13 / contract v1.3); the returned csrfToken is always present and, after an upgrade,
+ * belongs to the new token.
+ */
+function finishEnrolment(s: Services, res: Response): string {
   const { user, session } = authed(res);
-  if (session.state === "enroll_required") s.sessions.activate(session, user.role, false);
+  if (session.state !== "enroll_required") return csrfTokenFor(s.config.csrfHmacKey, session.id_hash);
+  const { token, idHash } = s.sessions.activate(session, user.role);
+  setRotatedCookie(res, token, user.role);
+  session.id_hash = idHash;
+  session.state = "active";
+  return csrfTokenFor(s.config.csrfHmacKey, idHash);
 }
+
+/** v1.3 adds csrfToken to the v1.2 responses (shared/contract.ts follows in its own PR). */
+type WithCsrf<T> = T & { csrfToken: string };
 
 /** Admins may never drop their last factor (409 mfa_last_method); employees may. */
 function assertNotLastFactor(s: Services, user: UserRow, removing: "totp" | "webauthn"): void {
@@ -86,9 +99,9 @@ export function mfaRoutes(s: Services): Router {
       const confirmedAt = isoSeconds(now);
       run(s.db, "UPDATE user_totp SET confirmed_at=?, last_used_step=? WHERE user_id=?", confirmedAt, step, user.id);
       audit(s, res, { action: "mfa.totp.enrolled", targetKind: "user", targetId: user.id, meta: { firstFactor: recoveryCodes !== null } });
-      finishEnrolment(s, res);
+      const csrfToken = finishEnrolment(s, res);
       s.throttle.reset(key);
-      return { confirmedAt, recoveryCodes } satisfies TotpConfirmResponse;
+      return { confirmedAt, recoveryCodes, csrfToken } satisfies WithCsrf<TotpConfirmResponse>;
     });
     if (!out) {
       if (s.throttle.fail(key, RULES.mfaUser)) throw tooManyAttempts(RULES.mfaUser.lockMs);
@@ -144,8 +157,8 @@ export function mfaRoutes(s: Services): Router {
       const recoveryCodes = recoveryCodesForFirstFactor(s.db, now, user.id, mfaState(s.db, user.id));
       const row = insertCredential(s.db, now, user.id, verified, b.name || null);
       audit(s, res, { action: "mfa.passkey.added", targetKind: "webauthn_credential", targetId: row.id, meta: { firstFactor: recoveryCodes !== null } });
-      finishEnrolment(s, res);
-      return { id: row.id, createdAt: row.created_at, recoveryCodes } satisfies WebauthnRegisterVerifyResponse;
+      const csrfToken = finishEnrolment(s, res);
+      return { id: row.id, createdAt: row.created_at, recoveryCodes, csrfToken } satisfies WithCsrf<WebauthnRegisterVerifyResponse>;
     });
     res.json(out);
   }));

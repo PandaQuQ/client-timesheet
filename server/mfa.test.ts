@@ -118,7 +118,8 @@ test("passkey as the FIRST factor: admin onboarding via WebAuthn returns {id, cr
     assert.equal(opts.body.authenticatorSelection.userVerification, "required");
     const v = await c.post("/api/auth/webauthn/register/verify", { response: auth.register(opts.body), name: "Laptop" });
     assert.equal(v.status, 200);
-    assert.deepEqual(Object.keys(v.body).sort(), ["createdAt", "id", "recoveryCodes"]);
+    assert.deepEqual(Object.keys(v.body).sort(), ["createdAt", "csrfToken", "id", "recoveryCodes"]);
+    assert.equal(typeof v.body.csrfToken, "string");
     assert.equal(v.body.recoveryCodes.length, 10);
     assert.equal((await c.get("/api/me")).status, 200, "enroll_required -> active");
     const list = await c.get("/api/auth/webauthn/credentials");

@@ -66,8 +66,8 @@ export function mfaFailure(s: Services, res: Response, method: string): never {
 export function mfaSuccess(s: Services, res: Response, method: string): MfaResponse {
   const { user, session } = authed(res);
   s.throttle.reset(keys.mfaUser(user.id));
-  const { token, idHash } = s.sessions.activate(session, user.role, true);
-  if (token) setRotatedCookie(res, token, user.role);
+  const { token, idHash } = s.sessions.activate(session, user.role);
+  setRotatedCookie(res, token, user.role);
   audit(s, res, { action: "auth.mfa.success", targetKind: "user", targetId: user.id, meta: { method } });
   return { state: "active", csrfToken: csrfTokenFor(s.config.csrfHmacKey, idHash) };
 }

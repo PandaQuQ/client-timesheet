@@ -11,12 +11,13 @@ async function withHarness(fn: (h: Harness) => Promise<void>) {
   }
 }
 
-test("admin-only endpoints answer 404 to employees; GET /api/users shows an employee only themself", () =>
+test("admin-only endpoints, GET /api/users included, answer 404 to employees", () =>
   withHarness(async (h) => {
     const admin = await bootstrapAdmin(h);
     const emp = await inviteEmployee(h, admin.client, "emp@example.test", "Emp");
     const e = emp.client;
     for (const [m, p] of [
+      ["GET", "/api/users"],
       ["GET", "/api/registration-codes"],
       ["POST", "/api/registration-codes"],
       ["POST", "/api/registration-codes/x/revoke"],
@@ -28,8 +29,7 @@ test("admin-only endpoints answer 404 to employees; GET /api/users shows an empl
       const r = await e.req(m, p, m === "GET" ? undefined : m === "PATCH" ? { role: "employee" } : {});
       assert.deepEqual([r.status, r.body.error.code], [404, "not_found"], m + " " + p);
     }
-    const mine = await e.get("/api/users");
-    assert.deepEqual(mine.body.items.map((u: any) => u.id), [emp.userId]);
+    assert.equal((await new Client(h).get("/api/users")).status, 401, "anonymous");
     const all = await admin.client.get("/api/users?limit=1");
     assert.equal(all.body.items.length, 1);
     assert.ok(all.body.nextCursor);
@@ -131,6 +131,44 @@ test("audit log: required events written; no plaintext password, code, recovery 
     assert.ok(kinds.some((k) => k.actor_kind === "user" && k.actor_user_id === admin.userId));
     const reset = h.s.db.prepare("SELECT meta FROM audit_log WHERE action='regcode.created' AND meta LIKE '%password_reset%'").get() as { meta: string };
     assert.equal(JSON.parse(reset.meta).target_user_id, emp.userId);
+  }));
+
+test("500 internal_error carries no stack or internal detail", () =>
+  withHarness(async (h) => {
+    const admin = await bootstrapAdmin(h);
+    h.s.db.exec("DROP TABLE settings");
+    const r = await admin.client.get("/api/me");
+    assert.equal(r.status, 500);
+    assert.deepEqual(Object.keys(r.body), ["error"]);
+    assert.deepEqual(Object.keys(r.body.error).sort(), ["code", "message", "requestId"]);
+    const text = JSON.stringify(r.body);
+    for (const leak of ["settings", "sqlite", "SQLITE", "SELECT", ".ts", "stack", "Error"]) assert.ok(!text.includes(leak), leak);
+  }));
+
+test("password reset codes: 24 h default, 72 h max, a new code revokes the old ones with an audited regcode.revoked", () =>
+  withHarness(async (h) => {
+    const admin = await bootstrapAdmin(h);
+    const emp = await inviteEmployee(h, admin.client, "emp@example.test", "Emp");
+    const issue = (b: unknown = {}) => admin.client.post("/api/users/" + emp.userId + "/password-reset-code", b);
+    const first = await issue();
+    assert.equal(first.status, 201);
+    assert.equal(Date.parse(first.body.expiresAt) - h.clock.now(), 24 * 3600_000);
+    assert.equal((await issue({ expiresInHours: 73 })).body.error.code, "validation_failed");
+    assert.equal(Date.parse((await issue({ expiresInHours: 72 })).body.expiresAt) - h.clock.now(), 72 * 3600_000);
+    const second = await issue();
+    const revoked = (h.s.db.prepare("SELECT id, kind, target_user_id, revoked_by FROM registration_codes WHERE kind='password_reset' AND revoked_at IS NOT NULL").all() as any[]);
+    assert.equal(revoked.length, 2);
+    const audits = (h.s.db.prepare("SELECT target_id, meta FROM audit_log WHERE action='regcode.revoked'").all() as { target_id: string; meta: string }[]);
+    assert.deepEqual(audits.map((a) => a.target_id).sort(), revoked.map((r) => r.id).sort());
+    for (const a of audits) {
+      const m = JSON.parse(a.meta);
+      assert.equal(m.kind, "password_reset");
+      assert.equal(m.target_user_id, emp.userId);
+    }
+    assert.ok(revoked.every((r) => r.revoked_by === admin.userId));
+    const c = new Client(h);
+    assert.equal((await c.post("/api/auth/register/check", { code: first.body.code, turnstileToken: "t" })).body.error.code, "invalid_code");
+    assert.equal((await c.post("/api/auth/register/check", { code: second.body.code, turnstileToken: "t" })).body.kind, "password_reset");
   }));
 
 test("server errors are 500 internal_error with a requestId; the log line is redacted", () =>

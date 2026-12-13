@@ -8,6 +8,7 @@ import { logServerError } from "./http/logger";
 import { authRoutes } from "./routes/auth";
 import { mfaRoutes } from "./routes/mfa";
 import { meRoutes } from "./routes/me";
+import { sessionRoutes } from "./routes/session";
 import { userRoutes } from "./routes/users";
 import { registrationCodeRoutes } from "./routes/registration-codes";
 
@@ -39,6 +40,7 @@ function apiRouter(s: Services): express.Router {
     });
   });
   api.use(meRoutes(s));
+  api.use(sessionRoutes(s));
   api.use(authRoutes(s));
   api.use(mfaRoutes(s));
   api.use(userRoutes(s));
