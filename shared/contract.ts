@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v1.4 (docs/contract.md, sha256 prefix ca18783250d2).
+ * TypeScript types for the backend contract v1.5 (docs/contract.md, sha256 prefix 6d6cf71229ab).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -76,6 +76,9 @@ export interface TimeEntryRange {
   endedAt: IsoMinute | null;
 }
 
+/** v1.5: why a startedAt / endedAt time check failed with 422 validation_failed. */
+export type TimeValidationReason = "before_start" | "after_now";
+
 export interface ErrorDetailsMap {
   /** v1.1: integer seconds >= 1, rounded up, longest remaining lock. Also sent as the Retry-After header. */
   too_many_attempts: { retryAfterSeconds: number };
@@ -93,8 +96,12 @@ export interface ErrorDetailsMap {
    * field names the offending field when known. v1.4: startedAt / endedAt when later than the server's current minute
    * (admin create/patch and change-request diffs); 'file' when POST /api/files lacks the file part or has extra parts;
    * 'receiptFileId' when the file is not the reimbursement owner's; 'targetId' when the change-request target is void.
+   * v1.5: time checks on startedAt / endedAt (admin create/patch and change-request proposedDiff, including the
+   * re-check on approval) add reason: endedAt <= startedAt gives 'before_start' (field 'endedAt'); startedAt or endedAt
+   * later than the server's current minute gives 'after_now'. If both apply, 'after_now' is reported. The clock-out
+   * 409 entry_too_short is not a 422 and carries no reason. Other validation_failed responses have no reason.
    */
-  validation_failed: { field?: string };
+  validation_failed: { field?: string; reason?: TimeValidationReason };
 }
 
 /**
@@ -138,6 +145,12 @@ export interface TimeEntry {
   updatedAt: IsoMinute;
 }
 
+/** v1.5: reimbursement category. Labels: transport 交通, meals 餐饮, lodging 住宿, supplies 办公用品, other 其他. */
+export type ReimbursementCategory = "transport" | "meals" | "lodging" | "supplies" | "other";
+
+/** v1.5: metadata of the attached receipt file; mime and sizeBytes as in UploadedFile (POST /api/files). */
+export type ReceiptMeta = Pick<UploadedFile, "mime" | "sizeBytes">;
+
 export interface Reimbursement {
   id: Id;
   userId: Id;
@@ -146,6 +159,10 @@ export interface Reimbursement {
   expenseDate: DateString;
   description: string;
   receiptFileId: Id | null;
+  /** v1.5: required on create; never null. Present on every endpoint that returns a reimbursement. */
+  category: ReimbursementCategory;
+  /** v1.5: type and size of the attached receipt; null when receiptFileId is null. The client filename is never stored. */
+  receipt: ReceiptMeta | null;
   /** v1.4: 'void' is the result of an approved op:'void' change request. Lists hide void unless ?status=void. */
   status: "submitted" | "approved" | "rejected" | "void";
   decidedBy: Id | null;
@@ -444,6 +461,8 @@ export interface CreateReimbursementRequest {
   expenseDate: DateString;
   description: string;
   receiptFileId?: Id;
+  /** v1.5: required; missing or not in the enum gives 422 validation_failed {field:'category'}. */
+  category: ReimbursementCategory;
 }
 export interface CreateReimbursementResponse {
   reimbursement: Reimbursement;
@@ -466,7 +485,16 @@ export type UploadReceiptFieldName = "file";
 export type ChangeRequestStatus = "pending" | "approved" | "rejected" | "withdrawn";
 export type TimeEntryDiff = Partial<Pick<TimeEntry, "startedAt" | "endedAt" | "project" | "note">>;
 export type ReimbursementDiff = Partial<
-  Pick<Reimbursement, "amountMinor" | "currency" | "expenseDate" | "description" | "receiptFileId">
+  Pick<
+    Reimbursement,
+    | "amountMinor"
+    | "currency"
+    | "expenseDate"
+    | "description"
+    | "receiptFileId"
+    /** v1.5: allowed in reimbursement proposedDiff and admin PATCH; must be in the enum and not null. */
+    | "category"
+  >
 >;
 export interface CreateChangeRequestRequest {
   targetKind: "time_entry" | "reimbursement";
@@ -501,6 +529,13 @@ export interface ChangeRequest {
 export interface ReviewRequest {
   /** Required for reject. */
   note?: string;
+}
+/**
+ * v1.5: every successful single-change-request response is wrapped: 201 from create, 200 from detail
+ * (GET /api/change-requests/:id), withdraw, approve and reject. The list stays Paged<ChangeRequest> with plain items.
+ */
+export interface ChangeRequestResponse {
+  changeRequest: ChangeRequest;
 }
 
 // ---------- 5.6 admin ----------
