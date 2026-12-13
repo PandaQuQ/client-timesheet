@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import net from "node:net";
 import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { PNG_BYTES, errCode, errField, pdfOfSize, upload, withM2, type M2 } from "./m2-test-helpers";
 import { TEST_ORIGIN } from "./test-support";
 import { ConfigError, loadConfig } from "./config";
@@ -181,12 +183,50 @@ test("startup check: FILES_DIR must not be STATIC_DIR or inside it (realpath, ne
     assert.doesNotThrow(() => assertFilesDirOutsideStatic(path.join(root, "static2"), stat), "sibling with shared prefix");
     assert.doesNotThrow(() => assertFilesDirOutsideStatic(path.join(root, "receipts"), stat), "sibling");
     assert.doesNotThrow(() => assertFilesDirOutsideStatic(root, stat), "parent of static");
-    assert.doesNotThrow(() => assertFilesDirOutsideStatic(path.join(stat, "files"), undefined), "STATIC_DIR unset: skipped");
-    assert.doesNotThrow(() => assertFilesDirOutsideStatic(path.join(stat, "files"), "  "), "STATIC_DIR blank: skipped");
     // STATIC_DIR itself reached through a symlink is resolved too.
     fs.symlinkSync(path.join(root, "receipts"), path.join(root, "static-link"));
     assert.throws(() => assertFilesDirOutsideStatic(path.join(root, "receipts", "files"), path.join(root, "static-link")), ConfigError);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/** Starts server/index.ts and returns its exit code and stderr; a server that keeps running is stopped and reported as exit null. */
+async function bootServer(env: Record<string, string | undefined>): Promise<{ code: number | null; stderr: string }> {
+  const child = spawn(process.execPath, ["--import", "tsx", "server/index.ts"], {
+    cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."),
+    env: { ...process.env, ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
+  let stdout = "";
+  child.stdout.on("data", (d: Buffer) => (stdout += d.toString()));
+  return await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve({ code: stdout.includes("listening") ? null : -1, stderr });
+    }, 8000);
+    child.on("exit", (code) => {
+      clearTimeout(timer);
+      resolve({ code, stderr });
+    });
+  });
+}
+
+test("startup: STATIC_DIR unset, FILES_DIR under the default static dir (dist/client) -> refuse to start", async () => {
+  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ct-boot-"));
+  try {
+    const base = { STATIC_DIR: undefined, DATABASE_PATH: path.join(tmp, "db.sqlite"), PORT: "0", HOST: "127.0.0.1" };
+    const bad = await bootServer({ ...base, FILES_DIR: path.join(repo, "dist", "client", "receipts-test") });
+    assert.equal(bad.code, 1);
+    assert.match(bad.stderr, /config error: FILES_DIR must not be inside STATIC_DIR: /);
+    assert.ok(bad.stderr.includes(path.join(fs.realpathSync(repo), "dist", "client")), bad.stderr);
+    assert.equal(fs.existsSync(path.join(repo, "dist", "client", "receipts-test")), false, "nothing created");
+    const ok = await bootServer({ ...base, FILES_DIR: path.join(tmp, "files") });
+    assert.equal(ok.code, null, "FILES_DIR outside the default static dir: the server starts");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

@@ -30,11 +30,11 @@ export function isSameOrInside(child: string, parent: string): boolean {
 }
 
 /**
- * Throws ConfigError when FILES_DIR is STATIC_DIR or inside it. Skipped when STATIC_DIR is unset or blank
- * (static serving disabled).
+ * Throws ConfigError when FILES_DIR is STATIC_DIR or inside it. `staticDir` must be the directory the app actually
+ * serves, i.e. the same value passed to createApp (the default ../dist/client when STATIC_DIR is unset). createApp
+ * has no mode without static files, so there is no case in which this check is skipped.
  */
-export function assertFilesDirOutsideStatic(filesDir: string, staticDir: string | undefined): void {
-  if (staticDir === undefined || staticDir.trim() === "") return;
+export function assertFilesDirOutsideStatic(filesDir: string, staticDir: string): void {
   const files = resolveNearest(filesDir);
   const stat = resolveNearest(staticDir);
   if (isSameOrInside(files, stat)) {
