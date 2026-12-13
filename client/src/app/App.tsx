@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { MeResponse } from "@shared/contract";
 import type { ApiClient } from "../api/client";
+import { createAdminApi } from "../api/admin";
 import { createClockApi } from "../api/clock";
 import type { ServerClock } from "../api/server-clock";
 import { createTimesheetApi } from "../api/timesheet";
+import { EditEntry } from "./admin/EditEntry";
+import { MemberHours, MembersPage } from "./admin/MemberHours";
+import { pendingCount, usePendingCount } from "./admin/pending";
+import { ReviewPage } from "./admin/ReviewPage";
 import { ClockPage } from "./ClockPage";
 import { APP_COPY } from "./copy";
 import { EnvProvider, type AppEnv } from "./env";
@@ -19,7 +24,11 @@ export type Route =
   | { name: "record"; id: string }
   | { name: "reimbursements" }
   | { name: "reimbursementNew" }
-  | { name: "reimbursement"; id: string };
+  | { name: "reimbursement"; id: string }
+  | { name: "review" }
+  | { name: "members" }
+  | { name: "member"; userId: string }
+  | { name: "memberEntry"; userId: string; entryId: string };
 
 /**
  * Client routes live in the hash: the server only serves the app HTML at "/" (server/security-headers.ts
@@ -32,23 +41,47 @@ export function parseRoute(hash: string): Route {
     if (parts[1] === "new") return { name: "reimbursementNew" };
     return parts[1] ? { name: "reimbursement", id: parts[1] } : { name: "reimbursements" };
   }
+  if (parts[0] === "review") return { name: "review" };
+  if (parts[0] === "members") {
+    if (parts[1] && parts[2] === "entries" && parts[3]) return { name: "memberEntry", userId: parts[1], entryId: parts[3] };
+    return parts[1] ? { name: "member", userId: parts[1] } : { name: "members" };
+  }
   return { name: "clock" };
 }
+
+const ADMIN_ROUTES = new Set<Route["name"]>(["review", "members", "member", "memberEntry"]);
 
 const EMPLOYEE_NAV = [
   { href: "#/", label: "今天", match: ["clock"] },
   { href: "#/records", label: "记录", match: ["records", "record"] },
   { href: "#/reimbursements", label: "报销", match: ["reimbursements", "reimbursementNew", "reimbursement"] },
 ];
-/** Admin: 打卡 (10e). Members, codes, approvals and share pages arrive with their own screens. */
-const ADMIN_NAV = [{ href: "#/", label: "打卡", match: ["clock"] }];
+/** Admin: 打卡 (10e), 成员 (24a/25a), 审批 (23a-d). Codes and share pages arrive with M3/M4. */
+const ADMIN_NAV = [
+  { href: "#/", label: "打卡", match: ["clock"] },
+  { href: "#/members", label: "成员", match: ["members", "member", "memberEntry"] },
+  { href: "#/review", label: "审批", match: ["review"], badge: true },
+];
 
 export function Shell({ env, route }: { env: AppEnv; route: Route }) {
   const isAdmin = env.me.user.role === "admin";
-  const nav = isAdmin ? ADMIN_NAV : EMPLOYEE_NAV;
-  const employeeOnly = route.name !== "clock";
+  const nav: { href: string; label: string; match: string[]; badge?: boolean }[] = isAdmin ? ADMIN_NAV : EMPLOYEE_NAV;
+  const pending = usePendingCount();
+  useEffect(() => {
+    if (!isAdmin) return;
+    env.admin
+      .pendingChangeRequests()
+      .then((r) => pendingCount.set(r.items.length))
+      .catch(() => pendingCount.set(null));
+  }, [env, isAdmin]);
+  const adminRoute = ADMIN_ROUTES.has(route.name);
   let page;
-  if (isAdmin && employeeOnly) page = <ClockPage />;
+  if (!isAdmin && adminRoute) page = <ClockPage />;
+  else if (isAdmin && route.name === "review") page = <ReviewPage />;
+  else if (isAdmin && route.name === "members") page = <MembersPage />;
+  else if (isAdmin && route.name === "member") page = <MemberHours userId={route.userId} />;
+  else if (isAdmin && route.name === "memberEntry") page = <EditEntry userId={route.userId} entryId={route.entryId} />;
+  else if (isAdmin) page = <ClockPage />;
   else if (route.name === "records") page = <RecordsPage />;
   else if (route.name === "record") page = <RecordDetail id={route.id} />;
   else if (route.name === "reimbursements") page = <ReimbursementsPage />;
@@ -68,6 +101,7 @@ export function Shell({ env, route }: { env: AppEnv; route: Route }) {
               return (
                 <a key={n.href} href={n.href} className={on ? "on" : undefined} aria-current={on ? "page" : undefined}>
                   {n.label}
+                  {n.badge && pending ? <span className="n">{pending}</span> : null}
                 </a>
               );
             })}
@@ -115,6 +149,7 @@ export function App({ deps }: { deps: AppDeps }) {
       me && {
         ts: createTimesheetApi(deps.api),
         clock: createClockApi(deps.api),
+        admin: createAdminApi(deps.api),
         serverClock: deps.serverClock,
         now: deps.now ?? (() => Date.now()),
         me,
@@ -125,8 +160,9 @@ export function App({ deps }: { deps: AppDeps }) {
   );
 
   const route = parseRoute(hash);
-  const formPage = route.name === "reimbursementNew";
-  const hasNav = !!me && me.user.role !== "admin" && !formPage;
+  // form pages (15a, and the admin edit form 25a/25b) show no bottom nav
+  const formPage = route.name === "reimbursementNew" || route.name === "memberEntry";
+  const hasNav = !!me && !formPage;
   useEffect(() => {
     document.body.classList.toggle("has-nav", hasNav);
     document.body.classList.toggle("form-page", formPage);

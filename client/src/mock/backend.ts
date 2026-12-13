@@ -235,8 +235,9 @@ export function createMockBackend(opts: MockBackendOptions) {
   function applyDiff(cr: ChangeRequest): { before: Record<string, unknown>; after: Record<string, unknown> } {
     if (cr.targetKind === "time_entry") {
       const e = state.entries.find((x) => x.id === cr.targetId)!;
-      if (e.status === "void") throw new HttpError("validation_failed", { field: "status" });
+      // v1.4 #9: a target voided after the request has a newer version -> 409 target_changed
       if (e.version !== cr.baseVersion) throw new HttpError("target_changed");
+      if (e.status === "void") throw new HttpError("validation_failed", { field: "status" });
       const before = { ...e };
       if (cr.op === "void") {
         e.status = "void";
@@ -258,8 +259,8 @@ export function createMockBackend(opts: MockBackendOptions) {
       return { before, after: { ...e } };
     }
     const r = state.reimbursements.find((x) => x.id === cr.targetId)!;
-    if (r.status === "void") throw new HttpError("validation_failed", { field: "status" });
     if (r.version !== cr.baseVersion) throw new HttpError("target_changed");
+    if (r.status === "void") throw new HttpError("validation_failed", { field: "status" });
     const before = { ...r };
     if (cr.op === "void") r.status = "void";
     else Object.assign(r, cr.proposedDiff);
@@ -483,6 +484,8 @@ export function createMockBackend(opts: MockBackendOptions) {
         if (!isAdmin()) throw new HttpError("not_found");
         if (cr.status !== "pending") throw new HttpError("change_request_not_pending");
         const note = ((body ?? {}) as { note?: string }).note;
+        // v1.5: approve and reject both refuse the admin's own request
+        if (cr.requesterId === meId) throw new HttpError("self_approval_forbidden");
         if (action === "reject") {
           if (typeof note !== "string" || !note.trim()) throw new HttpError("validation_failed", { field: "note" });
           cr.status = "rejected";
@@ -499,7 +502,7 @@ export function createMockBackend(opts: MockBackendOptions) {
         cr.appliedBefore = before;
         cr.appliedAfter = after;
         cr.decidedAt = nowStamp();
-        audit("change_request.approved", cr.targetKind, cr.targetId, before, after, { changeRequestId: cr.id });
+        audit("change_request.approved", cr.targetKind, cr.targetId, before, after, { change_request_id: cr.id });
         return [200, { changeRequest: cr }];
       }
     }
@@ -518,12 +521,20 @@ export function createMockBackend(opts: MockBackendOptions) {
       checkTimes(startedAt, endedAt);
       const c = findOverlap(e.userId, startedAt, endedAt, e.id);
       if (c) throw overlapError(c);
-      const before = { ...e };
-      for (const k of ENTRY_DIFF) if (b[k] !== undefined) (e as unknown as Record<string, unknown>)[k] = b[k];
+      // v1.5: nothing that actually changes -> 422 {field:'body'}, no audit row
+      const changedKeys = ENTRY_DIFF.filter((k) => b[k] !== undefined && b[k] !== (e as unknown as Record<string, unknown>)[k]);
+      if (changedKeys.length === 0) throw new HttpError("validation_failed", { field: "body" });
+      const prev = { ...e } as unknown as Record<string, unknown>;
+      for (const k of changedKeys) (e as unknown as Record<string, unknown>)[k] = b[k];
+      if (e.endedAt && e.status === "open") e.status = "closed";
       if (e.endedAt) e.durationMinutes = Math.round((Date.parse(e.endedAt) - Date.parse(e.startedAt)) / 60000);
       e.version += 1;
       e.updatedAt = nowMinute();
-      audit("time_entry.updated", "time_entry", e.id, before, { ...e }, { reason: b.reason });
+      // v1.5 + PM: audit only values that really changed, derived durationMinutes / status included only when they changed
+      const next = e as unknown as Record<string, unknown>;
+      const logged = [...changedKeys, "durationMinutes", "status"].filter((k) => prev[k] !== next[k]);
+      const pick = (o: Record<string, unknown>) => Object.fromEntries(logged.map((k) => [k, o[k] ?? null]));
+      audit("time_entry.admin_edited", "time_entry", e.id, pick(prev), pick(next), { reason: b.reason });
       return [200, entryOut(e)];
     }
     if (method === "GET" && path === "/api/admin/audit-log") {
