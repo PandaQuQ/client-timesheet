@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:24-bookworm-slim AS build
+FROM node:24.24.0-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm config set fetch-retries 5 \
@@ -11,7 +11,7 @@ COPY client ./client
 COPY shared ./shared
 RUN npm run build
 
-FROM node:24-bookworm-slim AS runtime
+FROM node:24.24.0-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./
@@ -22,6 +22,9 @@ COPY --from=build /app/dist ./dist
 # Loopback is the default outside the container; inside, listen on all interfaces (the tunnel is the only way in).
 ENV HOST=0.0.0.0
 ENV PORT=8787
+# SQLite lives in a volume-mountable directory owned by the runtime user.
+RUN mkdir -p /app/data && chown node:node /app/data
+ENV DATABASE_PATH=/app/data/timesheet.db
 USER node
 EXPOSE 8787
 CMD ["npm", "start"]
