@@ -71,3 +71,6 @@ body.public .top { max-width: 920px; }
 .list .s.meta + .s.meta { margin-top: 0; }
 .card > .wf { margin-top: -4px; }
 .dialog .actions.end .copywrap { align-items: stretch; }
+
+/* 27b: the error line under one date field must not push the other field down. */
+.pair { align-items: start; }

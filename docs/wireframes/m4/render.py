@@ -3,6 +3,7 @@
 #   uv run --with playwright --with pillow python docs/wireframes/m4/render.py
 # First run on a new machine: uv run --with playwright python -m playwright install chromium
 import json
+import os
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -29,12 +30,13 @@ def optimise(path: Path) -> None:
 
 def render() -> None:
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        # Chromium takes the native date field order from the browser process locale, not the context locale.
+        browser = p.chromium.launch(env={**os.environ, "LANG": "en_GB.UTF-8"})
         for scheme in ("light", "dark"):
             for kind, opts in VARIANTS.items():
                 out = PNG / f"{scheme}-{kind}"
                 out.mkdir(parents=True, exist_ok=True)
-                ctx = browser.new_context(color_scheme=scheme, locale="zh-CN", **opts)
+                ctx = browser.new_context(color_scheme=scheme, locale="en-GB", timezone_id="Europe/London", **opts)
                 page = ctx.new_page()
                 for s in SCREENS:
                     page.set_viewport_size(opts["viewport"])
