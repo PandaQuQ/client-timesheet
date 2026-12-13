@@ -1,0 +1,137 @@
+[
+ {
+  "id": "m3-20a",
+  "label": "成员列表",
+  "sheet": false
+ },
+ {
+  "id": "m3-20d",
+  "label": "成员管理",
+  "sheet": false
+ },
+ {
+  "id": "m3-20d-self",
+  "label": "自己的账号",
+  "sheet": false
+ },
+ {
+  "id": "m3-20d-last-admin",
+  "label": "最后一个管理员",
+  "sheet": false
+ },
+ {
+  "id": "m3-20d-disabled",
+  "label": "已停用的成员",
+  "sheet": false
+ },
+ {
+  "id": "m3-20d-name-taken",
+  "label": "显示名重名",
+  "sheet": false
+ },
+ {
+  "id": "m3-20b-last-admin-409",
+  "label": "409 last_admin 兜底",
+  "sheet": false
+ },
+ {
+  "id": "m3-20e-disable",
+  "label": "停用确认（有进行中的打卡）",
+  "sheet": true
+ },
+ {
+  "id": "m3-20e-disable-self",
+  "label": "停用自己",
+  "sheet": true
+ },
+ {
+  "id": "m3-20e-signout",
+  "label": "强制下线确认",
+  "sheet": true
+ },
+ {
+  "id": "m3-20e-mfa-reset",
+  "label": "重置两步验证确认",
+  "sheet": true
+ },
+ {
+  "id": "m3-20e-role-promote",
+  "label": "设为管理员确认",
+  "sheet": true
+ },
+ {
+  "id": "m3-20c-reset-new",
+  "label": "生成重置码",
+  "sheet": true
+ },
+ {
+  "id": "m3-20c-reset-shown",
+  "label": "重置码已生成",
+  "sheet": true
+ },
+ {
+  "id": "m3-21a",
+  "label": "生成注册码",
+  "sheet": true
+ },
+ {
+  "id": "m3-21c",
+  "label": "生成注册码：姓名重名",
+  "sheet": true
+ },
+ {
+  "id": "m3-21b",
+  "label": "注册码已生成",
+  "sheet": true
+ },
+ {
+  "id": "m3-22a",
+  "label": "注册码列表",
+  "sheet": false
+ },
+ {
+  "id": "m3-22b",
+  "label": "重置码列表",
+  "sheet": false
+ },
+ {
+  "id": "m3-24b",
+  "label": "已停用成员的工时（进行中的打卡）",
+  "sheet": false
+ },
+ {
+  "id": "m3-29a",
+  "label": "账本设置",
+  "sheet": false
+ },
+ {
+  "id": "m3-29b",
+  "label": "选了新时区",
+  "sheet": false
+ },
+ {
+  "id": "m3-29c",
+  "label": "确认改账本时区",
+  "sheet": true
+ },
+ {
+  "id": "m3-29d",
+  "label": "时区无效（422）",
+  "sheet": false
+ },
+ {
+  "id": "m3-29e",
+  "label": "已保存",
+  "sheet": false
+ },
+ {
+  "id": "m3-29f",
+  "label": "选账本时区",
+  "sheet": true
+ },
+ {
+  "id": "m3-29g",
+  "label": "按城市名搜索",
+  "sheet": true
+ }
+]

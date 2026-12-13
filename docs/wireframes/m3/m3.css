@@ -1,0 +1,60 @@
+/* Hallmark · v2.0.0 · shape: app screen · copy: verbatim · theme: custom (by request: the shipped client of PandaQuQ/client-timesheet, every token from client/src/styles.css) · posture: restrained · nav: the client's three-item nav, floating at the bottom on phones · footer: none · hero: settled · surface: absolute */
+/* critique: wireframes of an admin app in an existing system; nothing is re-themed, only layout rules the M2 client did not need. Dashed gold tags are wireframe annotations (示例数据), not UI. */
+/* Hallmark · answered · 15: the client's own CSS (client.css) is copied untouched and carries no stamp; this file holds the stamp. */
+/* Hallmark · waive · 24b: spacing follows the shipped client's own scale (6, 10, 14, 18px), not the 4px scale; wireframes must match the client. */
+/* Hallmark · answered · F3: .setrow h3 is a row label, not a display head. */
+
+.wf { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px dashed var(--gold); border-radius: 6px; font-size: 11px; line-height: 1.6; font-weight: 600; color: var(--warn); vertical-align: middle; white-space: nowrap; }
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; }
+.list .s.meta { display: flex; }
+.you { font-weight: 400; color: var(--muted); margin-left: -6px; }
+.title-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.title-tags .you { font-size: 0.7em; margin-left: -8px; }
+.list > li.faded .main { opacity: 0.6; }
+.go { display: grid; place-items: center; color: var(--muted); }
+.aside { font-size: 13px; color: var(--muted); }
+.setrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 14px; align-items: center; padding-top: 14px; border-top: 1px solid var(--line); }
+.card > h2 + .setrow { padding-top: 0; border-top: 0; }
+.setrow .txt { display: grid; gap: 2px; min-width: 0; }
+.setrow h3 { font-size: 14px; }
+.setrow .txt p { font-size: 14px; color: var(--muted); }
+.setrow .act { display: grid; justify-items: end; gap: 4px; text-align: right; }
+.sheet-title { display: grid; gap: 2px; }
+.sbody { display: grid; gap: 6px; }
+code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.big-code { font-size: 22px; font-weight: 700; color: var(--ink); }
+.seg > span { cursor: default; }
+.l1 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.off { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fld .tz-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; align-items: center; padding: 8px 12px; text-align: left; cursor: pointer; color: var(--ink); }
+.tz-field .l1, .tz-field .iana { grid-column: 1; }
+.tz-field .go { grid-column: 2; grid-row: 1 / span 2; }
+.search { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); color: var(--muted); }
+.search input { flex: 1; min-width: 0; border: 0; background: transparent; font-size: 16px; color: var(--ink); }
+.search input::placeholder { color: var(--muted); }
+.tzlist { list-style: none; margin: 0; padding: 0; display: grid; }
+.tzlist .tz { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.tzlist .tz:last-child { border-bottom: 0; }
+.tz .l1, .tz .iana { grid-column: 1; }
+.tz .tick { grid-column: 2; grid-row: 1 / span 2; color: var(--navy); }
+.tzlist .tz.on { background: var(--info-bg); border-radius: 10px; }
+.whatif { display: grid; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line); }
+.whatif .diff .v { font-size: 15px; }
+.whatif .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dialog > .wf { justify-self: start; margin-left: 0; }
+.affects { margin: 0; display: grid; gap: 12px; }
+.affects dt { font-weight: 600; }
+.affects dd { margin: 0; font-size: 14px; color: var(--muted); }
+.audit .iana { display: block; }
+.dialog .codebox .wf { justify-self: start; margin-left: 0; }
+.card > .wf { justify-self: start; margin-left: 0; }
+
+.tz-field:focus-visible, .search:focus-within, .chip:focus-visible, .seg > span:focus-visible { outline: 2px solid var(--navy-2); outline-offset: 2px; }
+.tz-field:active, .tzlist .tz:active { opacity: 0.85; }
+
+@media (max-width: 719px) {
+  .setrow { grid-template-columns: minmax(0, 1fr); }
+  .setrow .act { justify-items: start; text-align: left; }
+  .dialog .actions.end { justify-content: stretch; }
+  .dialog .actions.end .btn { flex: 1 1 auto; }
+}
