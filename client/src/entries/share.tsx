@@ -1,13 +1,22 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { PageShell } from "../components/PageShell";
+import { SharePage } from "../share/SharePage";
 import "../styles.css";
+import "../app.css";
 
 // Anonymous, read-only. Must not import ../api, auth, session, CSRF or Turnstile code (checked by client/build.test.ts).
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <PageShell title="工时展示">
-      <p className="lede">占位页：每位成员一个标签页，加一个总计页。</p>
-    </PageShell>
-  </React.StrictMode>,
-);
+async function boot() {
+  // Screenshot build only (VITE_TIMESHEET_MOCK=1): an in-browser mock backend answers /api/share. The default build
+  // replaces the flag with undefined, so this branch and the mock chunk are dropped.
+  if (import.meta.env.VITE_TIMESHEET_MOCK === "1") {
+    const mock = await import("../mock/install");
+    mock.installMockBackend();
+  }
+  ReactDOM.createRoot(document.getElementById("root")!).render(
+    <React.StrictMode>
+      <SharePage />
+    </React.StrictMode>,
+  );
+}
+
+void boot();
