@@ -1,0 +1,496 @@
+# client-timesheet 后端数据模型与 API 契约（v1.0 冻结版）
+
+仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
+状态：**v1.0 冻结**（M0，PM 2026-12-13 定）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
+
+## 0. 已定事项与约定
+
+| 项 | 定案 |
+|---|---|
+| 角色 | `admin` / `employee`；匿名只能经展示链接读 |
+| 展示页 | 只显示时长（整数分钟），**没有任何金额字段**；报销、审计日志都不上展示页；不再有 `showAmounts` |
+| 管理员 | 管理员可加别的管理员；首个管理员在部署时由 bootstrap 建；**最后一个 active 管理员不能被停用或降级** → `last_admin` |
+| 打卡记录 | 默认不可变（clock-out 即锁定）；改动走修改申请，或管理员直接改（写审计） |
+| 修改申请 | 状态 `pending` → `approved` / `rejected` / `withdrawn`；员工可撤回未处理的 |
+| 审计日志 | 必须有；只有管理员能读；永不上展示页 |
+| 时长 | 全部整数分钟 |
+| 总计 | 服务端按**账本时区**（默认 `Europe/London`）算好按天汇总再返回；跨午夜拆到两天 |
+| 安全 | 全站公网开放，不套 Cloudflare Access；安全全在应用内（见 `8） |
+
+通用约定：
+- 前缀 `/api`，JSON UTF-8；写请求必须 `Content-Type: application/json`。
+- ID 为 ULID（TEXT，26 字符）；时间为 UTC ISO-8601 固定格式 `YYYY-MM-DDTHH:MM:SSZ`（字典序即时间序）；日期为 `YYYY-MM-DD`。
+- 错误统一：`{"error":{"code":"...","message":"中文提示","requestId":"..."}}`，`details` 可选。
+- 授权失败对「不是你的资源」一律 `404 not_found`，不用 403，避免泄露存在性。
+- 以下三类**不走 404**，各有独立码，前端只按 `code` 分支：
+  - 没有会话、会话过期或被撤销：`401 unauthenticated`，前端跳登录页。
+  - 会话是 `mfa_pending` 或 `enroll_required` 时调了其他接口：`403 mfa_required`，`details:{state:'mfa_pending'|'enroll_required'}`，前端跳二步验证页或绑定页。
+  - CSRF 校验失败（token 不对或缺失、`Origin` 不对）：`403 csrf_invalid`。前端只在收到这个码时重新拉 `/api/me` 再重试一次。
+  - 判断顺序：先 401，再 csrf_invalid，再 mfa_required，最后才是资源和角色检查（404 或 403 self_approval_forbidden）。
+- 删除最后一种二步方式另用 `409 mfa_last_method`，不和 `403 mfa_required` 混用。
+- SQLite：WAL，`foreign_keys=ON`，`busy_timeout`；金额只存整数最小单位。
+
+## 1. 实体与表
+
+### 1.1 `users`
+| 列 | 类型 | 约束/说明 |
+|---|---|---|
+| id | TEXT | PK，ULID |
+| email | TEXT | NOT NULL，UNIQUE COLLATE NOCASE；只用于登录，**绝不出现在展示页** |
+| display_name | TEXT | NOT NULL，1–60 字；展示页只用它 |
+| role | TEXT | NOT NULL，CHECK IN ('admin','employee') |
+| status | TEXT | NOT NULL，CHECK IN ('active','disabled')，默认 active |
+| password_hash | TEXT | NOT NULL，argon2id 编码串 |
+| timezone | TEXT | NOT NULL，IANA 名，默认 `Europe/London`；仅用于该用户界面显示 |
+| mfa_required | INTEGER | NOT NULL，0/1；admin 恒为 1（由应用保证，CHECK (role<>'admin' OR mfa_required=1)） |
+| created_at / updated_at | TEXT | NOT NULL |
+| created_via_code_id | TEXT | FK registration_codes.id，可空（bootstrap 也走注册码，故通常非空） |
+索引：UNIQUE(email)；(role,status)（查最后管理员）。**不做物理删除**，只停用。
+
+### 1.2 `sessions`
+| 列 | 类型 | 约束/说明 |
+|---|---|---|
+| id_hash | TEXT | PK，session token 的 SHA-256；token 为 256 位随机，只在 cookie 里 |
+| user_id | TEXT | NOT NULL FK |
+| state | TEXT | CHECK IN ('mfa_pending','enroll_required','active')：密码过了但二步未过 / 管理员尚未绑二步 / 完整会话 |
+| created_at, last_seen_at | TEXT | NOT NULL；last_seen 每分钟最多更新一次 |
+| idle_expires_at, absolute_expires_at | TEXT | NOT NULL；到期即失效 |
+| revoked_at | TEXT | 可空 |
+| ip, user_agent | TEXT | 仅用于会话列表和审计 |
+索引：(user_id) WHERE revoked_at IS NULL；(absolute_expires_at) 供清理。
+
+### 1.3 `registration_codes`
+| 列 | 类型 | 约束/说明 |
+|---|---|---|
+| id | TEXT | PK |
+| code_hash | TEXT | NOT NULL UNIQUE，SHA-256(规范化后的明文)；**不存明文** |
+| kind | TEXT | CHECK IN ('signup','password_reset')，默认 signup |
+| target_user_id | TEXT | FK users.id；仅 password_reset 用，signup 为空 |
+| preset_role | TEXT | 可空，admin/employee；空则按 employee |
+| preset_display_name | TEXT | 可空 |
+| note | TEXT | 管理员备注，≤200 字 |
+| expires_at | TEXT | NOT NULL，默认创建后 72h，最长 30 天 |
+| created_by, created_at | TEXT | NOT NULL（bootstrap 为 NULL + audit actor 'cli'） |
+| used_at, used_by | TEXT | 兑换后写入；used_by FK users.id |
+| revoked_at, revoked_by | TEXT | 可空 |
+状态由列推导：`active`（未用、未撤、未过期）/ `used` / `revoked` / `expired`。索引：UNIQUE(code_hash)；(expires_at)。
+
+### 1.4 `time_entries`
+| 列 | 类型 | 约束/说明 |
+|---|---|---|
+| id | TEXT | PK |
+| user_id | TEXT | NOT NULL FK |
+| started_at | TEXT | NOT NULL，UTC，**精确到分钟**（秒截断为 00） |
+| ended_at | TEXT | 可空（open 时为空），UTC，精确到分钟；CHECK (ended_at IS NULL OR ended_at > started_at) |
+| duration_minutes | INTEGER | closed 时 = (ended-started) 分钟；open 为 NULL；CHECK >0 |
+| project | TEXT | 可空，≤80 字 |
+| note | TEXT | 可空，≤500 字；**不上展示页** |
+| status | TEXT | CHECK IN ('open','closed','void')；closed 即「已提交」，员工不可改 |
+| source | TEXT | CHECK IN ('clock','admin')：员工打卡 / 管理员代建 |
+| version | INTEGER | NOT NULL 默认 1，每次改动 +1（修改申请据此判过期） |
+| created_at, updated_at | TEXT | NOT NULL |
+索引：**UNIQUE(user_id) WHERE status='open'**（同一人最多一条进行中）；(user_id, started_at)；(started_at)。同一用户的 open/closed 记录不得时间重叠，由事务内检查保证 → `entry_overlap`。
+为什么截到分钟：时长是整数分钟，各天拆分后的分钟数之和恒等于总分钟数。
+
+### 1.5 `reimbursements`
+| 列 | 类型 | 约束/说明 |
+|---|---|---|
+| id | TEXT | PK |
+| user_id | TEXT | NOT NULL FK |
+| amount_minor | INTEGER | NOT NULL，CHECK >0 且 ≤ 100000000（最小单位，如便士） |
+| currency | TEXT | NOT NULL，ISO 4217 三位大写，默认 GBP |
+| expense_date | TEXT | NOT NULL，`YYYY-MM-DD`，员工自填的消费日 |
+| description | TEXT | NOT NULL，≤300 字 |
+| receipt_file_id | TEXT | FK files.id，可空 |
+| status | TEXT | CHECK IN ('submitted','approved','rejected')；提交即锁定 |
+| decided_by, decided_at, decision_note | TEXT | 可空 |
+| version | INTEGER | 同上 |
+| created_at, updated_at | TEXT | NOT NULL |
+索引：(user_id, created_at)；(status)。**报销数据不进任何展示页接口。**
+
+### 1.6 `files`（收据，单个 ≤5 MiB，见 `9）
+| 列 | 类型 | 约束/说明 |
+|---|---|---|
+| id | TEXT | PK |
+| owner_user_id | TEXT | NOT NULL FK |
+| sha256 | TEXT | NOT NULL |
+| mime | TEXT | CHECK IN ('image/jpeg','image/png','image/webp','application/pdf')，按魔数判断，不信客户端 |
+| size_bytes | INTEGER | NOT NULL，≤ 默认 5 MiB |
+| storage_key | TEXT | NOT NULL，磁盘相对路径（目录在 web 根之外） |
+| created_at | TEXT | NOT NULL |
+
+### 1.7 `change_requests`
+| 列 | 类型 | 约束/说明 |
+|---|---|---|
+| id | TEXT | PK |
+| requester_id | TEXT | NOT NULL FK |
+| target_kind | TEXT | CHECK IN ('time_entry','reimbursement') |
+| target_id | TEXT | NOT NULL（多态，应用层校验归属） |
+| op | TEXT | CHECK IN ('update','void')；void = 申请作废该条 |
+| proposed_diff | TEXT | JSON；op=update 时必填，只含要改的字段（白名单见 `5.5）；void 时为 `{}` |
+| base_version | INTEGER | NOT NULL，提交时目标的 version |
+| reason | TEXT | NOT NULL，1–500 字 |
+| status | TEXT | CHECK IN ('pending','approved','rejected','withdrawn') |
+| reviewer_id | TEXT | FK users.id；approved/rejected 时必填 |
+| review_note | TEXT | rejected 时必填 |
+| applied_before, applied_after | TEXT | JSON；approved 时必填，记录目标改前/改后 |
+| created_at, decided_at | TEXT | decided_at 在任何终态时写入 |
+索引：**UNIQUE(target_kind, target_id) WHERE status='pending'**（同一目标同时只能有一条待处理）；(requester_id, created_at)；(status, created_at)。
+
+### 1.8 `share_pages` 与 `share_page_users`
+| 列（share_pages） | 类型 | 约束/说明 |
+|---|---|---|
+| id | TEXT | PK |
+| token_hash | TEXT | NOT NULL UNIQUE，SHA-256(token)；token = 32 字节随机 base64url（256 位），**明文只在创建响应里出现一次** |
+| title | TEXT | NOT NULL，≤80 字 |
+| range_start, range_end | TEXT | NOT NULL，账本时区的本地日期，**含首尾**；CHECK start<=end，跨度 ≤366 天 |
+| expires_at | TEXT | 可空；默认创建后 30 天，管理员可显式选「永不过期」 |
+| revoked_at, revoked_by | TEXT | 可空 |
+| created_by, created_at | TEXT | NOT NULL |
+| last_accessed_at, access_count | TEXT / INTEGER | 命中次数（限频写，每分钟最多一次），管理员看甲方有没有打开过 |
+`share_page_users`：(share_page_id FK, user_id FK, sort_order INTEGER)，PK(share_page_id,user_id)。展示页创建后**选人和区间不可改**（要改就新建 + 撤销旧的）；只允许改 title、expires_at。
+
+### 1.9 认证相关表
+**`user_totp`**：user_id PK/FK；secret_enc（AES-256-GCM 加密，密钥 `TOTP_ENC_KEY`）；confirmed_at（空=尚在绑定中）；last_used_step INTEGER（防同一码重放）。
+**`webauthn_credentials`**：id PK；user_id FK；credential_id BLOB UNIQUE；public_key BLOB；sign_count INTEGER；transports TEXT；name TEXT（用户起的名字）；created_at；last_used_at；revoked_at。
+**`recovery_codes`**：id PK；user_id FK；code_hash（SHA-256，码本身 80 位随机，足够高熵）；used_at；created_at。一次生成 10 个，明文只显示一次；重新生成会作废旧的全部。
+**`auth_challenges`**：id PK；user_id；purpose（'webauthn_register'/'webauthn_auth'）；challenge；expires_at（5 分钟）；consumed_at。一次性。
+**`auth_throttle`**：key TEXT PK（如 `login:ip:<ip>`、`login:acct:<sha256(规范化email)>`、`code:ip:<ip>`、`mfa:user:<id>`、`share:ip:<ip>`）；fail_count；window_start；locked_until。**未知账号也计数**，所以锁定与否不泄露账号是否存在。IPv6 按 /64 归一。
+**`idempotency_keys`**：(user_id, endpoint, key) PK；request_hash；status_code；response_json；created_at；保留 24 小时。
+**`settings`**：key PK / value；目前只有 `ledger_timezone`（默认 `Europe/London`）。一个部署 = 一本账；时区是账本级设置，改动写审计，结果即时对所有汇总生效（汇总不落库，按需计算）。
+
+### 1.10 `audit_log`（只追加）
+| 列 | 类型 | 说明 |
+|---|---|---|
+| id | TEXT | PK，ULID（按时间有序） |
+| at | TEXT | NOT NULL，UTC |
+| actor_user_id | TEXT | 可空（未登录失败、CLI 为 NULL） |
+| actor_kind | TEXT | CHECK IN ('user','cli','system','anonymous') |
+| action | TEXT | NOT NULL，见下表 |
+| target_kind, target_id | TEXT | 可空 |
+| before, after | TEXT | JSON，可空；改工时、改角色等必须带 |
+| meta | TEXT | JSON：reason、requestId、change_request_id 等 |
+| ip, user_agent | TEXT | 可空 |
+约束：触发器 `BEFORE UPDATE/DELETE → RAISE(ABORT)`，应用层也无更新/删除接口。索引：(at)、(actor_user_id, at)、(target_kind, target_id, at)、(action, at)。**永不记录**：密码、token、注册码明文、TOTP 密钥、恢复码明文；登录失败只记 `sha256(规范化 email)`，不记输入原文。
+必记事件：
+
+| 类别 | action |
+|---|---|
+| 登录 | `auth.login.success`、`auth.login.failure`、`auth.lockout`、`auth.mfa.success/failure`、`auth.logout`、`auth.logout_all`、`auth.password_changed` |
+| 二步验证 | `mfa.totp.enrolled/removed`、`mfa.passkey.added/removed`、`mfa.recovery.used/regenerated`、`mfa.reset_by_admin`（管理员重置他人二步，`details` 带 `target_user_id`，同时写 `user.sessions_revoked`） |
+| 成员 | `user.created`（注册兑换）、`user.role_changed`、`user.disabled/enabled`、`user.sessions_revoked` |
+| 注册码 / 重置码 | `regcode.created`、`regcode.revoked`、`regcode.redeemed`、`regcode.failed`（限频后合并计数）；`details.kind` 必填（`signup` / `password_reset`），重置码另写 `target_user_id`；生成、使用、撤销重置码分别对应 `regcode.created/redeemed/revoked`（`kind=password_reset`），撤销走同一个 `POST /api/registration-codes/:id/revoke`；重置成功另写 `user.password_reset` |
+| 工时 | `time_entry.admin_created/admin_edited/voided`（before/after 必填）、`time_entry.clock_in/out`（可选，量大可只留表本身） |
+| 申请 | `change_request.created/withdrawn/approved/rejected`（approved 带 applied_before/after） |
+| 报销 | `reimbursement.submitted/approved/rejected/admin_edited` |
+| 展示链接 | `share.created`、`share.revoked`、`share.updated` |
+| 设置 | `settings.ledger_timezone_changed` |
+
+## 2. 注册码与注册引导
+
+**生成**：管理员 `POST /api/registration-codes`。明文 = 30 个 Crockford base32 字符（150 位随机，CSPRNG），展示为每 5 位一组用 `-` 分隔；输入时忽略大小写、连字符、空格，并把 I/L→1、O→0 规范化。库里只存 `SHA-256(规范化明文)`；**明文只在创建响应里出现一次**，丢了只能撤销重发。
+
+**兑换（原子）**：在一个 `BEGIN IMMEDIATE` 事务里依次：
+1. `UPDATE registration_codes SET used_at=now WHERE code_hash=? AND kind='signup' AND used_at IS NULL AND revoked_at IS NULL AND expires_at>now`；影响行数必须为 1，否则回滚并返回 `invalid_code`；
+2. 插入 `users`（角色取 preset_role，显示名取用户填的、预设仅作默认）；
+3. 回填 `used_by`；写审计 `regcode.redeemed`、`user.created`。
+任一步失败整体回滚，码不会被白白烧掉（例如 `409 email_taken`）。未知、已用、已撤、已过期**统一** `400 invalid_code`，不区分。
+**限频**：兑换和预检都算「失败」；每 IP 10 次失败 → 锁 15 分钟（`429 too_many_attempts`）；另外必须过 Turnstile。
+
+**引导流程（三步）**：
+| 步骤 | 前端页 | 接口 |
+|---|---|---|
+| 1 输码 | 注册码输入 | `POST /api/auth/register/check`（只校验，不消耗，返回预设角色和显示名） |
+| 2 设账号和密码（管理员紧接着绑二步） | 邮箱、显示名、密码、时区；管理员再进「绑定 TOTP 或通行密钥 + 保存恢复码」，**不可跳过** | `POST /api/auth/register`；管理员得到 `enroll_required` 会话，只能调绑定接口 |
+| 3 第一次打卡 | 打卡页引导 | `POST /api/clock/in`；`GET /api/me` 的 `onboarding` 字段驱动进度 |
+员工二步为可选，可在设置里随时开启。
+
+**Bootstrap（首个管理员）**：服务器上执行 CLI `bootstrap-admin --email <e>`，仅当库里没有 active 管理员时可用：生成一枚 `preset_role=admin`、24 小时有效的注册码，**打印一次**；之后走上面的正常引导（设密码 + 绑二步）。没有 HTTP 入口，不在环境变量或仓库里放初始密码。管理员全部丢失二步时，用 CLI `reset-mfa --email <e>` 恢复（审计 actor_kind='cli'）。
+
+**忘记密码**：无邮件通道，管理员生成 `kind=password_reset` 的一次性码（`POST /api/users/:id/password-reset-code`），用户在 `POST /api/auth/password/reset` 兑换；成功后撤销该用户所有会话，下次登录照常过二步。
+
+## 3. 认证
+
+| 项 | 规则 |
+|---|---|
+| 密码哈希 | argon2id，m=64 MiB、t=3、p=1（参数写进编码串，可平滑升级）；登录成功且参数落后时重哈希 |
+| 密码策略 | 12–128 字符，不限制字符类别；拒绝常见弱密码表和与 email 相同；`400 weak_password` |
+| 防枚举 | 账号不存在也跑一次 argon2 校验（假哈希）；账号不存在 / 密码错 / 账号已停用都返回同一个 `401 invalid_credentials` |
+| 会话 token | 256 位随机，库里只存 SHA-256；cookie 名 `__Host-sid`：`HttpOnly; Secure; SameSite=Lax; Path=/`，不设 Domain |
+| 会话时长 | 管理员 **12 小时空闲 / 7 天绝对**；员工 7 天空闲 / 30 天绝对（PM 已同意）；`mfa_pending` / `enroll_required` 状态 10 分钟过期 |
+| CSRF | ①所有非 GET 请求必须带 `X-CSRF-Token`（= HMAC-SHA256(`CSRF_HMAC_KEY`, 会话id)，由 `GET /api/me` 或登录响应给出）；②校验 `Origin` 必须等于 `APP_ORIGIN`，缺失则拒绝；③只接受 `application/json`。登录/注册等无会话的写接口用 ②③ + Turnstile |
+| 登出 | `POST /api/auth/logout` 撤销当前会话并清 cookie；`POST /api/auth/logout-all` 撤销该用户**所有**会话（含当前）；改密码、被停用、被重置二步时同样撤销（改密码时保留当前） |
+| 登录流程 | 密码对 → 若用户已有二步：会话 `mfa_pending`，返回可用方式；若是管理员且未绑：`enroll_required`；否则直接 `active`。`mfa_pending` 会话只能调二步验证接口 |
+| 二步 | TOTP 或 passkey 二选一即可；恢复码是兜底。管理员必须至少一种，**不能删除最后一种**（`409 mfa_last_method`） |
+
+### 3.1 TOTP
+RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_KEY` 加密入库；同一步长的码只能用一次（`last_used_step`）。
+绑定：`POST /api/auth/totp/enroll` → 返回 `secret` 和 `otpauthUri`（二维码由前端本地生成，不引第三方）；`POST /api/auth/totp/confirm` {code} → 置 confirmed_at，若这是第一种二步则同时返回 10 个恢复码（明文仅此一次）。
+登录验证：`POST /api/auth/mfa/totp` {code}；恢复码：`POST /api/auth/mfa/recovery` {code}（用掉即作废）。
+移除：`DELETE /api/auth/totp` 需当前密码。管理员重置他人二步：`POST /api/users/:id/mfa/reset`（撤销其会话，下次登录进 `enroll_required`，写审计）。
+
+### 3.2 Passkey（WebAuthn，一期做，作为第二因素）
+`WEBAUTHN_RP_ID`、`WEBAUTHN_ORIGIN` 由环境变量配置；挑战存 `auth_challenges`（5 分钟、一次性）；`userVerification: required`；校验 `sign_count` 与 origin/rpId；凭据可命名、可撤销；换域名会使 passkey 失效，所以主机名要在上线前定。
+| 动作 | 接口 |
+|---|---|
+| 注册新 passkey | `POST /api/auth/webauthn/register/options` → `POST /api/auth/webauthn/register/verify` |
+| 登录时验证 | `POST /api/auth/webauthn/authenticate/options` → `POST /api/auth/webauthn/authenticate/verify`（需 `mfa_pending` 会话） |
+| 列表 / 删除 | `GET /api/auth/webauthn/credentials`、`DELETE /api/auth/webauthn/credentials/:id` |
+| 恢复码 | `POST /api/auth/recovery-codes/regenerate`（需当前密码 + 一次有效二步）|
+
+## 4. 权限矩阵
+
+● 可以　○ 仅自己的　— 不可以　◐ 仅链接选定范围的只读
+
+| 动作 | admin | employee | 匿名（展示链接） |
+|---|---|---|---|
+| 查看自己的打卡 / 报销 / 申请 | ● | ○ | — |
+| 查看全部成员的打卡 / 报销 / 申请 | ● | — | — |
+| 打卡 clock in/out | ●（自己） | ●（自己） | — |
+| 创建报销 | ●（自己） | ●（自己，提交后不可改） | — |
+| 直接修改 / 代建 / 作废 工时 | ●（必须填原因，写审计） | — | — |
+| 直接修改报销 | ●（写审计） | — | — |
+| 发起修改申请 | —（直接改即可） | ○ | — |
+| 撤回修改申请 | — | ○（仅 pending） | — |
+| 批准 / 驳回修改申请、审批报销 | ●（不能批自己的 → `self_approval_forbidden`） | — | — |
+| 成员：加（发码）、改角色、停用/启用 | ● | — | — |
+| 查看成员列表 | ●（全部） | ○（只有自己） | — |
+| 注册码：生成 / 查看 / 撤销 | ● | — | — |
+| 展示页：创建 / 查看列表 / 改标题和过期 / 撤销 | ● | — | — |
+| 读展示页内容 | — | — | ◐（只读，仅时长） |
+| 读审计日志 | ● | — | — |
+| 管理自己的二步 / 会话 / 密码 | ● | ● | — |
+| 重置他人二步 / 撤销他人会话 | ● | — | — |
+| 改账本时区 | ● | — | — |
+| 汇总（自己） | ● | ○ | — |
+| 汇总（任意成员） | ● | — | — |
+
+规则：员工的所有查询由服务端在仓储层强制带 `WHERE user_id = :actor`；管理员接口统一挂 `requireRole('admin')`；两者之外的判断（如目标是否属于自己）在每个 handler 内做，**不依赖前端隐藏按钮**。
+
+## 5. REST API
+
+通用：`Role` 列里「会话」= 任意 active 会话；「—」= 无需会话。非 GET 均需 CSRF（见 `3）。分页见 `5.7。
+
+### 5.1 认证（M1）
+| 方法 路径 | Role | 请求 | 响应 / 错误 |
+|---|---|---|---|
+| GET /api/config | — | — | `{turnstileSiteKey, appName}`（只放公开值） |
+| POST /api/auth/register/check | — | `{code, turnstileToken}` | `{presetRole, presetDisplayName}`；`invalid_code`、`turnstile_failed`、`too_many_attempts` |
+| POST /api/auth/register | — | `{code, email, displayName, password, timezone, turnstileToken}` | `201 {user, session:{state}, csrfToken}`；`400 invalid_code`、`409 email_taken`、`422 weak_password`、`422 validation_failed` |
+| POST /api/auth/login | — | `{email, password, turnstileToken}` | `{state:'active'|'mfa_pending'|'enroll_required', methods:['totp','webauthn','recovery'], csrfToken}`；`invalid_credentials`、`turnstile_failed`、`too_many_attempts` |
+| POST /api/auth/mfa/totp、/mfa/recovery | mfa_pending | `{code}` | `{state:'active', csrfToken}`；`invalid_mfa_code`、`too_many_attempts` |
+| POST /api/auth/webauthn/authenticate/options、/verify | mfa_pending | WebAuthn 标准结构 | 同上 |
+| POST /api/auth/totp/enroll、/confirm；webauthn/register/*；GET/DELETE credentials；DELETE /api/auth/totp | 会话（含 enroll_required） | 见 `3.1–3.2 | `409 mfa_last_method`（想删最后一种）|
+| POST /api/auth/logout、/logout-all | 会话 | — | `204` |
+| POST /api/auth/password | 会话 | `{currentPassword, newPassword}` | `204`，撤销其他会话 |
+| POST /api/auth/password/reset | — | `{code, newPassword, turnstileToken}` | `204`；`invalid_code` |
+| GET /api/me | 会话 | — | `{user:{id,email,displayName,role,timezone}, csrfToken, mfa:{required,enrolled,methods}, onboarding:{mfaDone, hasClockedIn}, ledgerTimezone}` |
+| PATCH /api/me | 会话 | `{displayName?, timezone?}` | 更新后的 user |
+
+### 5.2 成员与注册码（M1）
+| 方法 路径 | Role | 请求 | 响应 / 错误 |
+|---|---|---|---|
+| GET /api/users | admin | `?status=&role=&limit=&cursor=` | `{items:[{id,email,displayName,role,status,mfaEnrolled,createdAt}], nextCursor}` |
+| PATCH /api/users/:id | admin | `{role?, status?, displayName?}` | 用户对象；**`409 last_admin`**：此操作会让 active 管理员数变成 0（包括停用或降级自己）；检查与写入在同一 `BEGIN IMMEDIATE` 事务内 |
+| POST /api/users/:id/mfa/reset、/sessions/revoke | admin | — | `204` |
+| POST /api/users/:id/password-reset-code | admin | `{expiresInHours?}` | `201 {code, expiresAt}`（明文一次） |
+| POST /api/registration-codes | admin | `{presetRole?, presetDisplayName?, expiresInHours?(默认72,≤720), note?}` | `201 {id, code, expiresAt}`，**code 仅此一次** |
+| GET /api/registration-codes | admin | `?status=active|used|expired|revoked` | 列表（无明文，无 hash） |
+| POST /api/registration-codes/:id/revoke | admin | — | `204`；已用的 `409 code_not_active` |
+
+### 5.3 打卡（M2）
+| 方法 路径 | Role | 请求 | 响应 / 错误 |
+|---|---|---|---|
+| POST /api/clock/in | 会话 | Header `Idempotency-Key`（必填）；`{project?, note?}` | `201 {entry, serverNow}`；`409 already_clocked_in`（`details:{entryId, startedAt}`） |
+| POST /api/clock/out | 会话 | Header `Idempotency-Key`；`{note?}`（仅当 note 为空时写入） | `200 {entry, serverNow}`（已 closed，含 duration_minutes）；`409 not_clocked_in`；**`409 entry_too_short`**：截断到分钟后 `ended_at <= started_at`（不满 1 分钟），open 记录保留不动，`details:{entryId, startedAt}`，前端提示「不到 1 分钟，没有记录」 |
+| GET /api/clock/status | 会话 | — | `{open: entry|null, serverNow}` |
+| GET /api/time-entries | 会话 | `?userId=(仅admin)&from=&to=&status=&limit=&cursor=` | `{items:[entry], nextCursor}`；日期区间见 `7 |
+| GET /api/time-entries/:id | 会话 | — | entry（别人的 → `404`） |
+时间一律用**服务器时间**，客户端不能传打卡时刻；秒截断到分钟。`serverNow` 是服务器当前 UTC 时间（ISO 8601，精确到毫秒，不截断），只用于前端算手机时钟偏差、显示进行中的计时，不参与计费或落库。`409` 的打卡错误体里 `details` 也带 `serverNow`。截断后不满 1 分钟的下班返回 `409 entry_too_short`，不写库，绝不让 `CHECK ended_at > started_at` 冒成 500。管理员直接新建或修改、修改申请的 `proposedDiff` 里给出的 `endedAt <= startedAt`，一律在校验层返回 `422 validation_failed`（`field: endedAt`），批准时再校验一次。
+
+测试（M2 必须有）：
+- 09:00:10 上班、09:00:50 下班 → `409 entry_too_short`，open 记录仍在，再次下班于 09:01:05 → `200`，`duration_minutes = 1`。
+- 同一 `Idempotency-Key` 重放 `entry_too_short` 的请求返回同样的 409，不产生记录。
+- 管理员 PATCH 使 `endedAt = startedAt` → `422`，库里记录不变。
+**幂等**：`Idempotency-Key` 为客户端生成的 UUID。相同 (user, endpoint, key) 且请求体相同 → 返回第一次的响应，加头 `Idempotent-Replay: true`；key 相同但请求体不同 → `422 idempotency_key_reuse`；缺失 → `400 idempotency_key_required`；只缓存 2xx，保留 24 小时。状态冲突（`already_clocked_in` / `not_clocked_in`）不缓存，因为是业务状态，不是网络重试。
+**忘记下班**：员工先 clock-out（时间不对）再发修改申请；open 记录也可以被申请修改（diff 里给 `endedAt`）；服务端**不会自动关闭** open 记录。
+
+`entry` JSON：`{id, userId, startedAt, endedAt, durationMinutes, project, note, status, source, version, createdAt, updatedAt}`。
+
+### 5.4 报销与收据（M2）
+| 方法 路径 | Role | 请求 | 响应 / 错误 |
+|---|---|---|---|
+| POST /api/reimbursements | 会话 | `{amountMinor, currency, expenseDate, description, receiptFileId?}` | `201 {reimbursement}`，status=submitted，之后只读 |
+| GET /api/reimbursements | 会话 | `?userId=(仅admin)&status=&limit=&cursor=` | `{items, nextCursor}` |
+| GET /api/reimbursements/:id | 会话 | — | 同上 |
+| POST /api/files | 会话 | multipart，单文件 | `201 {id, mime, sizeBytes}`；`413 file_too_large`、`415 unsupported_file_type` |
+| GET /api/files/:id | 会话（本人或 admin） | — | 二进制，`Content-Disposition: attachment`、`X-Content-Type-Options: nosniff` |
+reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,receiptFileId,status,decidedBy,decidedAt,decisionNote,version,createdAt}`。
+
+### 5.5 修改申请（M2 发起/撤回/查看，M3 批准/驳回）
+| 方法 路径 | Role | 请求 | 响应 / 错误 |
+|---|---|---|---|
+| POST /api/change-requests | employee | `{targetKind, targetId, op:'update'|'void', proposedDiff, reason}` | `201 {changeRequest}`；`409 change_request_pending`；目标不是自己的 → `404` |
+| GET /api/change-requests | 会话 | `?status=&targetKind=&targetId=&requesterId=(仅admin)&limit=&cursor=` | 员工只看到自己的 |
+| GET /api/change-requests/:id | 会话 | — | 含 `proposedDiff`、`appliedBefore`、`appliedAfter` |
+| POST /api/change-requests/:id/withdraw | employee（申请人） | — | `200`；`409 change_request_not_pending` |
+| POST /api/change-requests/:id/approve | admin | `{note?}` | `200`；`409 target_changed`、`409 change_request_not_pending`、`403 self_approval_forbidden` |
+| POST /api/change-requests/:id/reject | admin | `{note}`（必填） | `200`；`409 change_request_not_pending` |
+`proposedDiff` 字段白名单：time_entry →`startedAt, endedAt, project, note`；reimbursement →`amountMinor, currency, expenseDate, description, receiptFileId`。其他字段 → `422 validation_failed`。diff 必须至少改动一个值，且按直接修改相同的规则校验（区间、重叠、金额范围）。
+
+### 5.6 管理员审阅与直接修改（M3）
+| 方法 路径 | Role | 请求 | 响应 / 错误 |
+|---|---|---|---|
+| POST /api/admin/time-entries | admin | `{userId, startedAt, endedAt, project?, note?, reason}` | `201 entry`（source=admin）；`409 entry_overlap` |
+| PATCH /api/admin/time-entries/:id | admin | `{startedAt?, endedAt?, project?, note?, reason, expectedVersion?}` | `200 entry`；写审计 before/after；`409 entry_overlap`、`409 version_conflict` |
+| POST /api/admin/time-entries/:id/void | admin | `{reason}` | `200`，status=void，不参与汇总 |
+| PATCH /api/admin/reimbursements/:id | admin | 同 `5.5 白名单 + `reason` | `200`，写审计 |
+| POST /api/admin/reimbursements/:id/decision | admin | `{decision:'approved'|'rejected', note?}` | `200` |
+| GET /api/admin/audit-log | admin | `?actorUserId=&action=&targetKind=&targetId=&from=&to=&limit=&cursor=` | `{items:[auditRow], nextCursor}`，按时间倒序 |
+| GET /api/admin/totals | admin | `?userIds=a,b&from=&to=` | `totals` 结构（`6`），含真实 userId |
+| GET /api/admin/settings、PATCH | admin | `{ledgerTimezone}` | IANA 校验，写审计 |
+| GET /api/me/totals | 会话 | `?from=&to=` | 只含自己的 `totals` |
+
+### 5.7 分页、排序、校验
+- 列表统一 **游标分页**：`?limit=50&cursor=<opaque>`，`limit` 1–200，默认 50；响应 `{items, nextCursor}`，`nextCursor=null` 表示到底。游标是 (排序键, id) 的 base64url，不可解析依赖。
+- 固定排序：time_entries 按 `started_at DESC, id DESC`；其他按 `created_at DESC, id DESC`。
+- 所有入参由 schema 校验（白名单字段，多余字段拒绝，防 mass assignment）；SQL 全部参数化。
+
+### 5.8 修改申请状态机（含批准时的应用与记录）
+
+| 当前 | 触发 | 执行者 | 条件 | 下一状态 | 副作用 |
+|---|---|---|---|---|---|
+| — | 创建 | employee | 目标是自己的；目标上没有 pending；diff 合法 | pending | 记 `base_version`；审计 `change_request.created` |
+| pending | 撤回 | 申请人 | 仍为 pending | withdrawn | 写 decided_at；审计；目标不变 |
+| pending | 驳回 | admin | 必填 note | rejected | 写 reviewer、note、decided_at；审计 |
+| pending | 批准 | admin | 不是自己的申请；目标 `version == base_version` | approved | **同一事务**：重载目标 → 应用 diff（再次校验重叠/范围）→ `version+1` → 写 `applied_before`/`applied_after` → 写审计（before/after 全量）|
+| pending | 批准但目标已变 | admin | version 不一致 | 不变 | `409 target_changed`；管理员改去驳回，员工重新申请 |
+| approved / rejected / withdrawn | 任何 | — | 终态 | — | `409 change_request_not_pending` |
+管理员**直接修改**不经申请：必须带 `reason`，同一事务内改目标、`version+1`、写审计（`before`/`after`）；若目标上有 pending 申请，申请不会自动处理（之后批准会因 `target_changed` 失败，管理员应顺手驳回）。
+
+## 6. 展示页与总计
+
+### 6.1 创建与管理（M4）
+| 方法 路径 | Role | 请求 | 响应 / 错误 |
+|---|---|---|---|
+| POST /api/share-pages | admin | `{title, userIds:[...], from, to, expiresAt?(默认+30天; null=永不)}` | `201 {id, token, url, expiresAt}`；**token 与 url 仅此一次**；`400 range_invalid`、`404`（有不存在的 userId） |
+| GET /api/share-pages | admin | `?status=active|expired|revoked&limit&cursor` | 元数据 + `accessCount` + `lastAccessedAt`；**不含 token** |
+| PATCH /api/share-pages/:id | admin | `{title?, expiresAt?}` | 更新后的元数据 |
+| POST /api/share-pages/:id/revoke | admin | — | `204`，立即生效 |
+前端链接形如 `https://<host>/s/<token>`（页面壳），数据来自 `GET /api/share/:token`。
+
+### 6.2 `GET /api/share/:token`（匿名、只读）
+- 无会话、无 cookie、无 CSRF；只响应 GET/HEAD；只返回创建时选定的成员和区间。
+- 响应里**没有任何金额字段**（也没有邮箱、userId、备注、报销、审计）。成员用页内临时 `key`（如 `u1`）代替真实 ID，显示用 `displayName`。
+- 未知、已撤销、已过期的 token **同一个** `404`：相同状态码、相同 JSON 体 `{"error":{"code":"not_found","message":"链接无效或已撤销"}}`、相同响应头，处理耗时也不应可区分（统一走一次索引查询后再判断）。
+- 响应头：`Cache-Control: no-store`（撤销要立刻生效；Cloudflare 不会缓存带 no-store 的 JSON）、`Referrer-Policy: no-referrer`、`X-Robots-Tag: noindex, nofollow`、`X-Content-Type-Options: nosniff`。
+- 限频：每 IP 5 分钟内 30 次 404 → 10 分钟 `429 too_many_attempts`（429 与某个 token 的状态无关，所以不泄露信息）。
+- 日志里把路径里的 token 打码。
+
+响应：
+```json
+{
+  "page": { "title": "12 月工时", "from": "2026-12-01", "to": "2026-12-31",
+            "timezone": "Europe/London", "generatedAt": "2026-12-13T11:00:00Z" },
+  "users": [
+    { "key": "u1", "displayName": "Alice", "totalMinutes": 2460,
+      "days": [
+        { "date": "2026-12-01", "minutes": 480,
+          "slices": [ { "startedAt": "2026-12-01T09:00:00Z", "endedAt": "2026-12-01T17:00:00Z",
+                        "minutes": 480, "continuesFromPrev": false, "continuesToNext": false } ] }
+      ] }
+  ],
+  "totals": {
+    "perUser":  [ { "key": "u1", "totalMinutes": 2460 } ],
+    "days":     [ { "date": "2026-12-01", "byUser": { "u1": 480 }, "totalMinutes": 480 } ],
+    "grandTotalMinutes": 2460
+  }
+}
+```
+- `users[].days` 只含有工时的日子，每个 slice 是**已按账本时区日界裁剪**的片段；`totals.days` 含区间内**每一天**（无工时为 0），供总计页的「按天明细」直接渲染；`grandTotalMinutes` 即「全员总计」那一行。
+- 只统计 `status='closed'` 的记录；open 和 void 不计入、不出现。
+- 契约测试：展示页响应的所有键名不得匹配 `/amount|rate|currency|pay|cost|price|money|email|reimb/i`。
+
+### 6.3 总计的计算（服务端，`GET /api/admin/totals` 与展示页共用同一函数）
+1. 区间 [from, to] 为账本时区的本地日期，含首尾，转成 UTC 窗口 `[from 00:00 local, (to+1天) 00:00 local)`。
+2. 取与窗口相交的 closed 记录，**裁剪**到窗口内（区间边界上的跨界记录只计窗口内的部分）。
+3. 按账本时区的本地午夜切分成日片段，每片分钟 = UTC 差值（夏令时当天 23/25 小时自然正确；英国午夜整分钟，不产生小数）。
+4. 每人、每天求和；每人合计 = 各天之和；全员每天合计 = 各人当天之和；`grandTotalMinutes` = 全部之和。三者在构造上一致，契约测试断言互相相等。
+5. 视图所在时区、用户自己的时区都**不参与**。
+
+## 7. 时区与日期
+
+| 项 | 规则 |
+|---|---|
+| 存储 | 全部 UTC ISO（秒固定 00）；日期字段（expense_date、区间）为纯日期串，不带时区 |
+| 账本时区 | `settings.ledger_timezone`，默认 `Europe/London`；所有「按天」归属、区间解释、展示页汇总都用它 |
+| 用户时区 | `users.timezone`，仅用于该用户自己界面的显示默认；不影响任何汇总 |
+| 区间 | `from`/`to` 为账本本地日期，**含首尾**；列表接口和展示页同规则；非法（from>to、>366 天）→ `400 range_invalid` |
+| 跨午夜 | 一条 22:00–02:00 的记录在汇总里**拆成两天**（前一天 120 分钟 + 后一天 120 分钟）；记录本身仍是一条，`totalMinutes` 不变 |
+| 夏令时 | 切分按本地午夜的瞬时点，不按「+24 小时」；转冬令时当天 25 小时，夏令时当天 23 小时 |
+| 列表接口的 from/to | 返回「与该窗口相交」的记录（跨界的整条返回，不裁剪）；裁剪只发生在汇总里 |
+
+## 8. 安全
+
+> 前提：整个应用经 Cloudflare Tunnel 直接对公网开放，**不用 Cloudflare Access**；所有防护在应用里。Cloudflare / Turnstile / 隧道的创建与配置由 Panda 手动完成，开发侧不碰；展示页**默认用独立子域名**（Panda 手动加主机名）；应用按路径 `/s/*` 识别展示页，不依赖主机名，两个主机名指向同一个服务。
+
+| # | 措施 | 要求 |
+|---|---|---|
+| 1 | 密码 | argon2id（`3`）；不记录、不回显 |
+| 2 | 会话 cookie | `__Host-sid`，`HttpOnly; Secure; SameSite=Lax`；token 不进 localStorage；库里只存哈希；启动时若检测到非 HTTPS 的生产配置则拒绝启动 |
+| 3 | CSRF | 每个写请求带 `X-CSRF-Token` + `Origin` 校验（`3`）；无 CORS 头（只同源） |
+| 4 | 二步验证 | **管理员必须**有 TOTP 或 passkey，引导里不可跳过，无二步的管理员会话停在 `enroll_required`；员工可选；恢复码哈希存储；最后一种二步不可删 |
+| 5 | 会话策略 | 管理员 12h 空闲 / 7d 绝对；「登出所有设备」；改密码 / 停用 / 重置二步即撤销会话 |
+| 6 | Turnstile | **只**在三个入口：登录 `/login`、注册 `/register`、兑换 `/redeem`（`/redeem` 同时承接注册码和密码重置码的兑换，没有单独的 `/reset` 入口）；服务端用 `TURNSTILE_SECRET` 调 `siteverify` 校验 token（附 remoteip），失败 → `400 turnstile_failed`，Turnstile 不可用时**拒绝**（fail closed）；`TURNSTILE_SECRET` 只来自环境变量，不进仓库、不进群、不进日志；站点密钥（公开）经 `GET /api/config` 下发；由 Panda 在自己的 Cloudflare 里创建 |
+| 7 | 限频与锁定 | 见下表；所有锁定返回**同一条**通用提示 `429 too_many_attempts`「尝试太频繁，请稍后再试」，不透露是账号错还是密码错、账号存不存在 |
+| 8 | 注册码 / 展示 token | 注册码 150 位、展示 token 256 位，均 CSPRNG；库里只存 SHA-256；展示页未知与已撤销都 `404`、同一响应 |
+| 9 | 展示页响应头 | **`/s/*` 页面的 HTML** 和 `GET /api/share/:token` 的 JSON 都加 `Referrer-Policy: no-referrer`、`X-Robots-Tag: noindex, nofollow`、`Cache-Control: no-store`（token 在页面自己的 URL 里，泄露主要从这个 HTML 发生）；全站其他页面默认 `Referrer-Policy: strict-origin-when-cross-origin`；页面**不加载任何第三方资源**（字体、统计、CDN 全部自托管） |
+| 10 | 全站响应头 | `Content-Security-Policy`：`default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`（**无 inline script**；`style-src-attr 'unsafe-inline'` 只放行元素上的 `style=` 属性，给 React 的 `style={}` 用，`<style>` 标签和内联脚本仍然被挡）；`Strict-Transport-Security: max-age=31536000; includeSubDomains`（暂不加 preload）；`X-Content-Type-Options: nosniff`；`Permissions-Policy` 关掉不用的能力；`Cross-Origin-Opener-Policy: same-origin`。**CSP 按 HTML 入口分，不按前端路由分**（CSP 只对首次加载的 HTML 生效）。前端用 Vite 多入口：`/`（应用）、`/login`、`/register`、`/redeem`、`/s/*`（展示页），入口之间整页跳转。只有 `/login`、`/register`、`/redeem` 三个 HTML 的 CSP 额外放行 `script-src https://challenges.cloudflare.com` 和 `frame-src https://challenges.cloudflare.com`；`/` 和 `/s/*` 不放行。展示页入口不打包登录相关代码。服务端按请求路径给对应 HTML 发对应 CSP 头 |
+| 11 | 服务端授权 | 每个接口、每个资源按「角色 + 所有者」在服务端校验（`4`）；员工查询在仓储层强制带 user_id；不是自己的一律 404；**永远不要信任客户端的角色判断**，前端隐藏按钮只是体验，不是安全 |
+| 12 | 审计日志 | 必须有，只追加，管理员可读，见 `1.10；记录登录、改工时、注册码和展示链接的创建与撤销等 |
+| 13 | 备份 | 每日一次 SQLite 在线备份（`VACUUM INTO` 或 backup API）到数据目录之外的备份目录，保留 14 天 + 8 周；备份加密（age，密钥不进仓库）；每月做一次恢复演练；备份里有哈希和加密后的 TOTP 密钥，也按敏感数据对待。备份目的地由 Panda 定 |
+| 14 | 真实 IP | 应用只监听本机/隧道，不对外直连；仅在请求来自隧道时才信任 `CF-Connecting-IP`，否则按 IP 的限频可被伪造 |
+| 15 | 其他 | 输出走框架转义，禁用 `dangerouslySetInnerHTML`；上传按魔数判类型、存 web 根之外、下载强制 attachment；日志脱敏（cookie、token、码、密码、展示页路径里的 token）；依赖 `npm audit` 进 CI |
+| 16 | 机密配置 | `TURNSTILE_SECRET`、`TOTP_ENC_KEY`、`CSRF_HMAC_KEY`、`WEBAUTHN_RP_ID`、`WEBAUTHN_ORIGIN`、`APP_ORIGIN` 全走环境变量；仓库只放 `.env.example`（只有变量名） |
+
+**限频表**（计数窗口 15 分钟，锁定 15 分钟，锁定期内的尝试不延长锁定）：
+| 场景 | 键 | 阈值 | 动作 |
+|---|---|---|---|
+| 登录 | 每账号（规范化 email，不存在的也计） | 5 次失败 | 锁 15 分钟 |
+| 登录 | 每 IP | 20 次失败 | 锁 15 分钟 |
+| 二步验证（TOTP / 恢复码 / passkey） | 每用户 | 5 次失败 | 锁 15 分钟，并销毁当前 `mfa_pending` 会话 |
+| 注册码预检和兑换 | 每 IP | 10 次失败 | 锁 15 分钟 |
+| 展示页 token | 每 IP | 5 分钟内 30 次 404 | 锁 10 分钟 |
+说明：①按账号锁定会让攻击者能故意锁住别人 15 分钟，这是公开登录的已知取舍，Turnstile 和按 IP 限频用来压低这种滥用；②外层由 Panda 在 Cloudflare 免费版里手动配一层限速规则；应用自己的限频照样生效，不依赖外层。
+
+## 9. 默认已冻结（PM 2026-12-13 定，Panda 要改再说）
+
+| # | 问题 | 当前默认 | 影响 |
+|---|---|---|---|
+| 1 | 时薪是按**人**还是按**项目**？（仅当内部仍要算钱，例如报销之外还要核算）| v1 **不存任何时薪**，也没有 rates 表；展示页永远不含金额 | 需要时新增 `user_rates` 或 `project_rates`（带生效日期），不改展示页契约 |
+| 2 | 报销要不要上传收据？大小上限？ | 要；jpeg/png/webp/pdf，单个 ≤5 MiB，本地磁盘存储 | 决定要不要做 `files` 表和上传接口（M2）|
+| 3 | 打卡记录是否不可变？ | 不可变：clock-out 即锁定，只能走修改申请或管理员直接改 | 若改为「员工可自己改」要重做权限矩阵和审计 |
+
+## 10. 里程碑映射
+
+| 里程碑 | 范围 | 接口 / 表 |
+|---|---|---|
+| M0 | 契约冻结 | 本文 |
+| M1 账号、注册码、引导 | users、sessions、registration_codes、bootstrap CLI、登录/登出/登出所有设备、Turnstile、argon2id、CSRF、限频、**TOTP + passkey + 恢复码**、安全响应头、审计日志写入 | `5.1`、`5.2`、user_totp、webauthn_credentials、recovery_codes、auth_challenges、auth_throttle、audit_log |
+| M2 打卡、报销、修改申请 | 打卡/幂等、本人记录、报销提交、收据上传、修改申请发起/撤回/查看 | `5.3`、`5.4`、`5.5`（approve/reject 除外）、time_entries、reimbursements、files、change_requests、idempotency_keys |
+| M3 管理员审阅与修改 | 管理员看全员、直接改（写审计）、批准/驳回并应用 diff、审批报销、审计日志查询页、账本时区设置 | `5.5` approve/reject、`5.6` |
+| M4 展示页与总计 | 创建/撤销展示页、匿名接口、总计（每人 + 按天 + 全员）、限频、响应头 | `6`、share_pages、share_page_users |
+| M5 部署 | 备份任务、隧道和 Turnstile 由 Panda 手动配置；部署需 Panda 批准 | `8` #13 |
+首次代码 PR 之前，main 的 CI 和保护规则要到位（PM 已定）。
+
+## 11. 后端自定的决定（PM 2026-12-13 已同意）
+1. 首个管理员走「CLI 生成管理员注册码 → 正常引导」，不在环境变量里放密码。
+2. 增加 `password_reset` 类型的一次性码，解决无邮件时的忘记密码。
+3. 打卡时间由服务器定，且截到分钟；时长 = 分钟差，保证拆天后总和不差。
+4. 展示页用页内 `key`，不暴露 userId；不显示备注和项目名（Panda 说只显示时长）；只统计 closed 记录。
+5. 展示页创建后选人和区间不可改，只能改标题和过期；默认 30 天过期。
+6. 展示页响应 `no-store`，撤销立即生效；不对单次访问写审计，只记 `accessCount`。
+7. 管理员可打卡，也可直接改自己的工时（审计兜底，不做职责分离）；管理员不发起修改申请（直接改）；`self_approval_forbidden` 只防员工升级成管理员后批自己当员工时提的旧申请。
+8. 同一目标同时只能有一条 pending 申请；批准时目标版本变了就报 `target_changed`。
+9. 会话时长（管理员 12h/7d，员工 7d/30d）和限频阈值是建议值。
+10. 同一用户的记录不得时间重叠（`entry_overlap`）；服务端不自动关闭 open 记录。
