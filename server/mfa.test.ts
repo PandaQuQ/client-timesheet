@@ -36,8 +36,14 @@ test("recovery codes are single use, normalised on input, and logged", () =>
     const rc = admin.recoveryCodes[0];
     const a = new Client(h);
     await login(a, "boss@example.test");
+    const preMfaCsrf = a.csrf;
+    assert.ok(preMfaCsrf, "login returns a CSRF token for the mfa_pending session");
     const ok = await a.post("/api/auth/mfa/recovery", { code: rc.toLowerCase().replace(/-/g, " ") });
     assert.deepEqual([ok.status, ok.body.state], [200, "active"]);
+    // The session token rotates on the upgrade to active (contract v1.3), so the CSRF token changes too.
+    assert.equal(typeof ok.body.csrfToken, "string");
+    assert.notEqual(ok.body.csrfToken, preMfaCsrf);
+    assert.equal((await a.get("/api/me")).status, 200);
     const b = new Client(h);
     await login(b, "boss@example.test");
     assert.equal((await b.post("/api/auth/mfa/recovery", { code: rc })).body.error.code, "invalid_mfa_code");
