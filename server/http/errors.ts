@@ -1,4 +1,4 @@
-import type { ErrorCode } from "../../shared/contract";
+import { ERROR_STATUS, type ErrorCode } from "../../shared/contract";
 
 /** Server-only codes that are not part of the frontend table. */
 /** internal_error is part of ErrorCode since contract v1.3. */
@@ -22,29 +22,22 @@ const MESSAGES: Partial<Record<ServerErrorCode, string>> = {
   validation_failed: "输入不合法",
   too_many_attempts: "尝试太频繁，请稍后再试",
   internal_error: "服务器出错了，请稍后再试",
+  range_invalid: "日期区间不对",
+  idempotency_key_required: "请求缺少有效的 Idempotency-Key",
+  idempotency_key_reuse: "这个 Idempotency-Key 已经用于另一个请求",
+  self_approval_forbidden: "不能批准自己的申请",
+  already_clocked_in: "已经在上班中了",
+  not_clocked_in: "现在没有进行中的打卡",
+  entry_too_short: "不到 1 分钟，没有记录",
+  entry_overlap: "和另一条记录的时间重叠",
+  change_request_pending: "这条记录已经有一个待处理的修改申请",
+  change_request_not_pending: "这个申请已经处理过了",
+  target_changed: "记录在申请提交后已经变了",
+  version_conflict: "记录已经被改过，请刷新后再试",
+  file_too_large: "文件超过 5 MiB",
+  unsupported_file_type: "只支持 JPEG、PNG、WebP 和 PDF",
 };
 
-const STATUS: Partial<Record<ServerErrorCode, number>> = {
-  invalid_code: 400,
-  turnstile_failed: 400,
-  range_invalid: 400,
-  unauthenticated: 401,
-  invalid_credentials: 401,
-  invalid_mfa_code: 401,
-  csrf_invalid: 403,
-  mfa_required: 403,
-  self_approval_forbidden: 403,
-  not_found: 404,
-  last_admin: 409,
-  mfa_last_method: 409,
-  code_not_active: 409,
-  email_taken: 409,
-  display_name_taken: 409,
-  weak_password: 422,
-  validation_failed: 422,
-  too_many_attempts: 429,
-  internal_error: 500,
-};
 
 /** Thrown anywhere in a handler; the error middleware turns it into the contract error body. */
 export class ApiError extends Error {
@@ -57,7 +50,7 @@ export class ApiError extends Error {
     super(message ?? MESSAGES[code] ?? code);
   }
   get status(): number {
-    return STATUS[this.code] ?? 400;
+    return ERROR_STATUS[this.code];
   }
 }
 

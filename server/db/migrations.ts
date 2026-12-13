@@ -144,4 +144,100 @@ CREATE TRIGGER audit_log_no_update BEFORE UPDATE ON audit_log BEGIN SELECT RAISE
 CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
 `,
   },
+  {
+    version: 2,
+    name: "m2_time_entries_reimbursements_change_requests",
+    sql: `
+CREATE TABLE time_entries (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  started_at TEXT NOT NULL,
+  ended_at TEXT,
+  duration_minutes INTEGER,
+  project TEXT,
+  note TEXT,
+  status TEXT NOT NULL CHECK (status IN ('open','closed','void')),
+  source TEXT NOT NULL CHECK (source IN ('clock','admin')),
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  CHECK (ended_at IS NULL OR ended_at > started_at),
+  CHECK (duration_minutes IS NULL OR duration_minutes > 0),
+  CHECK (status <> 'open' OR ended_at IS NULL),
+  CHECK (status <> 'closed' OR (ended_at IS NOT NULL AND duration_minutes IS NOT NULL))
+);
+CREATE UNIQUE INDEX time_entries_one_open ON time_entries(user_id) WHERE status = 'open';
+CREATE INDEX time_entries_user_start ON time_entries(user_id, started_at);
+CREATE INDEX time_entries_start ON time_entries(started_at);
+
+CREATE TABLE files (
+  id TEXT PRIMARY KEY,
+  owner_user_id TEXT NOT NULL REFERENCES users(id),
+  sha256 TEXT NOT NULL,
+  mime TEXT NOT NULL CHECK (mime IN ('image/jpeg','image/png','image/webp','application/pdf')),
+  size_bytes INTEGER NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 5242880),
+  storage_key TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX files_owner ON files(owner_user_id, created_at);
+
+CREATE TABLE reimbursements (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  amount_minor INTEGER NOT NULL CHECK (amount_minor > 0 AND amount_minor <= 100000000),
+  currency TEXT NOT NULL DEFAULT 'GBP' CHECK (length(currency) = 3 AND currency = upper(currency)),
+  expense_date TEXT NOT NULL,
+  description TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('transport','meals','lodging','supplies','other')),
+  receipt_file_id TEXT REFERENCES files(id),
+  status TEXT NOT NULL CHECK (status IN ('submitted','approved','rejected','void')),
+  decided_by TEXT REFERENCES users(id),
+  decided_at TEXT,
+  decision_note TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX reimbursements_user_created ON reimbursements(user_id, created_at);
+CREATE INDEX reimbursements_status ON reimbursements(status);
+
+CREATE TABLE change_requests (
+  id TEXT PRIMARY KEY,
+  requester_id TEXT NOT NULL REFERENCES users(id),
+  target_kind TEXT NOT NULL CHECK (target_kind IN ('time_entry','reimbursement')),
+  target_id TEXT NOT NULL,
+  op TEXT NOT NULL CHECK (op IN ('update','void')),
+  proposed_diff TEXT NOT NULL,
+  base_version INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected','withdrawn')),
+  reviewer_id TEXT REFERENCES users(id),
+  review_note TEXT,
+  applied_before TEXT,
+  applied_after TEXT,
+  created_at TEXT NOT NULL,
+  decided_at TEXT,
+  CHECK (status = 'pending' OR decided_at IS NOT NULL),
+  CHECK (status NOT IN ('approved','rejected') OR reviewer_id IS NOT NULL),
+  CHECK (status <> 'rejected' OR review_note IS NOT NULL),
+  CHECK (status <> 'approved' OR (applied_before IS NOT NULL AND applied_after IS NOT NULL))
+);
+CREATE UNIQUE INDEX change_requests_one_pending ON change_requests(target_kind, target_id) WHERE status = 'pending';
+CREATE INDEX change_requests_target ON change_requests(target_kind, target_id, created_at);
+CREATE INDEX change_requests_requester ON change_requests(requester_id, created_at);
+CREATE INDEX change_requests_status ON change_requests(status, created_at);
+
+CREATE TABLE idempotency_keys (
+  user_id TEXT NOT NULL REFERENCES users(id),
+  endpoint TEXT NOT NULL,
+  key TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  status_code INTEGER NOT NULL,
+  response_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, endpoint, key)
+);
+CREATE INDEX idempotency_keys_created ON idempotency_keys(created_at);
+`,
+  },
 ];
