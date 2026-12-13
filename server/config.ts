@@ -18,6 +18,8 @@ export interface AppConfig {
   /** 32-byte AES-256-GCM key for TOTP secrets. */
   totpEncKey: Buffer;
   turnstileSiteKey: string;
+  /** Hostname of appOrigin (no port); Turnstile siteverify hostname must equal it. */
+  appHost: string;
   /** Server only. Never logged, never returned. null = Turnstile always fails (fail closed). */
   turnstileSecret: string | null;
   webauthnRpId: string;
@@ -68,6 +70,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, warn: (msg: str
     production,
     appName: env.APP_NAME?.trim() || "工时账本",
     appOrigin,
+    appHost: new URL(appOrigin).hostname.toLowerCase(),
     csrfHmacKey: Buffer.from(csrf),
     totpEncKey: parseKey32("TOTP_ENC_KEY", need("TOTP_ENC_KEY", () => randomBytes(32).toString("hex"))),
     turnstileSiteKey: env.TURNSTILE_SITE_KEY?.trim() ?? "",

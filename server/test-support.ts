@@ -35,6 +35,7 @@ export function testConfig(over: Partial<AppConfig> = {}): AppConfig {
     production: false,
     appName: "工时账本",
     appOrigin: TEST_ORIGIN,
+    appHost: new URL(TEST_ORIGIN).hostname,
     csrfHmacKey: Buffer.alloc(32, 7),
     totpEncKey: Buffer.alloc(32, 9),
     turnstileSiteKey: "site-key-public",
