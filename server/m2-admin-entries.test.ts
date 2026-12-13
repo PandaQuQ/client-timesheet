@@ -66,6 +66,11 @@ test("admin patch: endedAt = startedAt is 422 and nothing changes; version_confl
     assert.equal(errField(await t.admin.client.req("PATCH", path, { reason: "r" })), "body");
     assert.deepEqual(why(await t.admin.client.req("PATCH", path, { endedAt: "2026-12-14T12:01:00Z", reason: "r" })), ["endedAt", "after_now"]);
     assert.deepEqual(why(await t.admin.client.req("PATCH", path, { startedAt: "2026-12-14T10:00:00Z", reason: "r" })), ["endedAt", "before_start"]);
+    assert.deepEqual(
+      why(await t.admin.client.req("PATCH", path, { startedAt: "2026-12-14T12:30:00Z", endedAt: "2026-12-14T12:10:00Z", reason: "r" }))[1],
+      "after_now",
+      "both rules broken: after_now wins (v1.5)",
+    );
     assert.equal(errCode(await t.admin.client.req("PATCH", path, { note: "n", reason: "r", expectedVersion: 7 })), "version_conflict");
     t.h.clock.advance(60_000);
     const ok = await t.admin.client.req("PATCH", path, { endedAt: "2026-12-14T10:30:00Z", note: "fixed", reason: "forgot", expectedVersion: 1 });
