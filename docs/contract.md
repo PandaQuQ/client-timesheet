@@ -15,6 +15,7 @@
 2. 修正：§3 密码策略里的 `400 weak_password` 改为 `422 weak_password`，与 §5.1 一致。
 3. 修正：§1.1 `display_name_norm` 改为由应用计算 `NFKC(trim(display_name)).toLowerCase()`，不用 SQLite 的 `lower()`（PM 2026-12-13 定）。
 4. 补全此前未定义的响应结构：注册码列表项、展示页列表项、`changeRequest`、`auditRow`、注册返回的 `user`、两个 totals 接口的响应体、TOTP confirm 的响应。
+5. 补全 `POST /api/auth/webauthn/register/verify` 的响应：`200 {credentialId, createdAt, recoveryCodes: string[] | null}`，规则同 TOTP confirm。
 
 ## 0. 已定事项与约定
 
@@ -294,7 +295,7 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 | POST /api/auth/login | — | `{email, password, turnstileToken}` | `{state:'active'|'mfa_pending'|'enroll_required', methods:['totp','webauthn','recovery'], csrfToken}`；`invalid_credentials`、`turnstile_failed`、`too_many_attempts` |
 | POST /api/auth/mfa/totp、/mfa/recovery | mfa_pending | `{code}` | `{state:'active', csrfToken}`；`invalid_mfa_code`、`too_many_attempts` |
 | POST /api/auth/webauthn/authenticate/options、/verify | mfa_pending | WebAuthn 标准结构 | 同上 |
-| POST /api/auth/totp/enroll、/confirm；webauthn/register/*；GET/DELETE credentials；DELETE /api/auth/totp | 会话（含 enroll_required） | 见 `3.1–3.2 | `409 mfa_last_method`（想删最后一种）。**v1.2**：`POST /api/auth/totp/confirm` 成功返回 `200 {confirmedAt, recoveryCodes: string[] | null}`；只有 TOTP 是该用户第一种二步方式时，`recoveryCodes` 才非 null（10 个恢复码，明文仅此一次），否则为 `null`。管理员在 `enroll_required` 状态下 confirm 成功后，会话转为 `active` |
+| POST /api/auth/totp/enroll、/confirm；webauthn/register/*；GET/DELETE credentials；DELETE /api/auth/totp | 会话（含 enroll_required） | 见 `3.1–3.2 | `409 mfa_last_method`（想删最后一种）。**v1.2**：`POST /api/auth/totp/confirm` 成功返回 `200 {confirmedAt, recoveryCodes: string[] | null}`；只有 TOTP 是该用户第一种二步方式时，`recoveryCodes` 才非 null（10 个恢复码，明文仅此一次），否则为 `null`。管理员在 `enroll_required` 状态下 confirm 成功后，会话转为 `active`。**v1.2**：`POST /api/auth/webauthn/register/verify` 成功返回 `200 {credentialId, createdAt, recoveryCodes: string[] | null}`；只有这次绑定的通行密钥是该用户第一种二步方式时，`recoveryCodes` 才非 null（10 个恢复码，明文仅此一次），否则为 `null`；会话处于 `enroll_required` 时，verify 成功后转为 `active` |
 | POST /api/auth/logout、/logout-all | 会话 | — | `204` |
 | POST /api/auth/password | 会话 | `{currentPassword, newPassword}` | `204`，撤销其他会话 |
 | POST /api/auth/password/reset | — | `{code, newPassword, turnstileToken}` | `204`；`invalid_code` |
