@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { tzTimeLabel } from "../app/tz";
+import { useEffect, useRef, useState } from "react";
+import { tzDisplayName, tzTimeLabel } from "../app/tz";
 import type { RegisterResponse, Role } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { Icon } from "../components/Icon";
@@ -51,6 +51,77 @@ export function RegisterPage({ env }: { env: AuthEnv }) {
 
 function roleLabel(role: Role): string {
   return role === "admin" ? "管理员" : "员工";
+}
+
+/**
+ * Step 2 timezone picker. A native <select> can only show one line per option, so this listbox shows every
+ * option like 29a: the city name (tzDisplayName) on the main line and the current-spelling IANA name in grey below.
+ */
+function TimezoneSelect({ zones, value, onChange }: { zones: string[]; value: string; onChange(z: string): void }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (root.current && !root.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+  const current = tzDisplayName(value);
+  const pick = (z: string) => {
+    onChange(z);
+    setOpen(false);
+  };
+  const move = (step: number) => {
+    const i = Math.max(0, zones.indexOf(value));
+    onChange(zones[Math.min(zones.length - 1, Math.max(0, i + step))]);
+  };
+  return (
+    <div className="tzsel" ref={root}>
+      <button
+        type="button"
+        id="tz"
+        className="field-like tzsel-btn"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-labelledby="tz-label tz"
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") setOpen(false);
+          else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            if (!open) setOpen(true);
+            else move(e.key === "ArrowDown" ? 1 : -1);
+          }
+        }}
+      >
+        <span className="tzsel-lines">
+          <span className="tzsel-city">{current.city}</span>
+          <span className="tzsel-iana">{current.iana}</span>
+        </span>
+      </button>
+      {open && (
+        <ul className="tzsel-list" role="listbox" aria-labelledby="tz-label">
+          {zones.map((z) => {
+            const d = tzDisplayName(z);
+            return (
+              <li
+                key={z}
+                role="option"
+                aria-selected={z === value}
+                className={z === value ? "tzsel-opt on" : "tzsel-opt"}
+                onClick={() => pick(z)}
+              >
+                <span className="tzsel-city">{d.city}</span>
+                <span className="tzsel-iana">{d.iana}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupHandoff; onCreated(res: RegisterResponse): void }) {
@@ -223,14 +294,8 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
           error={errors.password2}
         />
         <div className="fld">
-          <label htmlFor="tz">时区</label>
-          <select id="tz" value={timezone} onChange={(e) => setTimezone(e.target.value)}>
-            {zones.map((z) => (
-              <option key={z} value={z}>
-                {z === LEDGER_TZ ? "Europe/London（伦敦）" : z}
-              </option>
-            ))}
-          </select>
+          <label id="tz-label" htmlFor="tz">时区</label>
+          <TimezoneSelect zones={zones} value={timezone} onChange={setTimezone} />
           <div className="hint">只影响你自己看到的时间，记工时一律按账本时区。</div>
         </div>
         <Turnstile onToken={setToken} resetSignal={resetSignal} />
@@ -267,11 +332,16 @@ function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
   void tick;
   // Until GET /api/me answers, the card shows only 「账本时间」 instead of a London clock face.
   const [ledgerTz, setLedgerTz] = useState<string | null>(env.ledgerTimezone ? null : LEDGER_TZ);
+  const [ledgerTzFailed, setLedgerTzFailed] = useState(false);
   useEffect(() => {
     let live = true;
     env.ledgerTimezone?.()
-      .then((tz) => live && tz && setLedgerTz(tz))
-      .catch(() => undefined);
+      .then((tz) => {
+        if (!live) return;
+        if (tz) setLedgerTz(tz);
+        else setLedgerTzFailed(true);
+      })
+      .catch(() => live && setLedgerTzFailed(true));
     return () => {
       live = false;
     };
@@ -326,6 +396,11 @@ function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
             </>
           ) : (
             <div className="state">账本时间</div>
+          )}
+          {!ledgerTz && ledgerTzFailed && (
+            <Notice tone="info">
+              <b>{COPY.generic}</b>
+            </Notice>
           )}
           <div className="state">
             <b>还没上班打卡。</b>时间由系统记，精确到分钟。
