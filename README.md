@@ -1,6 +1,6 @@
 # client-timesheet
 
-A multi-user worklog with a read-only showcase page for clients. Specification: [docs/SPEC.md](docs/SPEC.md). API contract (v1.2): [docs/contract.md](docs/contract.md).
+A multi-user worklog with a read-only showcase page for clients. Specification: [docs/SPEC.md](docs/SPEC.md). API contract (v1.3): [docs/contract.md](docs/contract.md).
 
 ## Frontend layout
 

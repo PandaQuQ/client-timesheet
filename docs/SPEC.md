@@ -2,7 +2,7 @@
 
 仓库：`PandaQuQ/client-timesheet`（private）。
 
-状态：本版同步到后端契约 v1.2（#7，已合入 main `7f4f43e`，见 [docs/contract.md](contract.md)），并合入 UI 线框（见 §12）。契约 §11 各项经 PM 审阅同意；原 3 个待定项按默认冻住；此前 SPEC 与契约的差异已由 PM 逐条定案。字段级细节以 `docs/contract.md` 为准。
+状态：本版同步到后端契约 v1.3（#11，已合入 main `791c4a0`，见 [docs/contract.md](contract.md)），并合入 UI 线框（见 §12）。契约 §11 各项经 PM 审阅同意；原 3 个待定项按默认冻住；此前 SPEC 与契约的差异已由 PM 逐条定案。字段级细节以 `docs/contract.md` 为准。
 
 ## 1. 范围
 
@@ -31,7 +31,7 @@
 
 | 资源 | 管理员 | 员工 | 匿名（展示链接） |
 |---|---|---|---|
-| 成员账号 | 增加、停用、改角色（可加管理员） | 只看自己 | 无 |
+| 成员账号 | 增加、停用、改角色（可加管理员）；查看成员列表 | 看自己的资料（`GET /api/me`）；成员列表仅管理员，员工调用 `GET /api/users` 返回 404 | 无 |
 | 注册码 | 生成、看状态、撤销 | 注册时用一次 | 无 |
 | 密码重置码 | 为任意成员生成一次性 `password_reset` 码 | 忘记密码时兑换一次 | 无 |
 | 二步验证 | 管理自己的；重置他人的二步 | 管理自己的（可选开启） | 无 |
@@ -54,11 +54,12 @@
 5. 展示链接不可猜，可撤销、可设过期；内容固定为创建时选定的成员和时间段。展示链接和注册码一样只显示一次，丢了就撤销旧的，再新建一个。
 6. **显示名唯一**（v1.1）：显示名在全部用户里唯一，已停用的也算。原因是展示页的成员创建后不可改，停用的人仍会出现在旧展示页上，名字被别人复用的话甲方分不清是谁。比较规则是去掉首尾空白后不区分大小写。重名返回 `409 display_name_taken`，适用于注册、`PATCH /api/me`、`PATCH /api/users/:id`，以及生成注册码时填写的预设显示名。兑换时重名会整体回滚，码不被消耗。
    实现：`display_name_norm` 由应用计算，即 `NFKC(trim(display_name)).toLowerCase()`；不用 SQLite 的 `lower()`，它只处理 ASCII（PM，2026-12-13；契约 v1.2 已改正）。
-7. 员工的查询由服务端强制限定为自己的数据；访问别人的资源一律返回 `404 not_found`，不用 403，避免泄露存在性。前端隐藏按钮只是体验，不是权限控制。
+7. 管理员专用接口对员工一律返回 `404 not_found`，与资源不存在相同，不泄露接口存在性（v1.3）。
+8. 员工的查询由服务端强制限定为自己的数据；访问别人的资源一律返回 `404 not_found`，不用 403，避免泄露存在性。前端隐藏按钮只是体验，不是权限控制。
 
 ## 4. 数据模型概览
 
-一个部署对应一本账。字段与约束见 `docs/contract.md` §1。v1.2 起，契约补全了此前未定义的响应结构：注册码列表项、展示页列表项、`changeRequest`、`auditRow`、注册返回的 `user`、两个 totals 接口的响应体、TOTP confirm 和通行密钥绑定的响应。字段级定义见 [docs/contract.md](contract.md) §5。
+一个部署对应一本账。字段与约束见 `docs/contract.md` §1。v1.2 和 v1.3 起，契约补全了此前未定义的响应结构，其中 v1.3 补了 WebAuthn 接口的请求、通行密钥列表和重新生成恢复码：注册码列表项、展示页列表项、`changeRequest`、`auditRow`、注册返回的 `user`、两个 totals 接口的响应体、TOTP confirm 和通行密钥绑定的响应。字段级定义见 [docs/contract.md](contract.md) §5。
 
 | 表 | 内容 |
 |---|---|
@@ -125,11 +126,15 @@
 - **管理员**：设完密码后必须绑定 TOTP 或通行密钥，并保存恢复码，不能跳过。绑定前的会话只能调用绑定接口。
 - **恢复码**：用户绑定第一种二步方式时返回 10 个恢复码，明文只显示一次，之后进恢复码页（03d）。第一种方式不论是 TOTP 还是通行密钥，规则相同；之后再加的二步方式不再返回恢复码。若会话处于 `enroll_required`，绑定成功后转为 `active`。通行密钥绑定成功的响应里，`id` 是凭据行的 id，与 `DELETE /api/auth/webauthn/credentials/:id` 用的是同一个。响应结构见 [docs/contract.md](contract.md) §5.1。
 - **员工**：二步验证可选，可在设置里随时开启。
-- 管理员不能删除自己最后一种二步验证方式（`409 mfa_last_method`）。
+- 管理员不能删除自己最后一种二步验证方式（`409 mfa_last_method`）。移除 TOTP 用 `DELETE /api/auth/totp`，当前密码放在 JSON body `{currentPassword}` 里（v1.3）。
+- **重新生成恢复码**：需要 `active` 会话，提交当前密码，加上 `totpCode` 或 `webauthnResponse` 二者之一且只能一个，否则返回 `422 validation_failed`。成功后返回 10 个新恢复码，明文只显示一次，旧恢复码全部作废。入口在安全设置 50a：先输密码，再做一次二步验证，不另加屏。
+- **通行密钥列表**：不分页，`nextCursor` 恒为 `null`；不列已撤销的凭据；按创建时间从新到旧排序。绑定时的 `name` 可选，最多 60 字。结构见 [docs/contract.md](contract.md) §3.2。
 
 ### 7.3 忘记密码
 
 没有邮件通道。管理员为成员生成一次性 `password_reset` 码并线下交给对方；成员在 `/redeem` 兑换该码（与注册码同一个页面）并设置新密码。成功后撤销该成员的所有会话，下次登录照常过二步验证。`password_reset` 码与注册码一样只存哈希、一次性、带过期、可撤销。
+
+v1.3：重置码默认 24 小时有效，最长 72 小时。同一用户同一时刻最多只有一个有效的重置码；签发新码时先撤销该用户旧的有效重置码，每撤销一个写一条审计 `regcode.revoked`（`kind=password_reset`，带 `target_user_id`）。
 
 ## 8. 修改申请
 
@@ -168,6 +173,9 @@
 - 没有会话、会话过期或被撤销时返回 `401 unauthenticated`，前端跳登录页。会话处在 `mfa_pending` 或 `enroll_required` 时调用其他接口返回 `403 mfa_required`，`details.state` 标明状态。
 - `403 mfa_required` 按 `details.state` 跳转：`enroll_required` 去 `/login?step=enroll`（03e），`mfa_pending` 去 `/login?step=mfa`（04f）。不新增 HTML 入口，仍是 5 个。完成后回到原来的页面。
 - 服务端判断顺序：先 401，再 `csrf_invalid`，再 `mfa_required`，最后才是资源和角色检查（404 等）。
+- **会话查询**（v1.3）：`GET /api/auth/session` 在 `mfa_pending`、`enroll_required`、`active` 三种会话状态下都能调，只返回 `{state, methods, csrfToken}`，不含用户资料。没有会话、会话过期或被撤销时返回 `401 unauthenticated`。`methods` 只在 `mfa_pending` 时非空，其他状态为 `[]`。`GET /api/me` 不变，仍只接受 `active` 会话，`mfa_pending` / `enroll_required` 继续返回 `403 mfa_required`。
+- 前端流程：在 `/login?step=mfa` 或 `/login?step=enroll` 刷新页面后，先调 `GET /api/auth/session` 取回登录状态和 CSRF token。`403 mfa_required` 的 `details` 不带 `csrfToken`。
+- **token 轮换**（v1.3）：会话每次升级为 `active`（`mfa_pending→active` 和 `enroll_required→active`）都在同一行会话上换发新的会话 token，防止会话固定。旧 cookie 立即失效，调用返回 401；新 token 通过 `Set-Cookie` 下发。TOTP confirm 和通行密钥绑定成功的响应总是带 `csrfToken`。
 - 「登出所有设备」撤销该用户全部会话；改密码、被停用、被重置二步、用重置码改密码时也撤销会话。
 - 时长为 PM 已同意的值。
 
@@ -205,7 +213,8 @@
 | 403 | `csrf_invalid` | CSRF token 不对或缺失、`Origin` 不对；前端重新拉 `/api/me` 再重试一次 |
 | 403 | `mfa_required` | 会话处于 `mfa_pending` 或 `enroll_required` 时调用其他接口，`details.state` 标明状态 |
 | 403 | `self_approval_forbidden` | 批准自己的修改申请（只防员工升为管理员后批自己的旧申请） |
-| 404 | `not_found` | 资源不存在，或不是自己的；展示链接无效、已撤销、已过期 |
+| 404 | `not_found` | 资源不存在，或不是自己的；展示链接无效、已撤销、已过期；员工调用管理员专用接口（如 `GET /api/users`） |
+| 500 | `internal_error` | 未预期的服务端错误；响应只有 `code`、`message`、`requestId`，不带堆栈和内部信息。界面显示兜底文案「出了点问题，请稍后再试。」，不显示后端 `message`；网络失败也用这一句；两种情况都不显示 `requestId` |
 | 409 | `last_admin` | 操作会使启用的管理员数为 0 |
 | 409 | `mfa_last_method` | 删除最后一种二步验证方式 |
 | 409 | `already_clocked_in` | 已有进行中的打卡 |
