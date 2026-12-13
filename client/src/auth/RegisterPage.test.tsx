@@ -47,7 +47,7 @@ test("02a/02c: ledes differ by role, display name is prefilled from the code", (
   const a = makeEnv();
   withHandoff(a, "admin");
   render(<RegisterPage env={a.env} />);
-  assert.ok(screen.getByText("用注册码加入：身份是 管理员。管理员注册后，要先开二步验证才能进入。"));
+  assert.ok(screen.getByText("用注册码加入：身份是 管理员。管理员注册后，要先开两步验证才能进入。"));
 });
 
 test("02b: weak and mismatching passwords are caught locally with the SPEC copy, nothing is sent", async () => {

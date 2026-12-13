@@ -135,7 +135,7 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
           "用注册码加入：身份是 " +
           roleLabel(signup.presetRole) +
           "。" +
-          (signup.presetRole === "admin" ? "管理员注册后，要先开二步验证才能进入。" : "用邮箱登录；邮箱不会给别人看。")
+          (signup.presetRole === "admin" ? "管理员注册后，要先开两步验证才能进入。" : "用邮箱登录；邮箱不会给别人看。")
         }
       />
       <form

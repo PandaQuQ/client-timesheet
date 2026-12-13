@@ -146,10 +146,10 @@ test("login: mfa_pending moves to the second step in place (04d) and the address
   });
   render(<LoginPage env={t.env} />);
   await fillAndLogin();
-  await screen.findByRole("heading", { name: "二步验证" });
+  await screen.findByRole("heading", { name: "两步验证" });
   assert.deepEqual(t.replaced, ["/login?step=mfa&next=%2Frecords"]);
   assert.deepEqual(t.navigations, []);
-  assert.equal(screen.queryByText("请先完成二步验证，再继续。"), null, "no 04f notice when we came from the password step");
+  assert.equal(screen.queryByText("请先完成两步验证，再继续。"), null, "no 04f notice when we came from the password step");
   assert.ok(screen.getByText("返回登录"));
   assert.ok(screen.getByRole("button", { name: "用通行密钥验证" }));
   assert.equal(submitButton("验证").disabled, true);
@@ -159,16 +159,16 @@ test("login: enroll_required moves to the enrol step (03e)", async () => {
   const t = makeEnv({ replies: [ok({ state: "enroll_required", methods: [], csrfToken: "c" })] });
   render(<LoginPage env={t.env} />);
   await fillAndLogin();
-  await screen.findByRole("heading", { name: "先开二步验证" });
+  await screen.findByRole("heading", { name: "先开两步验证" });
   assert.deepEqual(t.replaced, ["/login?step=enroll"]);
-  assert.ok(screen.getByText("需要二步验证才能继续。"));
+  assert.ok(screen.getByText("需要两步验证才能继续。"));
   assert.equal(screen.queryByText(/第 3 步/), null, "no stepper on the gate page");
 });
 
 test("/login?step=mfa opened directly (403 mfa_required redirect) shows the 04f notice and no back link", async () => {
   const t = makeEnv({ location: { pathname: "/login", search: "?step=mfa" }, session: ok({ state: "mfa_pending", methods: ["webauthn", "totp", "recovery"], csrfToken: "csrf-s" }) });
   await renderRecovered(t.env);
-  assert.ok(screen.getByText("请先完成二步验证，再继续。"));
+  assert.ok(screen.getByText("请先完成两步验证，再继续。"));
   assert.equal(screen.queryByText("返回登录"), null);
   assert.ok(screen.getByRole("button", { name: "用通行密钥验证" }), "methods unknown after a reload: everything is offered");
   assert.ok(screen.getByText("用恢复码"));
@@ -301,7 +301,7 @@ test("03e gate: /login?step=enroll -> passkey -> recovery codes once -> back to 
     location: { pathname: "/login", search: "?step=enroll&next=%2Frecords" },
   });
   await renderRecovered(t.env);
-  assert.ok(screen.getByText("需要二步验证才能继续。"));
+  assert.ok(screen.getByText("需要两步验证才能继续。"));
   assert.equal(screen.queryByText(/不能跳过/), null);
   fireEvent.click(screen.getByRole("button", { name: "添加通行密钥" }));
   await screen.findByRole("heading", { name: "保存恢复码" });
@@ -350,7 +350,7 @@ test("session says a different state than the URL: the page follows the server (
     session: ok({ state: "mfa_pending", methods: ["totp", "recovery"], csrfToken: "c" }),
   });
   await renderRecovered(t.env);
-  assert.ok(screen.getByRole("heading", { name: "二步验证" }));
+  assert.ok(screen.getByRole("heading", { name: "两步验证" }));
   assert.deepEqual(t.replaced, ["/login?step=mfa&next=%2Frecords"]);
 });
 
@@ -394,7 +394,7 @@ test("a normal login does not call /api/auth/session", async () => {
   const t = makeEnv({ replies: [ok({ state: "mfa_pending", methods: ["totp"], csrfToken: "c" })] });
   render(<LoginPage env={t.env} />);
   await fillAndLogin();
-  await screen.findByRole("heading", { name: "二步验证" });
+  await screen.findByRole("heading", { name: "两步验证" });
   assert.deepEqual(t.net.calls.map((c) => c.url), ["/api/auth/login"]);
 });
 
@@ -461,7 +461,7 @@ test("6-digit code: 401 invalid_mfa_code stays on the second step, shows 验证�
   assert.equal(screen.queryByText("这个恢复码不对，或者已经用过了。"), null);
   assert.deepEqual(t.navigations, []);
   assert.deepEqual(t.replaced, []);
-  assert.ok(screen.getByRole("heading", { name: "二步验证" }));
+  assert.ok(screen.getByRole("heading", { name: "两步验证" }));
   assert.equal(screen.queryByText("登录已过期，请重新登录。"), null);
   // the mfa_pending session is still there: the session endpoint is not asked again and the form still works
   fireEvent.change(screen.getByLabelText("6 位验证码"), { target: { value: "654321" } });

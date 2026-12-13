@@ -29,7 +29,7 @@ import { Chips, ConfirmSheet, CopyButton, OnceCode, PanelSheet } from "./m3ui";
 export const manageHref = (userId: string) => "#/members/" + encodeURIComponent(userId) + "/manage";
 export const settingsHref = "#/settings";
 
-/** 20a: 「二步验证已开启」「没开二步验证」「二步验证待设置」 (an admin who has not enrolled yet). */
+/** 20a: 「两步验证已开启」「没开两步验证」「两步验证待设置」 (an admin who has not enrolled yet). */
 function mfaState(u: UserSummary): string {
   if (u.mfaEnrolled) return M3_COPY.mfaOn;
   return u.role === "admin" ? M3_COPY.mfaPending : M3_COPY.mfaOff;

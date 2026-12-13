@@ -103,8 +103,8 @@ export function EnrollSecurity({
     <>
       {stepper && <Steps step={3} label="保护账号" />}
       <Head
-        title={stepper ? "保护管理员账号" : "先开二步验证"}
-        lede={stepper ? "管理员账号必须开二步验证。选一种，开好才能进后台。" : "管理员账号要先开二步验证，才能继续。"}
+        title={stepper ? "保护管理员账号" : "先开两步验证"}
+        lede={stepper ? "管理员账号必须开两步验证。选一种，开好才能进后台。" : "管理员账号要先开两步验证，才能继续。"}
       />
       <div className="card">
         {!stepper && (
@@ -221,8 +221,8 @@ function TotpSetup({
   return (
     <>
       <Head
-        title={stepper ? "保护管理员账号" : "先开二步验证"}
-        lede={stepper ? "管理员账号必须开二步验证。选一种，开好才能进后台。" : "管理员账号要先开二步验证，才能继续。"}
+        title={stepper ? "保护管理员账号" : "先开两步验证"}
+        lede={stepper ? "管理员账号必须开两步验证。选一种，开好才能进后台。" : "管理员账号要先开两步验证，才能继续。"}
       />
       <div className="card">
         <form

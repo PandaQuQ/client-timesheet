@@ -339,7 +339,7 @@ function SecondStep({
   const totpPrimary = totp && !passkey;
   return (
     <>
-      <Head title="二步验证" lede="再验证一次，才能继续。" />
+      <Head title="两步验证" lede="再验证一次，才能继续。" />
       <div className="card">
         {notices}
         {passkey && (
