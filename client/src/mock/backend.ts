@@ -554,6 +554,7 @@ export function createMockBackend(opts: MockBackendOptions) {
         status: u.status,
         mfaEnrolled: u.role === "admin",
         createdAt: "2026-11-01T09:00:00Z",
+        hasOpenEntry: state.entries.some((e) => e.userId === u.id && e.status === "open"),
       }));
       return [200, page(items, q)];
     }
