@@ -42,9 +42,16 @@ export function cleanupAfterRemoval(db: Db, userId: string): void {
 }
 
 /** Admin or CLI reset: TOTP removed, passkeys revoked, recovery codes deleted. Sessions are revoked by the caller. */
-export function resetMfa(db: Db, nowMs: number, userId: string): void {
-  run(db, "DELETE FROM user_totp WHERE user_id=?", userId);
-  run(db, "UPDATE webauthn_credentials SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", isoSeconds(nowMs), userId);
+/**
+ * Clears every second factor of a user: the TOTP authenticator, all passkeys (marked revoked) and all recovery
+ * codes, and consumes pending MFA challenges. Returns true when the user had any second factor before (a TOTP row,
+ * an unrevoked passkey or an unused recovery code); contract §5.2 v1.7 (B2) writes mfa.reset_by_admin only then.
+ */
+export function resetMfa(db: Db, nowMs: number, userId: string): boolean {
+  const recovery = unusedRecoveryCount(db, userId);
+  const totp = run(db, "DELETE FROM user_totp WHERE user_id=?", userId);
+  const passkeys = run(db, "UPDATE webauthn_credentials SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", isoSeconds(nowMs), userId);
   deleteRecoveryCodes(db, userId);
   run(db, "UPDATE auth_challenges SET consumed_at=? WHERE user_id=? AND consumed_at IS NULL", isoSeconds(nowMs), userId);
+  return totp + passkeys + recovery > 0;
 }
