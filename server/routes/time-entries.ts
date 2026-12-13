@@ -1,0 +1,127 @@
+import { Router } from "express";
+import type { TimeEntry } from "../../shared/contract";
+import { tx } from "../db";
+import { authed, h } from "../http/context";
+import { ApiError, validationFailed } from "../http/errors";
+import { body, requireAdmin, requireSession } from "../http/guards";
+import { page, parseLimit } from "../http/pagination";
+import { parseDateRange } from "../http/ranges";
+import { canRead, scopeUserId } from "../http/scope";
+import { parseQuery } from "../http/validate";
+import type { Services } from "../services";
+import {
+  ENTRY_DIFF_KEYS,
+  applyEntryDiff,
+  assertNoOverlap,
+  entriesJson,
+  entryJson,
+  entrySnapshot,
+  findEntry,
+  insertEntry,
+  listEntries,
+  parseEntryDiff,
+  valuesOf,
+  writeEntry,
+  type EntryStatus,
+} from "../time/entries";
+import { ledgerTimezone } from "../users/onboarding";
+import { findUserById } from "../users/users";
+import { parseReason } from "./admin-shared";
+import { audit } from "./shared";
+
+const STATUSES: EntryStatus[] = ["open", "closed", "void"];
+
+/** Contract 5.3 (lists, detail) and the time-entry half of 5.6 (admin create, edit, void). */
+export function timeEntryRoutes(s: Services): Router {
+  const r = Router();
+  const session = requireSession(s);
+  const admin = [session, requireAdmin()];
+
+  r.get("/time-entries", session, h((req, res) => {
+    const { user } = authed(res);
+    const q = parseQuery(req.query as Record<string, unknown>, ["userId", "from", "to", "status", "limit", "cursor"]);
+    if (q.status !== undefined && !STATUSES.includes(q.status as EntryStatus)) throw validationFailed("status");
+    const range = parseDateRange(q.from, q.to);
+    const limit = parseLimit(q.limit);
+    const rows = listEntries(s.db, { userId: scopeUserId(user, q.userId), ...range, status: q.status as EntryStatus | undefined, limit, cursor: q.cursor, tz: ledgerTimezone(s.db) });
+    const p = page(rows, limit, (e) => [e.started_at, e.id]);
+    res.json({ items: entriesJson(s.db, p.items), nextCursor: p.nextCursor });
+  }));
+
+  r.get("/time-entries/:id", session, h((req, res) => {
+    const { user } = authed(res);
+    const row = findEntry(s.db, String(req.params.id));
+    if (!row || !canRead(user, row.user_id)) throw new ApiError("not_found");
+    res.json(entryJson(s.db, row) satisfies TimeEntry);
+  }));
+
+  r.post("/admin/time-entries", ...admin, h((req, res) => {
+    const raw = body<Record<string, unknown>>(req, res, {
+      userId: { type: "string", min: 1, max: 64 },
+      startedAt: { type: "json" },
+      endedAt: { type: "json" },
+      project: { type: "json", optional: true },
+      note: { type: "json", optional: true },
+      reason: { type: "json" },
+    });
+    const { userId, reason: rawReason, ...fields } = raw;
+    const reason = parseReason(rawReason);
+    const diff = parseEntryDiff(fields);
+    const out = tx(s.db, () => {
+      if (!findUserById(s.db, String(userId))) throw validationFailed("userId");
+      const now = s.now();
+      // Admin create and edit share the same time rules: applied as a diff onto an empty closed entry.
+      const v = applyEntryDiff({ startedAt: diff.startedAt!, endedAt: diff.endedAt!, project: null, note: null, status: "closed" }, diff, now);
+      assertNoOverlap(s.db, String(userId), v.startedAt, v.endedAt, null);
+      const row = insertEntry(s.db, now, { userId: String(userId), startedAt: v.startedAt, endedAt: v.endedAt, project: v.project, note: v.note, source: "admin" });
+      audit(s, res, { action: "time_entry.admin_created", targetKind: "time_entry", targetId: row.id, before: null, after: entrySnapshot(row), meta: { reason } });
+      return entryJson(s.db, row);
+    });
+    res.status(201).json(out);
+  }));
+
+  r.patch("/admin/time-entries/:id", ...admin, h((req, res) => {
+    const raw = body<Record<string, unknown>>(req, res, {
+      startedAt: { type: "json", optional: true },
+      endedAt: { type: "json", optional: true },
+      project: { type: "json", optional: true },
+      note: { type: "json", optional: true },
+      reason: { type: "json" },
+      expectedVersion: { type: "int", min: 1, max: Number.MAX_SAFE_INTEGER, optional: true },
+    });
+    const { reason: rawReason, expectedVersion, ...fields } = raw;
+    const reason = parseReason(rawReason);
+    const diff = parseEntryDiff(fields);
+    if (!ENTRY_DIFF_KEYS.some((k) => k in diff)) throw validationFailed("body");
+    const out = tx(s.db, () => {
+      const row = findEntry(s.db, String(req.params.id));
+      if (!row) throw new ApiError("not_found");
+      if (row.status === "void") throw validationFailed("status");
+      if (expectedVersion !== undefined && expectedVersion !== row.version) throw new ApiError("version_conflict");
+      const now = s.now();
+      const v = applyEntryDiff(valuesOf(row), diff, now);
+      assertNoOverlap(s.db, row.user_id, v.startedAt, v.endedAt, row.id);
+      const next = writeEntry(s.db, now, row, v);
+      audit(s, res, { action: "time_entry.admin_edited", targetKind: "time_entry", targetId: row.id, before: entrySnapshot(row), after: entrySnapshot(next), meta: { reason } });
+      return entryJson(s.db, next);
+    });
+    res.json(out);
+  }));
+
+  r.post("/admin/time-entries/:id/void", ...admin, h((req, res) => {
+    const b = body<{ reason: unknown }>(req, res, { reason: { type: "json" } });
+    const reason = parseReason(b.reason);
+    const out = tx(s.db, () => {
+      const row = findEntry(s.db, String(req.params.id));
+      if (!row) throw new ApiError("not_found");
+      if (row.status === "void") throw validationFailed("status");
+      const next = writeEntry(s.db, s.now(), row, { ...valuesOf(row), status: "void" });
+      audit(s, res, { action: "time_entry.voided", targetKind: "time_entry", targetId: row.id, before: entrySnapshot(row), after: entrySnapshot(next), meta: { reason } });
+      return entryJson(s.db, next);
+    });
+    res.json(out);
+  }));
+
+  return r;
+}
+

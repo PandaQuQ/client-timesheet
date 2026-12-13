@@ -17,12 +17,16 @@ function hasBody(req: Request): boolean {
   return (len !== undefined && len !== "0") || req.headers["transfer-encoding"] !== undefined;
 }
 
-/** CSRF parts 2 and 3 (contract section 3): Origin must equal APP_ORIGIN; a body must be application/json. */
-function originAndTypeOk(s: Services, req: Request): boolean {
+/**
+ * CSRF parts 2 and 3 (contract section 3): Origin must equal APP_ORIGIN; a body must be application/json.
+ * v1.4: POST /api/files passes multipart=true, which only relaxes part 3 (multipart/form-data is accepted);
+ * the Origin check here and the X-CSRF-Token check in requireSession still apply.
+ */
+function originAndTypeOk(s: Services, req: Request, multipart = false): boolean {
   if (req.headers.origin !== s.config.appOrigin) return false;
   if (!hasBody(req)) return true;
   const type = (req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
-  return type === "application/json";
+  return type === "application/json" || (multipart && type === "multipart/form-data");
 }
 
 /** Writes without a session (login, register, redeem): Origin + JSON only; Turnstile is checked in the handler. */
@@ -37,7 +41,7 @@ export function publicWrite(s: Services): RequestHandler {
  * `states` lists the session states this endpoint accepts. A full (active) session calling an endpoint that
  * only exists for partial sessions gets 404.
  */
-export function requireSession(s: Services, states: readonly SessionState[] = ["active"]): RequestHandler {
+export function requireSession(s: Services, states: readonly SessionState[] = ["active"], opts: { multipart?: boolean } = {}): RequestHandler {
   return (req, res, next) => {
     const c = ctx(res);
     const session = s.sessions.find(readSessionCookie(req.headers.cookie));
@@ -46,7 +50,7 @@ export function requireSession(s: Services, states: readonly SessionState[] = ["
       res.setHeader("Set-Cookie", clearSessionCookie());
       return next(new ApiError("unauthenticated"));
     }
-    if (!SAFE.has(req.method) && (!originAndTypeOk(s, req) || !csrfTokenValid(s.config.csrfHmacKey, session.id_hash, header(req, "x-csrf-token")))) {
+    if (!SAFE.has(req.method) && (!originAndTypeOk(s, req, opts.multipart) || !csrfTokenValid(s.config.csrfHmacKey, session.id_hash, header(req, "x-csrf-token")))) {
       return next(new ApiError("csrf_invalid"));
     }
     // Defence in depth: an admin without a second factor is never "active" (contract section 8 #4).
