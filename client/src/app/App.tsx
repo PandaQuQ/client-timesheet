@@ -125,10 +125,12 @@ export function App({ deps }: { deps: AppDeps }) {
   );
 
   const route = parseRoute(hash);
-  const hasNav = !!me && me.user.role !== "admin";
+  const formPage = route.name === "reimbursementNew";
+  const hasNav = !!me && me.user.role !== "admin" && !formPage;
   useEffect(() => {
     document.body.classList.toggle("has-nav", hasNav);
-  }, [hasNav]);
+    document.body.classList.toggle("form-page", formPage);
+  }, [hasNav, formPage]);
 
   if (!env)
     return (

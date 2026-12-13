@@ -22,8 +22,9 @@ h3 { font-size: 15px; font-weight: 700; }
 .actions.end { justify-content: flex-end; }
 .fld textarea { padding: 10px 12px; min-height: 88px; line-height: 1.5; }
 .fld.err input, .fld.err textarea { border-color: var(--danger); }
-.pre { display: flex; align-items: center; gap: 8px; }
-.pre > span { color: var(--muted); font-size: 16px; }
+.pre { position: relative; }
+.pre > span { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 16px; pointer-events: none; }
+.fld .pre > input { padding-left: 28px; }
 .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .seg { display: flex; background: var(--tab-bg); border-radius: 12px; padding: 4px; gap: 4px; }
 .seg > * { flex: 1; text-align: center; padding: 9px 10px; border-radius: 9px; font-size: 14px; cursor: pointer; }
@@ -105,7 +106,11 @@ h3 { font-size: 15px; font-weight: 700; }
   .btn, .nav a { transition: none; }
 }
 @media (max-width: 719px) {
-  body.has-nav { padding-bottom: 88px; }
+  /* bottom nav: 14px offset + ~48px bar; leave the bar, 16px and the home-indicator inset free at the end of the scroll */
+  body.has-nav { --nav-h: 62px; padding-bottom: calc(var(--nav-h) + 16px + env(safe-area-inset-bottom)); }
+  .nav { bottom: calc(14px + env(safe-area-inset-bottom)); }
+  /* form pages (15a) and sheets (13a, 17a) show no bottom nav */
+  body.form-page .nav, body.sheet-open .nav { display: none; }
 }
 /* M2 additions (not in the wireframe sheet) */
 .list button.row-link { all: unset; display: contents; cursor: pointer; }
@@ -125,3 +130,6 @@ h3 { font-size: 15px; font-weight: 700; }
 .btn.push { margin-left: auto; }
 .muted { color: var(--muted); }
 .small { font-size: 13px; }
+/* date inputs have a wide intrinsic size in Chromium; keep them inside their half of .pair (15a, 17a) */
+.pair > .fld { min-width: 0; }
+.fld input[type="date"], .fld input[type="time"] { min-width: 0; max-width: 100%; }

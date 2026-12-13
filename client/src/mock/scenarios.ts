@@ -86,11 +86,11 @@ export function baseState(): MockState {
       cr({ id: CR.dinner, targetKind: "reimbursement", targetId: R.dinner, proposedDiff: { amountMinor: 1620 }, reason: "漏算了一杯饮料。", status: "pending", createdAt: "2026-12-12T18:20:00Z" }),
     ],
     reimbursements: [
-      reimb(R.tube, 840, "2026-12-11", "交通 · 去现场的地铁票", "submitted", "2026-12-11T19:00:00Z", "01JFILE00000000000000000F1"),
-      reimb(R.dinner, 1420, "2026-12-09", "餐饮 · 加班晚餐", "approved", "2026-12-10T08:00:00Z", "01JFILE00000000000000000F2"),
-      reimb(R.taxi, 2200, "2026-12-08", "交通 · 打车回家", "approved", "2026-12-09T08:00:00Z"),
-      reimb(R.print, 650, "2026-12-05", "其他 · 打印材料", "rejected", "2026-12-06T08:00:00Z"),
-      reimb(R.voided, 990, "2026-12-04", "交通 · 重复提交", "void", "2026-12-05T08:00:00Z"),
+      reimb(R.tube, 840, "2026-12-11", "去现场的地铁票", "submitted", "2026-12-11T19:00:00Z", "01JFILE00000000000000000F1"),
+      reimb(R.dinner, 1420, "2026-12-09", "加班晚餐", "approved", "2026-12-10T08:00:00Z", "01JFILE00000000000000000F2"),
+      reimb(R.taxi, 2200, "2026-12-08", "打车回家", "approved", "2026-12-09T08:00:00Z"),
+      reimb(R.print, 650, "2026-12-05", "打印材料", "rejected", "2026-12-06T08:00:00Z"),
+      reimb(R.voided, 990, "2026-12-04", "重复提交", "void", "2026-12-05T08:00:00Z"),
     ],
     files: [
       { id: "01JFILE00000000000000000F1", mime: "image/jpeg", sizeBytes: 319488, ownerUserId: U_B },

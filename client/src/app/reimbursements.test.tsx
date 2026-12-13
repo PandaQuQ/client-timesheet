@@ -32,8 +32,7 @@ test("15a: submit with a receipt, then the detail page has no edit, only 申请�
   await screen.findByRole("heading", { name: "提交报销" });
   fireEvent.change(screen.getByLabelText("日期"), { target: { value: "2026-12-12" } });
   fireEvent.change(screen.getByLabelText("金额"), { target: { value: "12.5" } });
-  fireEvent.change(screen.getByLabelText("类别"), { target: { value: "餐饮" } });
-  fireEvent.change(screen.getByLabelText("说明（可选）"), { target: { value: "午饭" } });
+  fireEvent.change(screen.getByLabelText("说明"), { target: { value: "午饭" } });
   const png = new Uint8Array(2048);
   png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   pickFile(new File([png], "receipt.png", { type: "image/png" }));
@@ -42,7 +41,7 @@ test("15a: submit with a receipt, then the detail page has no edit, only 申请�
   await waitFor(() => assert.match(t.hash(), /^#\/reimbursements\/01JMOCK/));
   const created = t.backend.state.reimbursements.at(-1)!;
   assert.equal(created.amountMinor, 1250);
-  assert.equal(created.description, "餐饮 · 午饭");
+  assert.equal(created.description, "午饭");
   assert.ok(created.receiptFileId);
   await screen.findByRole("button", { name: "申请修改" });
   assert.equal(document.querySelectorAll("form input, form textarea").length, 0);
@@ -110,4 +109,27 @@ test("17a: request a change to a reimbursement; a second pending one is impossib
   assert.equal(crs.length, 1);
   assert.deepEqual(crs[0].proposedDiff, { amountMinor: 940 });
   assert.equal(screen.queryByRole("button", { name: "申请修改" }), null);
+});
+
+test("15a: no category prefix is written, the description is required, and the form page has no bottom nav", async () => {
+  const t = renderApp("15a");
+  await screen.findByRole("heading", { name: "提交报销" });
+  assert.equal(document.body.classList.contains("has-nav"), false);
+  assert.equal(document.body.classList.contains("form-page"), true);
+  assert.equal(screen.queryByLabelText("类别"), null);
+  fireEvent.change(screen.getByLabelText("日期"), { target: { value: "2026-12-12" } });
+  fireEvent.change(screen.getByLabelText("金额"), { target: { value: "3" } });
+  const n = t.backend.state.reimbursements.length;
+  fireEvent.click(button("提交报销"));
+  await screen.findByText("请写一下说明。");
+  assert.equal(t.backend.state.reimbursements.length, n);
+  for (const r of t.backend.state.reimbursements) assert.doesNotMatch(r.description, / · /);
+});
+
+test("16b: the list has the bottom nav; a sheet hides it", async () => {
+  renderApp("17a", { hash: "#/reimbursements/" + R.tube });
+  fireEvent.click(await screen.findByRole("button", { name: "申请修改" }));
+  await screen.findByRole("dialog");
+  assert.equal(document.body.classList.contains("has-nav"), true);
+  assert.equal(document.body.classList.contains("sheet-open"), true);
 });

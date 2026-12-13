@@ -2,7 +2,7 @@ import { useId, useState, type FormEvent } from "react";
 import type { ChangeRequest, LatestChangeRequest, Reimbursement, TimeEntry } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
-import { APP_COPY, CATEGORIES, CATEGORY_SEP, overlapText } from "./copy";
+import { APP_COPY, overlapText } from "./copy";
 import { serverNowMs, useEnv } from "./env";
 import { failedField, isRedirecting, overlapOf, pageErrorText } from "./errors";
 import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, toIsoMinute, zonedToUtcMs } from "./time";
@@ -184,20 +184,6 @@ export function EntryChangeSheet({
   );
 }
 
-/** "交通 · 去现场的地铁票" -> { category: "交通", text: "去现场的地铁票" }. Unknown prefixes stay in text. */
-export function splitDescription(description: string): { category: string | null; text: string } {
-  const i = description.indexOf(CATEGORY_SEP);
-  const head = i >= 0 ? description.slice(0, i) : description;
-  if ((CATEGORIES as readonly string[]).includes(head)) return { category: head, text: i >= 0 ? description.slice(i + CATEGORY_SEP.length) : "" };
-  return { category: null, text: description };
-}
-
-export function joinDescription(category: string | null, text: string): string {
-  const t = text.trim();
-  if (!category) return t;
-  return t ? category + CATEGORY_SEP + t : category;
-}
-
 /** "8.40" -> 840; null when not a positive amount with at most two decimals. */
 export function parseAmount(raw: string): number | null {
   const v = raw.trim().replace(/^£/, "");
@@ -217,10 +203,9 @@ export function ReimbursementChangeSheet({
   onSubmitted(cr: ChangeRequest | null): void;
 }) {
   const env = useEnv();
-  const desc = splitDescription(item.description);
   const [amount, setAmount] = useState((item.amountMinor / 100).toFixed(2));
   const [date, setDate] = useState(item.expenseDate);
-  const [text, setText] = useState(desc.text);
+  const [text, setText] = useState(item.description);
   const [reason, setReason] = useState("");
   const [errors, setErrors] = useState<{ amount?: string; date?: string; text?: string; reason?: string; form?: string }>({});
   const [busy, setBusy] = useState(false);
@@ -236,8 +221,9 @@ export function ReimbursementChangeSheet({
     const diff: { amountMinor?: number; expenseDate?: string; description?: string } = {};
     if (minor !== null && minor !== item.amountMinor) diff.amountMinor = minor;
     if (date !== item.expenseDate) diff.expenseDate = date;
-    const description = joinDescription(desc.category, text);
+    const description = text.trim();
     if (description !== item.description) diff.description = description;
+    if (!description) next.text = APP_COPY.descriptionRequired;
     if (!next.amount && !next.date && Object.keys(diff).length === 0) next.form = APP_COPY.noChange;
     setErrors(next);
     if (Object.keys(next).length) return;
@@ -263,7 +249,7 @@ export function ReimbursementChangeSheet({
   return (
     <Sheet label={APP_COPY.requestChange} onClose={onClose}>
       <form className="sheet-form" onSubmit={(e) => void submit(e)} noValidate>
-        <SheetHead title={APP_COPY.requestChange + " " + (desc.category ?? "报销") + "，" + money(item.amountMinor, item.currency)} tag={null} />
+        <SheetHead title={APP_COPY.requestChange + " " + (item.description || "报销") + "，" + money(item.amountMinor, item.currency)} tag={null} />
         <p className="hintline">提交后等管理员处理，处理前可以撤回。</p>
         <div className="pair">
           <Fld label="日期" error={errors.date}>

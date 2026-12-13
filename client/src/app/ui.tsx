@@ -118,6 +118,10 @@ export function Sheet({ label, onClose, children }: { label: string; onClose(): 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+  useEffect(() => {
+    document.body.classList.add("sheet-open");
+    return () => document.body.classList.remove("sheet-open");
+  }, []);
   return (
     <>
       <div className="scrim" onClick={onClose} />

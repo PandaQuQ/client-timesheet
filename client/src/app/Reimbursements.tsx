@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import type { ChangeRequest, Reimbursement } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
-import { APP_COPY, CATEGORIES, withdrawnLine } from "./copy";
-import { Fld, joinDescription, parseAmount, ReimbursementChangeSheet, splitDescription } from "./ChangeRequestSheet";
+import { APP_COPY, withdrawnLine } from "./copy";
+import { Fld, parseAmount, ReimbursementChangeSheet } from "./ChangeRequestSheet";
 import { serverToday, useEnv } from "./env";
 import { failedField, isRedirecting, pageErrorText } from "./errors";
 import { mdLabel, stampLabel } from "./time";
@@ -23,8 +23,7 @@ export function reimbursementStatus(status: string): { text: string; tone: Tone 
 const visible = (r: Reimbursement) => r.status !== "void";
 
 function titleOf(r: Reimbursement): { title: string; sub: string } {
-  const d = splitDescription(r.description);
-  return { title: d.category ?? (d.text || "报销"), sub: mdLabel(r.expenseDate) + (d.category && d.text ? " " + d.text : "") };
+  return { title: r.description || "报销", sub: mdLabel(r.expenseDate) };
 }
 
 /** 16b: left tag = the reimbursement's own status, right tag only while a change request is pending. */
@@ -107,17 +106,17 @@ function kb(bytes: number): string {
 }
 
 /**
- * 15a: date, amount, category, description, receipt (<= 5 MiB, jpeg/png/webp/pdf). The receipt is uploaded when picked
+ * 15a: date, amount, description, receipt (<= 5 MiB, jpeg/png/webp/pdf). The receipt is uploaded when picked
  * (POST /api/files, field "file"); 413 / 415 and the client-side checks show under the receipt field and nothing else
  * in the form is lost. After submitting the employee cannot edit it.
- * The contract has no category field: the category is stored as the description prefix 「交通 · 」 (PR notes).
+ * The category select arrives with contract v1.5 (reimbursement.category); until then there is no category and nothing
+ * is written into the description (UI decision, 2026-12-13).
  */
 export function ReimbursementNew() {
   const env = useEnv();
   const fileRef = useRef<HTMLInputElement>(null);
   const [date, setDate] = useState(() => serverToday(env));
   const [amount, setAmount] = useState("");
-  const [category, setCategory] = useState<string>(CATEGORIES[0]);
   const [text, setText] = useState("");
   const [receipt, setReceipt] = useState<{ id: string; name: string; size: number } | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -150,6 +149,7 @@ export function ReimbursementNew() {
     const next: typeof errors = {};
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) next.date = APP_COPY.dateRequired;
     if (minor === null) next.amount = APP_COPY.amountInvalid;
+    if (!text.trim()) next.text = APP_COPY.descriptionRequired;
     setErrors(next);
     if (Object.keys(next).length || minor === null) return;
     setBusy(true);
@@ -158,7 +158,7 @@ export function ReimbursementNew() {
         amountMinor: minor,
         currency: "GBP",
         expenseDate: date,
-        description: joinDescription(category, text),
+        description: text.trim(),
         ...(receipt ? { receiptFileId: receipt.id } : {}),
       });
       env.navigate("#/reimbursements/" + encodeURIComponent(r.id));
@@ -197,16 +197,7 @@ export function ReimbursementNew() {
             )}
           </Fld>
         </div>
-        <Fld label="类别">
-          {(id, d) => (
-            <select id={id} value={category} onChange={(e) => setCategory(e.target.value)} aria-describedby={d}>
-              {CATEGORIES.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-          )}
-        </Fld>
-        <Fld label="说明（可选）" error={errors.text}>
+        <Fld label="说明" error={errors.text}>
           {(id, d) => <textarea id={id} value={text} maxLength={280} onChange={(e) => setText(e.target.value)} aria-describedby={d} />}
         </Fld>
         <div className={errors.receipt ? "fld err" : "fld"}>
@@ -277,7 +268,7 @@ function crMoneyDiff(cr: ChangeRequest, r: Reimbursement) {
   const rows: { k: string; ka: string; before: string; after: string }[] = [];
   if (typeof d.amountMinor === "number") rows.push({ k: "金额 改前", ka: "金额 改后", before: money(r.amountMinor, r.currency), after: money(d.amountMinor, r.currency) });
   if (d.expenseDate) rows.push({ k: "日期 改前", ka: "日期 改后", before: mdLabel(r.expenseDate), after: mdLabel(d.expenseDate) });
-  if (typeof d.description === "string") rows.push({ k: "说明 改前", ka: "说明 改后", before: splitDescription(r.description).text || "—", after: splitDescription(d.description).text || "—" });
+  if (typeof d.description === "string") rows.push({ k: "说明 改前", ka: "说明 改后", before: r.description || "—", after: d.description || "—" });
   return rows;
 }
 

@@ -78,6 +78,7 @@ export const APP_COPY = {
   uploading: "正在上传…", // NEW
   amountInvalid: "金额要大于 0，最多两位小数。", // NEW
   dateRequired: "请选日期。", // NEW
+  descriptionRequired: "请写一下说明。", // NEW (description is NOT NULL in the contract)
   noReimbursements: "还没有报销。", // NEW
   fieldInvalid: "这一项的格式不对，请检查。",
   idempotencyRequired: "没保存成功，请再试一次。",
@@ -111,7 +112,3 @@ export function overlapText(conflicting: { startedAt: string; endedAt?: string |
   const end = ed === sd ? hm(endIso, tz) : ed === addDays(sd, 1) ? "次日 " + hm(endIso, tz) : mdLabel(ed) + " " + hm(endIso, tz);
   return "和 " + start + "–" + end + " 那条记录重叠。";
 }
-
-/** Reimbursement categories. The contract has no category field, so it is stored as a description prefix. */
-export const CATEGORIES = ["交通", "餐饮", "住宿", "办公用品", "其他"] as const;
-export const CATEGORY_SEP = " · ";
