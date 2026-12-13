@@ -86,8 +86,8 @@ const auditRow: AuditRow = {
 };
 const user: SessionUser = { id: "u", email: "e@example.test", displayName: "A", role: "employee", timezone: "Europe/London" };
 const totals: UserTotals = { perUser: [], days: [], grandTotalMinutes: 0 };
-const totp: TotpConfirmResponse = { confirmedAt: "2026-12-13T00:00:00Z", recoveryCodes: null };
-const passkey: WebauthnRegisterVerifyResponse = { id: "k", createdAt: "2026-12-13T00:00:00Z", recoveryCodes: ["a"] };
+const totp: TotpConfirmResponse = { confirmedAt: "2026-12-13T00:00:00Z", recoveryCodes: null, csrfToken: "t" };
+const passkey: WebauthnRegisterVerifyResponse = { id: "k", createdAt: "2026-12-13T00:00:00Z", recoveryCodes: ["a"], csrfToken: "t" };
 const reimbursementLatest: Pick<Reimbursement, "latestChangeRequest"> = { latestChangeRequest: null };
 
 const keys = (o: object) => Object.keys(o).sort();
@@ -98,8 +98,11 @@ test("v1.2 JSON shapes in shared/contract.ts have exactly the keys documented in
   assert.deepEqual(keys(changeRequest), documentedKeys("changeRequest JSON："));
   assert.deepEqual(keys(auditRow), documentedKeys("auditRow JSON："));
   assert.deepEqual(keys(user), ["displayName", "email", "id", "role", "timezone"]);
-  assert.deepEqual(keys(totp), documentedKeys("`POST /api/auth/totp/confirm` 成功返回 "));
-  assert.deepEqual(keys(passkey), documentedKeys("`POST /api/auth/webauthn/register/verify` 成功返回 "));
+  // v1.3: both responses always carry csrfToken; the v1.2 key lists above predate it.
+  const v13Csrf = /v1\.3[^\n]*成功响应\*\*总是\*\*带 `csrfToken`/.test(doc) ? ["csrfToken"] : [];
+  assert.deepEqual(v13Csrf, ["csrfToken"], "v1.3 csrfToken rule for totp/confirm and webauthn/register/verify");
+  assert.deepEqual(keys(totp), [...documentedKeys("`POST /api/auth/totp/confirm` 成功返回 "), ...v13Csrf].sort());
+  assert.deepEqual(keys(passkey), [...documentedKeys("`POST /api/auth/webauthn/register/verify` 成功返回 "), ...v13Csrf].sort());
   assert.deepEqual(keys(totals), ["days", "grandTotalMinutes", "perUser"]);
   assert.deepEqual(Object.keys(reimbursementLatest), ["latestChangeRequest"]);
 });
