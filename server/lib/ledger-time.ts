@@ -124,13 +124,21 @@ export function dateWindow(from: string, to: string, tz: string): { start: numbe
   return { start: localMidnight(from, tz), end: localMidnight(addDays(to, 1), tz) };
 }
 
+/** One piece of an interval inside a single ledger-local day: [startMs, endMs) on date. */
+export interface DaySlice {
+  date: string;
+  startMs: number;
+  endMs: number;
+  minutes: number;
+}
+
 /**
- * Splits [startMs, endMs) at local day starts in tz (localMidnight). Returns minutes per local date. Boundaries are
- * whole minutes and the dates strictly increase, so every slice is an integer and the slices add up to the whole
- * minutes of the interval in any zone (contract §6.3 item 7).
+ * Splits [startMs, endMs) at local day starts in tz (localMidnight). Returns the pieces with their bounds. Boundaries
+ * are whole minutes and the dates strictly increase, so every slice is an integer number of minutes and the slices
+ * add up to the whole minutes of the interval in any zone (contract section 6.3 item 7).
  */
-export function splitByLocalDay(startMs: number, endMs: number, tz: string): { date: string; minutes: number }[] {
-  const out: { date: string; minutes: number }[] = [];
+export function sliceByLocalDay(startMs: number, endMs: number, tz: string): DaySlice[] {
+  const out: DaySlice[] = [];
   let cursor = startMs;
   let date = localDate(startMs, tz);
   while (cursor < endMs) {
@@ -144,9 +152,14 @@ export function splitByLocalDay(startMs: number, endMs: number, tz: string): { d
     // A skipped date (Pacific/Apia 2011-12-30) starts where the following date starts; the next slice belongs to the later one.
     while (localMidnight(addDays(nextDate, 1), tz) === next) nextDate = addDays(nextDate, 1);
     const segEnd = Math.min(endMs, next);
-    out.push({ date, minutes: Math.round(segEnd / MINUTE) - Math.round(cursor / MINUTE) });
+    out.push({ date, startMs: cursor, endMs: segEnd, minutes: Math.round(segEnd / MINUTE) - Math.round(cursor / MINUTE) });
     cursor = segEnd;
     date = nextDate;
   }
   return out;
+}
+
+/** Minutes per local date for [startMs, endMs); see sliceByLocalDay. */
+export function splitByLocalDay(startMs: number, endMs: number, tz: string): { date: string; minutes: number }[] {
+  return sliceByLocalDay(startMs, endMs, tz).map((x) => ({ date: x.date, minutes: x.minutes }));
 }
