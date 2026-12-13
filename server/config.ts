@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import path from "node:path";
 import { TrustedProxies } from "./lib/trusted-proxies";
 
 export interface Argon2Params {
@@ -26,6 +27,8 @@ export interface AppConfig {
   webauthnRpId: string;
   webauthnOrigin: string;
   databasePath: string;
+  /** Receipt files (contract 1.6, v1.4): outside the web root; default "files" next to the database. */
+  filesDir: string;
   /** TCP peers allowed to set CF-Connecting-IP (the tunnel): exact IPs or CIDR ranges, parsed once. */
   trustedProxies: TrustedProxies;
   argon2: Argon2Params;
@@ -80,6 +83,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, warn: (msg: str
   }
   const csrf = need("CSRF_HMAC_KEY", () => randomBytes(32).toString("hex"));
   if (Buffer.byteLength(csrf) < 32) throw new ConfigError("CSRF_HMAC_KEY must be at least 32 bytes");
+  const databasePath = env.DATABASE_PATH?.trim() || "data/timesheet.db";
   return {
     production,
     appName: env.APP_NAME?.trim() || "工时账本",
@@ -91,7 +95,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, warn: (msg: str
     turnstileSecret: env.TURNSTILE_SECRET?.trim() || null,
     webauthnRpId,
     webauthnOrigin,
-    databasePath: env.DATABASE_PATH?.trim() || "data/timesheet.db",
+    databasePath,
+    filesDir: env.FILES_DIR?.trim() || path.join(path.dirname(databasePath), "files"),
     trustedProxies: parseTrustedProxies(env.TRUSTED_PROXIES),
     argon2: DEFAULT_ARGON2,
   };

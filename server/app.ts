@@ -11,6 +11,11 @@ import { meRoutes } from "./routes/me";
 import { sessionRoutes } from "./routes/session";
 import { userRoutes } from "./routes/users";
 import { registrationCodeRoutes } from "./routes/registration-codes";
+import { clockRoutes } from "./routes/clock";
+import { timeEntryRoutes } from "./routes/time-entries";
+import { reimbursementRoutes } from "./routes/reimbursements";
+import { changeRequestRoutes } from "./routes/change-requests";
+import { reportRoutes } from "./routes/reports";
 
 /**
  * HTTP entry point: /api (JSON, sessions, CSRF, Turnstile, rate limits) plus the built static files with the
@@ -45,6 +50,11 @@ function apiRouter(s: Services): express.Router {
   api.use(mfaRoutes(s));
   api.use(userRoutes(s));
   api.use(registrationCodeRoutes(s));
+  api.use(clockRoutes(s));
+  api.use(timeEntryRoutes(s));
+  api.use(reimbursementRoutes(s));
+  api.use(changeRequestRoutes(s));
+  api.use(reportRoutes(s));
   api.use((_req, _res, next) => next(new ApiError("not_found")));
   const onError: ErrorRequestHandler = (err, req, res, _next) => {
     const c = ctx(res);
