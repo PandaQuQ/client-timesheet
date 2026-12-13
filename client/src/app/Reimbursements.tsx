@@ -25,7 +25,7 @@ const visible = (r: Reimbursement) => r.status !== "void";
 function titleOf(r: Reimbursement): { title: string; sub: ReactNode } {
   return { title: r.description || "报销", sub: (
       <>
-        {CATEGORY_LABEL[r.category]} <span className="dotsep">{mdLabel(r.expenseDate)}</span>
+        {CATEGORY_LABEL[r.category]}<span className="gap-sep">{mdLabel(r.expenseDate)}</span>
       </>
     ),
   };

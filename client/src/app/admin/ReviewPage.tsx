@@ -143,7 +143,7 @@ function RequestCard({ item, users, onDone, onRefresh }: { item: Item; users: Ma
           <span className="muted small">{stampLabel(cr.createdAt, env.tz)} 提交</span>
           {target?.kind === "reimbursement" && (
             <span className="muted small">
-              {CATEGORY_LABEL[target.reimbursement.category]} <span className="dotsep">{target.reimbursement.receipt ? receiptLine(target.reimbursement.receipt) : APP_COPY.noReceipt}</span>
+              {CATEGORY_LABEL[target.reimbursement.category]}<span className="gap-sep">{target.reimbursement.receipt ? receiptLine(target.reimbursement.receipt) : APP_COPY.noReceipt}</span>
             </span>
           )}
         </div>
