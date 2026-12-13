@@ -3,9 +3,23 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ERROR_CODES, ERROR_STATUS } from "./contract";
+import {
+  ERROR_CODES,
+  ERROR_STATUS,
+  type AuditRow,
+  type ChangeRequest,
+  type Reimbursement,
+  type RegistrationCodeItem,
+  type SessionUser,
+  type SharePageItem,
+  type TotpConfirmResponse,
+  type UserTotals,
+  type WebauthnRegisterVerifyResponse,
+} from "./contract";
 
-const doc = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../docs/contract.md"), "utf8");
+const here = path.dirname(fileURLToPath(import.meta.url));
+const doc = fs.readFileSync(path.resolve(here, "../docs/contract.md"), "utf8");
+const source = fs.readFileSync(path.resolve(here, "contract.ts"), "utf8");
 
 test("every error code in shared/contract.ts is documented in docs/contract.md", () => {
   for (const code of ERROR_CODES) assert.ok(doc.includes(code), code + " missing from docs/contract.md");
@@ -21,7 +35,6 @@ test("every 'STATUS code' pair written in docs/contract.md is known and its stat
   assert.ok(seen.size > 15);
   for (const [code, statuses] of seen) {
     assert.ok(code in ERROR_STATUS, "docs/contract.md mentions " + code + " but shared/contract.ts does not know it");
-    // weak_password is written as 400 in section 3 and 422 in section 5.1 and the SPEC; the table (422) wins.
     assert.ok(statuses.has(ERROR_STATUS[code as keyof typeof ERROR_STATUS]), code + " status mismatch: doc " + [...statuses]);
   }
 });
@@ -35,4 +48,65 @@ test("the codes the frontend branches on exist with the documented status", () =
   assert.equal(ERROR_STATUS.validation_failed, 422);
   assert.equal(ERROR_STATUS.email_taken, 409);
   assert.equal(ERROR_STATUS.invalid_code, 400);
+});
+
+test("shared/contract.ts names the same contract version as the document and has no ASSUMED shapes", () => {
+  const docVersion = /^# .*?（(v\d+\.\d+)/.exec(doc)?.[1];
+  assert.ok(docVersion, "version in the docs/contract.md title");
+  assert.ok(source.slice(0, 400).includes("contract " + docVersion), "contract.ts header should say " + docVersion);
+  assert.doesNotMatch(source, /ASSUMED/);
+});
+
+/** Keys written in the document as `{a, b, c}` right after the given label. */
+function documentedKeys(label: string): string[] {
+  const i = doc.indexOf(label);
+  assert.ok(i >= 0, "label not found in docs/contract.md: " + label);
+  const m = /\{([^}]*)\}/.exec(doc.slice(i + label.length));
+  assert.ok(m, "no {…} key list after " + label);
+  return m[1].split(",").map((k) => k.trim().replace(/:.*$/, "")).filter(Boolean).sort();
+}
+
+// These fixtures are typed against shared/contract.ts: a missing or extra key fails typecheck, and the key lists
+// are then compared with the lists documented in docs/contract.md.
+const registrationCode: RegistrationCodeItem = {
+  id: "c", kind: "signup", status: "active", targetUserId: null, presetRole: null, presetDisplayName: null, note: null,
+  expiresAt: "2026-12-16T00:00:00Z", createdBy: null, createdAt: "2026-12-13T00:00:00Z", usedAt: null, usedBy: null, revokedAt: null, revokedBy: null,
+};
+const sharePage: SharePageItem = {
+  id: "s", title: "t", status: "active", userIds: [], from: "2026-12-01", to: "2026-12-31", expiresAt: null, revokedAt: null,
+  revokedBy: null, createdBy: "u", createdAt: "2026-12-13T00:00:00Z", lastAccessedAt: null, accessCount: 0,
+};
+const changeRequest: ChangeRequest = {
+  id: "r", requesterId: "u", targetKind: "time_entry", targetId: "e", op: "void", proposedDiff: {}, baseVersion: 1, reason: "x",
+  status: "pending", reviewerId: null, reviewNote: null, appliedBefore: null, appliedAfter: null, createdAt: "2026-12-13T00:00:00Z", decidedAt: null,
+};
+const auditRow: AuditRow = {
+  id: "a", at: "2026-12-13T00:00:00Z", actorUserId: null, actorKind: "cli", action: "regcode.created", targetKind: null, targetId: null,
+  before: null, after: null, meta: null, ip: null, userAgent: null,
+};
+const user: SessionUser = { id: "u", email: "e@example.test", displayName: "A", role: "employee", timezone: "Europe/London" };
+const totals: UserTotals = { perUser: [], days: [], grandTotalMinutes: 0 };
+const totp: TotpConfirmResponse = { confirmedAt: "2026-12-13T00:00:00Z", recoveryCodes: null };
+const passkey: WebauthnRegisterVerifyResponse = { id: "k", createdAt: "2026-12-13T00:00:00Z", recoveryCodes: ["a"] };
+const reimbursementLatest: Pick<Reimbursement, "latestChangeRequest"> = { latestChangeRequest: null };
+
+const keys = (o: object) => Object.keys(o).sort();
+
+test("v1.2 JSON shapes in shared/contract.ts have exactly the keys documented in docs/contract.md", () => {
+  assert.deepEqual(keys(registrationCode), documentedKeys("registrationCode JSON（列表项）："));
+  assert.deepEqual(keys(sharePage), documentedKeys("sharePage JSON（列表项）："));
+  assert.deepEqual(keys(changeRequest), documentedKeys("changeRequest JSON："));
+  assert.deepEqual(keys(auditRow), documentedKeys("auditRow JSON："));
+  assert.deepEqual(keys(user), ["displayName", "email", "id", "role", "timezone"]);
+  assert.deepEqual(keys(totp), documentedKeys("`POST /api/auth/totp/confirm` 成功返回 "));
+  assert.deepEqual(keys(passkey), documentedKeys("`POST /api/auth/webauthn/register/verify` 成功返回 "));
+  assert.deepEqual(keys(totals), ["days", "grandTotalMinutes", "perUser"]);
+  assert.deepEqual(Object.keys(reimbursementLatest), ["latestChangeRequest"]);
+});
+
+test("v1.2 text the types rely on is present in docs/contract.md", () => {
+  assert.match(doc, /reimbursement 增加 `latestChangeRequest/);
+  assert.match(doc, /拒绝常见弱密码表和与 email 相同；`422 weak_password`/);
+  assert.equal(ERROR_STATUS.weak_password, 422);
+  assert.match(doc, /\{perUser:\[\{userId, totalMinutes\}\], days:\[\{date, byUser:\{\[userId\]: minutes\}, totalMinutes\}\], grandTotalMinutes\}/);
 });
