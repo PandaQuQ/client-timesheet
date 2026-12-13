@@ -47,7 +47,7 @@ test("15a: submit with a receipt, then the detail page has no edit, only 申请�
   assert.ok(created.receiptFileId);
   await screen.findByRole("button", { name: "申请修改" });
   assert.ok(screen.getByText("已附凭证（PNG，2 KB）"));
-  assert.ok(screen.getByText("餐饮"));
+  assert.ok(screen.getAllByText("餐饮").length > 0);
   assert.equal(document.querySelectorAll("form input, form textarea").length, 0);
 });
 
@@ -140,7 +140,7 @@ test("16b: the list has the bottom nav; a sheet hides it", async () => {
 test("17a: receipt meta line and category from v1.5", async () => {
   renderApp("17a", { hash: "#/reimbursements/" + R.tube });
   await screen.findByText("已附凭证（PDF，1.2 MB）");
-  assert.ok(screen.getByText("交通"));
+  assert.ok(screen.getAllByText("交通").length > 0);
 });
 
 test("17a: a category change shows 类别 before/after; the request sends category only when changed", async () => {

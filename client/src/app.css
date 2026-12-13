@@ -133,3 +133,6 @@ h3 { font-size: 15px; font-weight: 700; }
 /* date inputs have a wide intrinsic size in Chromium; keep them inside their half of .pair (15a, 17a) */
 .pair > .fld { min-width: 0; }
 .fld input[type="date"], .fld input[type="time"] { min-width: 0; max-width: 100%; }
+
+/* Two parts of one line, separated by a gap instead of a middle dot. */
+.dotsep::before { content: ""; display: inline-block; width: 0.6em; }
