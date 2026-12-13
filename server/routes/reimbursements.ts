@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { Router } from "express";
+import type { Reimbursement } from "../../shared/contract";
 import { tx } from "../db";
 import { EXTENSION, findFile, storagePath, storeFile, toUploadedFile } from "../files/files";
 import { readReceiptUpload } from "../files/upload";
@@ -22,7 +23,6 @@ import {
   reimbursementsJson,
   writeDecision,
   writeReimbursementFields,
-  type Reimbursement,
   type ReimbursementFields,
   type ReimbursementStatus,
 } from "../reimbursements/reimbursements";

@@ -144,3 +144,34 @@ test("admin PATCH no-op: every submitted field equal to current -> 422 body, no 
     assert.deepEqual(trow.before, { endedAt: "2026-12-14T10:00:00Z", durationMinutes: 60 });
     assert.deepEqual(trow.after, { endedAt: "2026-12-14T10:30:00Z", durationMinutes: 90 });
   }));
+
+test("admin PATCH audit: derived durationMinutes and status only when their value changed (PM 2026-12-13)", () =>
+  withM2(async (t) => {
+    const latest = async (id: string) => (await t.admin.client.get("/api/admin/audit-log?action=time_entry.admin_edited&targetId=" + id)).body.items[0];
+
+    // Setting endedAt on an open entry closes it: endedAt, status and durationMinutes all change.
+    at(t.h, "2026-12-14T09:00:10Z");
+    const open = (await clockIn(t.amy.client)).body.entry;
+    at(t.h, "2026-12-14T10:30:00Z");
+    const closed = await t.admin.client.req("PATCH", "/api/admin/time-entries/" + open.id, { endedAt: "2026-12-14T10:00:00Z", reason: "forgot to clock out" });
+    assert.deepEqual([closed.status, closed.body.status, closed.body.durationMinutes], [200, "closed", 60]);
+    const crow = await latest(open.id);
+    assert.deepEqual(crow.before, { endedAt: null, status: "open", durationMinutes: null });
+    assert.deepEqual(crow.after, { endedAt: "2026-12-14T10:00:00Z", status: "closed", durationMinutes: 60 });
+
+    // Only the note changes: only note is audited.
+    t.h.clock.advance(60_000);
+    const noteOnly = await t.admin.client.req("PATCH", "/api/admin/time-entries/" + open.id, { note: "checked", reason: "add note" });
+    assert.equal(noteOnly.status, 200);
+    const nrow = await latest(open.id);
+    assert.deepEqual(nrow.before, { note: null });
+    assert.deepEqual(nrow.after, { note: "checked" });
+
+    // Times move but the duration stays the same: durationMinutes is not audited.
+    t.h.clock.advance(60_000);
+    const shifted = await t.admin.client.req("PATCH", "/api/admin/time-entries/" + open.id, { startedAt: "2026-12-14T09:30:00Z", endedAt: "2026-12-14T10:30:00Z", reason: "shift" });
+    assert.deepEqual([shifted.status, shifted.body.durationMinutes], [200, 60]);
+    const srow = await latest(open.id);
+    assert.deepEqual(srow.before, { startedAt: "2026-12-14T09:00:00Z", endedAt: "2026-12-14T10:00:00Z" });
+    assert.deepEqual(srow.after, { startedAt: "2026-12-14T09:30:00Z", endedAt: "2026-12-14T10:30:00Z" });
+  }));

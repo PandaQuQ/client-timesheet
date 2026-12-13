@@ -1,4 +1,4 @@
-import type { Reimbursement as ReimbursementV14, UploadedFile } from "../../shared/contract";
+import type { ReceiptMeta, Reimbursement, ReimbursementCategory } from "../../shared/contract";
 import { latestChangeRequests } from "../change-requests/latest";
 import { all, get, run, type Db } from "../db";
 import { validationFailed } from "../http/errors";
@@ -11,13 +11,8 @@ import { isoSeconds } from "../lib/time";
 
 /** reimbursements repository and rules (contract 1.5, 5.4, v1.4 G1/D5/D9, v1.5). Callers own the transaction. */
 
-/** v1.5 (PM-approved; shared/contract.ts follows in the contract PR): expense category, required. */
-export const CATEGORIES = ["transport", "meals", "lodging", "supplies", "other"] as const;
-export type ReimbursementCategory = (typeof CATEGORIES)[number];
-/** v1.5: receipt metadata (the client's file name is never stored). */
-export type ReceiptInfo = Pick<UploadedFile, "mime" | "sizeBytes">;
-/** Server-local v1.5 shape until shared/contract.ts gains category and receipt. */
-export type Reimbursement = ReimbursementV14 & { category: ReimbursementCategory; receipt: ReceiptInfo | null };
+/** v1.5: expense categories, required on create (shared type ReimbursementCategory). */
+export const CATEGORIES: readonly ReimbursementCategory[] = ["transport", "meals", "lodging", "supplies", "other"];
 
 export type ReimbursementStatus = Reimbursement["status"];
 
@@ -66,7 +61,7 @@ export function reimbursementSnapshot(r: ReimbursementRow): ReimbursementSnapsho
 
 export function reimbursementsJson(db: Db, rows: readonly ReimbursementRow[]): Reimbursement[] {
   const latest = latestChangeRequests(db, "reimbursement", rows.map((r) => r.id));
-  const receipt = (id: string | null): ReceiptInfo | null => {
+  const receipt = (id: string | null): ReceiptMeta | null => {
     const f = id ? findFile(db, id) : undefined;
     return f ? { mime: f.mime, sizeBytes: f.size_bytes } : null;
   };

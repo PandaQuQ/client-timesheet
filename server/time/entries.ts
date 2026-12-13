@@ -1,4 +1,4 @@
-import type { TimeEntry, TimeEntryRange } from "../../shared/contract";
+import type { TimeEntry, TimeEntryRange, TimeValidationReason } from "../../shared/contract";
 import { latestChangeRequests } from "../change-requests/latest";
 import { all, get, run, type Db } from "../db";
 import { ApiError, validationFailed } from "../http/errors";
@@ -152,7 +152,7 @@ export function valuesOf(row: EntryRow): EntryValues {
 }
 
 /** v1.5: 422 for a time rule carries details.reason so the client never has to guess from its own clock. */
-export type TimeInvalidReason = "before_start" | "after_now";
+export type TimeInvalidReason = TimeValidationReason;
 export function timeInvalid(field: "startedAt" | "endedAt", reason: TimeInvalidReason): ApiError {
   return new ApiError("validation_failed", { field, reason });
 }
