@@ -108,8 +108,7 @@ export function userRoutes(s: Services): Router {
       // v1.7 (B2): sessions are always revoked; each audit row is written only when something really changed.
       // revokeAll also marks expired sessions, so the audited count is the number of sessions that were still valid.
       const hadSecondFactor = resetMfa(s.db, s.now(), target.id);
-      const count = s.sessions.liveCount(target.id);
-      s.sessions.revokeAll(target.id);
+      const count = s.sessions.revokeAllLive(target.id);
       if (hadSecondFactor) audit(s, res, { action: "mfa.reset_by_admin", targetKind: "user", targetId: target.id, meta: { target_user_id: target.id } });
       if (count > 0) audit(s, res, { action: "user.sessions_revoked", targetKind: "user", targetId: target.id, meta: { count, reason: "mfa_reset" } });
     });
@@ -121,8 +120,9 @@ export function userRoutes(s: Services): Router {
     tx(s.db, () => {
       const target = findUserById(s.db, String(req.params.id));
       if (!target) throw new ApiError("not_found");
-      const count = s.sessions.revokeAll(target.id);
-      audit(s, res, { action: "user.sessions_revoked", targetKind: "user", targetId: target.id, meta: { count, reason: "admin" } });
+      const count = s.sessions.revokeAllLive(target.id);
+      // v1.8: when no valid session was revoked, still 204 but no user.sessions_revoked row.
+      if (count > 0) audit(s, res, { action: "user.sessions_revoked", targetKind: "user", targetId: target.id, meta: { count, reason: "admin" } });
     });
     res.status(204).end();
   }));

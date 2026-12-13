@@ -41,7 +41,6 @@ export function cleanupAfterRemoval(db: Db, userId: string): void {
   if (!hasSecondFactor(mfaState(db, userId))) deleteRecoveryCodes(db, userId);
 }
 
-/** Admin or CLI reset: TOTP removed, passkeys revoked, recovery codes deleted. Sessions are revoked by the caller. */
 /**
  * Clears every second factor of a user: the TOTP authenticator, all passkeys (marked revoked) and all recovery
  * codes, and consumes pending MFA challenges. Returns true when the user had any second factor before (a TOTP row,
