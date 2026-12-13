@@ -264,7 +264,7 @@ function SecondStep({
   const verifyRecovery = () =>
     run(
       () => env.auth.mfaRecovery(recovery.trim()),
-      (c) => (c === "invalid_mfa_code" ? setFieldError(COPY.invalidMfaCode) : setError(COPY.generic)),
+      (c) => (c === "invalid_mfa_code" ? setFieldError(COPY.invalidRecoveryCode) : setError(COPY.generic)),
     );
 
   const lock = countdown.locked;

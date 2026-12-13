@@ -261,3 +261,9 @@ test("DELETE with a body: csrf_invalid refetches /api/me once and replays the sa
   assert.equal(calls[2].headers["X-CSRF-Token"], "fresh");
   assert.equal(calls[2].headers["Idempotency-Key"], "k-1");
 });
+
+test("401 invalid_mfa_code (wrong TOTP or recovery code) is not an expired session: no redirect, the error is thrown as is", async () => {
+  const { api, navigations } = setup([errorReply(401, "invalid_mfa_code")], { pathname: "/login", search: "?step=mfa" });
+  await assert.rejects(api.post("/api/auth/mfa/recovery", { code: "A7K2-9QXM" }), (e: unknown) => e instanceof ApiError && e.code === "invalid_mfa_code" && e.status === 401);
+  assert.deepEqual(navigations, []);
+});

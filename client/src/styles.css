@@ -183,8 +183,8 @@ a { color: var(--navy); }
 .tl-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
 
 /* sign-in, second step, recovery codes */
-.ts-host { min-height: 65px; max-width: 300px; }
-.ts-slot { border: 1px solid var(--line); border-radius: 10px; min-height: 65px; max-width: 300px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 14px; background: var(--soft); color: var(--muted); font-size: 13px; }
+.ts-host { min-height: 65px; width: 100%; }
+.ts-slot { border: 1px solid var(--line); border-radius: 10px; min-height: 65px; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 14px; background: var(--soft); color: var(--muted); font-size: 13px; }
 .ts-slot small { font-size: 11px; color: var(--muted); }
 .opt { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--field); }
 .opt.primary { border-color: var(--navy); border-width: 2px; padding: 15px; }
@@ -203,6 +203,8 @@ a { color: var(--navy); }
 .otp > input.otp-in { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; opacity: 0; border: 0; padding: 0; background: transparent; cursor: text; }
 .fld.err .otp i { border-color: var(--danger); }
 .status-line { font-size: 13px; color: var(--muted); min-height: 1lh; }
+/* 03d: the copy/download status line takes no room until it has something to say (the busy placeholder keeps its height) */
+.status-line:empty:not([aria-busy]) { display: none; }
 
 @media (max-width: 719px) {
   h1 { font-size: 24px; }

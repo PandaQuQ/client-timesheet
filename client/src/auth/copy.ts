@@ -8,6 +8,7 @@ export const COPY = {
   passwordMismatch: "两次输入的密码不一致。",
   displayNameTaken: "这个名字已经有人用了，换一个吧",
   invalidMfaCode: "验证码不对。",
+  invalidRecoveryCode: "这个恢复码不对，或者已经用过了。",
   generic: "出了点问题，请稍后再试。",
   mfaRequired: "请先完成二步验证，再继续。",
   expired: "登录已过期，请重新登录。",

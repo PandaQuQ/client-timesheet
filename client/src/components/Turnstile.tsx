@@ -62,6 +62,7 @@ export function Turnstile({ onToken, resetSignal = 0, loadConfig = getConfig }: 
         if (cancelled || !box.current || !window.turnstile) return;
         widget.current = window.turnstile.render(box.current, {
           sitekey: siteKey,
+          size: "flexible",
           callback: (t: string) => cb.current(t),
           "expired-callback": () => cb.current(null),
           "error-callback": () => cb.current(null),

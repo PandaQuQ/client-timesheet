@@ -451,3 +451,35 @@ test("login turnstile_failed (e.g. hostname mismatch on the server): SPEC copy, 
   assert.equal(JSON.parse(t.net.calls[0].body!).turnstileToken, "tok-1");
   assert.equal(JSON.parse(t.net.calls[1].body!).turnstileToken, "tok-2");
 });
+
+test("6-digit code: 401 invalid_mfa_code stays on the second step, shows 验证码不对。, no redirect to 04e", async () => {
+  const t = makeEnv({ replies: [errorReply(401, "invalid_mfa_code")], location: { pathname: "/login", search: "?step=mfa" } });
+  await renderRecovered(t.env);
+  fireEvent.change(screen.getByLabelText("6 位验证码"), { target: { value: "123456" } });
+  fireEvent.click(submitButton("验证"));
+  await screen.findByText("验证码不对。");
+  assert.equal(screen.queryByText("这个恢复码不对，或者已经用过了。"), null);
+  assert.deepEqual(t.navigations, []);
+  assert.deepEqual(t.replaced, []);
+  assert.ok(screen.getByRole("heading", { name: "二步验证" }));
+  assert.equal(screen.queryByText("登录已过期，请重新登录。"), null);
+  // the mfa_pending session is still there: the session endpoint is not asked again and the form still works
+  fireEvent.change(screen.getByLabelText("6 位验证码"), { target: { value: "654321" } });
+  assert.equal(submitButton("验证").disabled, false);
+});
+
+test("recovery code: 401 invalid_mfa_code stays on the recovery form, shows 这个恢复码不对，或者已经用过了。, no redirect to 04e", async () => {
+  const t = makeEnv({ replies: [errorReply(401, "invalid_mfa_code")], location: { pathname: "/login", search: "?step=mfa" } });
+  await renderRecovered(t.env);
+  fireEvent.click(screen.getByText("用恢复码"));
+  fireEvent.change(screen.getByLabelText("恢复码"), { target: { value: "A7K2-9QXM" } });
+  fireEvent.click(submitButton("验证"));
+  await screen.findByText("这个恢复码不对，或者已经用过了。");
+  assert.equal(screen.queryByText("验证码不对。"), null);
+  assert.equal(t.net.calls.at(-1)!.url, "/api/auth/mfa/recovery");
+  assert.deepEqual(t.navigations, []);
+  assert.deepEqual(t.replaced, []);
+  assert.ok(screen.getByRole("heading", { name: "用恢复码" }));
+  assert.equal(screen.queryByText("登录已过期，请重新登录。"), null);
+  assert.equal((screen.getByLabelText("恢复码") as HTMLInputElement).value, "A7K2-9QXM", "the typed code stays so it can be corrected");
+});
