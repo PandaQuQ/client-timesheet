@@ -95,13 +95,31 @@ test("401 unauthenticated: full-page redirect to /login and the call still rejec
     () => api.get("/api/me"),
     (e: unknown) => e instanceof ApiError && e.code === "unauthenticated" && e.status === 401,
   );
-  assert.deepEqual(navigations, ["/login"]);
+  assert.deepEqual(navigations, ["/login?reason=expired"]);
 });
 
 test("401 unauthenticated while already on /login does not reload in a loop", async () => {
-  const { api, navigations } = setup([errorReply(401, "unauthenticated")], { pathname: "/login", search: "" });
+  const { api, navigations } = setup([errorReply(401, "unauthenticated")], { pathname: "/login", search: "?reason=expired&next=%2Freports" });
   await assert.rejects(() => api.get("/api/me"));
   assert.deepEqual(navigations, []);
+});
+
+test("401 on a deep page carries the page as a safe next param", async () => {
+  const { api, navigations } = setup([errorReply(401, "unauthenticated")], { pathname: "/records", search: "?month=2026-12" });
+  await assert.rejects(() => api.get("/api/me"));
+  assert.deepEqual(navigations, ["/login?reason=expired&next=" + encodeURIComponent("/records?month=2026-12")]);
+});
+
+test("401 on the mfa step leaves the mfa page for a fresh login and keeps next", async () => {
+  const { api, navigations } = setup([errorReply(401, "unauthenticated")], { pathname: "/login", search: "?step=mfa&next=%2Frecords" });
+  await assert.rejects(() => api.post("/api/auth/mfa/totp", { code: "123456" }));
+  assert.deepEqual(navigations, ["/login?reason=expired&next=%2Frecords"]);
+});
+
+test("403 mfa_required keeps next when moving from the mfa step to the enrol step", async () => {
+  const { api, navigations } = setup([errorReply(403, "mfa_required", { state: "enroll_required" })], { pathname: "/login", search: "?step=mfa&next=%2Frecords" });
+  await assert.rejects(() => api.get("/api/me"));
+  assert.deepEqual(navigations, ["/login?step=enroll&next=%2Frecords"]);
 });
 
 test("401 invalid_credentials is a normal error, not a redirect", async () => {
@@ -212,4 +230,34 @@ test("other errors never carry retryAfterSeconds; 429 never triggers a redirect 
   await assert.rejects(() => b.api.post("/api/x", {}));
   assert.equal(b.calls.length, 1);
   assert.deepEqual(b.navigations, []);
+});
+
+test("DELETE sends an optional JSON body with CSRF and Content-Type, like other mutations", async () => {
+  const { api, calls } = setup([jsonReply(200, { csrfToken: "csrf-9" }), { status: 204 }, { status: 204 }]);
+  await api.get("/api/me");
+  await api.delete("/api/auth/totp", { currentPassword: "pw-123456789" });
+  assert.equal(calls[1].method, "DELETE");
+  assert.equal(calls[1].url, "/api/auth/totp");
+  assert.equal(calls[1].body, JSON.stringify({ currentPassword: "pw-123456789" }));
+  assert.equal(calls[1].headers["Content-Type"], "application/json");
+  assert.equal(calls[1].headers["X-CSRF-Token"], "csrf-9");
+
+  await api.delete("/api/auth/webauthn/credentials/c1");
+  assert.equal(calls[2].method, "DELETE");
+  assert.equal(calls[2].body, undefined, "no body, no Content-Type when none is given");
+  assert.equal(calls[2].headers["Content-Type"], undefined);
+  assert.equal(calls[2].headers["X-CSRF-Token"], "csrf-9");
+});
+
+test("DELETE with a body: csrf_invalid refetches /api/me once and replays the same body; extra headers pass through", async () => {
+  const { api, calls } = setup([
+    errorReply(403, "csrf_invalid"),
+    jsonReply(200, { csrfToken: "fresh" }),
+    { status: 204 },
+  ]);
+  await api.delete("/api/auth/totp", { currentPassword: "pw-123456789" }, { headers: { "Idempotency-Key": "k-1" } });
+  assert.deepEqual(calls.map((c) => c.method + " " + c.url), ["DELETE /api/auth/totp", "GET /api/me", "DELETE /api/auth/totp"]);
+  assert.equal(calls[2].body, JSON.stringify({ currentPassword: "pw-123456789" }));
+  assert.equal(calls[2].headers["X-CSRF-Token"], "fresh");
+  assert.equal(calls[2].headers["Idempotency-Key"], "k-1");
 });

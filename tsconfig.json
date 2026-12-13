@@ -8,6 +8,7 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "strict": true,
+    "jsx": "react-jsx",
     "skipLibCheck": true,
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
@@ -30,7 +31,9 @@
     "server/**/*.ts",
     "shared/**/*.ts",
     "client/**/*.test.ts",
-    "client/src/api/**/*.ts",
+    "client/**/*.test.tsx",
+    "client/src/**/*.ts",
+    "client/src/**/*.tsx",
     "vite.config.ts"
   ]
 }

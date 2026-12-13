@@ -12,7 +12,7 @@ function walk(dir: string): string[] {
     return e.isDirectory() ? walk(p) : [p];
   });
 }
-const sources = walk(src).filter((p) => /\.(tsx?|css)$/.test(p) && !p.endsWith(".test.ts"));
+const sources = walk(src).filter((p) => /\.(tsx?|css)$/.test(p) && !/\.test\.tsx?$/.test(p) && !/[\\/]test-(dom|support)\.tsx?$/.test(p));
 const rel = (p: string) => path.relative(src, p);
 
 test("no dangerouslySetInnerHTML anywhere in client source (contract section 8 #15)", () => {
@@ -29,6 +29,8 @@ test("no third-party origins in client source except the Turnstile loader", () =
     for (const u of urls) {
       if (rel(p) === path.join("components", "turnstile-loader.ts") && u.startsWith("https://challenges.cloudflare.com/")) continue;
       if (/^http:\/\/www\.w3\.org\//.test(u)) continue;
+      // reserved .invalid host: only a base for URL parsing in safeNext, never fetched
+      if (/^https:\/\/app\.invalid\b/.test(u) && rel(p) === path.join("api", "routes.ts")) continue;
       // doc comments may mention origins; only flag real string literals
       const inComment = new RegExp("(//|\\*).*" + u.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).test(text);
       assert.ok(inComment, rel(p) + " references " + u);
@@ -36,13 +38,34 @@ test("no third-party origins in client source except the Turnstile loader", () =
   }
 });
 
-test("only the login, register and redeem entries import Turnstile; share imports no api/auth code", () => {
+test("only the login, register and redeem entries pull in the auth pages and Turnstile; share imports no api/auth code", () => {
   const entries = path.join(src, "entries");
   for (const name of fs.readdirSync(entries)) {
     const text = fs.readFileSync(path.join(entries, name), "utf8").replace(/\/\/.*$/gm, "");
-    const turnstile = /from "\.\.\/components\/Turnstile"/.test(text);
-    assert.equal(turnstile, ["login.tsx", "register.tsx", "redeem.tsx"].includes(name), name);
+    const auth = /from "\.\.\/auth\//.test(text);
+    assert.equal(auth, ["login.tsx", "register.tsx", "redeem.tsx"].includes(name), name);
+    assert.doesNotMatch(text, /from "\.\.\/components\/Turnstile"/, name + " must get Turnstile through auth/browser-env");
     if (name === "share.tsx") assert.doesNotMatch(text, /from "\.\.\/api|@shared\/contract|Turnstile/);
+    if (name === "app.tsx") assert.doesNotMatch(text, /auth\/|Turnstile/);
   }
   assert.deepEqual(fs.readdirSync(entries).sort(), ["app.tsx", "login.tsx", "redeem.tsx", "register.tsx", "share.tsx"]);
+});
+
+test("the Turnstile component is only imported (as a value) by auth/browser-env.ts", () => {
+  for (const p of sources) {
+    const text = fs.readFileSync(p, "utf8").replace(/\/\/.*$/gm, "");
+    const imports = [...text.matchAll(/^import (?!type )[^;]*from "([^"]*(?:components\/Turnstile|\.\/Turnstile|turnstile-loader))";/gm)];
+    if (imports.length === 0) continue;
+    assert.ok(
+      rel(p) === path.join("auth", "browser-env.ts") || rel(p) === path.join("components", "Turnstile.tsx"),
+      rel(p) + " imports Turnstile code",
+    );
+  }
+});
+
+test("the QR code library and WebAuthn helpers stay out of the app and share entries' dependencies", () => {
+  for (const name of ["app.tsx", "share.tsx"]) {
+    const text = fs.readFileSync(path.join(src, "entries", name), "utf8");
+    assert.doesNotMatch(text, /qrcode|webauthn/i, name);
+  }
 });

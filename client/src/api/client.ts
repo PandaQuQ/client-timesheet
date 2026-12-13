@@ -1,6 +1,6 @@
 import type { ErrorCode } from "@shared/contract";
 import { ApiError, isErrorCode } from "./errors";
-import { LOGIN_PATH, isAtRoute, routeForMfaState, type MfaState } from "./routes";
+import { EXPIRED_PATH, isAtRoute, routeForMfaState, withNext, type MfaState } from "./routes";
 
 export interface ApiClientDeps {
   fetch: typeof fetch;
@@ -23,7 +23,8 @@ export interface ApiClient {
   post<T>(path: string, body?: unknown, opts?: RequestOptions): Promise<T>;
   patch<T>(path: string, body?: unknown, opts?: RequestOptions): Promise<T>;
   put<T>(path: string, body?: unknown, opts?: RequestOptions): Promise<T>;
-  delete<T>(path: string, opts?: RequestOptions): Promise<T>;
+  /** DELETE with an optional JSON body (e.g. DELETE /api/auth/totp reads {currentPassword}); same CSRF handling as POST. */
+  delete<T>(path: string, body?: unknown, opts?: RequestOptions): Promise<T>;
   getCsrfToken(): string | null;
   setCsrfToken(token: string | null): void;
 }
@@ -68,8 +69,9 @@ export function parseRetryAfter(
  * - X-CSRF-Token on every non-GET request, token kept in memory only (never storage), taken from any
  *   response body that carries `csrfToken` (GET /api/me, login, register, mfa).
  * - 403 csrf_invalid (only): refetch /api/me once, retry the original request once.
- * - 401 unauthenticated: full-page redirect to /login (skipped when already there).
+ * - 401 unauthenticated: full-page redirect to /login?reason=expired (skipped when already there).
  * - 403 mfa_required: full-page redirect by details.state (mfa_pending / enroll_required).
+ *   Both carry `next` (the page the user was on, same-origin paths only) so login can return there.
  * Redirecting calls still throw the ApiError so callers stop; ignore codes unauthenticated and mfa_required in UI.
  */
 export function createApiClient(deps: ApiClientDeps): ApiClient {
@@ -81,7 +83,8 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
   }
 
   function redirect(target: string): void {
-    if (!isAtRoute(deps.currentLocation(), target)) deps.navigate(target);
+    const loc = deps.currentLocation();
+    if (!isAtRoute(loc, target)) deps.navigate(withNext(target, loc));
   }
 
   async function send(
@@ -156,7 +159,7 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
       }
       return send(method, path, body, opts, false);
     }
-    if (code === "unauthenticated") redirect(LOGIN_PATH);
+    if (code === "unauthenticated") redirect(EXPIRED_PATH);
     if (code === "mfa_required") {
       const state = details?.state;
       if (state === "mfa_pending" || state === "enroll_required") redirect(routeForMfaState(state as MfaState));
@@ -172,7 +175,7 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
     post: (path, body, opts) => call("POST", path, body, opts),
     patch: (path, body, opts) => call("PATCH", path, body, opts),
     put: (path, body, opts) => call("PUT", path, body, opts),
-    delete: (path, opts) => call("DELETE", path, undefined, opts),
+    delete: (path, body, opts) => call("DELETE", path, body, opts),
     getCsrfToken: () => csrfToken,
     setCsrfToken: (t) => {
       csrfToken = t;
