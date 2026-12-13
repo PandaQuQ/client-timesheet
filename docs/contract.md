@@ -43,7 +43,7 @@
 3. **收据元数据**：reimbursement JSON 增加 `receipt: {mime, sizeBytes} | null`，没有 `receiptFileId` 时为 `null`；`mime` 是 `image/jpeg`、`image/png`、`image/webp`、`application/pdf` 之一。客户端文件名仍然不存储、不返回（见 §5.4）。
 4. **时间校验 422 的原因**：`startedAt`/`endedAt` 的时间校验 `422 validation_failed`（结束不晚于开始、晚于服务器当前分钟）在 `details.field` 之外增加 `details.reason: 'before_start' | 'after_now'`：`endedAt <= startedAt` → `before_start`；任何时间晚于服务器当前分钟 → `after_now`。适用于管理员新建、管理员修改和修改申请 `proposedDiff`（见 §5.3、§5.5、§5.6）。
 5. **管理员不能审自己的修改申请和报销**：本人的修改申请和本人的报销，**批准和驳回**都返回 `403 self_approval_forbidden`，按 §4 执行。只有一个管理员时，他自己的修改申请和报销没有人能审批（见 §5.5、§5.6）。
-6. **管理员修改没有可改字段**：管理员 PATCH 工时或报销时，如果请求体里没有任何可改字段、只有 `reason`（以及 `expectedVersion`），返回 `422 validation_failed {field:'body'}`（见 §5.6）。
+6. **管理员修改没有可改字段**：管理员 PATCH 工时或报销时，如果请求体里没有任何可改字段、只有 `reason`（以及 `expectedVersion`），返回 `422 validation_failed {field:'body'}`。与 §5.5 修改申请的规则一致：如果带上来的可改字段比较后值都没变，也算空 PATCH，同样返回 `422 validation_failed {field:'body'}`，不写审计行；如果至少有一个字段的值真的变了，只更新、只在审计里记录（before/after）真正变了的字段（见 §5.6）。
 7. **总计的 `userIds`**：`GET /api/admin/totals` 的 `userIds` 里有不存在的用户 id 时，返回 `422 validation_failed {field:'userIds'}`；省略 `userIds` 表示统计全部用户（见 §5.6）。
 8. **员工在列表接口里传别人的 id**：员工在列表接口里传别人的 `userId` 或 `requesterId`，返回 `404 not_found`；传自己的 id 可以；员工不传时只返回自己的记录（见 §5.3、§5.4、§5.5）。
 9. **管理员的工时列表**：管理员调 `GET /api/time-entries` 不带 `userId` 时，返回全部用户的记录（见 §5.3）。
@@ -471,7 +471,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 - **v1.5**：管理员新建、修改工时时，时间校验的 `422 validation_failed` 带 `details.reason`（`'before_start'` 或 `'after_now'`），规则见 §5.3 的 v1.5 说明。
 - `POST /api/admin/reimbursements/:id/decision` 可以重复做：已经 approved 或 rejected 的报销可以再次审批；每次决定都写审计，并使 `version+1`。
 - **v1.5**：`POST /api/admin/reimbursements/:id/decision` 中，管理员审批自己的报销（报销的 `userId` 是调用者自己）时，`decision` 为 `approved` 或 `rejected` 都返回 `403 self_approval_forbidden`。因此只有一个管理员时，他自己的报销没有人能审批。
-- **v1.5**：`PATCH /api/admin/time-entries/:id` 和 `PATCH /api/admin/reimbursements/:id` 的请求体里如果没有任何可改字段（工时：`startedAt`、`endedAt`、`project`、`note`；报销：§5.5 白名单里的字段），只有 `reason`（以及工时的 `expectedVersion`），返回 `422 validation_failed`，`details.field = 'body'`。
+- **v1.5**：`PATCH /api/admin/time-entries/:id` 和 `PATCH /api/admin/reimbursements/:id` 的请求体里如果没有任何可改字段（工时：`startedAt`、`endedAt`、`project`、`note`；报销：§5.5 白名单里的字段），只有 `reason`（以及工时的 `expectedVersion`），返回 `422 validation_failed`，`details.field = 'body'`。与 §5.5 修改申请的规则（diff 必须至少改动一个值）一致：如果带上来的可改字段与当前值比较后都没变，也算空 PATCH，返回同样的 `422 validation_failed {field:'body'}`，目标不变，不写审计行。如果至少有一个字段的值真的变了，只更新真正变了的字段，审计的 before/after 也只记录这些字段。
 - **v1.5**：`GET /api/admin/totals` 的 `userIds` 里有不存在的用户 id 时，返回 `422 validation_failed`，`details.field = 'userIds'`；省略 `userIds` 表示统计全部用户。
 - **v1.4**：管理员修改或作废已经是 `void` 的工时记录或报销（`PATCH /api/admin/time-entries/:id`、`POST /api/admin/time-entries/:id/void`、`PATCH /api/admin/reimbursements/:id`、`POST /api/admin/reimbursements/:id/decision`），返回 `422 validation_failed`，`details.field = 'status'`。
 
@@ -631,7 +631,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 4. 展示页用页内 `key`，不暴露 userId；不显示备注和项目名（Panda 说只显示时长）；只统计 closed 记录。
 5. 展示页创建后选人和区间不可改，只能改标题和过期；默认 30 天过期。
 6. 展示页响应 `no-store`，撤销立即生效；不对单次访问写审计，只记 `accessCount`。
-7. 管理员可打卡，也可直接改自己的工时（审计兜底，不做职责分离）；管理员不发起修改申请（直接改）；`self_approval_forbidden` 只防员工升级成管理员后批自己当员工时提的旧申请。
+7. 管理员可打卡，也可直接改自己的工时（审计兜底，不做职责分离）；管理员不发起修改申请（直接改）；`self_approval_forbidden` 只防员工升级成管理员后批自己当员工时提的旧申请。v1.5：范围扩大为所有本人的修改申请和报销，批准、驳回都适用，见 §4。
 8. 同一目标同时只能有一条 pending 申请；批准时目标版本变了就报 `target_changed`。
 9. 会话时长（管理员 12h/7d，员工 7d/30d）和限频阈值是建议值。
 10. 同一用户的记录不得时间重叠（`entry_overlap`）；服务端不自动关闭 open 记录。
