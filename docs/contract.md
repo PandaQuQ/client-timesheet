@@ -53,7 +53,7 @@
 
 **v1.6 变更**（只增不改，M3；PM 2026-12-13 在群里定了 M3 范围）：
 1. **账本时区设置接口**：`GET /api/admin/settings` 返回 `200 {ledgerTimezone}`；`PATCH /api/admin/settings` 请求 `{ledgerTimezone}`，返回 `200 {ledgerTimezone}`，返回的是规范化后的值；`ledgerTimezone` 缺失、不是字符串或不是可接受的时区名时返回 `422 validation_failed {field:'ledgerTimezone'}`；新值和当前值相同时返回 `200`，不写审计（见 §5.6）。
-2. **时区名的接受和规范化，以及时区列表接口**：新增 `GET /api/admin/settings/timezones`（仅 admin），返回 `200 {timezones: string[]}`，内容是服务端 `Intl.supportedValuesOf('timeZone')` 的列表，前端下拉只用这个列表。`PATCH /api/admin/settings` 接受服务端 ICU 认识的任何别名（例如 `Europe/Kiev`、`Europe/Kyiv`），存成该列表里对应的规范名，响应返回存下来的 `{ledgerTimezone}`，前端以响应为准。固定偏移（如 `+01:00`、`Etc/GMT-1`）返回 `422 validation_failed {field:'ledgerTimezone'}`。别名换成的规范名与当前值相同时算没变，返回 `200`，不写审计（见 §5.6）。
+2. **时区名的接受和规范化，以及时区列表接口**：新增 `GET /api/admin/settings/timezones`（仅 admin），返回 `200 {timezones: string[]}`，内容是服务端 `Intl.supportedValuesOf('timeZone')` 的列表，前端下拉只用这个列表。`PATCH /api/admin/settings` 接受服务端 ICU 认识的任何别名（例如 `Europe/Kyiv`），存成该列表里对应的规范名，响应返回存下来的 `{ledgerTimezone}`，前端以响应为准。输入不含 `/` 时（例如 `EST`、`GB`、`UTC`），在交给 ICU 解析之前就拒绝，返回 `422 validation_failed {field:'ledgerTimezone'}`；固定偏移（如 `+01:00`、`Etc/GMT-1`）也返回同样的 `422`。存下来的名字以服务端 ICU 为准，列表里的旧名（例如 `Europe/Kiev`、`Asia/Calcutta`）原样存储；城市显示名只由前端处理，不改变存下来的值。别名换成的规范名与当前值相同时算没变，返回 `200`，不写审计（见 §5.6）。
 3. **审计**：修改账本时区写 `settings.ledger_timezone_changed`，`before`/`after` 记录 `{ledgerTimezone}` 的旧值和新值；该 action 加入 `AUDIT_ACTIONS`，共 41 个（见 §1.10、§5.6）。
 4. **改时区追溯全部历史**：改时区会按新时区重新划分所有历史记录的每日和每周汇总；工时列表和审计日志的 `from`/`to` 边界、`GET /api/me` 返回的 `ledgerTimezone`、M4 展示页的汇总都按当前的 `ledgerTimezone` 计算。汇总不落库、按需计算，没有缓存（见 §6.3、§7）。
 5. **整数分钟和夏令时边界测试**：每天的分钟数保持整数，各天之和等于总分钟数；必须有 2026-03-29 和 2026-10-25（Europe/London 夏令时切换日）的边界测试（见 §6.3）。
@@ -498,11 +498,13 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 - `ledgerTimezone` 缺失、不是字符串、为空、超过 64 个字符，或不是下面规则接受的时区名时，返回 `422 validation_failed {field:'ledgerTimezone'}`。
 - `GET /api/admin/settings/timezones`（仅 admin，员工调用返回 `404 not_found`）返回 `200 {timezones: string[]}`，内容是服务端 `Intl.supportedValuesOf('timeZone')` 的列表，顺序与该函数返回的顺序相同。前端的时区下拉只用这个列表，不用浏览器自己的列表。
 - 接受和规范化规则（PM 2026-12-13 定）：
-  1. 输入必须能被服务端的 `Intl.DateTimeFormat` 识别为时区，否则拒绝。
-  2. 规范名 = `new Intl.DateTimeFormat('en', {timeZone: 输入}).resolvedOptions().timeZone`。规范名必须在服务端 `Intl.supportedValuesOf('timeZone')` 列表中，否则拒绝。存储和返回这个规范名。
-  3. 因此固定偏移被拒绝：`+01:00`、`-05:00` 解析后仍是自身，`Etc/GMT-1`、`Etc/GMT+5` 解析后仍是自身，`UTC`、`GMT`、`Etc/UTC` 解析为 `UTC`，这些结果都不在列表中。
-  4. 在 Node 24（ICU 78.3，tz 2026e）上验证：列表有 418 项，每一项解析后都等于自身；列表里用的是旧名，例如 `Europe/Kiev`、`Asia/Calcutta`，没有 `Europe/Kyiv`、`Asia/Kolkata`，也没有 `UTC` 和任何 `Etc/*`。别名解析到列表中的代表名：`Europe/Kyiv` → `Europe/Kiev`，`Asia/Kolkata` → `Asia/Calcutta`，`US/Eastern` → `America/New_York`，`Asia/Kathmandu` → `Asia/Katmandu`；大小写不敏感，`europe/kiev` → `Europe/Kiev`。ICU 认识的缩写也会被接受并解析到列表中的名字，例如 `EST` → `America/Panama`、`GB` → `Europe/London`。
-  5. 列表内容取决于服务端 ICU 和 tz 数据的版本，升级后可能变化；已存的值不会自动改写。
+  1. 先检查输入是否包含 `/`。不含 `/` 的输入（例如 `EST`、`CET`、`GB`、`UTC`、`GMT`）一律拒绝，返回 `422 validation_failed {field:'ledgerTimezone'}`，不再交给 ICU 解析。
+  2. 输入必须能被服务端的 `Intl.DateTimeFormat` 识别为时区，否则拒绝。
+  3. 规范名 = `new Intl.DateTimeFormat('en', {timeZone: 输入}).resolvedOptions().timeZone`。规范名必须在服务端 `Intl.supportedValuesOf('timeZone')` 列表中，否则拒绝。存储和返回这个规范名。
+  4. 因此固定偏移被拒绝：`+01:00`、`-05:00` 解析后仍是自身，`Etc/GMT-1`、`Etc/GMT+5` 解析后仍是自身，这些结果都不在列表中。`UTC`、`GMT` 不含 `/`，按第 1 步拒绝；`Etc/UTC` 解析为 `UTC`，不在列表中，按第 3 步拒绝。
+  5. 在 Node 24（ICU 78.3，tz 2026e）上验证：列表有 418 项，每一项都包含 `/`，每一项解析后都等于自身；列表里用的是旧名，例如 `Europe/Kiev`、`Asia/Calcutta`，没有 `Europe/Kyiv`、`Asia/Kolkata`，也没有 `UTC` 和任何 `Etc/*`。别名解析到列表中的代表名：`Europe/Kyiv` → `Europe/Kiev`，`Asia/Kolkata` → `Asia/Calcutta`，`US/Eastern` → `America/New_York`，`Asia/Kathmandu` → `Asia/Katmandu`；大小写不敏感，`europe/kiev` → `Europe/Kiev`。不含 `/` 的缩写即使 ICU 认识也按第 1 步拒绝，例如 `EST`（ICU 会解析为 `America/Panama`）、`GB`（ICU 会解析为 `Europe/London`）。
+  6. 存下来的名字以服务端 ICU 为准：列表里用的是旧名，例如 `Europe/Kiev`、`Asia/Calcutta`，这些旧名原样存储和返回，不换成 `Europe/Kyiv`、`Asia/Kolkata`。城市显示名（例如把 `Europe/Kiev` 显示成 Kyiv）只由前端处理，不改变存下来的值。
+  7. 列表内容取决于服务端 ICU 和 tz 数据的版本，升级后可能变化；已存的值不会自动改写。
 - 新值规范化后与当前值相同时（包括传入的是别名的情况）算没变，返回 `200`，不写审计。
 - 值改变时写审计 `settings.ledger_timezone_changed`，`before`/`after` 为 `{ledgerTimezone}` 的旧值和新值。
 - 改时区追溯全部历史：所有历史记录的每日和每周汇总都按新时区重新划分；工时列表和审计日志的 `from`/`to` 边界、`GET /api/me` 的 `ledgerTimezone`、M4 展示页的汇总都按当前 `ledgerTimezone` 计算。汇总不落库、按需计算，没有缓存。
