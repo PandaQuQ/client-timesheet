@@ -2,7 +2,7 @@
 
 仓库：`PandaQuQ/client-timesheet`（private）。
 
-状态：本版同步到后端契约 v1.5（#28，已合入 main `8c37d80`；#31，已合入 main `0a74689`；契约文档 sha256 前 12 位 `ebeb433ba902`，见 [docs/contract.md](contract.md)），此前同步到 v1.4（#23，已合入 main `506d307`，契约文档 sha256 前 12 位 `096b4e79a876`）以及 v1.2、v1.3；并合入 UI 线框（见 §12）。契约 §11 各项经 PM 审阅同意；原 3 个待定项按默认冻住；此前 SPEC 与契约的差异已由 PM 逐条定案。字段级细节以 `docs/contract.md` 为准。
+状态：本版同步到后端契约 v1.5（#28，已合入 main `8c37d80`；#31，已合入 main `0a74689`；#37，已合入 main `47f537e`；契约文档 sha256 前 12 位 `1cb9ca05883c`，见 [docs/contract.md](contract.md)），此前同步到 v1.4（#23，已合入 main `506d307`，契约文档 sha256 前 12 位 `096b4e79a876`）以及 v1.2、v1.3；并合入 UI 线框（见 §12）。契约 §11 各项经 PM 审阅同意；原 3 个待定项按默认冻住；此前 SPEC 与契约的差异已由 PM 逐条定案。字段级细节以 `docs/contract.md` 为准。
 
 ## 1. 范围
 
@@ -183,6 +183,8 @@ v1.3：重置码默认 24 小时有效，最长 72 小时。同一用户同一�
 - 总计 `userIds` 的上限（v1.5，#31）：`GET /api/admin/totals` 的 `userIds` 最多 200 个 id（按逗号拆分、去掉空白并去重后计数）；超过 200 个返回 `422 validation_failed`，`details.field = 'userIds'`。给了 `userIds` 但去掉空白后为空（例如 `?userIds=`）时，也返回同样的 `422 validation_failed`，`details.field = 'userIds'`。
 - 修改申请的审计归属（v1.5）：修改申请的审计行（`change_request.created/withdrawn/approved/rejected`）挂在目标记录上：`target_kind` 和 `target_id` 是那条工时记录或报销，不是修改申请本身；修改申请的 id 写在 `meta.change_request_id` 里。这样按 `targetKind`/`targetId` 查审计日志时，一条记录的历史（包括针对它的修改申请）是完整的（契约 §1.10）。
 
+- `action` 的取值和 `targetKind` 见契约 §5.6 v1.5 第 12 项；中文名见 §12.2。
+
 ## 9. 会话
 
 | 角色 | 空闲过期 | 绝对过期 |
@@ -353,6 +355,87 @@ PM 批准的 UI 决定：
 | 管理员看到自己的报销或自己的修改申请（`403 self_approval_forbidden`） | 「批准」「驳回」两个按钮都不显示，原来按钮的位置只留一行灰字「不能批自己的，要另一位管理员来批。」。后端的 `403` 作为兜底保留；如果服务端仍返回 `403 self_approval_forbidden`，显示同一句，用平静的提示，不弹 toast |
 
 上述三种 `userIds` 的提示都在列表上方显示为平静的提示，不弹 toast，当前的筛选选择保留。
+
+#### M2 管理员页面文案
+
+以下文案取自 `client/src/app/admin/copy.ts`（#36），由 UI 于 2026-12-13 定稿。
+
+| 位置 | 文案 |
+|---|---|
+| 审批列表为空（23a） | 「没有待处理的申请。」 |
+| 操作为作废的修改申请（`voidOp`；#36 的页面里没有引用这个字符串） | 「作废这条」 |
+| 作废的修改申请，改后一栏（`voidAfter`） | 「作废」 |
+| 成员列表（24a 入口）说明 | 「点一个成员，看他的工时。」 |
+| 成员列表里进入某成员的工时 | 「看工时」 |
+| 进行中的工时记录 | 「进行中」 |
+| 成员工时在所选时间段内没有记录 | 「这段时间没有记录。」 |
+| 驳回理由的标签（契约规定驳回理由必填，线框以契约为准） | 「驳回理由（必填）」 |
+| 驳回时没写理由 | 「请写驳回理由。」 |
+| 改工时时没写修改说明（25a） | 「请写修改说明。」 |
+| 改工时保存成功（25a） | 「已保存，记进了修改记录。」 |
+| 修改记录为空（25a） | 「还没有修改记录。」 |
+
+#### 修改记录的 action 中文名
+
+`GET /api/admin/audit-log` 返回的 `action` 取值见契约 §5.6 v1.5 第 12 项（`AUDIT_ACTIONS`，40 个，以后只增不改）。枚举在契约里，中文名只写在 SPEC，和报销类别的做法一样。中文名取自 `client/src/app/admin/auditActions.ts`（#36），由 UI 于 2026-12-13 定稿。
+
+记录类：
+
+| `action` | 中文名 |
+|---|---|
+| `time_entry.clock_in` | 上班打卡 |
+| `time_entry.clock_out` | 下班打卡 |
+| `time_entry.admin_created` | 管理员补录 |
+| `time_entry.admin_edited` | 管理员修改 |
+| `time_entry.voided` | 作废 |
+| `reimbursement.submitted` | 提交报销 |
+| `reimbursement.admin_edited` | 管理员修改报销 |
+| `reimbursement.approved` | 批准报销 |
+| `reimbursement.rejected` | 驳回报销 |
+| `change_request.created` | 申请修改 |
+| `change_request.withdrawn` | 撤回申请 |
+| `change_request.approved` | 批准申请 |
+| `change_request.rejected` | 驳回申请 |
+
+账号安全类：
+
+| `action` | 中文名 |
+|---|---|
+| `auth.login.success` | 登录 |
+| `auth.login.failure` | 登录失败 |
+| `auth.lockout` | 账号暂时锁定 |
+| `auth.logout` | 退出登录 |
+| `auth.logout_all` | 退出所有设备 |
+| `auth.password_changed` | 修改密码 |
+| `auth.mfa.success` | 两步验证通过 |
+| `auth.mfa.failure` | 两步验证失败 |
+| `mfa.totp.enrolled` | 绑定验证器 |
+| `mfa.totp.removed` | 解绑验证器 |
+| `mfa.passkey.added` | 添加通行密钥 |
+| `mfa.passkey.removed` | 移除通行密钥 |
+| `mfa.recovery.regenerated` | 重新生成恢复码 |
+| `mfa.recovery.used` | 用了恢复码 |
+| `mfa.reset_by_admin` | 管理员重置两步验证 |
+| `regcode.created` | 生成邀请码 |
+| `regcode.redeemed` | 用邀请码注册 |
+| `regcode.failed` | 邀请码无效 |
+| `regcode.revoked` | 作废邀请码 |
+| `user.created` | 新建成员 |
+| `user.display_name_changed` | 改名字 |
+| `user.profile_updated` | 更新资料 |
+| `user.role_changed` | 改角色 |
+| `user.password_reset` | 重置密码 |
+| `user.sessions_revoked` | 强制下线 |
+| `user.disabled` | 停用成员 |
+| `user.enabled` | 恢复成员 |
+
+显示规则：
+
+- 中文名放在修改记录每条的标题行，改前/改后的值放在标题行下面。
+- `change_request.approved` 且 `meta.op = 'void'` 时，标题写「批准申请（作废这条）」；批准 `op: 'void'` 的申请不会另写 `time_entry.voided`。
+- 25a 的记录时间线只显示 `time_entry.*` 和针对这条记录的 `change_request.*`。
+- 不认识的 `action`（以后新增的）只显示改前/改后的值，不显示原始 `action` 字符串。
+
 
 「不能晚于现在。」与上表 v1.4 的同一条文案一致，v1.5 只是让前端可以按 `details.reason` 区分这两种错误。
 
