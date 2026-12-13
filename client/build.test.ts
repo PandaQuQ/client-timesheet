@@ -114,3 +114,19 @@ test("the runtime config is read from /api/config by the Turnstile entries only;
   assert.doesNotMatch(all, /VITE_TURNSTILE_SITE_KEY/);
   assert.doesNotMatch(all, /1x00000000000000000000AA/); // Cloudflare test key: dev-server mock only
 });
+
+test("sign-in pages (second step, enrolment, QR) ship in login and register only; app and share never carry them", () => {
+  const MARK = /\/api\/auth\/totp\/enroll/;
+  for (const k of ["login/index.html", "register/index.html"]) assert.match(js(closure(k)), MARK, k);
+  for (const k of ["index.html", "s/index.html"]) {
+    const code = js(closure(k));
+    assert.doesNotMatch(code, MARK, k);
+    assert.doesNotMatch(code, /\/api\/auth\/webauthn/, k);
+  }
+});
+
+test("both colour schemes ship in the one stylesheet", () => {
+  const css = fs.readdirSync(path.join(out, "assets")).filter((f) => f.endsWith(".css")).map((f) => fs.readFileSync(path.join(out, "assets", f), "utf8")).join("\n");
+  assert.match(css, /prefers-color-scheme:\s*dark/);
+  assert.match(css, /data-theme=dark/);
+});

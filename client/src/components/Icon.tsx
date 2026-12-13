@@ -28,8 +28,20 @@ const GLYPHS = {
   back: <path d="M14 6l-6 6 6 6" />,
   info: (
     <>
-      <circle cx="12" cy="12" r="8.5" />
+      <circle cx="12" cy="12" r="9" />
       <path d="M12 11v5M12 8v.5" />
+    </>
+  ),
+  key: (
+    <>
+      <circle cx="8" cy="15" r="4" />
+      <path d="M11 12l8-8M16 7l3 3M14 9l2 2" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15V6a2 2 0 012-2h9" />
     </>
   ),
   gear: (

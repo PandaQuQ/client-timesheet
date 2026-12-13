@@ -1,0 +1,136 @@
+import { useId, type InputHTMLAttributes, type ReactNode } from "react";
+import { Icon } from "../components/Icon";
+
+/** Header with the brand only (no navigation) and the narrow column every auth screen sits in. */
+export function AuthShell({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <header className="top">
+        <div className="brand">
+          工时账本<small>团队版</small>
+        </div>
+      </header>
+      <main className="shell narrow">{children}</main>
+    </>
+  );
+}
+
+export function Steps({ step, label }: { step: 1 | 2 | 3; label: string }) {
+  return (
+    <div className="steps">
+      <div className="bars" aria-hidden="true">
+        {[1, 2, 3].map((n) => (
+          <i key={n} className={n <= step ? "on" : ""} />
+        ))}
+      </div>
+      <div className="lab">
+        <span>第 {step} 步，共 3 步</span>
+        <b>{label}</b>
+      </div>
+    </div>
+  );
+}
+
+export function Head({ title, lede }: { title: string; lede?: string }) {
+  return (
+    <div className="head">
+      <h1>{title}</h1>
+      {lede && <p className="lede">{lede}</p>}
+    </div>
+  );
+}
+
+/** warn = the gold-edged default, info = quiet blue, bad = red. Errors are announced, the rest is polite. */
+export function Notice({ tone = "warn", icon, children }: { tone?: "warn" | "info" | "bad"; icon?: "info" | "warn"; children: ReactNode }) {
+  const glyph = icon ?? (tone === "bad" ? "warn" : "info");
+  return (
+    <div className={tone === "warn" ? "notice" : "notice " + tone} role={tone === "bad" ? "alert" : "status"}>
+      <Icon name={glyph} size={16} />
+      <div>{children}</div>
+    </div>
+  );
+}
+
+export function FieldMessage({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <div className="msg" id={id}>
+      <Icon name="warn" size={14} />
+      {children}
+    </div>
+  );
+}
+
+export interface TextFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "onChange" | "value"> {
+  label: string;
+  value: string;
+  onChange(value: string): void;
+  hint?: string;
+  /** Red message under the field; replaces the hint. */
+  error?: ReactNode;
+  /** Extra trailing content inside the error line (the rate-limit countdown). */
+  errorExtra?: ReactNode;
+}
+
+export function TextField({ label, value, onChange, hint, error, errorExtra, ...rest }: TextFieldProps) {
+  const id = useId();
+  const noteId = id + "-note";
+  return (
+    <div className={error ? "fld err" : "fld"}>
+      <label htmlFor={id}>{label}</label>
+      <input {...rest} id={id} value={value} onChange={(e) => onChange(e.target.value)} aria-invalid={error ? true : undefined} aria-describedby={noteId} />
+      {error ? (
+        <FieldMessage id={noteId}>
+          {error}
+          {errorExtra}
+        </FieldMessage>
+      ) : (
+        <div className="hint" id={noteId}>
+          {hint}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Six digit boxes drawn over one real input, so paste, autofill (one-time-code) and the phone keypad all work. */
+export function OtpField({
+  value,
+  onChange,
+  label = "6 位验证码",
+  error,
+  autoFocus,
+}: {
+  value: string;
+  onChange(v: string): void;
+  label?: string;
+  error?: ReactNode;
+  autoFocus?: boolean;
+}) {
+  const id = useId();
+  return (
+    <div className={error ? "fld err" : "fld"}>
+      <div className="otp">
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <i key={i} className={i === value.length ? "cur" : ""} aria-hidden="true">
+            {value[i] ?? "\u00a0"}
+          </i>
+        ))}
+        <input
+          className="otp-in"
+          type="text"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          pattern="[0-9]*"
+          maxLength={6}
+          aria-label={label}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? id : undefined}
+          autoFocus={autoFocus}
+          value={value}
+          onChange={(e) => onChange(e.target.value.replace(/\D/g, "").slice(0, 6))}
+        />
+      </div>
+      {error && <FieldMessage id={id}>{error}</FieldMessage>}
+    </div>
+  );
+}

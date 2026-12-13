@@ -3,6 +3,7 @@ export const TURNSTILE_SCRIPT_URL = "https://challenges.cloudflare.com/turnstile
 export interface TurnstileApi {
   render(el: HTMLElement, options: Record<string, unknown>): string;
   remove(widgetId: string): void;
+  reset(widgetId: string): void;
 }
 
 /** The slice of Document the loader needs, so it can be tested without a DOM. */
