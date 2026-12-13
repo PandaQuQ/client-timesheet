@@ -82,6 +82,28 @@ test("B2: a passkey alone counts as a second factor: it is revoked and mfa.reset
     assert.equal(auditActions(t.h).length, before + 2);
   }));
 
+test("B2: expired sessions are not counted as revoked, so a target with only an expired session and no second factor gets no audit row", () =>
+  withM2(async (t) => {
+    // Expire Ben's session in place (employees idle out after 7 days), leaving it unrevoked.
+    t.h.s.db.prepare("UPDATE sessions SET idle_expires_at='2026-12-13T00:00:00Z' WHERE user_id=?").run(t.ben.userId);
+    const rows = () => t.h.s.db.prepare("SELECT id_hash, revoked_at FROM sessions WHERE user_id=?").all(t.ben.userId) as { id_hash: string; revoked_at: string | null }[];
+    assert.equal(rows().length, 1);
+    assert.equal((await t.ben.client.get("/api/me")).status, 401, "the session has expired");
+    assert.equal(rows()[0].revoked_at, null);
+    const before = auditActions(t.h).length;
+    assert.equal((await t.admin.client.post("/api/users/" + t.ben.userId + "/mfa/reset")).status, 204);
+    assert.ok(rows()[0].revoked_at, "the expired session is still marked revoked");
+    assert.deepEqual(auditActions(t.h).slice(before), []);
+    // One live session next to an expired one counts as one.
+    const again = await login(t.h, "ben@example.test");
+    assert.equal(again.state, "active");
+    t.h.s.db.prepare("UPDATE sessions SET revoked_at=NULL WHERE user_id=?").run(t.ben.userId);
+    assert.equal((await t.admin.client.post("/api/users/" + t.ben.userId + "/mfa/reset")).status, 204);
+    const meta = JSON.parse((t.h.s.db.prepare("SELECT meta FROM audit_log WHERE action='user.sessions_revoked' ORDER BY rowid DESC LIMIT 1").get() as { meta: string }).meta);
+    assert.deepEqual([meta.count, meta.reason], [1, "mfa_reset"]);
+    assert.equal(rows().filter((r) => r.revoked_at !== null).length, 2, "both rows are revoked");
+  }));
+
 test("B3: a role change on a disabled member, also together with restoring them, is 422 status and writes nothing", () =>
   withM2(async (t) => {
     assert.equal((await patchUser(t, t.amy.userId, { status: "disabled" })).status, 200);
