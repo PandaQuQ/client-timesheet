@@ -1,5 +1,5 @@
 import Busboy from "busboy";
-import type { Request } from "express";
+import type { Request, Response } from "express";
 import { Transform, type TransformCallback } from "node:stream";
 import { ApiError, validationFailed } from "../http/errors";
 import type { UploadReceiptFieldName } from "../../shared/contract";
@@ -128,6 +128,11 @@ class Tap extends Transform {
     this.total += chunk.length;
     if (this.total > this.maxBody) {
       this.tooLargeBody = true;
+      // Keep counting (the inspector keeps only a small buffer) but push nothing downstream, so busboy and the
+      // buffered file stop growing while the size decision is still accurate.
+      if (this.inspector.push(chunk) === "too_large") this.overLimit = true;
+      // Nothing is pushed downstream here, so the "data" listener would never see it: signal directly.
+      this.emit("body-too-large");
       cb();
       return;
     }
@@ -143,15 +148,46 @@ class Tap extends Transform {
  *
  * On an oversized file the upload is aborted as soon as that is known: streams are destroyed, buffered bytes are
  * dropped and 413 is returned. Nothing is written to disk before the whole upload has been accepted, so there is
- * never a partial file to clean up. The rest of the request is then drained (not stored) so the client still
- * receives the JSON error.
+ * never a partial file to clean up. The rest of the request is not drained: req.resume() would read an unbounded
+ * body. Instead reading stops, the upload is marked as abandoned, the error response carries `Connection: close`,
+ * and the connection is closed once that response has been flushed (PM review P2, 2026-12-13).
  */
+const abandoned = new WeakSet<Request>();
+
+/** Stops reading the rest of an abandoned upload's body and marks it so the error response closes the connection. */
+function abandonUpload(req: Request): void {
+  abandoned.add(req);
+  req.unpipe();
+  req.pause();
+}
+
+/**
+ * For an error response to an abandoned upload (413/422): sends `Connection: close` and, once the response has been
+ * flushed, half-closes the connection (FIN, then destroy after a grace period) so the client receives the full JSON
+ * error and the connection is not reused.
+ */
+/** After the graceful close, a client that keeps the connection open is cut off after this long. */
+const CLOSE_GRACE_MS = 2000;
+
+export function closeAbandonedUpload(req: Request, res: Response): void {
+  if (!abandoned.has(req)) return;
+  res.setHeader("Connection", "close");
+  res.once("finish", () => {
+    // Half-close gracefully (FIN) instead of destroy() (RST), so the error response already written is not lost.
+    const sock = req.socket;
+    if (!sock.destroyed) {
+      sock.end();
+      setTimeout(() => sock.destroy(), CLOSE_GRACE_MS).unref();
+    }
+  });
+}
+
 export function readReceiptUpload(req: Request, maxBytes = MAX_FILE_BYTES): Promise<{ bytes: Buffer; mime: FileMime }> {
   return new Promise((resolve, reject) => {
     const boundary = boundaryOf(req.headers["content-type"]);
     const type = (req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
     if (!boundary || type !== "multipart/form-data") {
-      req.resume();
+      abandonUpload(req);
       reject(validationFailed("file"));
       return;
     }
@@ -159,7 +195,7 @@ export function readReceiptUpload(req: Request, maxBytes = MAX_FILE_BYTES): Prom
     try {
       bb = Busboy({ headers: req.headers, limits: { ...UPLOAD_LIMITS, fileSize: maxBytes } });
     } catch {
-      req.resume();
+      abandonUpload(req);
       reject(validationFailed("file"));
       return;
     }
@@ -179,7 +215,7 @@ export function readReceiptUpload(req: Request, maxBytes = MAX_FILE_BYTES): Prom
         tap.unpipe(bb);
         tap.destroy();
         bb.destroy();
-        req.resume();
+        abandonUpload(req);
         reject(err);
       } else resolve(value!);
     };
@@ -213,7 +249,14 @@ export function readReceiptUpload(req: Request, maxBytes = MAX_FILE_BYTES): Prom
 
     tap.on("data", () => {
       if (settled) return;
-      if (tap.tooLargeBody || tap.overLimit) finish(new ApiError("file_too_large"));
+      if (tap.overLimit) finish(new ApiError("file_too_large"));
+    });
+    tap.on("body-too-large", () => {
+      if (settled) return;
+      // By the time the body passes maxBytes + 64 KiB, an oversized file has already been counted past maxBytes
+      // (the count lags by at most one delimiter). So: file over the limit -> 413, otherwise the excess is
+      // preamble, extra parts or epilogue -> 422, as when such a body ends.
+      finish(tap.overLimit ? new ApiError("file_too_large") : validationFailed("file"));
     });
 
     bb.on("close", () => {

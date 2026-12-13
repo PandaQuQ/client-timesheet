@@ -80,7 +80,19 @@ export function reimbursementRoutes(s: Services): Router {
   r.post("/files", requireSession(s, ["active"], { multipart: true }), h(async (req, res) => {
     const { user } = authed(res);
     const { bytes, mime } = await readReceiptUpload(req);
-    const row = tx(s.db, () => storeFile(s.db, s.config.filesDir, s.now(), user.id, bytes, mime));
+    let written: string | undefined;
+    let row;
+    try {
+      row = tx(s.db, () => {
+        const f = storeFile(s.db, s.config.filesDir, s.now(), user.id, bytes, mime);
+        written = storagePath(s.config.filesDir, f.storage_key);
+        return f;
+      });
+    } catch (e) {
+      // The row is rolled back when COMMIT (or anything after the write) fails; remove the file written for it.
+      if (written) fs.rmSync(written, { force: true });
+      throw e;
+    }
     res.status(201).json(toUploadedFile(row));
   }));
 
