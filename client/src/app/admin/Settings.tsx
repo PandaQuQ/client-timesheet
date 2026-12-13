@@ -12,12 +12,24 @@ import { Check, ChevD, ConfirmSheet, Lines, SearchIcon, TzLines } from "./m3ui";
 /** Audit target of the ledger timezone (PM 2026-12-13, contract v1.8). */
 export const SETTINGS_AUDIT = { targetKind: "settings", targetId: "ledger_timezone" } as const;
 
-/** 「Europe/London → Asia/Shanghai」 for a settings.ledger_timezone_changed row, names through tzDisplayName (display only). */
-export function tzChangeLine(row: Pick<AuditRow, "before" | "after">): string | null {
+/** 29e: old → new for a settings.ledger_timezone_changed row, names through tzDisplayName (display only). */
+function tzPair(row: Pick<AuditRow, "before" | "after">): { from: string; to: string } | null {
   const from = (row.before as { ledgerTimezone?: unknown } | null)?.ledgerTimezone;
   const to = (row.after as { ledgerTimezone?: unknown } | null)?.ledgerTimezone;
   if (typeof from !== "string" || typeof to !== "string") return null;
-  return tzDisplayName(from).iana + " → " + tzDisplayName(to).iana;
+  return { from, to };
+}
+
+/** 29e main line: city names via tzDisplayName (old aliases mapped, e.g. Europe/Kiev -> 基辅). */
+export function tzChangeLine(row: Pick<AuditRow, "before" | "after">): string | null {
+  const p = tzPair(row);
+  return p && tzDisplayName(p.from).city + " → " + tzDisplayName(p.to).city;
+}
+
+/** 29e grey secondary line: current-spelling IANA names. */
+export function tzChangeIanaLine(row: Pick<AuditRow, "before" | "after">): string | null {
+  const p = tzPair(row);
+  return p && tzDisplayName(p.from).iana + " → " + tzDisplayName(p.to).iana;
 }
 
 /** 29a-29e: ledger settings. Options only from GET /api/admin/settings/timezones; the stored value is sent as is. */
@@ -208,7 +220,8 @@ export function SettingsPage() {
                       <span>{users.get(row.actorUserId ?? "")?.displayName ?? ""}</span>
                     </span>
                     <span className="ch">{M3_COPY.tzChanged}</span>
-                    {tzChangeLine(row) && <code className="iana">{tzChangeLine(row)}</code>}
+                    {tzChangeLine(row) && <span className="tzchg">{tzChangeLine(row)}</span>}
+                    {tzChangeIanaLine(row) && <code className="iana">{tzChangeIanaLine(row)}</code>}
                   </li>
                 ))}
               </ul>

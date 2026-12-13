@@ -4,7 +4,7 @@ import { ApiError } from "../../api/errors";
 import { useEnv } from "../env";
 import { failedField, pageErrorText } from "../errors";
 import { localDate, stampLabel } from "../time";
-import { tzIana } from "../tz";
+import { tzDisplayName } from "../tz";
 import { Back, FieldMessage, LoadError, Loading, Notice, Tag } from "../ui";
 import { CreateCodeSheet, codesHref } from "./Codes";
 import { memberHref } from "./MemberHours";
@@ -134,7 +134,7 @@ export function MembersPage() {
             <a className="row-link" href={settingsHref}>
               <span className="main">
                 <span className="t">{M3_COPY.settingsEntry}</span>
-                <span className="s">{ledgerTzEntryLine(tzIana(env.tz))}</span>
+                <span className="s">{ledgerTzEntryLine(tzDisplayName(env.tz).city)}</span>
               </span>
               <span className="go">
                 <ChevR />

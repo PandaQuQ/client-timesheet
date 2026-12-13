@@ -174,7 +174,7 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
 .affects { margin: 0; display: grid; gap: 12px; }
 .affects dt { font-weight: 600; }
 .affects dd { margin: 0; font-size: 14px; color: var(--muted); }
-.audit .iana { display: block; }
+.audit .iana, .audit .tzchg { display: block; }
 .entries .list a.row-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
 .entries .main { display: grid; gap: 2px; }
 .tz-field:focus-visible, .search:focus-within, .tzlist .tz:focus-visible { outline: 2px solid var(--navy-2); outline-offset: 2px; }

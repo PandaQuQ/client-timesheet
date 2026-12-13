@@ -6,7 +6,7 @@ import { U_B } from "../../mock/scenarios";
 import { renderApp } from "../test-support";
 import { pendingCount } from "./pending";
 import { inviteLink } from "./Codes";
-import { tzChangeLine } from "./Settings";
+import { tzChangeIanaLine, tzChangeLine } from "./Settings";
 
 afterEach(() => {
   cleanup();
@@ -30,7 +30,7 @@ test("20a: list shows every member, role labels 员工/管理员, two-step state
   assert.ok(rows[4].classList.contains("faded"));
   assert.equal(document.body.textContent!.includes("·"), false);
   assert.ok(screen.getByText("注册码和重置码：生成、查看、撤销。"));
-  assert.ok(screen.getByText("账本时区：Europe/London"));
+  assert.ok(screen.getByText("账本时区：伦敦"));
 });
 
 test("20a: filters, row tap opens hours, 管理 opens the detail", async () => {
@@ -244,7 +244,7 @@ test("21c: a preset name already in use keeps the form and shows the line under 
 });
 
 test("22a: signup codes with status tags; revoke; 409 code_not_active is an inline notice", async () => {
-  const t = renderApp("m3-22a");
+  renderApp("m3-22a");
   await screen.findByText("成员 F");
   assert.ok(screen.getByText("一次性。用过、过期或撤销后立刻失效。"));
   const rows = () => [...document.querySelectorAll(".card .list > li")].map((li) => li.textContent!);
@@ -317,7 +317,7 @@ test("29g / 29b / 29c / 29e: search, the example, confirm with the IANA line, th
   await screen.findByText("已保存。账本时区现在是 上海，Asia/Shanghai。");
   assert.equal(t.backend.tz, "Asia/Shanghai");
   assert.ok(screen.getByText("改账本时区"));
-  assert.ok(screen.getByText("Europe/London → Asia/Shanghai"));
+  assert.ok(screen.getByText("伦敦 → 上海"));
   assert.ok(screen.getByText("时间按上海时间。"));
 });
 
@@ -360,10 +360,11 @@ test("after the change, 伦敦时间 follows the ledger everywhere (clock page l
   t.go("#/");
   await screen.findByText(/上海时间，/);
   t.go("#/members");
-  await screen.findByText("账本时区：Asia/Shanghai");
+  await screen.findByText("账本时区：上海");
 });
 
 test("tzChangeLine shows old ICU names in the current spelling", () => {
-  assert.equal(tzChangeLine({ before: { ledgerTimezone: "Europe/Kiev" }, after: { ledgerTimezone: "Asia/Calcutta" } }), "Europe/Kyiv → Asia/Kolkata");
+  assert.equal(tzChangeLine({ before: { ledgerTimezone: "Europe/Kiev" }, after: { ledgerTimezone: "Asia/Calcutta" } }), "基辅 → 加尔各答");
   assert.equal(tzChangeLine({ before: null, after: null }), null);
+  assert.equal(tzChangeIanaLine({ before: { ledgerTimezone: "Europe/Kiev" }, after: { ledgerTimezone: "Asia/Calcutta" } }), "Europe/Kyiv → Asia/Kolkata");
 });
