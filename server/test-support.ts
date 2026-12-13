@@ -7,6 +7,7 @@ import type { AppConfig } from "./config";
 import { openDb } from "./db";
 import { createServices, type Services } from "./services";
 import type { TurnstileVerifier } from "./auth/turnstile";
+import { TrustedProxies } from "./lib/trusted-proxies";
 import type { WebAuthnAdapter } from "./mfa/webauthn";
 import { stepAt, totpCode } from "./mfa/totp";
 import { runCli } from "./cli";
@@ -43,7 +44,7 @@ export function testConfig(over: Partial<AppConfig> = {}): AppConfig {
     webauthnRpId: "ts.example.test",
     webauthnOrigin: TEST_ORIGIN,
     databasePath: ":memory:",
-    trustedProxies: [],
+    trustedProxies: TrustedProxies.parse([]),
     argon2: { memoryCost: 1024, timeCost: 1, parallelism: 1 },
     ...over,
   };
