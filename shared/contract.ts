@@ -1,10 +1,9 @@
 /**
- * TypeScript types for the frozen backend contract v1.1 (docs/contract.md, sha256 prefix dad854602e19).
+ * TypeScript types for the backend contract v1.2 (docs/contract.md, sha256 prefix df8204ed3f15).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
- *
- * Where the contract does not spell out a response shape (marked ASSUMED), the shape follows the column
- * names in contract section 1 in camelCase. Confirm with the backend engineer before relying on them.
+ * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
+ * docs/contract.md, so drift fails CI.
  */
 
 // ---------- primitives ----------
@@ -12,6 +11,8 @@
 export type Id = string;
 /** UTC ISO-8601, seconds fixed at 00: YYYY-MM-DDTHH:MM:SSZ. */
 export type IsoMinute = string;
+/** UTC ISO-8601 timestamp (YYYY-MM-DDTHH:MM:SSZ) for audit-style columns such as createdAt, decidedAt, expiresAt. */
+export type IsoTimestamp = string;
 /** UTC ISO-8601 with milliseconds (serverNow only). */
 export type IsoMillis = string;
 /** Plain local date in the ledger timezone: YYYY-MM-DD. */
@@ -101,7 +102,7 @@ export interface SessionUser {
   timezone: string;
 }
 
-/** v1.1: the newest change request (any status) for an entry. updatedAt = decided_at, or created_at while pending. */
+/** v1.1/v1.2: the newest change request (any status) for an entry or reimbursement. updatedAt = decided_at, or created_at while pending. */
 export interface LatestChangeRequest {
   id: Id;
   status: "pending" | "approved" | "rejected" | "withdrawn";
@@ -138,6 +139,11 @@ export interface Reimbursement {
   decidedAt: IsoMinute | null;
   decisionNote: string | null;
   version: number;
+  /**
+   * v1.2: newest change request (any status) for this reimbursement; same semantics as TimeEntry. Present on every
+   * endpoint that returns a reimbursement. Independent of `status`, which is the admin's decision on the claim.
+   */
+  latestChangeRequest: LatestChangeRequest | null;
   createdAt: IsoMinute;
 }
 
@@ -207,9 +213,19 @@ export interface TotpEnrollResponse {
   secret: string;
   otpauthUri: string;
 }
+/** v1.2: 200 from POST /api/auth/totp/confirm. An enroll_required session becomes active on success. */
 export interface TotpConfirmResponse {
-  /** Present only when this is the user's first second factor; shown once. */
-  recoveryCodes?: string[];
+  confirmedAt: IsoTimestamp;
+  /** 10 plaintext codes, shown once, only when TOTP is the user's first second-step method; otherwise null. */
+  recoveryCodes: string[] | null;
+}
+
+/** v1.2: 200 from POST /api/auth/webauthn/register/verify. `id` is the credential row id (same as DELETE /api/auth/webauthn/credentials/:id). */
+export interface WebauthnRegisterVerifyResponse {
+  id: Id;
+  createdAt: IsoTimestamp;
+  /** Same rule as TotpConfirmResponse. */
+  recoveryCodes: string[] | null;
 }
 
 export interface ChangePasswordRequest {
@@ -268,19 +284,24 @@ export interface PasswordResetCodeResponse {
   expiresAt: IsoMinute;
 }
 export type RegistrationCodeStatus = "active" | "used" | "revoked" | "expired";
-/** ASSUMED: list item shape (columns of 1.3 in camelCase, no plaintext, no hash). */
+/** v1.2: list item of GET /api/registration-codes ({items, nextCursor}). Never carries the plaintext code or the hash. */
 export interface RegistrationCodeItem {
   id: Id;
   kind: "signup" | "password_reset";
+  status: RegistrationCodeStatus;
+  /** Only password_reset codes have a target user. */
   targetUserId: Id | null;
   presetRole: Role | null;
   presetDisplayName: string | null;
   note: string | null;
-  status: RegistrationCodeStatus;
-  expiresAt: IsoMinute;
-  createdAt: IsoMinute;
-  usedAt: IsoMinute | null;
-  revokedAt: IsoMinute | null;
+  expiresAt: IsoTimestamp;
+  /** null for codes created by the bootstrap CLI. */
+  createdBy: Id | null;
+  createdAt: IsoTimestamp;
+  usedAt: IsoTimestamp | null;
+  usedBy: Id | null;
+  revokedAt: IsoTimestamp | null;
+  revokedBy: Id | null;
 }
 
 // ---------- 5.3 clock ----------
@@ -340,23 +361,27 @@ export interface CreateChangeRequestRequest {
   proposedDiff: TimeEntryDiff | ReimbursementDiff;
   reason: string;
 }
-/** ASSUMED: camelCase of the 1.7 columns; detail view adds appliedBefore/appliedAfter. */
+/** v1.2: returned by every change-request endpoint (create, list items, detail, withdraw, approve, reject). */
 export interface ChangeRequest {
   id: Id;
   requesterId: Id;
   targetKind: "time_entry" | "reimbursement";
   targetId: Id;
   op: "update" | "void";
+  /** JSON object (not a string); {} for void. */
   proposedDiff: Record<string, unknown>;
   baseVersion: number;
   reason: string;
   status: ChangeRequestStatus;
+  /** Set when approved or rejected. */
   reviewerId: Id | null;
+  /** Set when rejected (and optionally on approve). */
   reviewNote: string | null;
-  appliedBefore?: Record<string, unknown> | null;
-  appliedAfter?: Record<string, unknown> | null;
-  createdAt: IsoMinute;
-  decidedAt: IsoMinute | null;
+  /** JSON objects, non-null only when approved. */
+  appliedBefore: Record<string, unknown> | null;
+  appliedAfter: Record<string, unknown> | null;
+  createdAt: IsoTimestamp;
+  decidedAt: IsoTimestamp | null;
 }
 export interface ReviewRequest {
   /** Required for reject. */
@@ -396,18 +421,24 @@ export interface CreateSharePageResponse {
   url: string;
   expiresAt: IsoMinute | null;
 }
-/** ASSUMED: list item shape (metadata, accessCount, lastAccessedAt; never the token). */
+export type SharePageStatus = "active" | "expired" | "revoked";
+/** v1.2: list item of GET /api/share-pages ({items, nextCursor}); PATCH returns the same shape. Never carries the token or url. */
 export interface SharePageItem {
   id: Id;
   title: string;
+  /** Derived from expiresAt / revokedAt. */
+  status: SharePageStatus;
+  /** Ordered by sort_order. */
+  userIds: Id[];
   from: DateString;
   to: DateString;
-  userIds: Id[];
-  expiresAt: IsoMinute | null;
-  revokedAt: IsoMinute | null;
+  expiresAt: IsoTimestamp | null;
+  revokedAt: IsoTimestamp | null;
+  revokedBy: Id | null;
+  createdBy: Id;
+  createdAt: IsoTimestamp;
+  lastAccessedAt: IsoTimestamp | null;
   accessCount: number;
-  lastAccessedAt: IsoMinute | null;
-  createdAt: IsoMinute;
 }
 export interface PatchSharePageRequest {
   title?: string;
@@ -447,29 +478,29 @@ export interface ShareResponse {
   totals: ShareTotals;
 }
 /**
- * ASSUMED: GET /api/admin/totals and GET /api/me/totals share the `totals` structure of section 6 but carry
- * real user ids ("含真实 userId"). The contract does not give the exact keys; confirm before use.
+ * v1.2: GET /api/admin/totals and GET /api/me/totals return this object directly (no wrapper, no page/users).
+ * Same calculation as the share page's `totals`, but with real user ids instead of page-local keys. No money.
+ * /api/me/totals has exactly one perUser entry (the caller).
  */
-export interface AdminTotalsResponse {
-  totals: {
-    perUser: { userId: Id; totalMinutes: number }[];
-    days: { date: DateString; byUser: Record<Id, number>; totalMinutes: number }[];
-    grandTotalMinutes: number;
-  };
+export interface UserTotals {
+  perUser: { userId: Id; totalMinutes: number }[];
+  /** Every day in the range, zero days included. byUser keys are real user ids. */
+  days: { date: DateString; byUser: Record<Id, number>; totalMinutes: number }[];
+  grandTotalMinutes: number;
 }
 
 // ---------- 1.10 audit ----------
-/** ASSUMED: camelCase of the audit_log columns. */
+/** v1.2: GET /api/admin/audit-log item. Admin only; never contains secrets (contract 1.10). */
 export interface AuditRow {
   id: Id;
-  at: IsoMinute;
+  at: IsoTimestamp;
   actorUserId: Id | null;
   actorKind: "user" | "cli" | "system" | "anonymous";
   action: string;
   targetKind: string | null;
   targetId: Id | null;
-  before: unknown;
-  after: unknown;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
   meta: Record<string, unknown> | null;
   ip: string | null;
   userAgent: string | null;
