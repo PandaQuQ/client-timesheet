@@ -193,3 +193,13 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
 /* M3 copy button: tick + 「已复制」 for 2s; failure line under the button */
 .copywrap { display: inline-flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; }
 .copyfail { display: block; max-width: 220px; }
+
+/* Register step 2 timezone listbox: city on the main line, current-spelling IANA name in grey below (like 29a). */
+.tzsel { position: relative; }
+.fld .tzsel-btn { display: flex; width: 100%; min-height: 48px; padding: 6px 12px; text-align: left; cursor: pointer; color: var(--ink); }
+.tzsel-lines { display: grid; gap: 1px; min-width: 0; }
+.tzsel-city { font-size: 16px; }
+.tzsel-iana { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.tzsel-list { position: absolute; z-index: 5; left: 0; right: 0; margin: 4px 0 0; padding: 4px; list-style: none; border: 1px solid var(--line); border-radius: 10px; background: var(--field); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12); }
+.tzsel-opt { display: grid; gap: 1px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+.tzsel-opt.on { background: var(--info-bg); }
