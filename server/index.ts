@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { createApp } from "./app";
 import { ConfigError, loadConfig } from "./config";
 import { createServices } from "./services";
+import { assertFilesDirOutsideStatic } from "./files/location";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const staticDir = process.env.STATIC_DIR ?? path.resolve(here, "../dist/client");
@@ -13,6 +14,8 @@ const port = Number(process.env.PORT ?? 8787);
 try {
   // Refuses to start in production without https origins and every secret (contract section 8 #2, #16).
   const config = loadConfig();
+  // Receipts must never be served as static files: check against the directory that createApp serves.
+  assertFilesDirOutsideStatic(config.filesDir, staticDir);
   const services = createServices(config);
   createApp({ staticDir, services }).listen(port, host, () => {
     console.log("client-timesheet listening on " + host + ":" + port);

@@ -1,6 +1,6 @@
 # client-timesheet
 
-A multi-user worklog with a read-only showcase page for clients. Specification: [docs/SPEC.md](docs/SPEC.md). API contract (v1.4): [docs/contract.md](docs/contract.md). Deployment: [docs/DEPLOY.md](docs/DEPLOY.md).
+A multi-user worklog with a read-only showcase page for clients. Specification: [docs/SPEC.md](docs/SPEC.md). API contract (v1.5): [docs/contract.md](docs/contract.md). Deployment: [docs/DEPLOY.md](docs/DEPLOY.md).
 
 Requires Node 24.24.0 (pinned in `.nvmrc`). Install with `npm ci`.
 

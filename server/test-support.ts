@@ -44,6 +44,7 @@ export function testConfig(over: Partial<AppConfig> = {}): AppConfig {
     webauthnRpId: "ts.example.test",
     webauthnOrigin: TEST_ORIGIN,
     databasePath: ":memory:",
+    filesDir: fs.mkdtempSync(path.join(os.tmpdir(), "ct-files-")),
     trustedProxies: TrustedProxies.parse([]),
     argon2: { memoryCost: 1024, timeCost: 1, parallelism: 1 },
     ...over,

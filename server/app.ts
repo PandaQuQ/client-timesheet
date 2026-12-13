@@ -3,6 +3,7 @@ import path from "node:path";
 import { baseHeaders, entryForPath, htmlHeaders, API_HEADERS, type Entry } from "./security-headers";
 import type { Services } from "./services";
 import { contextMiddleware, ctx } from "./http/context";
+import { closeAbandonedUpload } from "./files/upload";
 import { ApiError } from "./http/errors";
 import { logServerError } from "./http/logger";
 import { authRoutes } from "./routes/auth";
@@ -11,6 +12,11 @@ import { meRoutes } from "./routes/me";
 import { sessionRoutes } from "./routes/session";
 import { userRoutes } from "./routes/users";
 import { registrationCodeRoutes } from "./routes/registration-codes";
+import { clockRoutes } from "./routes/clock";
+import { timeEntryRoutes } from "./routes/time-entries";
+import { reimbursementRoutes } from "./routes/reimbursements";
+import { changeRequestRoutes } from "./routes/change-requests";
+import { reportRoutes } from "./routes/reports";
 
 /**
  * HTTP entry point: /api (JSON, sessions, CSRF, Turnstile, rate limits) plus the built static files with the
@@ -45,6 +51,11 @@ function apiRouter(s: Services): express.Router {
   api.use(mfaRoutes(s));
   api.use(userRoutes(s));
   api.use(registrationCodeRoutes(s));
+  api.use(clockRoutes(s));
+  api.use(timeEntryRoutes(s));
+  api.use(reimbursementRoutes(s));
+  api.use(changeRequestRoutes(s));
+  api.use(reportRoutes(s));
   api.use((_req, _res, next) => next(new ApiError("not_found")));
   const onError: ErrorRequestHandler = (err, req, res, _next) => {
     const c = ctx(res);
@@ -52,6 +63,7 @@ function apiRouter(s: Services): express.Router {
     if (!(err instanceof ApiError)) logServerError(s.log, c?.requestId ?? "-", req.method, req.originalUrl, err);
     if (res.headersSent) return;
     if (e.headers) res.set(e.headers);
+    if (e.status === 413 || e.status === 422) closeAbandonedUpload(req, res);
     res.status(e.status).json({ error: { code: e.code, message: e.message, requestId: c?.requestId, ...(e.details ? { details: e.details } : {}) } });
   };
   api.use(onError);

@@ -15,7 +15,10 @@
 - **必须把持久卷挂载到 `/app/data`**。不挂卷时数据库写在容器可写层，容器重建或重新部署后数据全部丢失。
 - 数据库以 WAL 模式运行，同一目录下会出现 `-wal` 和 `-shm` 文件，都属于数据库的一部分，备份和恢复时要一起考虑（见 §5）。
 - 启动时自动建目录并执行迁移，不需要手动建表。
+- **收据文件**（M2）存放在 `FILES_DIR` 目录下，默认是数据库文件旁边的 `files` 目录，即在数据卷 `/app/data` 内，镜像里是 `/app/data/files`。目录不存在时，第一次保存收据会自动创建，权限 `0700`；收据文件权限 `0600`，文件名是服务端生成的 id，不使用客户端提供的文件名。`FILES_DIR` 必须在持久卷上，否则容器重建后收据会丢失。收据不能被当作静态文件下载，所以服务启动时会自动检查 `FILES_DIR` 是否等于 `STATIC_DIR` 或在它下面。两个路径都先解析为绝对路径，再用 realpath 解析；路径尚不存在时，从最近一个已存在的上级目录解析，再接上余下的部分。命中时服务在标准错误输出 `config error: FILES_DIR must not be inside STATIC_DIR: ...`，写明两个解析后的路径，以退出码 1 退出，并且不会创建该目录。没设 `STATIC_DIR` 时，检查和应用实际提供静态文件的目录一致，即默认的 `dist/client`（相对于应用根目录）。`STATIC_DIR` 设为空字符串时不会改用默认值，而是解析为工作目录（镜像里是 `/app`），默认的 `/app/data/files` 在它下面，因此服务拒绝启动；这属于错误配置。
 - 命令行工具 `npm run cli -- bootstrap-admin --email <邮箱>` 和 `npm run cli -- reset-mfa --email <邮箱>` 也读 `DATABASE_PATH`，在容器内执行时要保证指向同一个数据库文件。第一个管理员由 `bootstrap-admin` 生成管理员注册码创建：只在没有已启用的管理员时可用，注册码只打印一次，24 小时内有效，到 `/redeem` 兑换。
+
+- **上传出错时关闭连接**（#34）：`POST /api/files` 的上传被提前中止时，例如文件超过 5 MiB（5,242,880 字节）返回 `413 file_too_large`，或 multipart 格式不对、缺少或多出 part 返回 `422 validation_failed {field:'file'}`，响应带 `Connection: close`。服务不再读取剩余的请求体，完整发出 JSON 错误后先半关闭连接（发送 FIN），约 2 秒后销毁连接。成功的上传（`201`）不受影响。建议前面的反向代理（如 Cloudflare）原样转发这个响应，不要因为连接被关闭而重试上传请求。如果代理自己的请求体大小上限低于 5 MiB，会先由代理拒绝。
 
 ## 3. 环境变量
 
@@ -37,6 +40,7 @@
 | `HOST` | 监听地址 | 否 | 镜像：`0.0.0.0`；其他情况：`127.0.0.1` |
 | `PORT` | 监听端口 | 否 | `8787` |
 | `STATIC_DIR` | 前端构建产物目录 | 否 | `dist/client` |
+| `FILES_DIR` | 收据文件目录，须在持久卷上，且不能在 `STATIC_DIR` 下面 | 否 | 数据库文件旁边的 `files` 目录；镜像：`/app/data/files` |
 
 说明：
 
@@ -82,7 +86,17 @@ docker run -d --name client-timesheet \
 
 ### 5.1 备份
 
-数据库是 WAL 模式，直接复制 `.db` 文件可能漏掉尚未合并的内容。用 `VACUUM INTO` 做在线备份，服务运行时也可以执行，得到的是一个一致的单文件。镜像里有 Node，可以直接在容器内执行：
+数据库是 WAL 模式，直接复制 `.db` 文件可能漏掉尚未合并的内容。用 `VACUUM INTO` 做在线备份，服务运行时也可以执行，得到的是一个一致的单文件。
+
+**收据文件要和数据库一起备份。** `VACUUM INTO` 只备份数据库，不包含 `FILES_DIR` 里的收据文件；数据库里的 `files` 表只记录收据的元数据和存储位置。只恢复数据库时，收据记录会指向不存在的文件。每次备份都要在同一次备份中，把数据库备份和当时的收据目录一起复制出来：
+
+```sh
+docker cp client-timesheet:/app/data/files <备份目录>/receipts-<日期>   # FILES_DIR 为默认值时
+```
+
+`FILES_DIR` 另行设置时，把源路径换成实际的收据目录。数据库备份和复制收据目录之间仍可能有新的上传，两者要尽量挨着做；也可以在停止服务后备份，得到完全一致的一份。两份一起加密后放到备份目的地。
+
+数据库备份命令如下。镜像里有 Node，可以直接在容器内执行：
 
 ```sh
 docker exec -i client-timesheet node --input-type=module - /tmp/timesheet-backup.db <<'EOF'
@@ -119,9 +133,10 @@ EOF
 
 1. 停止应用容器，避免恢复过程中有写入。
 2. 保留当前数据库文件及其 `-wal`、`-shm` 文件，另存一份，便于回退。
-3. 删除 `/app/data` 中旧的 `timesheet.db`、`timesheet.db-wal`、`timesheet.db-shm`，把解密后的备份放到 `DATABASE_PATH` 指向的位置，并确认属主是 `node` 用户。旧的 `-wal` 文件不删会与恢复的数据库不一致。
-4. 启动容器。启动时会自动执行迁移。
-5. 用管理员账号登录并抽查数据。备份之后绑定的 TOTP 依赖备份时的 `TOTP_ENC_KEY`，恢复时必须使用同一把密钥。
+3. 收据目录也要一起恢复：保留当前的 `FILES_DIR` 目录另存一份，再把同一时间点的收据备份复制回 `FILES_DIR`，确认属主是 `node` 用户，文件权限为 `0600`。数据库和收据必须来自同一次备份。
+4. 删除 `/app/data` 中旧的 `timesheet.db`、`timesheet.db-wal`、`timesheet.db-shm`，把解密后的备份放到 `DATABASE_PATH` 指向的位置，并确认属主是 `node` 用户。旧的 `-wal` 文件不删会与恢复的数据库不一致。
+5. 启动容器。启动时会自动执行迁移。
+6. 用管理员账号登录并抽查数据。备份之后绑定的 TOTP 依赖备份时的 `TOTP_ENC_KEY`，恢复时必须使用同一把密钥。
 
 ### 5.3 建议计划
 
@@ -140,4 +155,7 @@ EOF
 - [ ] 展示页默认使用独立子域名，由 Panda 在 Cloudflare 配置；应用按路径 `/s/*` 识别展示页。
 - [ ] Cloudflare 限速规则为建议项，由 Panda 配置；应用自带限频，不依赖外层。
 - [ ] 已配置每日备份，并做过一次恢复验证。
+- [ ] 备份同时包含数据库和 `FILES_DIR` 里的收据文件。
+- [ ] `FILES_DIR` 在持久卷上；收据文件权限为 `0600`。
+- [ ] 启动时没有出现 `config error: FILES_DIR must not be inside STATIC_DIR`；如果出现，把 `FILES_DIR` 移到 `STATIC_DIR` 之外。
 - [ ] 用 `bootstrap-admin` 创建第一个管理员。
