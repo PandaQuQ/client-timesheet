@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { tzTimeLabel } from "../app/tz";
 import type { RegisterResponse, Role } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { Icon } from "../components/Icon";
@@ -55,12 +56,13 @@ function roleLabel(role: Role): string {
 function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupHandoff; onCreated(res: RegisterResponse): void }) {
   const { Turnstile } = env;
   const browserTz = env.timezone();
-  const zones = browserTz && browserTz !== LEDGER_TZ ? [LEDGER_TZ, browserTz] : [LEDGER_TZ];
+  const zones = browserTz && browserTz !== LEDGER_TZ ? [browserTz, LEDGER_TZ] : [LEDGER_TZ];
   const [email, setEmail] = useState("");
   const [displayName, setDisplayName] = useState(signup.presetDisplayName);
   const [password, setPassword] = useState("");
   const [password2, setPassword2] = useState("");
-  const [timezone, setTimezone] = useState(LEDGER_TZ);
+  // B11: the default is the browser's own timezone.
+  const [timezone, setTimezone] = useState(browserTz || LEDGER_TZ);
   const [token, setToken] = useState<string | null>(null);
   const [resetSignal, setResetSignal] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -135,7 +137,7 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
           "用注册码加入：身份是 " +
           roleLabel(signup.presetRole) +
           "。" +
-          (signup.presetRole === "admin" ? "管理员注册后，要先开二步验证才能进入。" : "用邮箱登录；邮箱不会给别人看。")
+          (signup.presetRole === "admin" ? "管理员注册后，要先开两步验证才能进入。" : "用邮箱登录；邮箱不会给别人看。")
         }
       />
       <form
@@ -229,7 +231,7 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
               </option>
             ))}
           </select>
-          <div className="hint">只影响你自己看到的时间，记工时一律按伦敦时间。</div>
+          <div className="hint">只影响你自己看到的时间，记工时一律按账本时区。</div>
         </div>
         <Turnstile onToken={setToken} resetSignal={resetSignal} />
         <button type="submit" className="btn block" disabled={!ready}>
@@ -240,13 +242,13 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
   );
 }
 
-/** London wall clock for the first-clock card: "伦敦时间，12 月 13 日 周日" and "09:12". */
-export function londonClockFace(ms: number): { day: string; time: string } {
+/** Ledger wall clock for the first-clock card: "伦敦时间，12 月 13 日 周日" and "09:12" (the city follows the ledger, M3). */
+export function londonClockFace(ms: number, tz: string = LEDGER_TZ): { day: string; time: string } {
   const parts = (opts: Intl.DateTimeFormatOptions) =>
-    Object.fromEntries(new Intl.DateTimeFormat("zh-CN", { timeZone: LEDGER_TZ, ...opts }).formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
+    Object.fromEntries(new Intl.DateTimeFormat("zh-CN", { timeZone: tz, ...opts }).formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
   const d = parts({ month: "numeric", day: "numeric", weekday: "short" });
   const t = parts({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  return { day: "伦敦时间，" + d.month + " 月 " + d.day + " 日 " + d.weekday, time: t.hour + ":" + t.minute };
+  return { day: tzTimeLabel(tz) + "，" + d.month + " 月 " + d.day + " 日 " + d.weekday, time: t.hour + ":" + t.minute };
 }
 
 function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
@@ -263,7 +265,18 @@ function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
     return () => clearInterval(id);
   }, []);
   void tick;
-  const face = londonClockFace(env.serverNow());
+  // Until GET /api/me answers, the card shows only 「账本时间」 instead of a London clock face.
+  const [ledgerTz, setLedgerTz] = useState<string | null>(env.ledgerTimezone ? null : LEDGER_TZ);
+  useEffect(() => {
+    let live = true;
+    env.ledgerTimezone?.()
+      .then((tz) => live && tz && setLedgerTz(tz))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [env]);
+  const face = londonClockFace(env.serverNow(), ledgerTz ?? LEDGER_TZ);
 
   const clockIn = async () => {
     setBusy(true);
@@ -303,11 +316,17 @@ function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
   return (
     <>
       <Steps step={3} label="第一次打卡" />
-      <Head title={"欢迎，" + name} lede="打卡按伦敦时间记。下班打卡后记录就提交了，不能自己改；要改就发修改申请。" />
+      <Head title={"欢迎，" + name} lede={"打卡按" + (ledgerTz ? tzTimeLabel(ledgerTz) : "账本时间") + "记。下班打卡后记录就提交了，不能自己改；要改就发修改申请。"} />
       <div className="card">
         <div className="clock">
-          <div className="state">{face.day}</div>
-          <div className="time">{face.time}</div>
+          {ledgerTz ? (
+            <>
+              <div className="state">{face.day}</div>
+              <div className="time">{face.time}</div>
+            </>
+          ) : (
+            <div className="state">账本时间</div>
+          )}
           <div className="state">
             <b>还没上班打卡。</b>时间由系统记，精确到分钟。
           </div>

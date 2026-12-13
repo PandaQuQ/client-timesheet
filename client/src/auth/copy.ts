@@ -10,13 +10,15 @@ export const COPY = {
   invalidMfaCode: "验证码不对。",
   invalidRecoveryCode: "这个恢复码不对，或者已经用过了。",
   generic: "出了点问题，请稍后再试。",
-  mfaRequired: "请先完成二步验证，再继续。",
+  mfaRequired: "请先完成两步验证，再继续。",
   expired: "登录已过期，请重新登录。",
+  /** SPEC §12.3: after disabling, demoting, resetting the second step of or signing out yourself (M3). */
+  signedOut: "你已登出。",
   passwordResetDone: "密码已重设，所有设备已退出。请用新密码登录。",
   resetCodeNotice: "这是密码重置码，设一个新密码。",
   codeKept: "你的码仍然有效，已经帮你留着",
   inviteLink: "已从邀请链接带入注册码",
-  enrollRequired: "需要二步验证才能继续。",
+  enrollRequired: "需要两步验证才能继续。",
   // NEW: not in the SPEC
   fieldInvalid: "这一项的格式不对，请检查。",
   passkeyFailed: "通行密钥没有验证通过，请再试一次。",

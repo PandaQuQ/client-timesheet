@@ -47,7 +47,7 @@ test("02a/02c: ledes differ by role, display name is prefilled from the code", (
   const a = makeEnv();
   withHandoff(a, "admin");
   render(<RegisterPage env={a.env} />);
-  assert.ok(screen.getByText("用注册码加入：身份是 管理员。管理员注册后，要先开二步验证才能进入。"));
+  assert.ok(screen.getByText("用注册码加入：身份是 管理员。管理员注册后，要先开两步验证才能进入。"));
 });
 
 test("02b: weak and mismatching passwords are caught locally with the SPEC copy, nothing is sent", async () => {
@@ -420,4 +420,43 @@ test("register turnstile_failed: SPEC copy, the code is kept, widget reset, the 
   await screen.findByText("这个邮箱已经注册过了。");
   assert.equal(JSON.parse(t.net.calls[0].body!).turnstileToken, "tok-1");
   assert.equal(JSON.parse(t.net.calls[1].body!).turnstileToken, "tok-2");
+});
+
+test("M3: the first-clock face follows the ledger timezone", () => {
+  assert.deepEqual(londonClockFace(Date.UTC(2026, 11, 13, 9, 12, 30), "Asia/Shanghai"), { day: "上海时间，12 月 13 日 周日", time: "17:12" });
+});
+
+test("review: the timezone hint says 账本时区, not 伦敦时间", () => {
+  const t = makeEnv();
+  withHandoff(t);
+  render(<RegisterPage env={t.env} />);
+  assert.ok(screen.getByText("只影响你自己看到的时间，记工时一律按账本时区。"));
+  assert.ok(!screen.queryByText(/记工时一律按伦敦时间/));
+});
+
+test("review: the first-clock card shows only 账本时间 until /api/me returns the ledger timezone", async () => {
+  const t = makeEnv({ replies: [ok({ user, session: { state: "active" }, csrfToken: "c" })] });
+  withHandoff(t);
+  let resolve: (tz: string) => void = () => undefined;
+  t.env.ledgerTimezone = () => new Promise<string>((r) => (resolve = r));
+  render(<RegisterPage env={t.env} />);
+  await fillAccount();
+  fireEvent.click(btn("下一步"));
+  await screen.findByRole("heading", { name: "欢迎，成员 E" });
+  assert.ok(screen.getByText("账本时间"));
+  assert.ok(!screen.queryByText(/伦敦时间，/));
+  assert.ok(screen.getByText(/打卡按账本时间记。/));
+  resolve("Asia/Shanghai");
+  await screen.findByText("上海时间，12 月 13 日 周日");
+  assert.ok(!screen.queryByText("账本时间"));
+});
+
+test("review: the step 2 timezone dropdown defaults to the browser timezone (B11)", () => {
+  const t = makeEnv();
+  withHandoff(t);
+  t.env.timezone = () => "Asia/Tokyo";
+  render(<RegisterPage env={t.env} />);
+  const sel = screen.getByLabelText("时区") as HTMLSelectElement;
+  assert.equal(sel.value, "Asia/Tokyo");
+  assert.deepEqual([...sel.options].map((o) => o.value), ["Asia/Tokyo", "Europe/London"]);
 });

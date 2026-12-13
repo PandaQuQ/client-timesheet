@@ -16,6 +16,9 @@ const deps: AppDeps = {
   navigate: (hash) => {
     window.location.hash = hash;
   },
+  assign: (url) => window.location.assign(url),
+  copyText: (text) => navigator.clipboard.writeText(text),
+  origin: window.location.origin,
 };
 
 async function boot() {

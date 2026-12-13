@@ -5,64 +5,13 @@ import { APP_COPY, splitNote } from "../copy";
 import { serverToday, useEnv } from "../env";
 import { pageErrorText } from "../errors";
 import { entrySplit } from "../RecordsPage";
-import { addDays, dayLabel, fmtMinutes, localDate, rangeLabel, weekStart } from "../time";
+import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, weekStart } from "../time";
 import { Back, entryTag, LoadError, Loading, Notice, Tag } from "../ui";
 import { ADMIN_COPY } from "./copy";
+import { M3_COPY } from "./m3copy";
 import { memberEntryHref } from "./ReviewPage";
 
 export const memberHref = (userId: string) => "#/members/" + encodeURIComponent(userId);
-
-/** Minimal member list: the way into 24a until the M3 member-management screens exist. */
-export function MembersPage() {
-  const env = useEnv();
-  const [users, setUsers] = useState<UserSummary[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const load = useCallback(() => {
-    setError(null);
-    env.admin
-      .users()
-      .then((r) => setUsers(r.items.filter((u) => u.status === "active")))
-      .catch((e: unknown) => {
-        const t = pageErrorText(e);
-        if (t) setError(t);
-      });
-  }, [env]);
-  useEffect(load, [load]);
-  return (
-    <main className="shell mid">
-      <div className="head">
-        <h1>{ADMIN_COPY.membersTitle}</h1>
-        <p className="lede">{ADMIN_COPY.membersLede}</p>
-      </div>
-      {error ? (
-        <LoadError text={error} onRetry={load} />
-      ) : !users ? (
-        <Loading />
-      ) : (
-        <div className="card">
-          <ul className="list">
-            {users.map((u) => (
-              <li key={u.id}>
-                <div className="main">
-                  <span className="t">
-                    {u.displayName}
-                    {u.id === env.me.user.id ? ADMIN_COPY.you : ""}
-                  </span>
-                  <span className="s">{u.role === "admin" ? ADMIN_COPY.adminRole : "成员"}</span>
-                </div>
-                <div className="row-act">
-                  <a className="btn ghost sm" href={memberHref(u.id)}>
-                    {ADMIN_COPY.viewHours}
-                  </a>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </main>
-  );
-}
 
 type Range = "week" | "lastWeek" | "month";
 function rangeOf(r: Range, today: string): { from: string; to: string } {
@@ -118,13 +67,24 @@ export function MemberHours({ userId }: { userId: string }) {
   }, [load]);
 
   const name = data?.user?.displayName ?? "";
+  const off = data?.user?.status === "disabled";
+  const openEntry = off && data ? data.entries.find((e) => e.status === "open") : undefined;
   return (
     <main className="shell mid">
       <Back href="#/members">{ADMIN_COPY.membersTitle}</Back>
       <div className="head">
-        <h1>{name ? name + " 的工时" : "工时"}</h1>
+        <h1 className="title-tags">
+          {name ? name + " 的工时" : "工时"}
+          {off && <Tag tone="warn">{M3_COPY.disabledTag}</Tag>}
+        </h1>
         <p className="lede">{ADMIN_COPY.hoursLede}</p>
       </div>
+      {openEntry && (
+        <Notice icon="warn">
+          <b>{M3_COPY.openEntry}</b>
+          <span>{M3_COPY.openEntryDisabled}</span>
+        </Notice>
+      )}
       <div className="chips" role="group" aria-label="时间范围">
         {(
           [
@@ -177,12 +137,12 @@ export function MemberHours({ userId }: { userId: string }) {
                         {open ? <Tag tone="warn">{ADMIN_COPY.running}</Tag> : <Tag tone={tag.tone}>{tag.text}</Tag>}
                       </span>
                       <span className="s">
-                        {rangeLabel(e.startedAt, e.endedAt, env.tz)}
+                        {open && off ? hm(e.startedAt, env.tz) + " 至 " + M3_COPY.notOff : rangeLabel(e.startedAt, e.endedAt, env.tz)}
                         {e.durationMinutes != null ? "，" + fmtMinutes(e.durationMinutes) : ""}
                       </span>
-                      {split && <span className="s">{splitNote(split)}</span>}
+                      {split && <span className="s">{splitNote(split, env.tz)}</span>}
                     </div>
-                    {!open && (
+                    {(!open || off) && (
                       <div className="row-act">
                         <a className="btn ghost sm" href={memberEntryHref(userId, e.id)} aria-label={ADMIN_COPY.edit + " " + dayLabel(localDate(e.startedAt, env.tz))}>
                           {ADMIN_COPY.edit}

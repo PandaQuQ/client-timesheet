@@ -134,5 +134,65 @@ h3 { font-size: 15px; font-weight: 700; }
 .pair > .fld { min-width: 0; }
 .fld input[type="date"], .fld input[type="time"] { min-width: 0; max-width: 100%; }
 
+/* ---- M3 (member management, codes, ledger settings): layout rules from docs/wireframes/m3/m3.css ---- */
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; }
+.list .s.meta { display: flex; }
+.you { font-weight: 400; color: var(--muted); margin-left: -6px; }
+.title-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.title-tags .you { font-size: 0.7em; margin-left: -8px; }
+.list > li.faded .main { opacity: 0.6; }
+.go { display: grid; place-items: center; color: var(--muted); }
+.aside { font-size: 13px; color: var(--muted); }
+.setrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 14px; align-items: center; padding-top: 14px; border-top: 1px solid var(--line); }
+.card > h2 + .setrow { padding-top: 0; border-top: 0; }
+.setrow .txt { display: grid; gap: 2px; min-width: 0; }
+.setrow h3 { font-size: 14px; }
+.setrow .txt p { font-size: 14px; color: var(--muted); }
+.setrow .act { display: grid; justify-items: end; gap: 4px; text-align: right; }
+.sheet-title { display: grid; gap: 2px; }
+.sbody { display: grid; gap: 6px; }
+code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.big-code { font-size: 22px; font-weight: 700; color: var(--ink); }
+.l1 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.off { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fld .tz-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; align-items: center; padding: 8px 12px; text-align: left; cursor: pointer; color: var(--ink); }
+.tz-field .l1, .tz-field .iana { grid-column: 1; }
+.tz-field .go { grid-column: 2; grid-row: 1 / span 2; }
+.search { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); color: var(--muted); }
+.search input { flex: 1; min-width: 0; border: 0; background: transparent; font-size: 16px; color: var(--ink); outline: none; }
+.search input::placeholder { color: var(--muted); }
+.tzlist { list-style: none; margin: 0; padding: 0; display: grid; overflow-y: auto; max-height: 60vh; }
+.tzlist > li { border-bottom: 1px solid var(--line); }
+.tzlist > li:last-child { border-bottom: 0; }
+.tzlist .tz { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; align-items: center; padding: 10px 12px; cursor: pointer; }
+.tz .l1, .tz .iana { grid-column: 1; }
+.tz .tick { grid-column: 2; grid-row: 1 / span 2; color: var(--navy); }
+.tzlist .tz.on { background: var(--info-bg); border-radius: 10px; }
+.whatif { display: grid; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line); }
+.whatif .diff .v { font-size: 15px; }
+.whatif .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.affects { margin: 0; display: grid; gap: 12px; }
+.affects dt { font-weight: 600; }
+.affects dd { margin: 0; font-size: 14px; color: var(--muted); }
+.audit .iana, .audit .tzchg { display: block; }
+.entries .list a.row-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.entries .main { display: grid; gap: 2px; }
+.tz-field:focus-visible, .search:focus-within, .tzlist .tz:focus-visible { outline: 2px solid var(--navy-2); outline-offset: 2px; }
+.tz-field:active, .tzlist .tz:active { opacity: 0.85; }
+@media (max-width: 719px) {
+  .dialog .actions.end .copywrap { flex: 1 1 auto; }
+  .copywrap > .btn { width: 100%; }
+  .setrow { grid-template-columns: minmax(0, 1fr); }
+  .setrow .act { justify-items: start; text-align: left; }
+  .dialog .actions.end { justify-content: stretch; }
+  .dialog .actions.end .btn { flex: 1 1 auto; }
+}
+.seg > button { border: 0; background: transparent; color: inherit; font: inherit; }
+.seg > a { text-decoration: none; color: inherit; }
+
+/* M3 copy button: tick + 「已复制」 for 2s; failure line under the button */
+.copywrap { display: inline-flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; }
+.copyfail { display: block; max-width: 220px; }
+
 /* Two parts of one line, separated by a gap instead of a middle dot. */
-.dotsep::before { content: ""; display: inline-block; width: 0.6em; }
+.gap-sep::before { content: ""; display: inline-block; width: 0.6em; }
