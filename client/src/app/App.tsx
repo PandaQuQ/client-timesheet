@@ -10,6 +10,7 @@ import { CodesPage, codesKind } from "./admin/Codes";
 import { MemberHours } from "./admin/MemberHours";
 import { MemberDetail, MembersPage } from "./admin/Members";
 import { SettingsPage } from "./admin/Settings";
+import { SharePagesPage } from "./admin/SharePages";
 import { pendingCount, usePendingCount } from "./admin/pending";
 import { ReviewPage } from "./admin/ReviewPage";
 import { ClockPage } from "./ClockPage";
@@ -34,7 +35,8 @@ export type Route =
   | { name: "memberEntry"; userId: string; entryId: string }
   | { name: "memberManage"; userId: string }
   | { name: "codes"; kind: "signup" | "password_reset" }
-  | { name: "settings" };
+  | { name: "settings" }
+  | { name: "sharePages" };
 
 /**
  * Client routes live in the hash: the server only serves the app HTML at "/" (server/security-headers.ts
@@ -50,6 +52,7 @@ export function parseRoute(hash: string): Route {
   if (parts[0] === "review") return { name: "review" };
   if (parts[0] === "codes") return { name: "codes", kind: codesKind(hash) };
   if (parts[0] === "settings") return { name: "settings" };
+  if (parts[0] === "share-pages") return { name: "sharePages" };
   if (parts[0] === "members") {
     if (parts[1] && parts[2] === "entries" && parts[3]) return { name: "memberEntry", userId: parts[1], entryId: parts[3] };
     if (parts[1] && parts[2] === "manage") return { name: "memberManage", userId: parts[1] };
@@ -58,7 +61,7 @@ export function parseRoute(hash: string): Route {
   return { name: "clock" };
 }
 
-const ADMIN_ROUTES = new Set<Route["name"]>(["review", "members", "member", "memberEntry", "memberManage", "codes", "settings"]);
+const ADMIN_ROUTES = new Set<Route["name"]>(["review", "members", "member", "memberEntry", "memberManage", "codes", "settings", "sharePages"]);
 
 const EMPLOYEE_NAV = [
   { href: "#/", label: "今天", match: ["clock"] },
@@ -68,7 +71,7 @@ const EMPLOYEE_NAV = [
 /** Admin: 打卡 (10e), 成员 (24a/25a), 审批 (23a-d). Codes and share pages arrive with M3/M4. */
 const ADMIN_NAV = [
   { href: "#/", label: "打卡", match: ["clock"] },
-  { href: "#/members", label: "成员", match: ["members", "member", "memberEntry", "memberManage", "codes", "settings"] },
+  { href: "#/members", label: "成员", match: ["members", "member", "memberEntry", "memberManage", "codes", "settings", "sharePages"] },
   { href: "#/review", label: "审批", match: ["review"], badge: true },
 ];
 
@@ -92,6 +95,7 @@ export function Shell({ env, route }: { env: AppEnv; route: Route }) {
   else if (isAdmin && route.name === "memberManage") page = <MemberDetail key={route.userId} userId={route.userId} />;
   else if (isAdmin && route.name === "codes") page = <CodesPage kind={route.kind} />;
   else if (isAdmin && route.name === "settings") page = <SettingsPage />;
+  else if (isAdmin && route.name === "sharePages") page = <SharePagesPage />;
   else if (isAdmin && route.name === "memberEntry") page = <EditEntry userId={route.userId} entryId={route.entryId} />;
   else if (isAdmin) page = <ClockPage />;
   else if (route.name === "records") page = <RecordsPage />;

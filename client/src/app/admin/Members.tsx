@@ -7,6 +7,8 @@ import { localDate, stampLabel } from "../time";
 import { tzDisplayName } from "../tz";
 import { Back, FieldMessage, LoadError, Loading, Notice, Tag } from "../ui";
 import { CreateCodeSheet, codesHref } from "./Codes";
+import { sharePagesHref } from "./SharePages";
+import { SHARE_COPY } from "../../share/copy";
 import { memberHref } from "./MemberHours";
 import {
   demoteTitle,
@@ -135,6 +137,17 @@ export function MembersPage() {
               <span className="main">
                 <span className="t">{M3_COPY.settingsEntry}</span>
                 <span className="s">{ledgerTzEntryLine(tzDisplayName(env.tz).city)}</span>
+              </span>
+              <span className="go">
+                <ChevR />
+              </span>
+            </a>
+          </li>
+          <li>
+            <a className="row-link" href={sharePagesHref}>
+              <span className="main">
+                <span className="t">{SHARE_COPY.entry}</span>
+                <span className="s">{SHARE_COPY.entryLine}</span>
               </span>
               <span className="go">
                 <ChevR />
