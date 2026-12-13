@@ -2,7 +2,7 @@
 
 仓库：`PandaQuQ/client-timesheet`（private）。
 
-状态：本版同步到后端契约 v1.5（#28，合入 main 的提交待填，契约文档 sha256 前 12 位待填；目标值为 `5bef3c46a12a`（#28 当前 head `4a17b27`），待 #28 最终合入后确认，见 [docs/contract.md](contract.md)），此前同步到 v1.4（#23，已合入 main `506d307`，契约文档 sha256 前 12 位 `096b4e79a876`）以及 v1.2、v1.3；并合入 UI 线框（见 §12）。契约 §11 各项经 PM 审阅同意；原 3 个待定项按默认冻住；此前 SPEC 与契约的差异已由 PM 逐条定案。字段级细节以 `docs/contract.md` 为准。
+状态：本版同步到后端契约 v1.5（#28，已合入 main `8c37d80`，契约文档 sha256 前 12 位 `5bef3c46a12a`，见 [docs/contract.md](contract.md)），此前同步到 v1.4（#23，已合入 main `506d307`，契约文档 sha256 前 12 位 `096b4e79a876`）以及 v1.2、v1.3；并合入 UI 线框（见 §12）。契约 §11 各项经 PM 审阅同意；原 3 个待定项按默认冻住；此前 SPEC 与契约的差异已由 PM 逐条定案。字段级细节以 `docs/contract.md` 为准。
 
 ## 1. 范围
 
@@ -178,7 +178,7 @@ v1.3：重置码默认 24 小时有效，最长 72 小时。同一用户同一�
 - 报销类别和收据元数据（v1.5）：`POST /api/reimbursements` 必填 `category: 'transport' | 'meals' | 'lodging' | 'supplies' | 'other'`，缺失或不在枚举内返回 `422 validation_failed {field:'category'}`。所有返回报销的接口都带 `category`（不为空）和 `receipt: {mime, sizeBytes} | null`。`receipt` 是所附收据文件的类型和大小：`receiptFileId` 为 `null` 时 `receipt` 为 `null`；`mime` 是 `image/jpeg`、`image/png`、`image/webp`、`application/pdf` 之一；`sizeBytes` 是字节数。客户端提供的文件名仍然不存储、不返回。
 - 幂等键（v1.4）：`Idempotency-Key` 为 1–128 个字符，只含 `[A-Za-z0-9_-]`，UUID 满足要求；缺失或格式不符都返回 `400 idempotency_key_required`。
 - 管理员直接修改不经申请，必须填原因，写审计；若该记录上有 pending 申请，申请不会自动处理，之后批准会因 `target_changed` 失败。
-- 空的管理员修改（v1.5）：`PATCH /api/admin/time-entries/:id` 和 `PATCH /api/admin/reimbursements/:id` 的请求体里如果没有任何可改字段（工时：`startedAt`、`endedAt`、`project`、`note`；报销：§5.5 白名单里的字段），只有 `reason`（以及工时的 `expectedVersion`），返回 `422 validation_failed {field:'body'}`。与 §5.5 修改申请的规则（diff 必须至少改动一个值）一致：如果带上来的可改字段与当前值比较后都没变，也算空 PATCH，返回同样的 `422 validation_failed {field:'body'}`，目标不变，不写审计行。如果至少有一个字段的值真的变了，只更新真正变了的字段，审计的 before/after 也只记录这些字段。
+- 空的管理员修改（v1.5）：`PATCH /api/admin/time-entries/:id` 和 `PATCH /api/admin/reimbursements/:id` 的请求体里如果没有任何可改字段（工时：`startedAt`、`endedAt`、`project`、`note`；报销：§5.5 白名单里的字段），只有 `reason`（以及工时的 `expectedVersion`），返回 `422 validation_failed {field:'body'}`。与 §5.5 修改申请的规则（diff 必须至少改动一个值）一致：如果带上来的可改字段与当前值比较后都没变，也算空 PATCH，返回同样的 `422 validation_failed {field:'body'}`，目标不变，不写审计行。如果至少有一个字段的值真的变了，只更新真正变了的字段，审计的 before/after 也只记录这些字段。审计也记派生字段（`durationMinutes`、`status`），但只在其值真的变了时才记；例如时间改了但时长没变，就不记 `durationMinutes`。这属于契约「只记录真正变了的字段」的范围。例：给进行中（open）的记录补上 `endedAt`，审计记 `endedAt`、`status`（open→closed）和 `durationMinutes`；只改 `note`，审计只记 `note`。
 - 总计的 `userIds`（v1.5）：`GET /api/admin/totals` 的 `userIds` 里有不存在的用户 id 时，返回 `422 validation_failed {field:'userIds'}`；省略 `userIds` 表示统计全部用户。
 - 修改申请的审计归属（v1.5）：修改申请的审计行（`change_request.created/withdrawn/approved/rejected`）挂在目标记录上：`target_kind` 和 `target_id` 是那条工时记录或报销，不是修改申请本身；修改申请的 id 写在 `meta.change_request_id` 里。这样按 `targetKind`/`targetId` 查审计日志时，一条记录的历史（包括针对它的修改申请）是完整的（契约 §1.10）。
 
