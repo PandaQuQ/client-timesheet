@@ -23,6 +23,8 @@ export const keys = {
   loginIp: (ipKey: string) => "login:ip:" + ipKey,
   mfaUser: (userId: string) => "mfa:user:" + userId,
   codeIp: (ipKey: string) => "code:ip:" + ipKey,
+  /** Contract 1.9 and 8: every 404 on GET /api/share/:token. */
+  shareIp: (ipKey: string) => "share:ip:" + ipKey,
 };
 
 interface Row {

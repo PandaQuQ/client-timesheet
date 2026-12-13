@@ -41,7 +41,7 @@ test("02a/02c: ledes differ by role, display name is prefilled from the code", (
   assert.ok(screen.getByText("第 2 步，共 3 步"));
   assert.ok(screen.getByText("用注册码加入：身份是 员工。用邮箱登录；邮箱不会给别人看。"));
   assert.equal((screen.getByLabelText("显示名") as HTMLInputElement).value, "成员 E");
-  assert.equal((screen.getByLabelText("时区") as HTMLSelectElement).value, "Europe/London");
+  assert.equal(screen.getByLabelText("时区").querySelector(".tzsel-iana")!.textContent, "Europe/London");
   assert.equal(btn("下一步").disabled, true);
   cleanup();
   const a = makeEnv();
@@ -456,7 +456,62 @@ test("review: the step 2 timezone dropdown defaults to the browser timezone (B11
   withHandoff(t);
   t.env.timezone = () => "Asia/Tokyo";
   render(<RegisterPage env={t.env} />);
-  const sel = screen.getByLabelText("时区") as HTMLSelectElement;
-  assert.equal(sel.value, "Asia/Tokyo");
-  assert.deepEqual([...sel.options].map((o) => o.value), ["Asia/Tokyo", "Europe/London"]);
+  const sel = screen.getByLabelText("时区");
+  assert.equal(sel.querySelector(".tzsel-iana")!.textContent, "Asia/Tokyo");
+  fireEvent.click(sel);
+  assert.deepEqual(
+    screen.getAllByRole("option").map((o) => o.querySelector(".tzsel-iana")!.textContent),
+    ["Asia/Tokyo", "Europe/London"],
+  );
 });
+
+test("follow-up: every step 2 timezone option shows the city name, with the current-spelling IANA name below", () => {
+  const t = makeEnv();
+  withHandoff(t);
+  t.env.timezone = () => "Asia/Calcutta";
+  render(<RegisterPage env={t.env} />);
+  const sel = screen.getByLabelText("时区");
+  assert.equal(sel.querySelector(".tzsel-city")!.textContent, "加尔各答");
+  assert.equal(sel.querySelector(".tzsel-iana")!.textContent, "Asia/Kolkata");
+  fireEvent.click(sel);
+  const opts = screen.getAllByRole("option");
+  assert.deepEqual(
+    opts.map((o) => [o.querySelector(".tzsel-city")!.textContent, o.querySelector(".tzsel-iana")!.textContent]),
+    [
+      ["加尔各答", "Asia/Kolkata"],
+      ["伦敦", "Europe/London"],
+    ],
+  );
+  assert.equal(opts[0].getAttribute("aria-selected"), "true");
+  fireEvent.click(opts[1]);
+  assert.ok(!screen.queryByRole("listbox"));
+  assert.equal(screen.getByLabelText("时区").querySelector(".tzsel-city")!.textContent, "伦敦");
+});
+
+test("follow-up: the chosen timezone from the listbox is sent on register", async () => {
+  const t = makeEnv({ replies: [ok({ user, session: { state: "active" }, csrfToken: "c" })] });
+  withHandoff(t);
+  t.env.timezone = () => "Asia/Tokyo";
+  render(<RegisterPage env={t.env} />);
+  await fillAccount();
+  fireEvent.click(screen.getByLabelText("时区"));
+  fireEvent.click(screen.getAllByRole("option")[1]);
+  fireEvent.click(btn("下一步"));
+  await screen.findByRole("heading", { name: "欢迎，成员 E" });
+  assert.equal(JSON.parse(t.net.calls[0].body!).timezone, "Europe/London");
+});
+
+test("follow-up: when /api/me fails after registering, the first-clock card shows the calm generic notice", async () => {
+  const t = makeEnv({ replies: [ok({ user, session: { state: "active" }, csrfToken: "c" })] });
+  withHandoff(t);
+  t.env.ledgerTimezone = () => Promise.reject(new Error("boom requestId abc"));
+  render(<RegisterPage env={t.env} />);
+  await fillAccount();
+  fireEvent.click(btn("下一步"));
+  await screen.findByRole("heading", { name: "欢迎，成员 E" });
+  await screen.findByText("出了点问题，请稍后再试。");
+  assert.ok(screen.getByText("账本时间"));
+  assert.ok(!screen.queryByText(/boom|requestId/));
+  assert.ok(btn("上班打卡"));
+});
+
