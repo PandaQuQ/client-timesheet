@@ -1,7 +1,7 @@
-# client-timesheet 后端数据模型与 API 契约（v1.6）
+# client-timesheet 后端数据模型与 API 契约（v1.7）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
-状态：**v1.6**（待 PM 审批；在 v1.5 基础上为 M3 账本时区设置和成员管理只增不改补充规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
+状态：**v1.7**（待 PM 审批；在 v1.6 基础上为 M3 成员管理和展示页时区只增不改补充规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
 
 **v1.1 变更**（只增不改，PM 2026-12-13 批准）：
 1. `429 too_many_attempts` 的所有返回都带响应头 `Retry-After`（秒）和 `details.retryAfterSeconds`（整数）；通用提示文案不变。
@@ -62,6 +62,14 @@
 8. **停用成员的影响**：停用不会关闭进行中的打卡，也不会改变待处理的修改申请和报销；管理员可以给停用成员代建工时；给停用成员签发密码重置码返回 `422 validation_failed {field:'status'}`。总计和列表包含停用成员（见 §5.2、§5.6）。
 9. **对自己的安全操作**：管理员可以对自己重置二步、撤销会话，结果是自己被登出（见 §5.2）。
 10. **注册码列表按类型过滤**：`GET /api/registration-codes` 增加可选参数 `kind=signup|password_reset`，非法值返回 `422 validation_failed {field:'kind'}`（见 §5.2）。
+**v1.7 变更**（只增不改，M3；PM 2026-12-13 定了 UI姐提出的契约缺口 B1–B11）：
+1. **B1 设置审计的 before/after**：`settings.ledger_timezone_changed` 的 `before`/`after` 为 `{ledgerTimezone}` 的旧值和新值（规范化后的名字），与 v1.6 第 3 项一致，不变（见 §1.10、§5.6）。
+2. **B2 管理员重置二步**：`POST /api/users/:id/mfa/reset` 清除目标用户的 TOTP 验证器、全部通行密钥和恢复码，并撤销该用户的全部会话，返回 `204`。目标是管理员时，下次登录进入 `enroll_required`；目标是员工时，员工的二步是可选的，下次登录直接进入 `active`，不要求绑定。目标本来没有任何二步（没有 TOTP、没有未撤销的通行密钥、没有恢复码）时，仍返回 `204`，但不写 `mfa.reset_by_admin` 审计行（见 §3.1、§5.2）。
+3. **B3 已停用成员改角色**：`PATCH /api/users/:id` 对已停用的成员提交与当前不同的 `role` 时，返回 `422 validation_failed {field:'status'}`，不修改任何字段（见 §5.2）。
+4. **B4 成员修改的响应**：`PATCH /api/users/:id` 成功时返回 `200`，响应体是修改后的 `UserSummary`（见 §5.2）。
+5. **B5 `UserSummary` 增加 `hasOpenEntry`**：`UserSummary` 增加必填字段 `hasOpenEntry: boolean`，表示该成员当前有一条进行中的打卡（`status='open'`，即 `ended_at` 为空且未作废）。`GET /api/users` 的列表项和 `PATCH /api/users/:id` 的响应都带这个字段（见 §5.2）。
+6. **B7 对自己的操作**：管理员对自己重置二步、撤销会话或停用自己时，先返回成功响应（`204` 或 `200`），会话在响应之后失效；调用者的下一个请求返回 `401 unauthenticated`（见 §5.2）。
+7. **B11 展示页时区和 `users.timezone`**：展示页页头的 `timezone` 是当前账本时区 `settings.ledger_timezone`，按 D4 追溯，改账本时区后展示页页头和汇总都按新时区。`users.timezone` 保留为保留字段，只影响该用户自己界面的默认显示，M3 起不参与按天划分和任何汇总（见 §6.2、§7）。
 ## 0. 已定事项与约定
 
 | 项 | 定案 |
@@ -250,7 +258,7 @@
 | 展示链接 | `share.created`、`share.revoked`、`share.updated` |
 | 设置 | `settings.ledger_timezone_changed` |
 
-**v1.6**：`settings.ledger_timezone_changed` 的 `before`/`after` 为 `{ledgerTimezone}` 的旧值和新值（规范化后的名字）；新值和当前值相同时不写。该 action 加入 v1.5 第 12 项的 `action` 枚举和 `AUDIT_ACTIONS`。
+**v1.6**：`settings.ledger_timezone_changed` 的 `before`/`after` 为 `{ledgerTimezone}` 的旧值和新值（规范化后的名字）；新值和当前值相同时不写。该 action 加入 v1.5 第 12 项的 `action` 枚举和 `AUDIT_ACTIONS`。**v1.7（B1）**：这一形状不变。**v1.7（B2）**：`POST /api/users/:id/mfa/reset` 的目标本来没有任何二步时，不写 `mfa.reset_by_admin`（见 §5.2）。
 
 **v1.5**：修改申请的审计行（`change_request.created/withdrawn/approved/rejected`）挂在目标记录上：`target_kind` 和 `target_id` 是那条工时记录或报销（`time_entry` 或 `reimbursement`），不是修改申请本身；修改申请的 id 写在 `meta.change_request_id` 里。这样按 `targetKind`/`targetId` 查审计日志时，一条记录的历史（包括针对它的修改申请）是完整的。
 
@@ -298,7 +306,7 @@
 RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_KEY` 加密入库；同一步长的码只能用一次（`last_used_step`）。
 绑定：`POST /api/auth/totp/enroll` → 返回 `secret` 和 `otpauthUri`（二维码由前端本地生成，不引第三方）；`POST /api/auth/totp/confirm` {code} → 置 confirmed_at，若这是第一种二步则同时返回 10 个恢复码（明文仅此一次）。
 登录验证：`POST /api/auth/mfa/totp` {code}；恢复码：`POST /api/auth/mfa/recovery` {code}（用掉即作废）。
-移除：`DELETE /api/auth/totp` 需当前密码。**v1.3**：当前密码放在 JSON body `{currentPassword}` 里（`Content-Type: application/json`，照常带 CSRF）。管理员重置他人二步：`POST /api/users/:id/mfa/reset`（撤销其会话，下次登录进 `enroll_required`，写审计）。
+移除：`DELETE /api/auth/totp` 需当前密码。**v1.3**：当前密码放在 JSON body `{currentPassword}` 里（`Content-Type: application/json`，照常带 CSRF）。管理员重置他人二步：`POST /api/users/:id/mfa/reset`（撤销其会话，下次登录进 `enroll_required`，写审计）。**v1.7**：清除的内容和员工的情况见 §5.2 的 v1.7 说明；目标本来没有任何二步时不写审计。
 
 ### 3.2 Passkey（WebAuthn，一期做，作为第二因素）
 `WEBAUTHN_RP_ID`、`WEBAUTHN_ORIGIN` 由环境变量配置；挑战存 `auth_challenges`（5 分钟、一次性）；`userVerification: required`；校验 `sign_count` 与 origin/rpId；凭据可命名、可撤销；换域名会使 passkey 失效，所以主机名要在上线前定。
@@ -372,8 +380,8 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 ### 5.2 成员与注册码（M1）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
-| GET /api/users | admin | `?status=&role=&limit=&cursor=` | `{items:[{id,email,displayName,role,status,mfaEnrolled,createdAt}], nextCursor}`。**v1.3**：仅管理员；员工调用返回 `404 not_found`，员工看自己的资料走 `GET /api/me` |
-| PATCH /api/users/:id | admin | `{role?, status?, displayName?}` | 用户对象；**`409 last_admin`**：此操作会让 active 管理员数变成 0（包括停用或降级自己）；检查与写入在同一 `BEGIN IMMEDIATE` 事务内；**v1.1** `409 display_name_taken` |
+| GET /api/users | admin | `?status=&role=&limit=&cursor=` | `{items:[{id,email,displayName,role,status,mfaEnrolled,createdAt}], nextCursor}`。**v1.7**：列表项是 `UserSummary`，增加 `hasOpenEntry`。**v1.3**：仅管理员；员工调用返回 `404 not_found`，员工看自己的资料走 `GET /api/me` |
+| PATCH /api/users/:id | admin | `{role?, status?, displayName?}` | 用户对象（**v1.7**：即修改后的 `UserSummary`）；**`409 last_admin`**：此操作会让 active 管理员数变成 0（包括停用或降级自己）；检查与写入在同一 `BEGIN IMMEDIATE` 事务内；**v1.1** `409 display_name_taken` |
 | POST /api/users/:id/mfa/reset、/sessions/revoke | admin | — | `204` |
 | POST /api/users/:id/password-reset-code | admin | `{expiresInHours?}` | `201 {code, expiresAt}`（明文一次）。**v1.3**：默认 24 小时，最长 72 小时；签发时撤销该用户旧的有效重置码，每个写 `regcode.revoked` |
 | POST /api/registration-codes | admin | `{presetRole?, presetDisplayName?, expiresInHours?(默认72,≤720), note?}` | `201 {id, code, expiresAt}`，**code 仅此一次**；**v1.1** 给了 `presetDisplayName` 且与任一用户（含已停用）的显示名重复 → `409 display_name_taken` |
@@ -391,6 +399,14 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 - `POST /api/users/:id/password-reset-code`：目标成员已停用时，返回 `422 validation_failed {field:'status'}`。
 - `POST /api/users/:id/mfa/reset` 和 `POST /api/users/:id/sessions/revoke` 可以对调用者自己使用，结果是自己被登出。
 - `GET /api/registration-codes` 增加可选参数 `kind`，取值 `signup` 或 `password_reset`，只返回该类型的码；可以和 `status` 同时使用；其他值返回 `422 validation_failed {field:'kind'}`。撤销已撤销、已用或已过期的码返回 `409 code_not_active`。
+
+**v1.7 新增（M3 成员管理，PM 2026-12-13 定）**：
+- `UserSummary` = `{id, email, displayName, role, status, mfaEnrolled, createdAt, hasOpenEntry}`。`hasOpenEntry` 是必填的布尔值，该成员当前有一条进行中的打卡（`time_entries.status='open'`，即 `ended_at` 为空且未作废）时为 `true`，否则为 `false`。`GET /api/users` 的每个列表项和 `PATCH /api/users/:id` 的响应都是 `UserSummary`。
+- `PATCH /api/users/:id` 成功返回 `200`，响应体是修改后的 `UserSummary`，包括提交的值和当前值全部相同、没有写审计的情况。
+- `PATCH /api/users/:id`：目标成员当前已停用，且请求里的 `role` 与当前 `role` 不同时，返回 `422 validation_failed {field:'status'}`，不修改任何字段，也不写审计。同一个请求里同时把 `status` 改为 `active` 并改 `role` 时，目标在修改前仍是停用状态，同样返回这个 `422`；要先恢复，再改角色。请求里的 `role` 与当前相同时不算改角色，照常处理。
+- `POST /api/users/:id/mfa/reset`：清除目标用户的 TOTP 验证器、全部通行密钥（标记撤销）和全部恢复码，并撤销该用户的全部会话，返回 `204`。目标是管理员时，`mfa_required` 为 1，下次登录进入 `enroll_required`，必须先绑定二步。目标是员工时，员工的二步是可选的（§11 第 4 项），下次登录按 §3 的登录流程直接进入 `active`，不要求绑定，员工可以之后自己再绑定。
+- `POST /api/users/:id/mfa/reset`：目标本来没有任何二步（没有 TOTP、没有未撤销的通行密钥、没有恢复码）时，仍返回 `204`，仍撤销该用户的全部会话，但不写 `mfa.reset_by_admin` 审计行；如果这次撤销了会话，`user.sessions_revoked` 照常写。目标原有任何一种二步时，照常写 `mfa.reset_by_admin`。
+- 对自己的操作：管理员对自己调用 `POST /api/users/:id/mfa/reset`、`POST /api/users/:id/sessions/revoke`，或用 `PATCH /api/users/:id` 停用自己时，服务端先完成写入并返回成功响应（前两个是 `204`，停用是 `200` 和修改后的 `UserSummary`），该管理员的会话（包括当前会话）在响应之后失效；调用者的下一个请求返回 `401 unauthenticated`。
 
 **v1.2 新增** registrationCode JSON（列表项）：`{id, kind, status, targetUserId, presetRole, presetDisplayName, note, expiresAt, createdBy, createdAt, usedAt, usedBy, revokedAt, revokedBy}`。
 - `kind`：`'signup' | 'password_reset'`；`targetUserId` 仅重置码非 null。
@@ -581,6 +597,8 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 - `PATCH /api/share-pages/:id` 返回更新后的同一个 sharePage。
 
 ### 6.2 `GET /api/share/:token`（匿名、只读）
+
+**v1.7（B11）**：响应里页头的 `page.timezone` 是当前账本时区 `settings.ledger_timezone`。修改账本时区后，已分享出去的展示页的 `page.timezone` 和汇总都按新时区计算（按 D4 追溯）。
 - 无会话、无 cookie、无 CSRF；只响应 GET/HEAD；只返回创建时选定的成员和区间。
 - 响应里**没有任何金额字段**（也没有邮箱、userId、备注、报销、审计）。成员用页内临时 `key`（如 `u1`）代替真实 ID，显示用 `displayName`。
 - 未知、已撤销、已过期的 token **同一个** `404`：相同状态码、相同 JSON 体 `{"error":{"code":"not_found","message":"链接无效或已撤销"}}`、相同响应头，处理耗时也不应可区分（统一走一次索引查询后再判断）。
@@ -627,7 +645,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 |---|---|
 | 存储 | 全部 UTC ISO（秒固定 00）；日期字段（expense_date、区间）为纯日期串，不带时区 |
 | 账本时区 | `settings.ledger_timezone`，默认 `Europe/London`；所有「按天」归属、区间解释、展示页汇总都用它 |
-| 用户时区 | `users.timezone`，仅用于该用户自己界面的显示默认；不影响任何汇总 |
+| 用户时区 | `users.timezone`，仅用于该用户自己界面的显示默认；不影响任何汇总。**v1.7（B11）**：保留字段，M3 起不参与按天划分和任何汇总 |
 | 区间 | `from`/`to` 为账本本地日期，**含首尾**；列表接口和展示页同规则；非法（from>to、>366 天）→ `400 range_invalid`；**v1.4**：列表接口的 `from`、`to` 各自可选，只有两个都给时才检查 |
 | 跨午夜 | 一条 22:00–02:00 的记录在汇总里**拆成两天**（前一天 120 分钟 + 后一天 120 分钟）；记录本身仍是一条，`totalMinutes` 不变 |
 | 夏令时 | 切分按本地午夜的瞬时点，不按「+24 小时」；转冬令时当天 25 小时，夏令时当天 23 小时 |

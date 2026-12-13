@@ -2,7 +2,7 @@
 
 仓库：`PandaQuQ/client-timesheet`（private）。
 
-状态：本版同步到后端契约 v1.5（#28，已合入 main `8c37d80`；#31，已合入 main `0a74689`；#37，已合入 main `47f537e`；契约文档 sha256 前 12 位 `8266104edbc6`，见 [docs/contract.md](contract.md)），此前同步到 v1.4（#23，已合入 main `506d307`，契约文档 sha256 前 12 位 `096b4e79a876`）以及 v1.2、v1.3；并合入 UI 线框（见 §12）。契约 §11 各项经 PM 审阅同意；原 3 个待定项按默认冻住；此前 SPEC 与契约的差异已由 PM 逐条定案。字段级细节以 `docs/contract.md` 为准。
+状态：本版同步到后端契约 v1.5（#28，已合入 main `8c37d80`；#31，已合入 main `0a74689`；#37，已合入 main `47f537e`；契约文档 sha256 前 12 位 `393a41dac4c4`，见 [docs/contract.md](contract.md)），此前同步到 v1.4（#23，已合入 main `506d307`，契约文档 sha256 前 12 位 `096b4e79a876`）以及 v1.2、v1.3；并合入 UI 线框（见 §12）。契约 §11 各项经 PM 审阅同意；原 3 个待定项按默认冻住；此前 SPEC 与契约的差异已由 PM 逐条定案。字段级细节以 `docs/contract.md` 为准。
 
 ## 1. 范围
 
