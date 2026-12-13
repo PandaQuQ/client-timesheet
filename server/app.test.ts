@@ -76,10 +76,14 @@ test("HTML entries accept GET and HEAD only", async () => {
   assert.equal(post.headers.get("allow"), "GET, HEAD");
 });
 
-test("/api is a stub 404 with no-store and still carries the base headers", async () => {
-  const res = await get("/api/me");
+test("/api: unknown routes are 404 JSON, /api/me without a session is 401; both no-store with the base headers", async () => {
+  const res = await get("/api/nope");
   assert.equal(res.status, 404);
   assert.equal(res.headers.get("cache-control"), "no-store");
   assert.equal(res.headers.get("x-content-type-options"), "nosniff");
   assert.equal(((await res.json()) as { error: { code: string } }).error.code, "not_found");
+  const me = await get("/api/me");
+  assert.equal(me.status, 401);
+  assert.equal(me.headers.get("cache-control"), "no-store");
+  assert.equal(((await me.json()) as { error: { code: string } }).error.code, "unauthenticated");
 });

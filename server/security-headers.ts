@@ -78,3 +78,6 @@ export function htmlHeaders(entry: Entry): Record<string, string> {
   }
   return h;
 }
+
+/** Extra headers on every /api response: JSON is never cached (sessions, CSRF tokens, one-time codes). */
+export const API_HEADERS: Record<string, string> = { "Cache-Control": "no-store" };
