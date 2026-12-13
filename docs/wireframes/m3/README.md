@@ -66,10 +66,13 @@ uv run --with playwright --with pillow python docs/wireframes/m3/render.py
 - 时区选项：城市和偏移是两个分开的元素，中间不加分隔符；下面一行灰色小字是 IANA 名，用现行拼法显示（`Europe/Kyiv`、`Asia/Kolkata`），存的值不变。
 - 自己的账号页（20d-self、20d-last-admin、20b）不显示「生成重置码」（B8：界面不放入口）。
 
+- UI ruling 2026-12-13：20d-disabled 不显示「强制下线」这一行，已停用的成员没有会话。
+- UI ruling 2026-12-13: 两步验证 everywhere; SPEC to follow. Screens say 「两步验证」 even where SPEC §12.3 still says 「二步验证」.
+
 ## 线框里 SPEC 没写死、由 UI 补的地方
 
 - 21b 的标题沿用 21a 的「添加成员：生成注册码」，「只显示这一次」放在提示条里，跟 20c 一致。
 - 24b 进行中那一行写「09:00 至 还没下班」。
 - 29b 例子的说明句「一段班次：伦敦时间 12-09 18:00 至次日 02:00，8h。」和「按伦敦分天」「按上海分天」两个小标签。
 - 29e「最近的修改」那一行上面的时间和操作人。
-- 登录和安全里三行的小标题「二步验证」「强制下线」「重置码」。
+- 登录和安全里三行的小标题「两步验证」「强制下线」「重置码」。

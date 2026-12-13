@@ -95,7 +95,7 @@ const MEMBERS = {
   D: { name: "成员 D", email: "d@example.test", role: "admin", mfa: "pending", joined: "2026-12-10" },
   E: { name: "成员 E", email: "e@example.test", role: "employee", mfa: "off", joined: "2026-11-12", disabled: true },
 };
-const MFA_LIST = { on: "二步验证已开启", off: "没开二步验证", pending: "二步验证待设置" };
+const MFA_LIST = { on: "两步验证已开启", off: "没开两步验证", pending: "两步验证待设置" };
 const MFA_DETAIL = { on: "已开启。重置后他要重新设置。", off: "没开。", pending: "待设置。他下次登录要先设好。" };
 
 function membersPage() {
@@ -137,11 +137,11 @@ function memberDetail(k, o = {}) {
   else roleBody = "<p>升为管理员后，下次登录要先设好两步验证。</p>" + '<div class="actions">' + btn("设为管理员", "ghost sm") + "</div>";
   const role = '<section class="card"><h2>角色</h2>' + roleBody + "</section>";
   const setrow = (h, p, act) => '<div class="setrow"><div class="txt"><h3>' + h + "</h3>" + p + "</div>" + act + "</div>";
-  const mfaAct = m.mfa === "off" ? '<div class="act">' + btn("重置两步验证", "danger sm", off) + '<span class="aside">他还没开二步验证。</span></div>' : '<div class="act">' + btn("重置两步验证", "danger sm") + "</div>";
+  const mfaAct = m.mfa === "off" ? '<div class="act">' + btn("重置两步验证", "danger sm", off) + '<span class="aside">他还没开两步验证。</span></div>' : '<div class="act">' + btn("重置两步验证", "danger sm") + "</div>";
   const security =
     '<section class="card"><h2>登录和安全</h2>' +
-    setrow("二步验证", "<p>" + MFA_DETAIL[m.mfa] + "</p>", mfaAct) +
-    setrow("强制下线", "<p>他会在所有设备上退出。</p>", '<div class="act">' + btn("强制下线", "danger sm") + "</div>") +
+    setrow("两步验证", "<p>" + MFA_DETAIL[m.mfa] + "</p>", mfaAct) +
+    (dis ? "" : setrow("强制下线", "<p>他会在所有设备上退出。</p>", '<div class="act">' + btn("强制下线", "danger sm") + "</div>")) +
     (self ? "" : dis ? setrow("重置码", '<p class="muted">已停用的成员不能重置密码，先恢复。</p>', "") : setrow("重置码", "<p>他忘了密码时用。新码会让旧码作废。</p>", '<div class="act">' + btn("生成重置码", "ghost sm") + "</div>")) +
     "</section>";
   const status =
@@ -165,7 +165,7 @@ function addMemberSheet(nameTaken) {
     title: "添加成员：生成注册码",
     body:
       '<p class="muted">把注册码或邀请链接发给对方，对方自己设置邮箱和密码。</p>' +
-      '<div class="fld"><span class="lab">加入后的角色</span>' + seg(["员工", "管理员"], "员工", "加入后的角色") + '<div class="hint">管理员注册后要先开二步验证。</div></div>' +
+      '<div class="fld"><span class="lab">加入后的角色</span>' + seg(["员工", "管理员"], "员工", "加入后的角色") + '<div class="hint">管理员注册后要先开两步验证。</div></div>' +
       '<div class="fld' + (nameTaken ? " err" : "") + '"><label for="pn">成员姓名（可选）</label><input id="pn" value="' + (nameTaken ? "成员 B" : "") + '">' +
       (nameTaken ? fieldMsg("这个名字已经有人用了，换一个吧") : '<div class="hint">对方注册时可以改。</div>') + "</div>" +
       '<div class="fld"><span class="lab">有效期</span>' + seg(["24 小时", "48 小时", "72 小时", "30 天"], "72 小时", "有效期") + "</div>" +
@@ -321,7 +321,7 @@ const S = [
   ["20e-disable", "停用确认（有进行中的打卡）", () => doc({ id: "m3-20e-disable", title: "停用 成员 B？", main: memberDetail("B"), sheet: sheetBody({ title: "停用 成员 B？", body: disableBody, actions: [["取消", "ghost"], ["停用", "danger"]] }) })],
   ["20e-disable-self", "停用自己", () => doc({ id: "m3-20e-disable-self", title: "停用你自己？", main: memberDetail("A", { self: true }), sheet: sheetBody({ title: "停用你自己？", body: ps("你会被登出。", "停用后你不能再登录，要由另一位管理员来恢复。"), actions: [["取消", "ghost"], ["停用", "danger"]] }) })],
   ["20e-signout", "强制下线确认", () => doc({ id: "m3-20e-signout", title: "强制 成员 B 下线？", main: memberDetail("B"), sheet: sheetBody({ title: "强制 成员 B 下线？", body: ps("他会在所有设备上退出，要重新登录。记录不受影响。"), actions: [["取消", "ghost"], ["强制下线", "danger"]] }) })],
-  ["20e-mfa-reset", "重置两步验证确认", () => doc({ id: "m3-20e-mfa-reset", title: "重置 成员 B 的两步验证？", main: memberDetail("B"), sheet: sheetBody({ title: "重置 成员 B 的两步验证？", body: ps("他现有的二步验证会清掉，他会在所有设备上退出。", "他可以之后在设置里再开。"), actions: [["取消", "ghost"], ["重置两步验证", "danger"]] }) })],
+  ["20e-mfa-reset", "重置两步验证确认", () => doc({ id: "m3-20e-mfa-reset", title: "重置 成员 B 的两步验证？", main: memberDetail("B"), sheet: sheetBody({ title: "重置 成员 B 的两步验证？", body: ps("他现有的两步验证会清掉，他会在所有设备上退出。", "他可以之后在设置里再开。"), actions: [["取消", "ghost"], ["重置两步验证", "danger"]] }) })],
   ["20e-role-promote", "设为管理员确认", () => doc({ id: "m3-20e-role-promote", title: "把 成员 B 设为管理员？", main: memberDetail("B"), sheet: sheetBody({ title: "把 成员 B 设为管理员？", body: ps("他会在所有设备上退出。", "下次登录要先设好两步验证。", "管理员能看到所有成员的工时和修改记录。"), actions: [["取消", "ghost"], ["设为管理员", ""]] }) })],
   ["20c-reset-new", "生成重置码", () => doc({ id: "m3-20c-reset-new", title: "给 成员 B 生成重置码", main: memberDetail("B"), sheet: resetNewSheet() })],
   ["20c-reset-shown", "重置码已生成", () => doc({ id: "m3-20c-reset-shown", title: "成员 B 的重置码", main: memberDetail("B"), sheet: resetShownSheet() })],
@@ -344,6 +344,7 @@ const list = [];
 for (const [id, label, make] of S) {
   const html = make();
   if (html.includes("·")) throw new Error("m3-" + id + ": contains a middle dot");
+  if (html.includes("二步")) throw new Error("m3-" + id + ": contains 二步");
   writeFileSync(join(out, "m3-" + id + ".html"), html);
   list.push({ id: "m3-" + id, label, sheet: html.includes('class="dialog"') });
 }
