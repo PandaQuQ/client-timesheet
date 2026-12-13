@@ -1,7 +1,7 @@
 # client-timesheet 后端数据模型与 API 契约（v1.5）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
-状态：**v1.5**（待 PM 审批；在 v1.4 基础上只增不改补 4 项）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
+状态：**v1.5**（待 PM 审批；在 v1.4 基础上只增不改补 10 项）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
 
 **v1.1 变更**（只增不改，PM 2026-12-13 批准）：
 1. `429 too_many_attempts` 的所有返回都带响应头 `Retry-After`（秒）和 `details.retryAfterSeconds`（整数）；通用提示文案不变。
@@ -42,6 +42,12 @@
 2. **修改申请响应包装**：§5.5 中所有返回单个修改申请的成功响应（创建的 `201`，详情、撤回、批准、驳回的 `200`）都包装为 `{changeRequest}`；列表仍为 `{items, nextCursor}`（见 §5.5）。
 3. **收据元数据**：reimbursement JSON 增加 `receipt: {mime, sizeBytes} | null`，没有 `receiptFileId` 时为 `null`；`mime` 是 `image/jpeg`、`image/png`、`image/webp`、`application/pdf` 之一。客户端文件名仍然不存储、不返回（见 §5.4）。
 4. **时间校验 422 的原因**：`startedAt`/`endedAt` 的时间校验 `422 validation_failed`（结束不晚于开始、晚于服务器当前分钟）在 `details.field` 之外增加 `details.reason: 'before_start' | 'after_now'`：`endedAt <= startedAt` → `before_start`；任何时间晚于服务器当前分钟 → `after_now`。适用于管理员新建、管理员修改和修改申请 `proposedDiff`（见 §5.3、§5.5、§5.6）。
+5. **管理员不能批自己的报销**：`POST /api/admin/reimbursements/:id/decision` 中，管理员**批准**自己的报销返回 `403 self_approval_forbidden`；**驳回**自己的报销可以。只有一个管理员时，他自己的报销没有人能批准（见 §5.6）。
+6. **管理员修改没有可改字段**：管理员 PATCH 工时或报销时，如果请求体里没有任何可改字段、只有 `reason`（以及 `expectedVersion`），返回 `422 validation_failed {field:'body'}`（见 §5.6）。
+7. **总计的 `userIds`**：`GET /api/admin/totals` 的 `userIds` 里有不存在的用户 id 时，返回 `422 validation_failed {field:'userIds'}`；省略 `userIds` 表示统计全部用户（见 §5.6）。
+8. **员工在列表接口里传别人的 id**：员工在列表接口里传别人的 `userId` 或 `requesterId`，返回 `404 not_found`；传自己的 id 可以；员工不传时只返回自己的记录（见 §5.3、§5.4、§5.5）。
+9. **管理员的工时列表**：管理员调 `GET /api/time-entries` 不带 `userId` 时，返回全部用户的记录（见 §5.3）。
+10. **修改申请的审计归属**：修改申请的审计行挂在目标记录上（`target_kind`/`target_id` 是那条工时记录或报销），修改申请的 id 写在 `meta` 里，这样一条记录的历史是完整的（见 §1.10）。
 
 ## 0. 已定事项与约定
 
@@ -231,6 +237,8 @@
 | 展示链接 | `share.created`、`share.revoked`、`share.updated` |
 | 设置 | `settings.ledger_timezone_changed` |
 
+**v1.5**：修改申请的审计行（`change_request.created/withdrawn/approved/rejected`）挂在目标记录上：`target_kind` 和 `target_id` 是那条工时记录或报销（`time_entry` 或 `reimbursement`），不是修改申请本身；修改申请的 id 写在 `meta.change_request_id` 里。这样按 `targetKind`/`targetId` 查审计日志时，一条记录的历史（包括针对它的修改申请）是完整的。
+
 ## 2. 注册码与注册引导
 
 **生成**：管理员 `POST /api/registration-codes`。明文 = 30 个 Crockford base32 字符（150 位随机，CSPRNG），展示为每 5 位一组用 `-` 分隔；输入时忽略大小写、连字符、空格，并把 I/L→1、O→0 规范化。库里只存 `SHA-256(规范化明文)`；**明文只在创建响应里出现一次**，丢了只能撤销重发。
@@ -369,7 +377,7 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 | POST /api/clock/in | 会话 | Header `Idempotency-Key`（必填）；`{project?, note?}` | `201 {entry, serverNow}`；`409 already_clocked_in`（`details:{entryId, startedAt}`） |
 | POST /api/clock/out | 会话 | Header `Idempotency-Key`；`{note?}`（仅当 note 为空时写入） | `200 {entry, serverNow}`（已 closed，含 duration_minutes；**v1.4**：下班使该记录 `version+1`，所以在 open 记录上发起、下班前未处理的修改申请，批准时会得到 `409 target_changed`）；`409 not_clocked_in`；**`409 entry_too_short`**：截断到分钟后 `ended_at <= started_at`（不满 1 分钟），open 记录保留不动，`details:{entryId, startedAt}`，前端提示「不到 1 分钟，没有记录」 |
 | GET /api/clock/status | 会话 | — | `{open: entry|null, serverNow}` |
-| GET /api/time-entries | 会话 | `?userId=(仅admin)&from=&to=&status=&limit=&cursor=` | `{items:[entry], nextCursor}`；日期区间见 `7 |
+| GET /api/time-entries | 会话 | `?userId=(仅admin)&from=&to=&status=&limit=&cursor=` | `{items:[entry], nextCursor}`；日期区间见 `7。**v1.5**：管理员不带 `userId` 时返回全部用户的记录；员工不带 `userId` 时只返回自己的记录，带自己的 `userId` 可以，带别人的 `userId` 返回 `404 not_found` |
 | GET /api/time-entries/:id | 会话 | — | entry（别人的 → `404`） |
 时间一律用**服务器时间**，客户端不能传打卡时刻；秒截断到分钟。`serverNow` 是服务器当前 UTC 时间（ISO 8601，精确到毫秒，不截断），只用于前端算手机时钟偏差、显示进行中的计时，不参与计费或落库。`409` 的打卡错误体里 `details` 也带 `serverNow`。截断后不满 1 分钟的下班返回 `409 entry_too_short`，不写库，绝不让 `CHECK ended_at > started_at` 冒成 500。管理员直接新建或修改、修改申请的 `proposedDiff` 里给出的 `endedAt <= startedAt`，一律在校验层返回 `422 validation_failed`（`field: endedAt`），批准时再校验一次。
 
@@ -398,7 +406,7 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
 | POST /api/reimbursements | 会话 | `{amountMinor, currency, expenseDate, description, receiptFileId?}`（**v1.5**：另加必填的 `category`） | `201 {reimbursement}`，status=submitted，之后只读 |
-| GET /api/reimbursements | 会话 | `?userId=(仅admin)&status=&limit=&cursor=` | `{items, nextCursor}` |
+| GET /api/reimbursements | 会话 | `?userId=(仅admin)&status=&limit=&cursor=` | `{items, nextCursor}`。**v1.5**：员工不带 `userId` 时只返回自己的报销，带自己的 `userId` 可以，带别人的 `userId` 返回 `404 not_found` |
 | GET /api/reimbursements/:id | 会话 | — | 同上 |
 | POST /api/files | 会话 | `multipart/form-data`，**v1.4**：恰好一个名为 `file` 的文件 part，没有其他 part | `201 {id, mime, sizeBytes}`；`413 file_too_large`、`415 unsupported_file_type`；**v1.4** 缺少或多出 part → `422 validation_failed {field:'file'}` |
 | GET /api/files/:id | 会话（本人或 admin） | — | 二进制，`Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`；**v1.4**：下载文件名固定为 `receipt-<id>.<ext>`（`<ext>` 由已存的类型决定：jpg、png、webp、pdf） |
@@ -422,7 +430,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
 | POST /api/change-requests | employee | `{targetKind, targetId, op:'update'|'void', proposedDiff, reason}` | `201 {changeRequest}`；`409 change_request_pending`；目标不是自己的 → `404`；**v1.4** 管理员调用 → `404 not_found`；目标已是 void → `422 validation_failed {field:'targetId'}` |
-| GET /api/change-requests | 会话 | `?status=&targetKind=&targetId=&requesterId=(仅admin)&limit=&cursor=` | 员工只看到自己的 |
+| GET /api/change-requests | 会话 | `?status=&targetKind=&targetId=&requesterId=(仅admin)&limit=&cursor=` | 员工只看到自己的。**v1.5**：员工带自己的 `requesterId` 可以，带别人的 `requesterId` 返回 `404 not_found` |
 | GET /api/change-requests/:id | 会话 | — | 含 `proposedDiff`、`appliedBefore`、`appliedAfter` |
 | POST /api/change-requests/:id/withdraw | employee（申请人） | — | `200`；`409 change_request_not_pending` |
 | POST /api/change-requests/:id/approve | admin | `{note?}` | `200`；`409 target_changed`、`409 change_request_not_pending`、`403 self_approval_forbidden`；**v1.1** 应用 diff 后与同一用户其他记录重叠 → `409 entry_overlap`，`details.conflicting:{id, startedAt, endedAt}`，申请保持 pending |
@@ -461,6 +469,9 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 - 管理员新建、修改、作废工时和修改报销时，`reason` 必填，1–500 个字符；管理员新建、修改的 `startedAt`、`endedAt` 受 §5.3 的「不得晚于当前分钟」规则约束。
 - **v1.5**：管理员新建、修改工时时，时间校验的 `422 validation_failed` 带 `details.reason`（`'before_start'` 或 `'after_now'`），规则见 §5.3 的 v1.5 说明。
 - `POST /api/admin/reimbursements/:id/decision` 可以重复做：已经 approved 或 rejected 的报销可以再次审批；每次决定都写审计，并使 `version+1`。
+- **v1.5**：`POST /api/admin/reimbursements/:id/decision` 中，管理员**批准**自己的报销（报销的 `userId` 是调用者自己）返回 `403 self_approval_forbidden`；管理员**驳回**自己的报销可以。因此只有一个管理员时，他自己的报销没有人能批准。
+- **v1.5**：`PATCH /api/admin/time-entries/:id` 和 `PATCH /api/admin/reimbursements/:id` 的请求体里如果没有任何可改字段（工时：`startedAt`、`endedAt`、`project`、`note`；报销：§5.5 白名单里的字段），只有 `reason`（以及工时的 `expectedVersion`），返回 `422 validation_failed`，`details.field = 'body'`。
+- **v1.5**：`GET /api/admin/totals` 的 `userIds` 里有不存在的用户 id 时，返回 `422 validation_failed`，`details.field = 'userIds'`；省略 `userIds` 表示统计全部用户。
 - **v1.4**：管理员修改或作废已经是 `void` 的工时记录或报销（`PATCH /api/admin/time-entries/:id`、`POST /api/admin/time-entries/:id/void`、`PATCH /api/admin/reimbursements/:id`、`POST /api/admin/reimbursements/:id/decision`），返回 `422 validation_failed`，`details.field = 'status'`。
 
 **v1.2 新增** auditRow JSON：`{id, at, actorUserId, actorKind, action, targetKind, targetId, before, after, meta, ip, userAgent}`。`actorKind`：`'user' | 'cli' | 'system' | 'anonymous'`；`before`、`after`、`meta` 是 JSON 对象或 `null`；可空列为 `null`。审计内容本身按 §1.10 永不记录密码、token、注册码明文、TOTP 密钥、恢复码明文。
