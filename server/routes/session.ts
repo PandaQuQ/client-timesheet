@@ -1,17 +1,11 @@
 import { Router } from "express";
-import type { MfaMethod, SessionState } from "../../shared/contract";
+import type { SessionResponse, SessionState } from "../../shared/contract";
 import { csrfTokenFor } from "../auth/csrf";
 import { authed, h } from "../http/context";
 import { requireSession } from "../http/guards";
 import { methodsOf, mfaState } from "../mfa/mfa";
 import type { Services } from "../services";
 
-/** v1.3 (PM 2026-12-13): resume a login after a page reload. No user profile in the body. */
-export interface SessionStatusResponse {
-  state: SessionState;
-  methods: MfaMethod[];
-  csrfToken: string;
-}
 
 const ALL_STATES: SessionState[] = ["mfa_pending", "enroll_required", "active"];
 
@@ -24,7 +18,7 @@ export function sessionRoutes(s: Services): Router {
    */
   r.get("/auth/session", requireSession(s, ALL_STATES), h((_req, res) => {
     const { user, session } = authed(res);
-    const out: SessionStatusResponse = {
+    const out: SessionResponse = {
       state: session.state,
       methods: session.state === "mfa_pending" ? methodsOf(mfaState(s.db, user.id)) : [],
       csrfToken: csrfTokenFor(s.config.csrfHmacKey, session.id_hash),

@@ -1,5 +1,5 @@
 import { Router, type Response } from "express";
-import type { SessionState, TotpConfirmResponse, TotpEnrollResponse, WebauthnRegisterVerifyResponse } from "../../shared/contract";
+import type { SessionState, TotpConfirmResponse, TotpEnrollResponse, WebauthnCredentialsResponse, WebauthnRegisterVerifyResponse } from "../../shared/contract";
 import { get, run, tx } from "../db";
 import { authed, h } from "../http/context";
 import { ApiError, tooManyAttempts, validationFailed } from "../http/errors";
@@ -42,8 +42,6 @@ function finishEnrolment(s: Services, res: Response): string {
   return csrfTokenFor(s.config.csrfHmacKey, idHash);
 }
 
-/** v1.3 adds csrfToken to the v1.2 responses (shared/contract.ts follows in its own PR). */
-type WithCsrf<T> = T & { csrfToken: string };
 
 /** Admins may never drop their last factor (409 mfa_last_method); employees may. */
 function assertNotLastFactor(s: Services, user: UserRow, removing: "totp" | "webauthn"): void {
@@ -101,7 +99,7 @@ export function mfaRoutes(s: Services): Router {
       audit(s, res, { action: "mfa.totp.enrolled", targetKind: "user", targetId: user.id, meta: { firstFactor: recoveryCodes !== null } });
       const csrfToken = finishEnrolment(s, res);
       s.throttle.reset(key);
-      return { confirmedAt, recoveryCodes, csrfToken } satisfies WithCsrf<TotpConfirmResponse>;
+      return { confirmedAt, recoveryCodes, csrfToken } satisfies TotpConfirmResponse;
     });
     if (!out) {
       if (s.throttle.fail(key, RULES.mfaUser)) throw tooManyAttempts(RULES.mfaUser.lockMs);
@@ -158,7 +156,7 @@ export function mfaRoutes(s: Services): Router {
       const row = insertCredential(s.db, now, user.id, verified, b.name || null);
       audit(s, res, { action: "mfa.passkey.added", targetKind: "webauthn_credential", targetId: row.id, meta: { firstFactor: recoveryCodes !== null } });
       const csrfToken = finishEnrolment(s, res);
-      return { id: row.id, createdAt: row.created_at, recoveryCodes, csrfToken } satisfies WithCsrf<WebauthnRegisterVerifyResponse>;
+      return { id: row.id, createdAt: row.created_at, recoveryCodes, csrfToken } satisfies WebauthnRegisterVerifyResponse;
     });
     res.json(out);
   }));
@@ -187,7 +185,8 @@ export function mfaRoutes(s: Services): Router {
   r.get("/auth/webauthn/credentials", enroll, h((_req, res) => {
     const { user } = authed(res);
     const items = liveCredentials(s.db, user.id).map((c) => ({ id: c.id, name: c.name, transports: transportsOf(c), createdAt: c.created_at, lastUsedAt: c.last_used_at }));
-    res.json({ items, nextCursor: null });
+    const out: WebauthnCredentialsResponse = { items, nextCursor: null };
+    res.json(out);
   }));
 
   r.delete("/auth/webauthn/credentials/:id", enroll, h((req, res) => {

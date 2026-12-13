@@ -1,7 +1,8 @@
 import type { ErrorCode } from "../../shared/contract";
 
 /** Server-only codes that are not part of the frontend table. */
-export type ServerErrorCode = ErrorCode | "internal_error";
+/** internal_error is part of ErrorCode since contract v1.3. */
+export type ServerErrorCode = ErrorCode;
 
 const MESSAGES: Partial<Record<ServerErrorCode, string>> = {
   invalid_code: "码无效或已失效",
