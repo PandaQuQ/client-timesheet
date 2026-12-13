@@ -78,12 +78,45 @@ export function localDate(ms: number, tz: string): string {
   return String(p.y).padStart(4, "0") + "-" + String(p.mo).padStart(2, "0") + "-" + String(p.d).padStart(2, "0");
 }
 
-/** UTC instant of local midnight at the start of date in tz. */
+const DAY_MS = 86_400_000;
+const midnightCache = new Map<string, number>();
+const MIDNIGHT_CACHE_MAX = 20_000;
+
+/**
+ * UTC instant (whole minute) at which the local date `date` starts in tz (contract §6.3/§7, v1.6 item 5).
+ *
+ * The fast path is the real local 00:00 (Europe/London and almost every zone). The search handles what other ledger
+ * zones allowed from M3 can do: a DST gap at midnight (the day starts at 01:00 local), a skipped date (it starts
+ * where the next date starts) and historical offsets with seconds (rounded up to the next whole UTC minute). The
+ * result is always minute aligned, so every slice between two boundaries is a whole number of minutes and the
+ * slices of an entry add up exactly to its length.
+ */
 export function localMidnight(date: string, tz: string): number {
+  const key = tz + "|" + date;
+  const hit = midnightCache.get(key);
+  if (hit !== undefined) return hit;
+  const v = computeLocalMidnight(date, tz);
+  if (midnightCache.size >= MIDNIGHT_CACHE_MAX) midnightCache.clear();
+  midnightCache.set(key, v);
+  return v;
+}
+
+function computeLocalMidnight(date: string, tz: string): number {
   const guess = Date.parse(date + "T00:00:00Z");
-  const first = guess - tzOffsetMs(guess, tz);
-  const second = guess - tzOffsetMs(first, tz);
-  return second;
+  const fast = guess - tzOffsetMs(guess - tzOffsetMs(guess, tz), tz);
+  if (fast % MINUTE === 0 && localDate(fast, tz) === date && localDate(fast - MINUTE, tz) < date) {
+    const p = localParts(fast, tz);
+    if (p.h === 0 && p.mi === 0 && p.s === 0) return fast;
+  }
+  // First whole minute whose local date is on or after `date`. Offsets stay within ±26 h, so ±2 days brackets it.
+  let lo = Math.floor((guess - 2 * DAY_MS) / MINUTE);
+  let hi = Math.ceil((guess + 2 * DAY_MS) / MINUTE);
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (localDate(mid * MINUTE, tz) >= date) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo * MINUTE;
 }
 
 /** UTC window [from 00:00 local, (to + 1 day) 00:00 local) for an inclusive local date range. */
@@ -92,19 +125,28 @@ export function dateWindow(from: string, to: string, tz: string): { start: numbe
 }
 
 /**
- * Splits [startMs, endMs) at local midnights in tz. Returns minutes per local date; the sum always equals the
- * interval's whole minutes (entries are minute aligned and UK midnights are whole minutes).
+ * Splits [startMs, endMs) at local day starts in tz (localMidnight). Returns minutes per local date. Boundaries are
+ * whole minutes and the dates strictly increase, so every slice is an integer and the slices add up to the whole
+ * minutes of the interval in any zone (contract §6.3 item 7).
  */
 export function splitByLocalDay(startMs: number, endMs: number, tz: string): { date: string; minutes: number }[] {
   const out: { date: string; minutes: number }[] = [];
   let cursor = startMs;
   let date = localDate(startMs, tz);
   while (cursor < endMs) {
-    const next = localMidnight(addDays(date, 1), tz);
+    let nextDate = addDays(date, 1);
+    let next = localMidnight(nextDate, tz);
+    // A day start at or before the cursor (a skipped date, or a fall-back across midnight) cannot end this slice.
+    while (next <= cursor) {
+      nextDate = addDays(nextDate, 1);
+      next = localMidnight(nextDate, tz);
+    }
+    // A skipped date (Pacific/Apia 2011-12-30) starts where the following date starts; the next slice belongs to the later one.
+    while (localMidnight(addDays(nextDate, 1), tz) === next) nextDate = addDays(nextDate, 1);
     const segEnd = Math.min(endMs, next);
-    if (segEnd > cursor) out.push({ date, minutes: Math.round((segEnd - cursor) / MINUTE) });
+    out.push({ date, minutes: Math.round(segEnd / MINUTE) - Math.round(cursor / MINUTE) });
     cursor = segEnd;
-    date = addDays(date, 1);
+    date = nextDate;
   }
   return out;
 }
