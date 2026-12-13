@@ -1,3 +1,4 @@
+import type { ReceiptMeta, ReimbursementCategory } from "@shared/contract";
 /**
  * User-facing strings of the app screens (M2). Wording from the wireframe SPEC section 3 / 4 (client-worklog-design)
  * and UI decisions posted in the project room. Entries marked NEW are not in the SPEC (see PR notes).
@@ -81,6 +82,9 @@ export const APP_COPY = {
   descriptionRequired: "请写一下说明。", // NEW (description is NOT NULL in the contract)
   noReimbursements: "还没有报销。", // NEW
   fieldInvalid: "这一项的格式不对，请检查。",
+  category: "类别",
+  categoryPick: "选一个类别",
+  categoryRequired: "请选一个类别。", // NEW
   idempotencyRequired: "没保存成功，请再试一次。",
   idempotencyReuse: "没保存成功，请刷新后再试。",
 } as const;
@@ -111,4 +115,27 @@ export function overlapText(conflicting: { startedAt: string; endedAt?: string |
   const ed = localDate(endIso, tz);
   const end = ed === sd ? hm(endIso, tz) : ed === addDays(sd, 1) ? "次日 " + hm(endIso, tz) : mdLabel(ed) + " " + hm(endIso, tz);
   return "和 " + start + "–" + end + " 那条记录重叠。";
+}
+
+/** Contract v1.5 ReimbursementCategory labels (UI final): 交通、餐饮、住宿、办公用品、其他. */
+export const CATEGORY_LABEL = {
+  transport: "交通",
+  meals: "餐饮",
+  lodging: "住宿",
+  supplies: "办公用品",
+  other: "其他",
+} as const satisfies Record<ReimbursementCategory, string>;
+export const CATEGORIES = Object.keys(CATEGORY_LABEL) as ReimbursementCategory[];
+
+const MIME_LABEL: Record<string, string> = { "application/pdf": "PDF", "image/jpeg": "JPG", "image/png": "PNG", "image/webp": "WebP" };
+
+/** 「1.2 MB」 / 「340 KB」 (binary units, as file managers show). */
+export function sizeLabel(bytes: number): string {
+  if (bytes >= 1048576) return (Math.round((bytes / 1048576) * 10) / 10).toFixed(1) + " MB";
+  return Math.max(1, Math.round(bytes / 1024)) + " KB";
+}
+
+/** 17a detail: 「已附凭证（PDF，1.2 MB）」 from v1.5 receipt meta. */
+export function receiptLine(receipt: ReceiptMeta): string {
+  return "已附凭证（" + (MIME_LABEL[receipt.mime] ?? "文件") + "，" + sizeLabel(receipt.sizeBytes) + "）";
 }

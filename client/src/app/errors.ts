@@ -60,3 +60,11 @@ export function overlapOf(err: unknown): { id: string; startedAt: string; endedA
   if (!c || typeof c.id !== "string" || typeof c.startedAt !== "string") return undefined;
   return { id: c.id, startedAt: c.startedAt, endedAt: typeof c.endedAt === "string" ? c.endedAt : null };
 }
+
+/** v1.5: copy for a 422 on startedAt / endedAt chosen from details.reason, never from guessing the server clock. */
+export function timeErrorText(err: unknown): string {
+  const reason = err instanceof ApiError && err.is("validation_failed") ? err.details?.reason : undefined;
+  if (reason === "after_now") return APP_COPY.notInFuture;
+  if (reason === "before_start") return APP_COPY.endBeforeStart;
+  return APP_COPY.fieldInvalid;
+}

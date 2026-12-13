@@ -1,10 +1,10 @@
 import { useId, useState, type FormEvent } from "react";
-import type { ChangeRequest, LatestChangeRequest, Reimbursement, TimeEntry } from "@shared/contract";
+import type { ChangeRequest, LatestChangeRequest, Reimbursement, TimeEntry, ReimbursementCategory } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
-import { APP_COPY, overlapText } from "./copy";
+import { APP_COPY, overlapText, CATEGORIES, CATEGORY_LABEL } from "./copy";
 import { serverNowMs, useEnv } from "./env";
-import { failedField, isRedirecting, overlapOf, pageErrorText } from "./errors";
+import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "./errors";
 import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, toIsoMinute, zonedToUtcMs } from "./time";
 import { Diff, entryTag, FieldMessage, money, Notice, Sheet, Tag } from "./ui";
 
@@ -127,8 +127,7 @@ export function EntryChangeSheet({
           ),
         });
       } else if (field === "startedAt" || field === "endedAt") {
-        const value = field === "startedAt" ? startMs : endMs;
-        const text = value > nowMinute ? APP_COPY.notInFuture : field === "endedAt" ? APP_COPY.endBeforeStart : APP_COPY.fieldInvalid;
+        const text = timeErrorText(e);
         setErrors(field === "startedAt" ? { start: text } : { end: text });
       } else if (field === "reason") {
         setErrors({ reason: APP_COPY.reasonRequired });
@@ -206,8 +205,9 @@ export function ReimbursementChangeSheet({
   const [amount, setAmount] = useState((item.amountMinor / 100).toFixed(2));
   const [date, setDate] = useState(item.expenseDate);
   const [text, setText] = useState(item.description);
+  const [category, setCategory] = useState<ReimbursementCategory>(item.category);
   const [reason, setReason] = useState("");
-  const [errors, setErrors] = useState<{ amount?: string; date?: string; text?: string; reason?: string; form?: string }>({});
+  const [errors, setErrors] = useState<{ amount?: string; date?: string; text?: string; category?: string; reason?: string; form?: string }>({});
   const [busy, setBusy] = useState(false);
   const countdown = useCountdown(env.now);
   const minor = parseAmount(amount);
@@ -218,7 +218,8 @@ export function ReimbursementChangeSheet({
     if (minor === null) next.amount = APP_COPY.amountInvalid;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) next.date = APP_COPY.dateRequired;
     if (!reason.trim()) next.reason = APP_COPY.reasonRequired;
-    const diff: { amountMinor?: number; expenseDate?: string; description?: string } = {};
+    const diff: { amountMinor?: number; expenseDate?: string; description?: string; category?: ReimbursementCategory } = {};
+    if (category !== item.category) diff.category = category;
     if (minor !== null && minor !== item.amountMinor) diff.amountMinor = minor;
     if (date !== item.expenseDate) diff.expenseDate = date;
     const description = text.trim();
@@ -237,6 +238,7 @@ export function ReimbursementChangeSheet({
       if (field === "amountMinor") setErrors({ amount: APP_COPY.amountInvalid });
       else if (field === "expenseDate") setErrors({ date: APP_COPY.fieldInvalid });
       else if (field === "description") setErrors({ text: APP_COPY.fieldInvalid });
+      else if (field === "category") setErrors({ category: APP_COPY.categoryRequired });
       else if (field === "reason") setErrors({ reason: APP_COPY.reasonRequired });
       else if (e instanceof ApiError && e.is("change_request_pending")) onSubmitted(null);
       else if (e instanceof ApiError && e.is("too_many_attempts")) countdown.start(e.retryAfterSeconds);
@@ -264,6 +266,17 @@ export function ReimbursementChangeSheet({
             )}
           </Fld>
         </div>
+        <Fld label={APP_COPY.category} error={errors.category}>
+          {(id, d) => (
+            <select id={id} value={category} onChange={(e) => setCategory(e.target.value as ReimbursementCategory)} aria-describedby={d}>
+              {CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {CATEGORY_LABEL[c]}
+                </option>
+              ))}
+            </select>
+          )}
+        </Fld>
         <Fld label="说明" error={errors.text}>
           {(id, d) => <textarea id={id} value={text} maxLength={280} onChange={(e) => setText(e.target.value)} aria-describedby={d} />}
         </Fld>
