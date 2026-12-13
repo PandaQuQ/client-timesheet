@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { SharePage } from "../share/SharePage";
 import "../styles.css";
 import "../app.css";
+import "../share/share.css";
 
 // Anonymous, read-only. Must not import ../api, auth, session, CSRF or Turnstile code (checked by client/build.test.ts).
 async function boot() {

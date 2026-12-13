@@ -394,6 +394,7 @@ function m4Scenario(id: string, s: MockState, base: Scenario): Scenario {
       s.entries = [];
       return sc;
     case "m4-32b":
+      s.entries = s.entries.filter((x) => x.userId !== U_D);
       return { ...sc, hash: "#u3", serverAt: "2026-12-13T11:00:30Z" };
     case "m4-33a":
       s.shares = [];

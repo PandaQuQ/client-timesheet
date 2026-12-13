@@ -9,7 +9,6 @@ import { Back, FieldMessage, LoadError, Loading, Notice, Sheet, Tag, type Tone }
 import { expiredLine, openedLine, rangeLine, revokedLine, revokeTitle, SHARE_COPY as C, validUntilLine } from "../../share/copy";
 import { Chips, ConfirmSheet, CopyButton, Lines, PanelSheet, Seg } from "./m3ui";
 import { dedupeIds, expiresAtOk, expiryAfterDays, SHARE_DEFAULT_EXPIRY_DAYS, titleOk, userIdsOk } from "./shareRules";
-import "../../share/share.css";
 
 export const sharePagesHref = "#/share-pages";
 
@@ -100,7 +99,7 @@ export function SharePagesPage() {
     return validUntilLine(stampLabel(p.expiresAt, tz), tzLabel);
   };
   const openedText = (p: SharePageItem) =>
-    p.accessCount > 0 && p.lastAccessedAt ? openedLine(p.accessCount, stampLabel(p.lastAccessedAt, tz)) : C.neverOpened;
+    p.lastAccessedAt ? openedLine(stampLabel(p.lastAccessedAt, tz)) : C.neverOpened;
 
   return (
     <main className="shell mid">

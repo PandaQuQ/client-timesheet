@@ -4,7 +4,6 @@ import { dayLabel, fmtMinutes, mdLabel, rangeLabel, stampLabel } from "../app/ti
 import { tzDisplayName } from "../app/tz";
 import { fetchShare, tokenFromPath, type ShareResult } from "./api";
 import { generatedLine, rateLimitedMinutes, rangeLine, SHARE_COPY as C, tzLine } from "./copy";
-import "./share.css";
 
 type View = { kind: "loading" } | ShareResult;
 

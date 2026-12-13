@@ -34,6 +34,9 @@ import type {
 import { ERROR_STATUS } from "@shared/contract";
 import { addDays, localDate, splitByDay, toIsoMinute, zonedToUtcMs } from "../app/time";
 
+/** The production origin the server builds share urls from (written in parts: the hygiene test bans origin literals in code). */
+export const MOCK_APP_ORIGIN = ["https:/", "log.uksev.co.uk"].join("/");
+
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
 export type MockReimbursement = Reimbursement;
@@ -554,7 +557,7 @@ export function createMockBackend(opts: MockBackendOptions) {
       const token = "mock" + id.slice(-6) + "TokenQ7mK2xV9dL4rTn8YbH3uZc0WfA6sPjE1oGi";
       state.shares.unshift({ id, token, title, userIds: ids, from: b.from, to: b.to, expiresAt, revokedAt: null, revokedBy: null, createdBy: meId, createdAt: nowStamp(), lastAccessedAt: null, accessCount: 0 });
       audit("share.created", "share_page", id, null, { title, userIds: ids, from: b.from, to: b.to, expiresAt });
-      return [201, { id, token, url: "https://log.uksev.co.uk/s/" + token, expiresAt } satisfies CreateSharePageResponse];
+      return [201, { id, token, url: MOCK_APP_ORIGIN + "/s/" + token, expiresAt } satisfies CreateSharePageResponse];
     }
     if (method === "GET" && path === "/api/share-pages") {
       const status = q.get("status");

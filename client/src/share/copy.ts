@@ -81,7 +81,8 @@ export const validUntilLine = (stamp: string, tzLabel: string) => stamp + " 前�
 export const expiredLine = (stamp: string, tzLabel: string) => stamp + " 已过期（" + tzLabel + "）";
 export const revokedLine = (who: string | undefined, stamp: string, tzLabel: string) =>
   (who ? who + " 在 " : "") + stamp + " 撤销（" + tzLabel + "）";
-export const openedLine = (count: number, stamp: string) => "已打开 " + count + " 次，最近 " + stamp;
+/** Open count is not shown (PM 2026-12-13): the server counts at most once a minute, so the number would run low. */
+export const openedLine = (stamp: string) => "最近打开 " + stamp;
 export const rangeLine = (from: string, to: string) => from + " 至 " + to;
 export const rangeHint = (city: string) => "含首尾两天，按" + city + "时间分天，最长 366 天。";
 export const nowValidLine = (line: string) => "现在是 " + line + "。";
