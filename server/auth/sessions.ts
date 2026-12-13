@@ -97,6 +97,17 @@ export class Sessions {
     );
   }
 
+  /**
+   * Revokes all of the user's sessions and returns how many of them were still valid (not expired), which is the
+   * count audited by mfa/reset, the CLI reset-mfa and sessions/revoke (contract v1.7 B2, v1.8). Expired rows are
+   * marked revoked too but are not counted.
+   */
+  revokeAllLive(userId: string): number {
+    const live = this.liveCount(userId);
+    this.revokeAll(userId);
+    return live;
+  }
+
   liveCount(userId: string): number {
     const now = isoSeconds(this.now());
     return all(this.db, "SELECT 1 FROM sessions WHERE user_id=? AND revoked_at IS NULL AND idle_expires_at > ? AND absolute_expires_at > ?", userId, now, now).length;
