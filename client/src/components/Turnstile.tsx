@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { getConfig } from "../api";
 import { loadTurnstileScript, type TurnstileApi } from "./turnstile-loader";
+import { resolveSiteKey, type SiteKeyState } from "./turnstile-config";
 
 declare global {
   interface Window {
@@ -7,19 +9,34 @@ declare global {
   }
 }
 
-export const TURNSTILE_SITE_KEY: string = import.meta.env.VITE_TURNSTILE_SITE_KEY ?? "";
-
 /**
  * Cloudflare Turnstile widget. Import it ONLY from the login, register and redeem entries: the script is
  * loaded from this component, and only those three HTML entries allow challenges.cloudflare.com in their CSP.
- * Empty site key renders a dev notice and never loads the script. Fail closed: no token = no submit.
+ *
+ * The public site key is read at runtime from GET /api/config (cached once per page load), so one image serves
+ * every deployment. If the config cannot be loaded or has no key, the widget shows an explicit error and reports
+ * a null token: it never falls back to "no verification". No token = no submit.
  */
-export function Turnstile({ siteKey = TURNSTILE_SITE_KEY, onToken }: { siteKey?: string; onToken: (token: string | null) => void }) {
+export function Turnstile({ onToken }: { onToken: (token: string | null) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const cb = useRef(onToken);
   cb.current = onToken;
-  const [failed, setFailed] = useState(false);
+  const [state, setState] = useState<SiteKeyState>({ kind: "loading" });
+  const [widgetFailed, setWidgetFailed] = useState(false);
 
+  useEffect(() => {
+    let cancelled = false;
+    void resolveSiteKey(getConfig).then((s) => {
+      if (cancelled) return;
+      if (s.kind === "error") cb.current(null);
+      setState(s);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const siteKey = state.kind === "ready" ? state.siteKey : "";
   useEffect(() => {
     if (!siteKey) return;
     let cancelled = false;
@@ -34,20 +51,23 @@ export function Turnstile({ siteKey = TURNSTILE_SITE_KEY, onToken }: { siteKey?:
           "error-callback": () => cb.current(null),
         });
       })
-      .catch(() => setFailed(true));
+      .catch(() => {
+        cb.current(null);
+        setWidgetFailed(true);
+      });
     return () => {
       cancelled = true;
       if (widgetId !== undefined) window.turnstile?.remove(widgetId);
     };
   }, [siteKey]);
 
-  if (!siteKey) {
+  if (state.kind === "loading") return <div aria-busy="true" />;
+  if (state.kind === "error" || widgetFailed) {
     return (
-      <p className="notice" role="note">
-        开发模式：未配置 VITE_TURNSTILE_SITE_KEY，人机验证组件未加载。
+      <p className="notice" role="alert">
+        人机验证暂时不可用，请稍后刷新页面重试。
       </p>
     );
   }
-  if (failed) return <p className="notice" role="alert">人机验证加载失败，请刷新页面重试。</p>;
   return <div ref={box} />;
 }

@@ -9,9 +9,6 @@ RUN npm config set fetch-retries 5 \
 COPY tsconfig.json tsconfig.client.json vite.config.ts ./
 COPY client ./client
 COPY shared ./shared
-# Public Turnstile site key is baked in at build time; leave empty for a dev notice. Never pass a secret here.
-ARG VITE_TURNSTILE_SITE_KEY=""
-ENV VITE_TURNSTILE_SITE_KEY=$VITE_TURNSTILE_SITE_KEY
 RUN npm run build
 
 FROM node:24-bookworm-slim AS runtime

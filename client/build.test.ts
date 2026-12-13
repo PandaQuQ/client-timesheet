@@ -106,3 +106,11 @@ test("no build artefact embeds a Turnstile site key or secret", () => {
   const all = [...fs.readdirSync(path.join(out, "assets"))].map((f) => fs.readFileSync(path.join(out, "assets", f), "utf8")).join("\n");
   assert.doesNotMatch(all, /0x4[A-Za-z0-9_-]{20,}/); // Turnstile keys start with 0x4
 });
+
+test("the runtime config is read from /api/config by the Turnstile entries only; no build-time key or dev test key is bundled", () => {
+  for (const k of ["login/index.html", "register/index.html", "redeem/index.html"]) assert.match(js(closure(k)), /\/api\/config/, k);
+  assert.doesNotMatch(js(closure("s/index.html")), /\/api\/config/);
+  const all = [...fs.readdirSync(path.join(out, "assets"))].map((f) => fs.readFileSync(path.join(out, "assets", f), "utf8")).join("\n");
+  assert.doesNotMatch(all, /VITE_TURNSTILE_SITE_KEY/);
+  assert.doesNotMatch(all, /1x00000000000000000000AA/); // Cloudflare test key: dev-server mock only
+});

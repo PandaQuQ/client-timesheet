@@ -1,5 +1,6 @@
 import { createApiClient } from "./client";
 import { createClockApi } from "./clock";
+import { createConfigLoader } from "./config";
 import { ServerClock } from "./server-clock";
 
 /** Browser singletons. Tests build their own clients with injected fetch/navigate instead of importing this. */
@@ -13,5 +14,8 @@ export const api = createApiClient({
 });
 
 export const clockApi = createClockApi(api);
+
+/** Public config (Turnstile site key), cached once per page load. */
+export const getConfig = createConfigLoader(api);
 
 export { ApiError } from "./errors";

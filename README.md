@@ -35,7 +35,9 @@ The pages are placeholders until the UI wireframes are implemented.
 
 ### Turnstile
 
-Only imported by the login, register and redeem entries. The public site key is read at build time from `VITE_TURNSTILE_SITE_KEY` (see `.env.example`); empty renders a dev notice and loads nothing. Keys and secrets are never committed.
+Only imported by the login, register and redeem entries. The public site key is read **at runtime** from `GET /api/config` (`{turnstileSiteKey, appName}`), cached once per page load, so one image serves every deployment; Panda sets the key on the server. If the config cannot be loaded or has no key, the widget shows an explicit error and yields no token (no silent bypass). There is no build-time key variable.
+
+For local development only, `vite dev` answers `GET /api/config` with Cloudflare's documented always-passing **test** site key (`vite.config.ts`, dev-only mock; set `DEV_CONFIG_MOCK=off` to forward to a real backend). It is not part of any build.
 
 ## Server stub: owned by the backend engineer
 

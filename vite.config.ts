@@ -31,8 +31,33 @@ function entryDevRewrite(): Plugin {
   };
 }
 
+/**
+ * DEV ONLY MOCK. The server stub (backend-owned) answers every /api with 404, so the dev server answers
+ * GET /api/config itself with Cloudflare's documented "always passes" Turnstile TEST site key:
+ * https://developers.cloudflare.com/turnstile/troubleshooting/testing/
+ * It exists only in `vite dev` (apply: "serve"); it is never part of a build, and the production bundle has no key.
+ * Set DEV_CONFIG_MOCK=off to forward /api/config to the real backend instead (once it exists).
+ */
+export const DEV_TURNSTILE_TEST_SITE_KEY = "1x00000000000000000000AA";
+
+function devConfigMock(): Plugin {
+  return {
+    name: "dev-only-api-config-mock",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (process.env.DEV_CONFIG_MOCK === "off") return next();
+        if (req.method !== "GET" || (req.url ?? "").split("?")[0] !== "/api/config") return next();
+        res.setHeader("Content-Type", "application/json");
+        res.setHeader("Cache-Control", "no-store");
+        res.end(JSON.stringify({ turnstileSiteKey: DEV_TURNSTILE_TEST_SITE_KEY, appName: "工时账本 (dev mock)" }));
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), entryDevRewrite()],
+  plugins: [react(), entryDevRewrite(), devConfigMock()],
   root: path.resolve(__dirname, "client"),
   appType: "mpa",
   resolve: { alias: { "@shared": path.resolve(__dirname, "shared") } },
