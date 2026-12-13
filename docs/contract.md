@@ -32,6 +32,10 @@
 3. **收据上传格式（G3）**：`POST /api/files` 的 multipart 格式、大小和类型判断、错误码、存储位置和下载文件名（见 §5.4、§1.6）。
 4. **里程碑范围（S1）**：M2 = §5.3、§5.4、§5.5 全部、§5.6 的工时和报销管理员接口、`GET /api/admin/audit-log`、§6.3 总计（`/api/me/totals`、`/api/admin/totals`）；M3 = 账本时区设置和成员管理；M4 = 展示页（见 §10）。
 5. **补全契约原来没写的规则（D1–D10）**：首尾相接不算重叠；下班使 `version+1`；管理员调 `POST /api/change-requests` 返回 404；对 void 目标发申请返回 `422 targetId`；`receiptFileId` 必须属于报销所有者；`Idempotency-Key` 格式；`range_invalid` 只在 `from` 和 `to` 都给时检查；管理员原因长度；报销审批可重复做；`expenseDate` 的校验。另外说明 `POST /api/files` 是 CSRF 规则 ③ 的唯一例外。
+6. **CSRF 例外的范围**：`POST /api/files` 的 multipart 例外**只**放宽 CSRF 规则 ③（只接受 `application/json`）这一条；第 ① 条的 `X-CSRF-Token` 和第 ② 条的 `Origin` 校验仍然必须通过（见 §3）。
+7. **M3 之前的账本时区**：在 M3 实现账本时区设置之前，§6.3 的总计和跨午夜切分都使用默认时区 `Europe/London`（见 §6.3）。
+8. **对已作废记录的管理员操作**：管理员修改或作废已经是 `void` 的工时记录或报销，返回 `422 validation_failed`，`details.field = 'status'`（见 §5.6）。
+9. **目标已作废时批准申请**：批准一条目标已经是 `void` 的修改申请，返回 `409 target_changed`，因为目标的 `version` 已经增加，沿用现有的版本检查逻辑（见 §5.5）。
 
 ## 0. 已定事项与约定
 
@@ -254,7 +258,7 @@
 | 防枚举 | 账号不存在也跑一次 argon2 校验（假哈希）；账号不存在 / 密码错 / 账号已停用都返回同一个 `401 invalid_credentials` |
 | 会话 token | 256 位随机，库里只存 SHA-256；cookie 名 `__Host-sid`：`HttpOnly; Secure; SameSite=Lax; Path=/`，不设 Domain |
 | 会话时长 | 管理员 **12 小时空闲 / 7 天绝对**；员工 7 天空闲 / 30 天绝对（PM 已同意）；`mfa_pending` / `enroll_required` 状态 10 分钟过期 |
-| CSRF | ①所有非 GET 请求必须带 `X-CSRF-Token`（= HMAC-SHA256(`CSRF_HMAC_KEY`, 会话id)，由 `GET /api/me` 或登录响应给出）；②校验 `Origin` 必须等于 `APP_ORIGIN`，缺失则拒绝；③只接受 `application/json`（**v1.4**：唯一例外是 `POST /api/files`，它接受 `multipart/form-data`，其余校验不变，仍需 `X-CSRF-Token` 和 `Origin`）。登录/注册等无会话的写接口用 ②③ + Turnstile |
+| CSRF | ①所有非 GET 请求必须带 `X-CSRF-Token`（= HMAC-SHA256(`CSRF_HMAC_KEY`, 会话id)，由 `GET /api/me` 或登录响应给出）；②校验 `Origin` 必须等于 `APP_ORIGIN`，缺失则拒绝；③只接受 `application/json`（**v1.4**：唯一例外是 `POST /api/files`，它接受 `multipart/form-data`，这个例外**只**放宽第 ③ 条的 JSON Content-Type 规则，第 ① 条的 `X-CSRF-Token` 和第 ② 条的 `Origin` 校验仍然必须通过）。登录/注册等无会话的写接口用 ②③ + Turnstile |
 | 登出 | `POST /api/auth/logout` 撤销当前会话并清 cookie；`POST /api/auth/logout-all` 撤销该用户**所有**会话（含当前）；改密码、被停用、被重置二步时同样撤销（改密码时保留当前） |
 | 会话 token 轮换 | **v1.3**：会话每次升级为 `active` 都换发新的会话 token：`mfa_pending→active`（TOTP、恢复码或通行密钥验证通过）和 `enroll_required→active`（绑定第一种二步方式）都换。服务端在同一行会话上替换 `id_hash`，旧 token 立即失效，并通过 `Set-Cookie` 下发新 token；响应里的 `csrfToken` 是按新 token 计算的。防会话固定 |
 | 登录流程 | 密码对 → 若用户已有二步：会话 `mfa_pending`，返回可用方式；若是管理员且未绑：`enroll_required`；否则直接 `active`。`mfa_pending` 会话只能调二步验证接口 |
@@ -424,6 +428,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 - 管理员不发起修改申请，调 `POST /api/change-requests` 返回 `404 not_found`。撤回只看 `requester_id`，不看申请人当前的角色。
 - 目标已是 `void`（工时记录或报销）时发起申请，返回 `422 validation_failed {field:'targetId'}`；所有者仍可以按 id 读取 void 的记录。
 - 批准 `op:'void'` 的申请：工时记录置为 `void`（同直接作废）；报销置为 `status='void'`；两者都 `version+1`，写 `applied_before`/`applied_after` 和审计。
+- **v1.4**：批准一条修改申请时，如果它的目标（工时记录或报销）已经是 `void`，返回 `409 target_changed`。目标被作废时 `version` 已经增加，因此这沿用现有的 `baseVersion` 版本检查逻辑。
 
 ### 5.6 管理员审阅与直接修改（M2；`GET/PATCH /api/admin/settings` 属 M3）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
@@ -441,6 +446,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 **v1.4 新增（G2、D8）**：
 - 管理员新建、修改、作废工时和修改报销时，`reason` 必填，1–500 个字符；管理员新建、修改的 `startedAt`、`endedAt` 受 §5.3 的「不得晚于当前分钟」规则约束。
 - `POST /api/admin/reimbursements/:id/decision` 可以重复做：已经 approved 或 rejected 的报销可以再次审批；每次决定都写审计，并使 `version+1`。
+- **v1.4**：管理员修改或作废已经是 `void` 的工时记录或报销（`PATCH /api/admin/time-entries/:id`、`POST /api/admin/time-entries/:id/void`、`PATCH /api/admin/reimbursements/:id`、`POST /api/admin/reimbursements/:id/decision`），返回 `422 validation_failed`，`details.field = 'status'`。
 
 **v1.2 新增** auditRow JSON：`{id, at, actorUserId, actorKind, action, targetKind, targetId, before, after, meta, ip, userAgent}`。`actorKind`：`'user' | 'cli' | 'system' | 'anonymous'`；`before`、`after`、`meta` 是 JSON 对象或 `null`；可空列为 `null`。审计内容本身按 §1.10 永不记录密码、token、注册码明文、TOTP 密钥、恢复码明文。
 
@@ -522,6 +528,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 3. 按账本时区的本地午夜切分成日片段，每片分钟 = UTC 差值（夏令时当天 23/25 小时自然正确；英国午夜整分钟，不产生小数）。
 4. 每人、每天求和；每人合计 = 各天之和；全员每天合计 = 各人当天之和；`grandTotalMinutes` = 全部之和。三者在构造上一致，契约测试断言互相相等。
 5. 视图所在时区、用户自己的时区都**不参与**。
+6. **v1.4**：在 M3 实现账本时区设置之前，本节的总计和跨午夜切分都使用默认账本时区 `Europe/London`。
 
 ## 7. 时区与日期
 
