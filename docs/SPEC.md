@@ -174,7 +174,7 @@ v1.3：重置码默认 24 小时有效，最长 72 小时。同一用户同一�
 - `403 mfa_required` 按 `details.state` 跳转：`enroll_required` 去 `/login?step=enroll`（03e），`mfa_pending` 去 `/login?step=mfa`（04f）。不新增 HTML 入口，仍是 5 个。完成后回到原来的页面。
 - 服务端判断顺序：先 401，再 `csrf_invalid`，再 `mfa_required`，最后才是资源和角色检查（404 等）。
 - **会话查询**（v1.3）：`GET /api/auth/session` 在 `mfa_pending`、`enroll_required`、`active` 三种会话状态下都能调，只返回 `{state, methods, csrfToken}`，不含用户资料。没有会话、会话过期或被撤销时返回 `401 unauthenticated`。`methods` 只在 `mfa_pending` 时非空，其他状态为 `[]`。`GET /api/me` 不变，仍只接受 `active` 会话，`mfa_pending` / `enroll_required` 继续返回 `403 mfa_required`。
-- 前端流程：在 `/login?step=mfa` 或 `/login?step=enroll` 刷新页面后，先调 `GET /api/auth/session` 取回登录状态和 CSRF token。`403 mfa_required` 的 `details` 不带 `csrfToken`。
+- 前端流程：在 `/login?step=mfa` 或 `/login?step=enroll` 刷新页面后，先调 `GET /api/auth/session` 取回登录状态和 CSRF token。`403 mfa_required` 的 `details` 不带 `csrfToken`。如果 `session` 返回 401，回到 `/login`，显示 04e「登录已过期」，不要显示成通用错误。
 - **token 轮换**（v1.3）：会话每次升级为 `active`（`mfa_pending→active` 和 `enroll_required→active`）都在同一行会话上换发新的会话 token，防止会话固定。旧 cookie 立即失效，调用返回 401；新 token 通过 `Set-Cookie` 下发。TOTP confirm 和通行密钥绑定成功的响应总是带 `csrfToken`。
 - 「登出所有设备」撤销该用户全部会话；改密码、被停用、被重置二步、用重置码改密码时也撤销会话。
 - 时长为 PM 已同意的值。
