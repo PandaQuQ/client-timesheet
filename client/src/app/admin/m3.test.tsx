@@ -147,7 +147,7 @@ test("20d-self: calm notice, no 生成重置码; 停用你自己 goes straight t
 
 for (const [label, line] of [
   ["强制下线", "他会在所有设备上退出，要重新登录。记录不受影响。"],
-  ["降为员工", "你会被登出。"],
+  ["降为员工", "你将不能再管理成员和账本设置。你会被登出。"],
 ] as const) {
   test("20d-self: " + label + " on yourself says 你会被登出。 and signs you out", async () => {
     const t = renderApp("m3-20d-self");
@@ -155,6 +155,13 @@ for (const [label, line] of [
     fireEvent.click(btn(label));
     assert.ok(within(dialog()).getAllByText(/你会被登出。/).length >= 1);
     assert.ok(within(dialog()).getByText(line));
+    if (label === "降为员工") {
+      assert.equal(within(dialog()).getByRole("heading").textContent, "把自己降为员工？");
+      const action = within(dialog()).getByRole("button", { name: "降为员工" });
+      assert.equal(action.classList.contains("danger"), false);
+      assert.ok(within(dialog()).getByRole("button", { name: "取消" }));
+      assert.equal(document.querySelectorAll("[role=dialog]").length, 1);
+    }
     fireEvent.click(within(dialog()).getByRole("button", { name: label }));
     await waitFor(() => assert.deepEqual(t.navigations, ["/login?reason=signed_out"]));
   });

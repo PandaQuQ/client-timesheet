@@ -68,6 +68,8 @@ export const M3_COPY = {
   // 20e
   cancel: "取消",
   youSignOut: "你会被登出。",
+  demoteSelfTitle: "把自己降为员工？",
+  demoteSelfBody: "你将不能再管理成员和账本设置。你会被登出。",
   disableBody: "停用后他不能登录，他会在所有设备上退出。已有的记录都保留。",
   openEntry: "他还有一段进行中的打卡，需要你手动处理。",
   disableSelfTitle: "停用你自己？",

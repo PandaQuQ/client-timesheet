@@ -460,8 +460,8 @@ export function MemberDetail({ userId }: { userId: string }) {
         </ConfirmSheet>
       )}
       {dialog === "demote" && (
-        <ConfirmSheet title={demoteTitle(n)} action={M3_COPY.demote} busy={busy} onClose={() => setDialog(null)} onConfirm={() => patch({ role: "employee" }, self)}>
-          <Lines lines={[self ? M3_COPY.youSignOut : M3_COPY.demoteBody]} />
+        <ConfirmSheet title={self ? M3_COPY.demoteSelfTitle : demoteTitle(n)} action={M3_COPY.demote} busy={busy} onClose={() => setDialog(null)} onConfirm={() => patch({ role: "employee" }, self)}>
+          <Lines lines={[self ? M3_COPY.demoteSelfBody : M3_COPY.demoteBody]} />
         </ConfirmSheet>
       )}
       {dialog === "resetCode" && <ResetCodeSheet user={user} onClose={() => setDialog(null)} onStale={() => void load()} />}
