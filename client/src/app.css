@@ -186,3 +186,4 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
   .dialog .actions.end .btn { flex: 1 1 auto; }
 }
 .seg > button { border: 0; background: transparent; color: inherit; font: inherit; }
+.seg > a { text-decoration: none; color: inherit; }

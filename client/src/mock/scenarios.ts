@@ -322,7 +322,8 @@ function m3Scenario(id: string, s: MockState, base: Scenario): Scenario {
     case "m3-20d-disabled":
       return { ...admin, hash: manage(U_E) };
     case "m3-22a":
-      return { ...admin, hash: "#/codes?kind=signup" };
+      // 成员 G's code was used a moment ago in another tab: 撤销 answers 409 code_not_active
+      return { ...admin, hash: "#/codes?kind=signup", faults: [["POST /api/registration-codes/01JCODE000000000000000000G/revoke", { status: 409, code: "code_not_active" }]] };
     case "m3-22b":
       return { ...admin, hash: "#/codes?kind=password_reset" };
     case "m3-24b":

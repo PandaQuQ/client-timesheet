@@ -250,7 +250,6 @@ test("22a: signup codes with status tags; revoke; 409 code_not_active is an inli
   const rows = () => [...document.querySelectorAll(".card .list > li")].map((li) => li.textContent!);
   assert.match(rows().join("|"), /成员 F员工可用12-16 11:40 前有效（伦敦时间）/);
   assert.match(rows().join("|"), /成员 H员工已过期/);
-  t.backend.failNext("POST /api/registration-codes/01JCODE000000000000000000G/revoke", { status: 409, code: "code_not_active" });
   const g = screen.getByText("成员 G").closest("li")!;
   fireEvent.click(within(g as HTMLElement).getByRole("button", { name: "撤销" }));
   await screen.findByText("这个码已经用过或失效，不能撤销。");
