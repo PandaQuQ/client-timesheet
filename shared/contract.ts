@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v1.6 (docs/contract.md, sha256 prefix 8266104edbc6).
+ * TypeScript types for the backend contract v1.7 (docs/contract.md, sha256 prefix 16b9ab147d0b).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -372,6 +372,8 @@ export interface UserSummary {
   status: UserStatus;
   mfaEnrolled: boolean;
   createdAt: IsoMinute;
+  /** v1.7 (B5): true when the member currently has an open clock-in (status 'open'). */
+  hasOpenEntry: boolean;
 }
 export interface PatchUserRequest {
   role?: Role;

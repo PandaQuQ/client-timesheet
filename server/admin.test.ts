@@ -37,7 +37,7 @@ test("admin-only endpoints, GET /api/users included, answer 404 to employees", (
     assert.equal(next.body.items.length, 1);
     assert.equal(next.body.nextCursor, null);
     assert.notEqual(next.body.items[0].id, all.body.items[0].id);
-    assert.deepEqual(Object.keys(all.body.items[0]).sort(), ["createdAt", "displayName", "email", "id", "mfaEnrolled", "role", "status"]);
+    assert.deepEqual(Object.keys(all.body.items[0]).sort(), ["createdAt", "displayName", "email", "hasOpenEntry", "id", "mfaEnrolled", "role", "status"]);
     assert.equal((await admin.client.get("/api/users?limit=0")).body.error.code, "validation_failed");
     assert.equal((await admin.client.get("/api/users?bogus=1")).body.error.code, "validation_failed");
   }));

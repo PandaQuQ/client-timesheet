@@ -10,7 +10,7 @@ import { parseQuery } from "../http/validate";
 import { isoSeconds } from "../lib/time";
 import { hasSecondFactor, mfaState, resetMfa } from "../mfa/mfa";
 import type { Services } from "../services";
-import { activeAdminCount, cleanDisplayName, findUserById, toUserSummary, updateDisplayName, type UserRow } from "../users/users";
+import { activeAdminCount, cleanDisplayName, findUserById, hasOpenEntry, toUserSummary, updateDisplayName, type UserRow } from "../users/users";
 import { audit } from "./shared";
 
 /** Reset codes: default 24 h, at most 72 h (PM 2026-12-13). */
@@ -21,7 +21,10 @@ export function userRoutes(s: Services): Router {
   const r = Router();
   const admin = [requireSession(s), requireAdmin()];
 
-  const summary = (u: UserRow): UserSummary => toUserSummary(u, hasSecondFactor(mfaState(s.db, u.id)));
+  const summary = (u: UserRow, open: boolean): UserSummary => toUserSummary(u, hasSecondFactor(mfaState(s.db, u.id)), open);
+
+  /** A users row plus the correlated EXISTS result for hasOpenEntry (contract 5.2 v1.7, B5). */
+  type UserListRow = UserRow & { has_open_entry: number };
 
   /** Admin-only (contract 5.2; PM 2026-12-13): employees get 404 and read their own profile via GET /api/me. */
   r.get("/users", ...admin, h((req, res) => {
@@ -46,10 +49,12 @@ export function userRoutes(s: Services): Router {
       params.cid = after.id;
     }
     const rows = s.db
-      .prepare("SELECT * FROM users" + (where.length ? " WHERE " + where.join(" AND ") : "") + " ORDER BY created_at DESC, id DESC LIMIT :lim")
-      .all(params) as unknown as UserRow[];
+      .prepare(
+        "SELECT users.*, EXISTS(SELECT 1 FROM time_entries WHERE time_entries.user_id = users.id AND time_entries.status = 'open') AS has_open_entry FROM users" +
+          (where.length ? " WHERE " + where.join(" AND ") : "") + " ORDER BY created_at DESC, id DESC LIMIT :lim")
+      .all(params) as unknown as UserListRow[];
     const p = page(rows, limit, (u) => [u.created_at, u.id]);
-    res.json({ items: p.items.map(summary), nextCursor: p.nextCursor });
+    res.json({ items: p.items.map((u) => summary(u, u.has_open_entry === 1)), nextCursor: p.nextCursor });
   }));
 
   r.patch("/users/:id", ...admin, h((req, res) => {
@@ -90,7 +95,7 @@ export function userRoutes(s: Services): Router {
       }
       return findUserById(s.db, target.id)!;
     });
-    res.json(summary(updated));
+    res.json(summary(updated, hasOpenEntry(s.db, updated.id)));
   }));
 
   r.post("/users/:id/mfa/reset", ...admin, h((req, res) => {
