@@ -1,7 +1,7 @@
 # client-timesheet 后端数据模型与 API 契约（v1.5）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
-状态：**v1.5**（待 PM 审批；在 v1.4 基础上按 PM 在群里批准的内容，只增不改地补 4 项：报销类别、修改申请响应包装、收据元数据、时间校验 422 的原因）。此前 v1.4：**v1.4**（PM 已批准，2026-12-13，#23；在 v1.3 基础上补全 M2 后端实现前缺的规则，PM 2026-12-13 批准内容。除 v1.4 变更第 2 条所述的一次性例外（`details.conflicting.endedAt` 可为 `null`）外，只增不改，不改已有语义）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
+状态：**v1.5**（待 PM 审批；在 v1.4 基础上只增不改补 4 项）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
 
 **v1.1 变更**（只增不改，PM 2026-12-13 批准）：
 1. `429 too_many_attempts` 的所有返回都带响应头 `Retry-After`（秒）和 `details.retryAfterSeconds`（整数）；通用提示文案不变。
@@ -38,7 +38,7 @@
 9. **目标已作废时批准申请**：批准一条目标已经是 `void` 的修改申请，返回 `409 target_changed`，因为目标的 `version` 已经增加，沿用现有的版本检查逻辑（见 §5.5）。
 
 **v1.5 变更**（只增不改，PM 2026-12-13 在群里批准；来自前端 PR #27 提出的契约缺口）：
-1. **报销类别**：报销增加 `category`，创建时必填，响应里不为空；取值 `'transport' | 'meals' | 'lodging' | 'supplies' | 'other'`（中文：交通、餐饮、住宿、办公用品、其他；最终列表和中文名由最优雅UI姐确定）。缺失或不在枚举内返回 `422 validation_failed {field:'category'}`。管理员修改报销和修改申请的 reimbursement diff 都可以改它（见 §1.5、§5.4、§5.5）。
+1. **报销类别**：报销增加 `category`，创建时必填，响应里不为空；取值 `'transport' | 'meals' | 'lodging' | 'supplies' | 'other'`（中文：交通、餐饮、住宿、办公用品、其他）。缺失或不在枚举内返回 `422 validation_failed {field:'category'}`。管理员修改报销和修改申请的 reimbursement diff 都可以改它（见 §1.5、§5.4、§5.5）。
 2. **修改申请响应包装**：§5.5 中所有返回单个修改申请的成功响应（创建的 `201`，详情、撤回、批准、驳回的 `200`）都包装为 `{changeRequest}`；列表仍为 `{items, nextCursor}`（见 §5.5）。
 3. **收据元数据**：reimbursement JSON 增加 `receipt: {mime, sizeBytes} | null`，没有 `receiptFileId` 时为 `null`；`mime` 是 `image/jpeg`、`image/png`、`image/webp`、`application/pdf` 之一。客户端文件名仍然不存储、不返回（见 §5.4）。
 4. **时间校验 422 的原因**：`startedAt`/`endedAt` 的时间校验 `422 validation_failed`（结束不晚于开始、晚于服务器当前分钟）在 `details.field` 之外增加 `details.reason: 'before_start' | 'after_now'`：`endedAt <= startedAt` → `before_start`；任何时间晚于服务器当前分钟 → `after_now`。适用于管理员新建、管理员修改和修改申请 `proposedDiff`（见 §5.3、§5.5、§5.6）。
@@ -405,7 +405,7 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,receiptFileId,status,decidedBy,decidedAt,decisionNote,version,createdAt}`。
 
 **v1.5 新增**：
-- reimbursement JSON 增加 `category: 'transport' | 'meals' | 'lodging' | 'supplies' | 'other'`（中文：`transport` 交通、`meals` 餐饮、`lodging` 住宿、`supplies` 办公用品、`other` 其他；最终列表和中文名由最优雅UI姐确定）。`POST /api/reimbursements` 必填 `category`，响应里不为空；缺失或不在枚举内返回 `422 validation_failed {field:'category'}`。所有返回报销的接口都带 `category`。
+- reimbursement JSON 增加 `category: 'transport' | 'meals' | 'lodging' | 'supplies' | 'other'`（中文：`transport` 交通、`meals` 餐饮、`lodging` 住宿、`supplies` 办公用品、`other` 其他）。`POST /api/reimbursements` 必填 `category`，响应里不为空；缺失或不在枚举内返回 `422 validation_failed {field:'category'}`。所有返回报销的接口都带 `category`。
 - reimbursement JSON 增加 `receipt: {mime, sizeBytes} | null`，即所附收据文件的类型和大小；`receiptFileId` 为 `null` 时 `receipt` 为 `null`。`mime` 是 `image/jpeg`、`image/png`、`image/webp`、`application/pdf` 之一；`sizeBytes` 是字节数。客户端提供的文件名仍然不存储、不返回。所有返回报销的接口都带 `receipt`。
 
 **v1.2 新增**：reimbursement 增加 `latestChangeRequest: {id, status, updatedAt} | null`，即针对这条报销（`target_kind='reimbursement'`）的最近一条修改申请，任何状态都算；语义与 v1.1 的 entry 完全相同：没有则为 `null`；`updatedAt` = 该申请的 `decided_at`，pending 时为 `created_at`；「最近」按申请的 `created_at` 取，相同则按 `id` 取大者。列表（`GET /api/reimbursements`）、详情（`GET /api/reimbursements/:id`）、`POST /api/reimbursements`、`PATCH /api/admin/reimbursements/:id`、`POST /api/admin/reimbursements/:id/decision` 都带。报销自身的 `status`（`submitted/approved/rejected`）是管理员对报销的审批结果，与 `latestChangeRequest.status` 是两回事。
