@@ -1,0 +1,99 @@
+/* Base tokens, page shell and toast: from PandaQuQ/worklog@64775d5 client/src/styles.css (:root, body, .shell, .kicker, h1, .lede, .card)
+   and client/src/segments.css (.toast). The overtime colour --ot-fill is renamed --gold-fill. Nothing else is designed yet;
+   real pages follow the UI wireframes. */
+:root {
+  --ink: #17232b;
+  --muted: #5c6b75;
+  --paper: #f3eee4;
+  --card: #fffcf7;
+  --line: #ddd4c4;
+  --navy: #1b3a4b;
+  --navy-2: #2a5368;
+  --gold: #c4962a;
+  --gold-fill: #e8c36a;
+  --green: #2f6f4e;
+  --warn: #8a4b12;
+  --warn-bg: #f8ead6;
+  --danger: #9b2c2c;
+  --shadow: 0 12px 32px rgba(23, 35, 43, 0.08);
+  font-family: "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Segoe UI", sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  background:
+    radial-gradient(1200px 400px at 10% -10%, rgba(196, 150, 42, 0.12), transparent),
+    var(--paper);
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+.shell {
+  width: min(960px, 100%);
+  margin: 0 auto;
+  padding: 28px 18px 64px;
+}
+
+.kicker {
+  margin: 0;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  font-size: 12px;
+  color: var(--gold);
+  font-weight: 700;
+}
+
+h1 {
+  margin: 4px 0 8px;
+  font-size: 36px;
+  letter-spacing: -0.03em;
+}
+
+.lede {
+  margin: 0;
+  color: var(--muted);
+}
+
+.card {
+  width: 100%;
+  min-width: 0;
+  margin-inline: auto;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: var(--shadow);
+}
+
+.notice {
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  border: 1px solid #e3c98f;
+  border-left: 4px solid var(--gold);
+  border-radius: 12px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: 14px;
+}
+
+.toast{position:fixed;z-index:50;left:50%;transform:translateX(-50%);bottom:96px;width:min(360px,calc(100% - 28px));min-height:52px;display:flex;align-items:center;gap:10px;padding:6px 8px 6px 16px;border-radius:12px;background:var(--ink);color:#fff;box-shadow:0 10px 30px rgba(23,35,43,.28);font-size:14px}
+.toast span{flex:1}
+.toast button{flex:none;min-height:44px;min-width:64px;padding:0 12px;border:0;border-radius:8px;background:transparent;color:var(--gold-fill);font:inherit;font-size:14px;font-weight:700;cursor:pointer}
+@media (min-width:721px){.toast{bottom:28px}}
+@media (min-width:721px){.toast{left:auto;right:32px;transform:none;width:360px}}
