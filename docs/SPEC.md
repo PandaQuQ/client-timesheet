@@ -2,7 +2,7 @@
 
 仓库：`PandaQuQ/client-timesheet`（private）。
 
-状态：本版同步到后端契约 v1.4（#23，已合入 main `506d307`，契约文档 sha256 前 12 位 `096b4e79a876`，见 [docs/contract.md](contract.md)），此前同步到 v1.2 和 v1.3；并合入 UI 线框（见 §12）。契约 §11 各项经 PM 审阅同意；原 3 个待定项按默认冻住；此前 SPEC 与契约的差异已由 PM 逐条定案。字段级细节以 `docs/contract.md` 为准。
+状态：本版同步到后端契约 v1.5（#28，合入 main 的提交待填，契约文档 sha256 前 12 位待填，以 #28 最终合入的版本为准，见 [docs/contract.md](contract.md)），此前同步到 v1.4（#23，已合入 main `506d307`，契约文档 sha256 前 12 位 `096b4e79a876`）以及 v1.2、v1.3；并合入 UI 线框（见 §12）。契约 §11 各项经 PM 审阅同意；原 3 个待定项按默认冻住；此前 SPEC 与契约的差异已由 PM 逐条定案。字段级细节以 `docs/contract.md` 为准。
 
 ## 1. 范围
 
@@ -59,7 +59,7 @@
 
 ## 4. 数据模型概览
 
-一个部署对应一本账。字段与约束见 `docs/contract.md` §1。v1.2 和 v1.3 起，契约补全了此前未定义的响应结构，其中 v1.3 补了 WebAuthn 接口的请求、通行密钥列表和重新生成恢复码：注册码列表项、展示页列表项、`changeRequest`、`auditRow`、注册返回的 `user`、两个 totals 接口的响应体、TOTP confirm 和通行密钥绑定的响应。v1.4 起，报销状态增加 `void`，`details.conflicting.endedAt` 在冲突记录进行中时为 `null`（经 PM 批准的一次性例外）。字段级定义见 [docs/contract.md](contract.md) §5。
+一个部署对应一本账。字段与约束见 `docs/contract.md` §1。v1.2 和 v1.3 起，契约补全了此前未定义的响应结构，其中 v1.3 补了 WebAuthn 接口的请求、通行密钥列表和重新生成恢复码：注册码列表项、展示页列表项、`changeRequest`、`auditRow`、注册返回的 `user`、两个 totals 接口的响应体、TOTP confirm 和通行密钥绑定的响应。v1.4 起，报销状态增加 `void`，`details.conflicting.endedAt` 在冲突记录进行中时为 `null`（经 PM 批准的一次性例外）。v1.5 起，报销增加必填的 `category` 和收据元数据 `receipt: {mime, sizeBytes} | null`；返回单个修改申请的成功响应都包装为 `{changeRequest}`（见 §8）。字段级定义见 [docs/contract.md](contract.md) §5。
 
 | 表 | 内容 |
 |---|---|
@@ -67,7 +67,7 @@
 | `sessions` | 登录会话：token 哈希、用户、状态（`mfa_pending` / `enroll_required` / `active`）、空闲与绝对过期、撤销时间。 |
 | `registration_codes` | 一次性码：signup 与 `password_reset` 两类，只存 SHA-256，带预设角色、过期、使用与撤销记录。 |
 | `time_entries` | 打卡记录：起止时间（精确到分钟）、时长、项目、备注、状态（open/closed/void）、来源（员工打卡/管理员代建）、版本号。 |
-| `reimbursements` | 报销：金额（整数最小单位）、币种、消费日、说明、收据、状态（submitted/approved/rejected/void，v1.4 起）。不进任何展示页接口。 |
+| `reimbursements` | 报销：金额（整数最小单位）、币种、消费日、说明、收据、状态（submitted/approved/rejected/void，v1.4 起）。v1.5 起增加类别 `category`（`transport`、`meals`、`lodging`、`supplies`、`other` 之一，NOT NULL）。不进任何展示页接口。 |
 | `files` | 收据文件：类型、大小、哈希、存储位置。v1.4 起存储键形如 `files/<ULID>`，不带扩展名，绝不使用客户端提供的文件名；文件放在 web 根之外，权限 `0600`。 |
 | `change_requests` | 修改申请：申请人、目标（打卡或报销）、操作（修改/作废）、提议改动、基准版本、理由、状态、审批人、改前/改后。 |
 | `share_pages` / `share_page_users` | 展示页：token 哈希、标题、日期区间、过期、撤销、访问次数；以及选定成员与排序。 |
@@ -103,10 +103,11 @@
 - 打卡时间由服务器决定，客户端不能传打卡时刻；秒截断到分钟，时长为整数分钟，拆天后各天分钟数之和等于总分钟数。
 - 同一用户的记录不得时间重叠，冲突返回 `409 entry_overlap`。同一人同时最多一条进行中的记录。v1.1 起 `entry_overlap` 的 `details.conflicting` 带冲突记录的 `{id, startedAt, endedAt}`；冲突记录一定属于同一用户。
 - **重叠规则**（v1.4）：按半开区间 `[startedAt, endedAt)` 判断，首尾相接（一条的结束等于另一条的开始）不算重叠。进行中（open）的记录按 `[startedAt, +∞)` 参与判断。只有 open 和 closed 参与，void 不参与。
-- **时间上限**（v1.4）：管理员新建、管理员修改，以及修改申请 `proposedDiff` 里的 `startedAt`、`endedAt`，都必须不晚于服务器当前分钟（秒截断后比较），否则返回 `422 validation_failed`，`details.field` 为 `startedAt` 或 `endedAt`；批准修改申请时再校验一次。因此上班和下班用的服务器时间不会与已存记录重叠，打卡接口不会返回 `entry_overlap`。
+- **时间上限**（v1.4）：管理员新建、管理员修改，以及修改申请 `proposedDiff` 里的 `startedAt`、`endedAt`，都必须不晚于服务器当前分钟（秒截断后比较），否则返回 `422 validation_failed`，`details.field` 为 `startedAt` 或 `endedAt`；批准修改申请时再校验一次。v1.5 起，这类时间校验的 `422` 在 `details.field` 之外增加 `details.reason`：`startedAt` 或 `endedAt` 晚于服务器当前分钟时为 `'after_now'`（见下文）。因此上班和下班用的服务器时间不会与已存记录重叠，打卡接口不会返回 `entry_overlap`。
 - 冲突记录是进行中的记录时，`details.conflicting.endedAt` 为 `null`（v1.4，共享类型 `TimeEntryRange.endedAt` 为 `IsoMinute | null`）。
 - **不满 1 分钟**：下班时截断到分钟后结束时间不晚于开始时间（不满 1 分钟），返回 `409 entry_too_short`，进行中的记录保留，前端提示「不到 1 分钟，没有记录」。
 - 管理员直接新建或修改工时、修改申请的 `proposedDiff` 里，结束时间不晚于开始时间（`endedAt <= startedAt`）时，返回 `422 validation_failed`，`field: endedAt`；批准时再校验一次。
+- **时间校验的原因**（v1.5）：上述时间校验的 `422 validation_failed` 增加 `details.reason: 'before_start' | 'after_now'`：给出的 `endedAt <= startedAt` 时为 `'before_start'`（`details.field = 'endedAt'`）；`startedAt` 或 `endedAt` 晚于服务器当前分钟时为 `'after_now'`。同一个值两条都违反时，先报 `after_now`。适用于管理员新建、管理员修改和修改申请的 `proposedDiff`，批准修改申请时的再次校验也一样。下班接口的 `409 entry_too_short` 不是 `422`，不带 `reason`。
 - **服务器时间**：打卡状态、上班、下班的返回都带 `serverNow`（ISO 8601，精确到毫秒），打卡相关 409 的 `details` 里也带。只用于前端校正本机时钟、显示进行中的计时，不落库。
 - 忘记下班：服务端不自动关闭进行中的记录。员工先下班，再发修改申请更正时间。
 - 区间的起止日期按账本时区解释，含首尾，跨度最多 366 天。v1.4：列表接口的 `from`、`to` 各自可选，只有两个都给时才检查 `400 range_invalid`。区间边界上跨界的记录只计区间内的部分。
@@ -157,6 +158,8 @@ v1.3：重置码默认 24 小时有效，最长 72 小时。同一用户同一�
 | pending | 批准，但目标已作废 | 管理员 | 目标（工时记录或报销）已是 `void` | 返回 `409 target_changed`；目标被作废时 `version` 已经增加，沿用现有的版本检查（v1.4） |
 
 - 同一条记录同时只能有一条 pending 申请（`409 change_request_pending`）。
+- 响应包装（v1.5）：所有返回单个修改申请的成功响应都包装为 `{changeRequest}`：创建返回 `201 {changeRequest}`；详情（`GET /api/change-requests/:id`）、撤回、批准、驳回返回 `200 {changeRequest}`。列表仍为 `{items:[changeRequest], nextCursor}`，列表项是 changeRequest 本身。
+- 报销的 `proposedDiff`（v1.5）：白名单为 `amountMinor, currency, expenseDate, description, receiptFileId, category`。`category` 的规则同创建：必须在枚举内，不能为 `null`，否则 `422 validation_failed {field:'category'}`。管理员直接修改报销（`PATCH /api/admin/reimbursements/:id`）用同一份白名单，也可以改 `category`。
 - 管理员不能发起修改申请，需要改时直接改并写审计。v1.4：管理员调用 `POST /api/change-requests` 返回 `404 not_found`。撤回只看申请人，不看申请人当前的角色。
 - 对已经是 `void` 的目标（工时记录或报销）发起修改申请，返回 `422 validation_failed {field:'targetId'}`（v1.4）。
 - 批准 `op:'void'` 的申请（v1.4）：工时记录置为 `void`；报销置为 `status='void'`；两者都 `version+1`，并记录改前/改后和审计。管理员可以给自己打卡，也可以直接改自己的工时，以审计兜底。
@@ -170,6 +173,7 @@ v1.3：重置码默认 24 小时有效，最长 72 小时。同一用户同一�
 - 管理员对已作废的记录（v1.4）：管理员修改或作废已经是 `void` 的工时记录或报销（`PATCH /api/admin/time-entries/:id`、`POST /api/admin/time-entries/:id/void`、`PATCH /api/admin/reimbursements/:id`、`POST /api/admin/reimbursements/:id/decision`），返回 `422 validation_failed`，`details.field = 'status'`。
 - 管理员新建、修改、作废工时和修改报销时，`reason` 必填，1–500 个字符（v1.4）。报销审批可以重复做：已 approved 或 rejected 的报销可以再次审批，每次决定都写审计并使 `version+1`；已 void 的除外。
 - 收据（v1.4）：`POST /api/files` 使用 `multipart/form-data`，恰好一个名为 `file` 的文件 part，没有其他 part；缺少或多出 part 返回 `422 validation_failed {field:'file'}`。单个文件最大 5 MiB（5,242,880 字节），超过返回 `413 file_too_large`。类型按文件内容（魔数）判断，不信客户端的 `Content-Type` 和文件名，只允许 jpeg、png、webp、pdf，其他返回 `415 unsupported_file_type`。存储的文件名绝不使用客户端提供的名字。下载文件名固定为 `receipt-<id>.<ext>`。`receiptFileId` 必须是报销所有者自己上传的文件，否则 `422 validation_failed {field:'receiptFileId'}`。`expenseDate` 必须是真实存在的日历日期，允许未来日期。
+- 报销类别和收据元数据（v1.5）：`POST /api/reimbursements` 必填 `category: 'transport' | 'meals' | 'lodging' | 'supplies' | 'other'`，缺失或不在枚举内返回 `422 validation_failed {field:'category'}`。所有返回报销的接口都带 `category`（不为空）和 `receipt: {mime, sizeBytes} | null`。`receipt` 是所附收据文件的类型和大小：`receiptFileId` 为 `null` 时 `receipt` 为 `null`；`mime` 是 `image/jpeg`、`image/png`、`image/webp`、`application/pdf` 之一；`sizeBytes` 是字节数。客户端提供的文件名仍然不存储、不返回。
 - 幂等键（v1.4）：`Idempotency-Key` 为 1–128 个字符，只含 `[A-Za-z0-9_-]`，UUID 满足要求；缺失或格式不符都返回 `400 idempotency_key_required`。
 - 管理员直接修改不经申请，必须填原因，写审计；若该记录上有 pending 申请，申请不会自动处理，之后批准会因 `target_changed` 失败。
 
@@ -218,7 +222,7 @@ v1.3：重置码默认 24 小时有效，最长 72 小时。同一用户同一�
 | 422 | `weak_password` | 密码不合策略（12–128 字符，拒绝常见弱密码） |
 | 400 | `turnstile_failed` | 人机验证失败或不可用（不可用时拒绝） |
 | 400 | `range_invalid` | 日期区间非法（起晚于止，或超过 366 天） |
-| 422 | `validation_failed` | 参数校验失败；管理员新建/修改或修改申请中 `endedAt <= startedAt` 时 `field: endedAt`。v1.4 起还包括：时间晚于服务器当前分钟时 `field` 为 `startedAt` 或 `endedAt`；上传文件缺少或多出 part 时 `field:'file'`；收据文件不属于报销所有者时 `field:'receiptFileId'`；对已作废目标发起申请时 `field:'targetId'`；管理员操作已作废记录时 `field:'status'` |
+| 422 | `validation_failed` | 参数校验失败；管理员新建/修改或修改申请中 `endedAt <= startedAt` 时 `field: endedAt`。v1.4 起还包括：时间晚于服务器当前分钟时 `field` 为 `startedAt` 或 `endedAt`；上传文件缺少或多出 part 时 `field:'file'`；收据文件不属于报销所有者时 `field:'receiptFileId'`；对已作废目标发起申请时 `field:'targetId'`；管理员操作已作废记录时 `field:'status'`。v1.5 起：`startedAt`/`endedAt` 的时间校验另带 `details.reason`（`'before_start'`：`endedAt <= startedAt`；`'after_now'`：晚于服务器当前分钟；两者都违反时先报 `after_now`）；报销的 `category` 缺失、不在枚举内或为 `null` 时 `field:'category'` |
 | 400 | `idempotency_key_required` | 打卡请求缺 `Idempotency-Key`，或格式不符（v1.4：1–128 个字符，只含 `[A-Za-z0-9_-]`） |
 | 401 | `unauthenticated` | 没有会话、会话过期或被撤销；前端跳登录页 |
 | 401 | `invalid_credentials` | 登录失败（账号不存在、密码错、已停用，不区分） |
@@ -300,7 +304,7 @@ v1.3：重置码默认 24 小时有效，最长 72 小时。同一用户同一�
 
 ### 12.2 M2 界面文案
 
-以下文案由 UI 提出、PM 于 2026-12-13 批准，对应契约 v1.4 的规则。
+以下文案由 UI 提出、PM 于 2026-12-13 批准，对应契约 v1.4 的规则。v1.5 相关文案见本节末尾。
 
 | 情况 | 文案 | 位置 |
 |---|---|---|
@@ -320,6 +324,24 @@ PM 批准的 UI 决定：
 2. 员工端的日期一律按账本时区 Europe/London 显示。
 3. 展示链接和注册码一样只显示一次，丢了就撤销，再新建一个。
 4. 显示名重名时，在注册页、个人资料页和管理员编辑成员页的显示名输入框下显示「这个名字已经有人用了，换一个吧」。
+
+#### v1.5 相关文案
+
+以下文案由 UI 于 2026-12-13 定稿，对应契约 v1.5。
+
+| 情况 | 文案或规则 |
+|---|---|
+| 报销类别选择 | 按这个顺序：`transport` 交通、`meals` 餐饮、`lodging` 住宿、`supplies` 办公用品、`other` 其他。选择框不预选；未选时，在框下面显示「请选类别。」 |
+| 有凭证 | 显示「已附凭证（PDF，1.2 MB）」。格式名写 JPG、PNG、WebP、PDF。不到 1 MB 写整数 KB，例如「（PNG，240 KB）」；1 MB 及以上保留一位小数 |
+| 没有凭证（`receipt` 为 `null`） | 显示「没有凭证」 |
+| 时间晚于现在（`details.reason = 'after_now'`） | 「不能晚于现在。」，显示在对应时间框下面 |
+| 下班时间不晚于上班时间（`details.reason = 'before_start'`） | 「下班时间要晚于上班时间。」，显示在对应时间框下面 |
+| 跨天记录的时间 | 写「18:00 至次日 02:00」 |
+| 与跨天记录重叠 | 「和 18:00–次日 02:00 那条记录重叠。」 |
+| 管理员批准时与跨天记录重叠（23d） | 前面加「没批准：」，即「没批准：和 18:00–次日 02:00 那条记录重叠。」 |
+| 17a 修改申请的改前改后对照 | 加一行「类别」，例如「餐饮 → 交通」；只在类别有改动时显示 |
+
+「不能晚于现在。」与上表 v1.4 的同一条文案一致，v1.5 只是让前端可以按 `details.reason` 区分这两种错误。
 
 ## 13. 里程碑
 
