@@ -11,6 +11,8 @@ import { canRead, scopeUserId } from "../http/scope";
 import { parseQuery } from "../http/validate";
 import {
   assertReceiptOwned,
+  changedReimbursementDiff,
+  reimbursementFieldAudit,
   findReimbursement,
   insertReimbursement,
   listReimbursements,
@@ -114,9 +116,12 @@ export function reimbursementRoutes(s: Services): Router {
       const row = findReimbursement(s.db, String(req.params.id));
       if (!row) throw new ApiError("not_found");
       if (row.status === "void") throw validationFailed("status");
-      assertReceiptOwned(s.db, diff.receiptFileId, row.user_id);
-      const next = writeReimbursementFields(s.db, s.now(), row, diff);
-      audit(s, res, { action: "reimbursement.admin_edited", targetKind: "reimbursement", targetId: row.id, before: reimbursementSnapshot(row), after: reimbursementSnapshot(next), meta: { reason } });
+      const changed = changedReimbursementDiff(row, diff);
+      if (Object.keys(changed).length === 0) throw validationFailed("body");
+      assertReceiptOwned(s.db, changed.receiptFileId, row.user_id);
+      const next = writeReimbursementFields(s.db, s.now(), row, changed);
+      const fields = Object.keys(changed);
+      audit(s, res, { action: "reimbursement.admin_edited", targetKind: "reimbursement", targetId: row.id, before: reimbursementFieldAudit(row, fields), after: reimbursementFieldAudit(next, fields), meta: { reason } });
       return reimbursementJson(s.db, next);
     });
     res.json(out);

@@ -167,3 +167,21 @@ test("oversized upload: 413 and nothing left in FILES_DIR; a large body is cut o
     assert.deepEqual(after, before, "no file remains in FILES_DIR");
     assert.equal((t.h.s.db.prepare("SELECT COUNT(*) AS n FROM files").get() as { n: number }).n, 0);
   }));
+
+test("admin reimbursement PATCH no-op -> 422 body, no audit row, no version bump; mixed -> audit only changed fields", () =>
+  withM2(async (t) => {
+    at(t.h, "2026-12-14T12:00:00Z");
+    const r = (await claim(t)).body.reimbursement;
+    const path = "/api/admin/reimbursements/" + r.id;
+    const edits = () => (t.h.s.db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'reimbursement.admin_edited' AND target_id = ?").get(r.id) as { n: number }).n;
+    const noop = await t.admin.client.req("PATCH", path, { amountMinor: 1250, currency: "GBP", description: "Train", category: "transport", reason: "same" });
+    assert.deepEqual([noop.status, errField(noop)], [422, "body"]);
+    assert.equal(edits(), 0);
+    assert.equal((await t.amy.client.get("/api/reimbursements/" + r.id)).body.version, 1);
+    t.h.clock.advance(60_000);
+    const mixed = await t.admin.client.req("PATCH", path, { amountMinor: 1250, category: "meals", description: "Train", reason: "wrong category" });
+    assert.deepEqual([mixed.status, mixed.body.category, mixed.body.version], [200, "meals", 2]);
+    const row = (await t.admin.client.get("/api/admin/audit-log?action=reimbursement.admin_edited&targetId=" + r.id)).body.items[0];
+    assert.deepEqual(row.before, { category: "transport" });
+    assert.deepEqual(row.after, { category: "meals" });
+  }));

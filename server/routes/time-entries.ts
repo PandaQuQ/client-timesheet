@@ -11,6 +11,8 @@ import { parseQuery } from "../http/validate";
 import type { Services } from "../services";
 import {
   ENTRY_DIFF_KEYS,
+  changedEntryDiff,
+  entryFieldAudit,
   applyEntryDiff,
   assertNoOverlap,
   entriesJson,
@@ -99,10 +101,15 @@ export function timeEntryRoutes(s: Services): Router {
       if (row.status === "void") throw validationFailed("status");
       if (expectedVersion !== undefined && expectedVersion !== row.version) throw new ApiError("version_conflict");
       const now = s.now();
-      const v = applyEntryDiff(valuesOf(row), diff, now);
+      // The submitted times are validated even when unchanged; then only the fields that really change are kept.
+      applyEntryDiff(valuesOf(row), diff, now);
+      const changed = changedEntryDiff(row, diff);
+      if (Object.keys(changed).length === 0) throw validationFailed("body");
+      const v = applyEntryDiff(valuesOf(row), changed, now);
       assertNoOverlap(s.db, row.user_id, v.startedAt, v.endedAt, row.id);
       const next = writeEntry(s.db, now, row, v);
-      audit(s, res, { action: "time_entry.admin_edited", targetKind: "time_entry", targetId: row.id, before: entrySnapshot(row), after: entrySnapshot(next), meta: { reason } });
+      const fields = Object.keys(changed);
+      audit(s, res, { action: "time_entry.admin_edited", targetKind: "time_entry", targetId: row.id, before: entryFieldAudit(row, fields, next), after: entryFieldAudit(next, fields, row), meta: { reason } });
       return entryJson(s.db, next);
     });
     res.json(out);

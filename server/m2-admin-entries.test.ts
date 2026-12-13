@@ -118,3 +118,29 @@ test("audit-log query: filters, newest first, cursor pages, date window", () =>
     assert.equal((await t.admin.client.get("/api/admin/audit-log?from=2026-12-15")).body.items.length, 0);
     assert.ok((await t.admin.client.get("/api/admin/audit-log?from=2026-12-14&to=2026-12-14&actorUserId=" + t.admin.userId)).body.items.length >= 3);
   }));
+
+test("admin PATCH no-op: every submitted field equal to current -> 422 body, no audit row, no version bump; mixed -> audit only changed fields", () =>
+  withM2(async (t) => {
+    at(t.h, "2026-12-14T12:00:00Z");
+    const e = (await adminCreate(t, t.amy.userId, "2026-12-14T09:00:00Z", "2026-12-14T10:00:00Z", { project: "P", note: "n" })).body;
+    const path = "/api/admin/time-entries/" + e.id;
+    const edits = () => (t.h.s.db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'time_entry.admin_edited' AND target_id = ?").get(e.id) as { n: number }).n;
+    const noop = await t.admin.client.req("PATCH", path, { startedAt: e.startedAt, endedAt: e.endedAt, project: "P", note: "n", reason: "same" });
+    assert.deepEqual([noop.status, errField(noop)], [422, "body"]);
+    assert.equal(edits(), 0);
+    assert.equal((await t.admin.client.get("/api/time-entries/" + e.id)).body.version, 1);
+
+    t.h.clock.advance(60_000);
+    const mixed = await t.admin.client.req("PATCH", path, { project: "P", note: "changed", reason: "fix note" });
+    assert.deepEqual([mixed.status, mixed.body.version, mixed.body.note], [200, 2, "changed"]);
+    const row = (await t.admin.client.get("/api/admin/audit-log?action=time_entry.admin_edited&targetId=" + e.id)).body.items[0];
+    assert.deepEqual(row.before, { note: "n" });
+    assert.deepEqual(row.after, { note: "changed" });
+
+    t.h.clock.advance(60_000);
+    const time = await t.admin.client.req("PATCH", path, { endedAt: "2026-12-14T10:30:00Z", startedAt: e.startedAt, reason: "longer" });
+    assert.equal(time.status, 200);
+    const trow = (await t.admin.client.get("/api/admin/audit-log?action=time_entry.admin_edited&targetId=" + e.id)).body.items[0];
+    assert.deepEqual(trow.before, { endedAt: "2026-12-14T10:00:00Z", durationMinutes: 60 });
+    assert.deepEqual(trow.after, { endedAt: "2026-12-14T10:30:00Z", durationMinutes: 90 });
+  }));

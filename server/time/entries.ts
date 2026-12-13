@@ -220,6 +220,28 @@ export function applyEntryDiff(base: EntryValues, diff: EntryDiff, nowMs: number
   return next;
 }
 
+/**
+ * The part of an admin PATCH diff whose values differ from the entry (PM 2026-12-13): unchanged fields are
+ * dropped, so only changed fields are written and audited. An empty result means a no-op PATCH.
+ */
+export function changedEntryDiff(row: EntryRow, diff: EntryDiff): EntryDiff {
+  const out: EntryDiff = {};
+  if (diff.startedAt !== undefined && diff.startedAt !== row.started_at) out.startedAt = diff.startedAt;
+  if (diff.endedAt !== undefined && diff.endedAt !== row.ended_at) out.endedAt = diff.endedAt;
+  if (diff.project !== undefined && diff.project !== row.project) out.project = diff.project;
+  if (diff.note !== undefined && diff.note !== row.note) out.note = diff.note;
+  return out;
+}
+
+/** Audit before/after holding only the listed fields of the entry (plus durationMinutes and status, which follow from them). */
+export function entryFieldAudit(r: EntryRow, fields: readonly string[], other: EntryRow): Record<string, unknown> {
+  const snap = entrySnapshot(r) as unknown as Record<string, unknown>;
+  const keys = new Set(fields);
+  if (other.duration_minutes !== r.duration_minutes) keys.add("durationMinutes");
+  if (other.status !== r.status) keys.add("status");
+  return Object.fromEntries([...keys].filter((k) => k in snap).map((k) => [k, snap[k]]));
+}
+
 /** True when the diff changes at least one value. */
 export function entryDiffChanges(row: EntryRow, diff: EntryDiff): boolean {
   return (

@@ -175,6 +175,22 @@ export function reimbursementDiffChanges(r: ReimbursementRow, d: ReimbursementDi
   return (Object.keys(d) as (keyof ReimbursementFields)[]).some((k) => d[k] !== cur[k]);
 }
 
+/** The part of an admin PATCH diff whose values differ from the reimbursement (PM 2026-12-13). */
+export function changedReimbursementDiff(r: ReimbursementRow, d: ReimbursementDiff): ReimbursementDiff {
+  const cur = fieldsOf(r);
+  const out: ReimbursementDiff = {};
+  for (const k of Object.keys(d) as (keyof ReimbursementFields)[]) {
+    if (d[k] !== cur[k]) (out as Record<string, unknown>)[k] = d[k];
+  }
+  return out;
+}
+
+/** Audit before/after holding only the listed fields. */
+export function reimbursementFieldAudit(r: ReimbursementRow, fields: readonly string[]): Record<string, unknown> {
+  const snap = reimbursementSnapshot(r) as unknown as Record<string, unknown>;
+  return Object.fromEntries(fields.filter((k) => k in snap).map((k) => [k, snap[k]]));
+}
+
 /** Writes new field values; version + 1. */
 export function writeReimbursementFields(db: Db, nowMs: number, r: ReimbursementRow, d: ReimbursementDiff): ReimbursementRow {
   const f = { ...fieldsOf(r), ...d };
