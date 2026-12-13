@@ -1,5 +1,5 @@
 import { Router } from "express";
-import type { CreateSharePageResponse, SharePageItem, SharePageStatus } from "../../shared/contract";
+import type { AuditAction, CreateSharePageResponse, SharePageItem, SharePageStatus } from "../../shared/contract";
 import { tx } from "../db";
 import { authed, h } from "../http/context";
 import { ApiError, validationFailed } from "../http/errors";
@@ -23,6 +23,15 @@ import {
   updateSharePage,
 } from "../shares/share-pages";
 import { findUserById } from "../users/users";
+
+/** Audit actions for share pages, checked against the contract's AUDIT_ACTIONS (v1.9). */
+const SHARE_AUDIT = {
+  created: "share.created",
+  updated: "share.updated",
+  revoked: "share.revoked",
+} as const satisfies Record<string, AuditAction>;
+/** Audit targetKind for share pages (contract v1.9 §1.10). */
+const SHARE_TARGET_KIND = "share_page";
 import { audit } from "./shared";
 
 const STATUSES: SharePageStatus[] = ["active", "expired", "revoked"];
@@ -61,8 +70,8 @@ export function sharePageAdminRoutes(s: Services): Router {
       if (userIds.some((id) => !findUserById(s.db, id))) throw new ApiError("not_found");
       const created = createSharePage(s.db, now, { title: b.title, userIds, from: from!, to: to!, expiresAt, createdBy: user.id });
       audit(s, res, {
-        action: "share.created",
-        targetKind: "share_page",
+        action: SHARE_AUDIT.created,
+        targetKind: SHARE_TARGET_KIND,
         targetId: created.id,
         after: { title: b.title, userIds, from, to, expiresAt },
       });
@@ -109,7 +118,7 @@ export function sharePageAdminRoutes(s: Services): Router {
       // No change: 200 with the current metadata and no audit row.
       if (Object.keys(after).length > 0) {
         updateSharePage(s.db, row.id, patch);
-        audit(s, res, { action: "share.updated", targetKind: "share_page", targetId: row.id, before, after });
+        audit(s, res, { action: SHARE_AUDIT.updated, targetKind: SHARE_TARGET_KIND, targetId: row.id, before, after });
       }
       return sharePageItem(s.db, findShareById(s.db, row.id)!, now) satisfies SharePageItem;
     });
@@ -126,7 +135,7 @@ export function sharePageAdminRoutes(s: Services): Router {
       // Revoking again is a no-op: 204, the first revocation stays and no second audit row is written.
       if (row.revoked_at) return;
       revokeSharePage(s.db, now, row.id, user.id);
-      audit(s, res, { action: "share.revoked", targetKind: "share_page", targetId: row.id, after: { revokedAt: isoSeconds(now) } });
+      audit(s, res, { action: SHARE_AUDIT.revoked, targetKind: SHARE_TARGET_KIND, targetId: row.id, after: { revokedAt: isoSeconds(now) } });
     });
     res.status(204).end();
   }));
