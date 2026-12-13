@@ -37,8 +37,11 @@ export function createAdminApi(api: ApiClient) {
       api.get<Paged<TimeEntry>>("/api/time-entries", { query: { userId, from, to, limit: 200 } }),
     patchEntry: (id: Id, body: AdminPatchTimeEntryRequest) => api.patch<TimeEntry>("/api/admin/time-entries/" + seg(id), body),
     auditLog: (q: AuditQuery) => api.get<Paged<AuditRow>>("/api/admin/audit-log", { query: { ...q } }),
-    totals: (userIds: Id[], from: DateString, to: DateString) =>
-      api.get<UserTotals>("/api/admin/totals", { query: { userIds: userIds.join(","), from, to } }),
+    /** Never sends an empty \`?userIds=\`: no ids (null or []) means "all", so the param is omitted. Ids are de-duplicated and capped at 200. */
+    totals: (userIds: Id[] | null, from: DateString, to: DateString) => {
+      const ids = userIds ? [...new Set(userIds.filter(Boolean))].slice(0, 200) : [];
+      return api.get<UserTotals>("/api/admin/totals", { query: { userIds: ids.length ? ids.join(",") : undefined, from, to } });
+    },
   };
 }
 

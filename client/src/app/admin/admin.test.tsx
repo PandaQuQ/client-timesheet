@@ -55,7 +55,7 @@ test("23b: reject needs a note (contract), and the note goes to the member", asy
   fireEvent.click(within(card(CR.wed)).getByRole("button", { name: "驳回" }));
   assert.ok(within(card(CR.wed)).getByText("会显示给 成员 B。"));
   fireEvent.click(within(card(CR.wed)).getByRole("button", { name: "确认驳回" }));
-  await screen.findByText("请写一下驳回理由。");
+  await screen.findByText("请写驳回理由。");
   fireEvent.change(within(card(CR.wed)).getByLabelText("驳回理由（必填）"), { target: { value: "现场签到表上是 02:00。" } });
   fireEvent.click(within(card(CR.wed)).getByRole("button", { name: "确认驳回" }));
   await waitFor(() => assert.ok(screen.queryByTestId("cr-" + CR.wed) === null, "card should be gone"));
@@ -127,17 +127,18 @@ test("25a: save is disabled until a value changes; saving sends only changed fie
   const save = () => screen.getByRole("button", { name: "保存修改" }) as HTMLButtonElement;
   assert.equal(save().disabled, true);
   assert.ok(screen.getByText("按现场签到表更正。", { exact: false }));
-  assert.ok(screen.getByText(/下班打卡，提交 08:30 至 17:00/));
+  assert.ok(screen.getByText("下班打卡"));
+  assert.ok(screen.getByText("提交 08:30 至 17:00"));
   fireEvent.change(screen.getByLabelText("下班"), { target: { value: "17:30" } });
   assert.equal(save().disabled, false);
   fireEvent.click(save());
-  await screen.findByText("请写一下修改说明。");
+  await screen.findByText("请写修改说明。");
   fireEvent.change(screen.getByLabelText("修改说明（必填）"), { target: { value: "按签到表。" } });
   const calls: string[] = [];
   const orig = t.backend.fetch;
   void orig;
   fireEvent.click(save());
-  await screen.findByText("已保存，写进了修改记录。");
+  await screen.findByText("已保存，记进了修改记录。");
   const e = t.backend.state.entries.find((x) => x.id === E.fri)!;
   assert.equal(e.endedAt, "2026-12-11T17:30:00Z");
   assert.equal(e.startedAt, "2026-12-11T09:00:00Z");
@@ -189,4 +190,98 @@ test("25a: derived durationMinutes and status appear in the change history only 
   assert.match(log.textContent!, /时长—8h 30m/);
   assert.match(log.textContent!, /状态进行中已结束/);
   assert.match(log.textContent!, /下班—17:00/);
+});
+
+test("24a: totals 422 {field:'userIds'} for an unknown member shows the calm notice above the list with 刷新, no toast, range kept", async () => {
+  const t = renderApp("24a", { hash: "#/members/01JUSERGONE00000000000000X" });
+  await screen.findByRole("heading", { name: "工时" });
+  fireEvent.click(screen.getByRole("button", { name: "上周" }));
+  await waitFor(() => assert.equal(screen.getByRole("button", { name: "上周" }).getAttribute("aria-pressed"), "true"));
+  t.backend.failNext("GET /api/admin/totals", { status: 422, code: "validation_failed", details: { field: "userIds" } });
+  fireEvent.click(screen.getByRole("button", { name: "本月" }));
+  const msg = await screen.findByText("有的员工已经不在了，刷新后重新选。");
+  const card = document.querySelector(".card") as HTMLElement;
+  assert.ok(msg.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING, "notice is above the list");
+  assert.ok(within(msg.closest(".notice") as HTMLElement).getByRole("button", { name: "刷新" }));
+  assert.equal(document.querySelector(".toast"), null);
+  assert.equal(screen.getByRole("button", { name: "本月" }).getAttribute("aria-pressed"), "true");
+  // 刷新 reloads; the totals call succeeds now, so the notice goes away and the range is still 本月.
+  fireEvent.click(within(msg.closest(".notice") as HTMLElement).getByRole("button", { name: "刷新" }));
+  await waitFor(() => assert.ok(screen.queryByText("有的员工已经不在了，刷新后重新选。") === null, "notice gone"));
+  assert.equal(screen.getByRole("button", { name: "本月" }).getAttribute("aria-pressed"), "true");
+});
+
+test("24a: totals 422 {field:'userIds'} while the member is known (empty value, should never happen) shows the generic sentence", async () => {
+  const t = renderApp("24a");
+  await screen.findByRole("heading", { name: "成员 B 的工时" });
+  t.backend.failNext("GET /api/admin/totals", { status: 422, code: "validation_failed", details: { field: "userIds" } });
+  fireEvent.click(screen.getByRole("button", { name: "上周" }));
+  await screen.findByText("出了点问题，请稍后再试。");
+  assert.ok(screen.queryByText("有的员工已经不在了，刷新后重新选。") === null);
+  assert.equal(document.querySelector(".toast"), null);
+  assert.ok(document.querySelector(".card"));
+});
+
+test("25a/25b: the admin edit form has no bottom nav (form page), 24a keeps it", async () => {
+  renderApp("25a");
+  await screen.findByRole("heading", { name: "12-11 周五" });
+  assert.ok(document.body.classList.contains("form-page"));
+  assert.equal(document.body.classList.contains("has-nav"), false);
+  cleanup();
+  renderApp("24a");
+  await screen.findByRole("heading", { name: "成员 B 的工时" });
+  await waitFor(() => assert.ok(document.body.classList.contains("has-nav")));
+});
+
+test("audit actions: every AUDIT_ACTIONS value has a Chinese name, and isAuditAction rejects unknown values", async () => {
+  const { AUDIT_ACTIONS } = await import("@shared/contract");
+  const { AUDIT_ACTION_LABEL, isAuditAction, auditActionLabel } = await import("./auditActions");
+  assert.equal(AUDIT_ACTIONS.length, 40);
+  for (const a of AUDIT_ACTIONS) {
+    assert.ok(isAuditAction(a), a);
+    assert.ok(typeof AUDIT_ACTION_LABEL[a] === "string" && AUDIT_ACTION_LABEL[a].length > 0, "no name for " + a);
+  }
+  assert.deepEqual(Object.keys(AUDIT_ACTION_LABEL).sort(), [...AUDIT_ACTIONS].sort());
+  assert.equal(isAuditAction("time_entry.updated"), false);
+  assert.equal(auditActionLabel("time_entry.future_thing"), null);
+  assert.equal(auditActionLabel("change_request.approved", { op: "void" }), "批准申请（作废这条）");
+  assert.equal(auditActionLabel("change_request.approved", { op: "update" }), "批准申请");
+});
+
+test("25a: the change log heading is the action's Chinese name, with before/after under it", async () => {
+  renderApp("25a");
+  await screen.findByText("说明：忘了打下班卡，补上。");
+  const items = [...document.querySelectorAll("ol.audit > li")] as HTMLElement[];
+  assert.equal(items.length, 3);
+  assert.equal(items[0].querySelector(".ch.act")!.textContent, "管理员修改");
+  assert.match(items[0].textContent!, /管理员修改下班—17:00/);
+  assert.equal(items[2].querySelector(".ch.act")!.textContent, "下班打卡");
+});
+
+test("25a: unknown actions show only before/after, never the raw action; non-record actions are left out", async () => {
+  renderApp("25a", {
+    setup: (b) => {
+      const base = { actorUserId: U_B, actorKind: "user" as const, targetKind: "time_entry", targetId: E.fri, ip: null, userAgent: null };
+      b.state.audit.unshift(
+        { ...base, id: "01JAUDIT000000000000000009", at: "2026-12-12T18:00:00Z", action: "time_entry.future_thing", before: { note: "a" }, after: { note: "b" }, meta: { reason: "未来的动作。" } },
+        { ...base, id: "01JAUDIT000000000000000008", at: "2026-12-12T17:00:00Z", action: "user.role_changed", before: null, after: null, meta: null },
+      );
+    },
+  });
+  await screen.findByText("说明：未来的动作。");
+  const log = document.querySelector("ol.audit") as HTMLElement;
+  assert.equal(log.textContent!.includes("time_entry.future_thing"), false);
+  assert.equal(log.textContent!.includes("改角色"), false);
+  assert.equal(log.querySelectorAll(":scope > li").length, 4);
+  assert.match(log.textContent!, /备注ab/);
+});
+
+test("25a: approving a void request shows 批准申请（作废这条）", async () => {
+  renderApp("25a", {
+    setup: (b) => {
+      b.state.audit.unshift({ id: "01JAUDIT000000000000000007", at: "2026-12-12T18:00:00Z", actorUserId: null, actorKind: "system", action: "change_request.approved", targetKind: "time_entry", targetId: E.fri, before: { status: "closed" }, after: { status: "void" }, meta: { op: "void" }, ip: null, userAgent: null });
+    },
+  });
+  await screen.findByText("批准申请（作废这条）");
+  assert.match((document.querySelector("ol.audit") as HTMLElement).textContent!, /状态已结束已作废/);
 });

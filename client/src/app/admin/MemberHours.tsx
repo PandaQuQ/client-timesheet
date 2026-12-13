@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import type { TimeEntry, UserSummary } from "@shared/contract";
-import { splitNote } from "../copy";
+import { ApiError } from "../../api/errors";
+import { APP_COPY, splitNote } from "../copy";
 import { serverToday, useEnv } from "../env";
 import { pageErrorText } from "../errors";
 import { entrySplit } from "../RecordsPage";
 import { addDays, dayLabel, fmtMinutes, localDate, rangeLabel, weekStart } from "../time";
-import { Back, entryTag, LoadError, Loading, Tag } from "../ui";
+import { Back, entryTag, LoadError, Loading, Notice, Tag } from "../ui";
 import { ADMIN_COPY } from "./copy";
 import { memberEntryHref } from "./ReviewPage";
 
@@ -81,14 +82,32 @@ export function MemberHours({ userId }: { userId: string }) {
   const [range, setRange] = useState<Range>("week");
   const [data, setData] = useState<{ user: UserSummary | null; entries: TimeEntry[]; total: number; from: string; to: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** 422 {field:'userIds'} on the totals call: "gone" (unknown id) or "generic" (empty value). Calm notice, never a toast. */
+  const [totalsNotice, setTotalsNotice] = useState<"gone" | "generic" | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
+    setTotalsNotice(null);
     const { from, to } = rangeOf(range, serverToday(env));
     try {
-      const [users, list, totals] = await Promise.all([env.admin.users(), env.admin.entries(userId, from, to), env.admin.totals([userId], from, to)]);
+      const [users, list] = await Promise.all([env.admin.users(), env.admin.entries(userId, from, to)]);
       const entries = list.items.filter((e) => e.status !== "void").sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
-      setData({ user: users.items.find((u) => u.id === userId) ?? null, entries, total: totals.grandTotalMinutes, from, to });
+      const user = users.items.find((u) => u.id === userId) ?? null;
+      let total: number;
+      try {
+        total = (await env.admin.totals([userId], from, to)).grandTotalMinutes;
+      } catch (e) {
+        if (!(e instanceof ApiError && e.is("validation_failed") && e.details?.field === "userIds")) {
+          const t = pageErrorText(e);
+          if (t) setError(t);
+          return;
+        }
+        // The server does not tell empty apart from unknown, so decide from what this page sent and knows:
+        // an empty id, or a member still in the user list, is the "should never happen" empty case.
+        setTotalsNotice(!userId || user ? "generic" : "gone");
+        total = entries.reduce((n, x) => n + (x.durationMinutes ?? 0), 0);
+      }
+      setData({ user, entries, total, from, to });
     } catch (e) {
       const t = pageErrorText(e);
       if (t) setError(t);
@@ -124,6 +143,17 @@ export function MemberHours({ userId }: { userId: string }) {
       ) : !data ? (
         <Loading />
       ) : (
+        <>
+          {totalsNotice && (
+            <Notice>
+              <span>{totalsNotice === "gone" ? ADMIN_COPY.userGone : APP_COPY.generic}</span>{" "}
+              {totalsNotice === "gone" && (
+                <button type="button" className="link" onClick={() => void load()}>
+                  {ADMIN_COPY.refresh}
+                </button>
+              )}
+            </Notice>
+          )}
         <div className="card">
           <div className="sec-head">
             <h2>
@@ -165,6 +195,7 @@ export function MemberHours({ userId }: { userId: string }) {
             </ul>
           )}
         </div>
+        </>
       )}
     </main>
   );

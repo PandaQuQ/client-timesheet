@@ -109,7 +109,7 @@ h3 { font-size: 15px; font-weight: 700; }
   /* bottom nav: 14px offset + ~48px bar; leave the bar, 16px and the home-indicator inset free at the end of the scroll */
   body.has-nav { --nav-h: 62px; padding-bottom: calc(var(--nav-h) + 16px + env(safe-area-inset-bottom)); }
   .nav { bottom: calc(14px + env(safe-area-inset-bottom)); }
-  /* form pages (15a) and sheets (13a, 17a) show no bottom nav */
+  /* form pages (15a, 25a/25b) and sheets (13a, 17a) show no bottom nav */
   body.form-page .nav, body.sheet-open .nav { display: none; }
 }
 /* M2 additions (not in the wireframe sheet) */

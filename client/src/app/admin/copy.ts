@@ -15,7 +15,7 @@ export const ADMIN_COPY = {
   refresh: "刷新",
   /** Contract §5.5: note is required for reject; the wireframe says optional (PR notes). */
   rejectNoteLabel: "驳回理由（必填）",
-  rejectNoteRequired: "请写一下驳回理由。", // NEW
+  rejectNoteRequired: "请写驳回理由。", // NEW
   /** PM + UI 2026-12-13: own change request / own reimbursement: no buttons, only this line; same line for a 403. */
   selfApproval: "不能批自己的，要另一位管理员来批。",
   targetChangedTitle: "这条记录在申请之后被改过，申请已经对不上了。",
@@ -29,7 +29,7 @@ export const ADMIN_COPY = {
   voidAfter: "作废", // NEW
 
   membersTitle: "成员",
-  membersLede: "点一个成员，看他的工时。成员管理在 M3。", // NEW: minimal entry to 24a
+  membersLede: "点一个成员，看他的工时。", // NEW: minimal entry to 24a
   viewHours: "看工时", // NEW
   hoursLede: "直接改会留下修改记录，只有管理员看得到。",
   thisWeek: "本周",
@@ -38,15 +38,17 @@ export const ADMIN_COPY = {
   edit: "编辑",
   running: "进行中", // NEW
   noEntries: "这段时间没有记录。", // NEW
+  /** 422 {field:'userIds'}: unknown id (calm notice above the list, with 刷新; the selection stays). */
+  userGone: "有的员工已经不在了，刷新后重新选。", // NEW
 
   backToHours: "返回工时列表",
   editTitle: "改工时",
   reasonLabel: "修改说明（必填）",
   reasonHint: "会记进修改记录，成员看不到。",
-  reasonRequired: "请写一下修改说明。", // NEW
+  reasonRequired: "请写修改说明。", // NEW
   save: "保存修改",
-  noChange: "没有改动。改一下再保存。", // NEW: 422 {field:'body'} fallback
-  saved: "已保存，写进了修改记录。", // NEW
+  noChange: "没有改动。改一下再保存。", // SPEC §12.2
+  saved: "已保存，记进了修改记录。", // NEW
   versionConflict: "这条记录刚被别人改过，请刷新后再改。",
   auditTitle: "修改记录",
   auditAdminOnly: "仅管理员可见",
