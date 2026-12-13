@@ -34,7 +34,7 @@ export function createServices(
     hasher: new PasswordHasher(config.argon2),
     sessions: new Sessions(db, now),
     throttle: new Throttle(db, now),
-    turnstile: overrides.turnstile ?? createTurnstileVerifier(config.turnstileSecret),
+    turnstile: overrides.turnstile ?? createTurnstileVerifier(config.turnstileSecret, config.appHost, fetch, 5000, (line) => overrides.log?.(line)),
     webauthn: overrides.webauthn ?? simpleWebAuthn,
     log: overrides.log ?? ((line) => console.error(line)),
   };

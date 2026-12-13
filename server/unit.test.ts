@@ -111,19 +111,19 @@ test("Turnstile verifier fails closed and sends secret, response, remoteip", asy
       calls.push({ url: String(url), body: String(init?.body) });
       return impl();
     }) as typeof fetch;
-  const ok = createTurnstileVerifier("sec", mk(async () => new Response(JSON.stringify({ success: true }))));
+  const ok = createTurnstileVerifier("sec", "example.test", mk(async () => new Response(JSON.stringify({ success: true, hostname: "example.test" }))));
   assert.equal(await ok("tok", "198.51.100.7"), true);
   assert.equal(calls[0].url, SITEVERIFY_URL);
   const sent = new URLSearchParams(calls[0].body);
   assert.equal(sent.get("secret"), "sec");
   assert.equal(sent.get("response"), "tok");
   assert.equal(sent.get("remoteip"), "198.51.100.7");
-  assert.equal(await createTurnstileVerifier("sec", mk(async () => new Response(JSON.stringify({ success: false }))))("tok", "1.1.1.1"), false);
-  assert.equal(await createTurnstileVerifier("sec", mk(async () => new Response("oops", { status: 500 })))("tok", "1.1.1.1"), false);
-  assert.equal(await createTurnstileVerifier("sec", mk(async () => { throw new Error("network down"); }))("tok", "1.1.1.1"), false);
+  assert.equal(await createTurnstileVerifier("sec", "example.test", mk(async () => new Response(JSON.stringify({ success: false }))))("tok", "1.1.1.1"), false);
+  assert.equal(await createTurnstileVerifier("sec", "example.test", mk(async () => new Response("oops", { status: 500 })))("tok", "1.1.1.1"), false);
+  assert.equal(await createTurnstileVerifier("sec", "example.test", mk(async () => { throw new Error("network down"); }))("tok", "1.1.1.1"), false);
   const before = calls.length;
-  assert.equal(await createTurnstileVerifier(null, mk(async () => new Response(JSON.stringify({ success: true }))))("tok", "1.1.1.1"), false, "no secret = fail closed");
-  assert.equal(await createTurnstileVerifier("sec", mk(async () => new Response(JSON.stringify({ success: true }))))("", "1.1.1.1"), false);
+  assert.equal(await createTurnstileVerifier(null, "example.test", mk(async () => new Response(JSON.stringify({ success: true, hostname: "example.test" }))))("tok", "1.1.1.1"), false, "no secret = fail closed");
+  assert.equal(await createTurnstileVerifier("sec", "example.test", mk(async () => new Response(JSON.stringify({ success: true, hostname: "example.test" }))))("", "1.1.1.1"), false);
   assert.equal(calls.length, before, "no network call without a secret or token");
 });
 
@@ -143,4 +143,28 @@ test("production config refuses http origins and missing secrets", () => {
   assert.throws(() => loadConfig({ ...base, TURNSTILE_SECRET: "" }), ConfigError);
   assert.throws(() => loadConfig({ ...base, TOTP_ENC_KEY: "short" }), ConfigError);
   assert.throws(() => loadConfig({ ...base, CSRF_HMAC_KEY: undefined }), ConfigError);
+});
+
+test("Turnstile hostname must equal the host of APP_ORIGIN; a mismatch or missing hostname fails", async () => {
+  const reply = (data: unknown) => (async () => new Response(JSON.stringify(data))) as typeof fetch;
+  const logs: string[] = [];
+  const v = (data: unknown, host = "example.test") => createTurnstileVerifier("sec", host, reply(data), 5000, (l) => logs.push(l));
+  assert.equal(await v({ success: true, hostname: "example.test" })("tok", "1.1.1.1"), true);
+  assert.equal(await v({ success: true, hostname: "EXAMPLE.TEST" })("tok", "1.1.1.1"), true, "host names are case-insensitive");
+  assert.equal(logs.length, 0);
+  assert.equal(await v({ success: true, hostname: "evil.example" })("tok-secret-value", "1.1.1.1"), false, "token solved on another site");
+  assert.equal(await v({ success: true, hostname: "sub.example.test" })("tok", "1.1.1.1"), false);
+  assert.equal(await v({ success: true })("tok", "1.1.1.1"), false, "missing hostname");
+  assert.equal(await v({ success: true, hostname: 42 })("tok", "1.1.1.1"), false, "non-string hostname");
+  assert.equal(logs.length, 4);
+  assert.ok(logs.every((l) => !l.includes("tok-secret-value")));
+});
+
+test("config computes appHost from APP_ORIGIN once", async () => {
+  assert.equal(loadConfig({ APP_ORIGIN: "https://timesheet.example.test" }, () => {}).appHost, "timesheet.example.test");
+  assert.equal(loadConfig({ APP_ORIGIN: "http://localhost:5173" }, () => {}).appHost, "localhost");
+  const withPort = loadConfig({ APP_ORIGIN: "https://example.test:8443" }, () => {}).appHost;
+  assert.equal(withPort, "example.test");
+  const reply = (async () => new Response(JSON.stringify({ success: true, hostname: "example.test" }))) as typeof fetch;
+  assert.equal(await createTurnstileVerifier("sec", withPort, reply, 5000, () => {})("tok", "1.1.1.1"), true, "APP_ORIGIN with a port: siteverify hostname has no port");
 });
