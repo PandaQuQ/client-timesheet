@@ -26,7 +26,7 @@ export function LoginPage({ env }: { env: AuthEnv }) {
   // Set when this page moved to the mfa step itself (04d); false when a 403 mfa_required sent the user here (04f).
   const [fromLogin, setFromLogin] = useState(false);
   const [methods, setMethods] = useState<MfaMethod[] | null>(null);
-  // A reload on ?step=mfa|enroll has lost the in-memory CSRF token and the methods: GET /api/auth/session (PENDING-v1.3)
+  // A reload on ?step=mfa|enroll has lost the in-memory CSRF token and the methods: GET /api/auth/session (v1.3)
   // gives both back. If it cannot answer (not 401, which redirects on its own) the page renders as before.
   const [recovering, setRecovering] = useState(() => stepFromSearch(env.location.search) !== "credentials");
   const next = nextFromSearch(env.location.search);
@@ -42,7 +42,7 @@ export function LoginPage({ env }: { env: AuthEnv }) {
           env.navigate(next ?? "/");
           return;
         }
-        setMethods(s.methods);
+        setMethods(s.state === "mfa_pending" && s.methods.length > 0 ? s.methods : null);
         const want = s.state === "enroll_required" ? "enroll" : "mfa";
         if (want !== step) {
           env.replaceUrl("/login?step=" + want + (next ? "&next=" + encodeURIComponent(next) : ""));
@@ -50,7 +50,12 @@ export function LoginPage({ env }: { env: AuthEnv }) {
         }
         setRecovering(false);
       },
-      () => !cancelled && setRecovering(false),
+      (e: unknown) => {
+        // 401: the api client is already sending the browser to /login?reason=expired (wireframe 04e). Stay blank
+        // meanwhile; the second-step form must not flash up for a session that is gone.
+        if (cancelled || (e instanceof ApiError && e.code === "unauthenticated")) return;
+        setRecovering(false);
+      },
     );
     return () => {
       cancelled = true;

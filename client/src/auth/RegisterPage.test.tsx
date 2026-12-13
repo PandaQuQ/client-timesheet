@@ -344,3 +344,65 @@ test("londonClockFace formats Europe/London wall time, also across the BST chang
   assert.equal(londonClockFace(Date.UTC(2026, 6, 1, 23, 30)).time, "00:30", "BST is UTC+1");
   assert.equal(londonClockFace(Date.UTC(2026, 6, 1, 23, 30)).day, "伦敦时间，7 月 2 日 周四");
 });
+
+const internal = () => ({ status: 500, json: { error: { code: "internal_error", message: "服务器出错了，请稍后再试", requestId: "REQ-SECRET-123" } } });
+
+test("register: internal_error and network failures show only the fallback line", async () => {
+  for (const reply of [internal(), new Error("offline")]) {
+    const t = makeEnv({ replies: [reply] });
+    withHandoff(t);
+    render(<RegisterPage env={t.env} />);
+    await fillAccount();
+    fireEvent.click(btn("下一步"));
+    assert.equal((await screen.findByRole("alert")).textContent, "出了点问题，请稍后再试。");
+    assert.ok(!document.body.textContent!.includes("服务器出错了"));
+    assert.ok(!document.body.textContent!.includes("REQ-SECRET-123"));
+    assert.equal(loadSignup(t.env.storage)?.code, CODE, "the code is kept so the user can retry");
+    cleanup();
+  }
+});
+
+test("clock-in and passkey adds: server trouble uses the fallback line", async () => {
+  const t = makeEnv({ replies: [ok({ user, session: { state: "active" }, csrfToken: "c" }), internal(), ok({ challenge: "abc" }), internal()] });
+  withHandoff(t);
+  render(<RegisterPage env={t.env} />);
+  await fillAccount();
+  fireEvent.click(btn("下一步"));
+  await screen.findByRole("heading", { name: "欢迎，成员 E" });
+  fireEvent.click(btn("上班打卡"));
+  assert.equal((await screen.findByRole("alert")).textContent, "出了点问题，请稍后再试。");
+  fireEvent.click(btn("添加通行密钥"));
+  await waitFor(() => assert.equal(screen.getAllByRole("alert").length, 2));
+  assert.deepEqual(screen.getAllByRole("alert").map((a) => a.textContent), ["出了点问题，请稍后再试。", "出了点问题，请稍后再试。"]);
+  assert.ok(!document.body.textContent!.includes("REQ-SECRET-123"));
+});
+
+test("enrol: internal_error on TOTP confirm, passkey verify and enrol setup shows the fallback line only", async () => {
+  const t = await toAdminEnroll({}, [
+    internal(),
+    ok({ secret: "JBSWY3DPEHPK3PXP", otpauthUri: "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP" }),
+    internal(),
+  ]);
+  fireEvent.click(btn("添加通行密钥"));
+  assert.equal((await screen.findByRole("alert")).textContent, "出了点问题，请稍后再试。");
+  fireEvent.click(btn("改用验证器 App"));
+  await screen.findByText("JBSW Y3DP EHPK 3PXP");
+  fireEvent.change(screen.getByLabelText("6 位验证码"), { target: { value: "123456" } });
+  fireEvent.click(btn("验证并开启"));
+  assert.equal((await screen.findByRole("alert")).textContent, "出了点问题，请稍后再试。");
+  assert.ok(!document.body.textContent!.includes("服务器出错了"));
+  assert.ok(!document.body.textContent!.includes("REQ-SECRET-123"));
+  assert.deepEqual(t.navigations, []);
+});
+
+test("passkey enrol sends {response} and options {}; the rotated csrfToken from verify is stored", async () => {
+  const t = await toAdminEnroll({}, [
+    ok({ challenge: "abc", user: { id: "dQ" } }),
+    ok({ id: "row-1", createdAt: "2026-12-13T09:12:00Z", recoveryCodes: CODES, csrfToken: "rotated" }),
+  ]);
+  fireEvent.click(btn("添加通行密钥"));
+  await screen.findByRole("heading", { name: "保存恢复码" });
+  assert.equal(t.net.calls[1].body, "{}");
+  assert.deepEqual(JSON.parse(t.net.calls[2].body!), { response: { id: "cred-1", type: "public-key", response: { attestationObject: "att" } } });
+  assert.equal(t.net.api.getCsrfToken(), "rotated");
+});

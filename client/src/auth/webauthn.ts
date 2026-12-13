@@ -3,6 +3,8 @@
  * wants, and the resulting credential back to the standard JSON form. No third-party code.
  */
 
+import type { WebauthnJson } from "@shared/contract";
+
 export function b64uToBytes(value: string): Uint8Array<ArrayBuffer> {
   const b64 = value.replace(/-/g, "+").replace(/_/g, "/");
   const bin = atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4));
@@ -18,7 +20,7 @@ export function bytesToB64u(buf: ArrayBuffer): string {
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-type Json = Record<string, unknown>;
+type Json = WebauthnJson;
 const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Accepts the options bare or wrapped as {publicKey} / {options}. */
@@ -95,8 +97,8 @@ export function assertionToJSON(cred: PublicKeyCredential): Json {
 export interface WebauthnClient {
   supported(): boolean;
   /** Resolves to the standard registration JSON, or rejects with PasskeyCancelled / the browser's error. */
-  create(options: unknown): Promise<unknown>;
-  get(options: unknown): Promise<unknown>;
+  create(options: unknown): Promise<WebauthnJson>;
+  get(options: unknown): Promise<WebauthnJson>;
 }
 
 /** The user dismissed the browser prompt, or it timed out. Not an error worth a red message. */

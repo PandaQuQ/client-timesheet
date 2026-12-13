@@ -3,6 +3,7 @@ import type { RegisterResponse, Role } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { Icon } from "../components/Icon";
 import { COPY } from "./copy";
+import { isServerTrouble } from "./errors";
 import { useCountdown } from "./countdown";
 import type { AuthEnv } from "./env";
 import { EnrollSecurity } from "./EnrollSecurity";
@@ -291,7 +292,7 @@ function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
     } catch (e) {
       if (e instanceof PasskeyCancelled) return;
       if (e instanceof ApiError && (e.code === "unauthenticated" || e.code === "mfa_required")) return;
-      setPasskeyError(COPY.passkeyAddFailed);
+      setPasskeyError(isServerTrouble(e) ? COPY.generic : COPY.passkeyAddFailed);
     } finally {
       setBusy(false);
     }

@@ -3,6 +3,7 @@ import type { TotpEnrollResponse } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { Icon } from "../components/Icon";
 import { COPY } from "./copy";
+import { isServerTrouble } from "./errors";
 import { useCountdown } from "./countdown";
 import type { AuthEnv } from "./env";
 import { QrCode } from "./qr";
@@ -47,7 +48,7 @@ export function EnrollSecurity({
       countdown.start(err.retryAfterSeconds);
       return;
     }
-    setError(passkey ? COPY.passkeyAddFailed : COPY.generic);
+    setError(passkey && !isServerTrouble(err) ? COPY.passkeyAddFailed : COPY.generic);
   };
 
   const addPasskey = async () => {

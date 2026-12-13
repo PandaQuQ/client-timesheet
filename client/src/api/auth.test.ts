@@ -13,7 +13,7 @@ test("totpRemove is DELETE /api/auth/totp with {currentPassword} in the JSON bod
   assert.equal(calls[1].headers["X-CSRF-Token"], "c1");
 });
 
-test("PENDING-v1.3: totp confirm and passkey register verify replace the stored CSRF token with the rotated one", async () => {
+test("v1.3: totp confirm and passkey register verify replace the stored CSRF token with the rotated one", async () => {
   const { api, calls } = setup([
     jsonReply(200, { csrfToken: "old" }),
     jsonReply(200, { confirmedAt: "2026-12-13T09:00:00Z", recoveryCodes: null, csrfToken: "rotated-1" }),
@@ -27,13 +27,14 @@ test("PENDING-v1.3: totp confirm and passkey register verify replace the stored 
   assert.equal(calls[1].headers["X-CSRF-Token"], "old", "the request itself still carries the token it was issued with");
   assert.equal(api.getCsrfToken(), "rotated-1");
   await auth.webauthnRegisterVerify({ id: "x" });
+  assert.deepEqual(JSON.parse(calls[2].body!), { response: { id: "x" } }, "verify wraps the browser credential as {response}");
   assert.equal(calls[2].headers["X-CSRF-Token"], "rotated-1");
   assert.equal(api.getCsrfToken(), "rotated-2");
   await auth.totpRemove("pw-123456789");
   assert.equal(calls[3].headers["X-CSRF-Token"], "rotated-2", "the next write uses the newest token");
 });
 
-test("PENDING-v1.3: GET /api/auth/session stores the CSRF token it returns", async () => {
+test("v1.3: GET /api/auth/session stores the CSRF token it returns", async () => {
   const { api, calls } = setup([jsonReply(200, { state: "enroll_required", methods: [], csrfToken: "from-session" }), { status: 204 }]);
   const auth = createAuthApi(api);
   const s = await auth.session();

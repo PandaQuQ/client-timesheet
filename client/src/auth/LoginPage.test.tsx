@@ -15,7 +15,7 @@ afterEach(() => {
 /** Renders and waits until the /api/auth/session recovery (shown as a quiet busy line) has finished. */
 async function renderRecovered(env: ReturnType<typeof makeEnv>["env"]) {
   render(<LoginPage env={env} />);
-  await waitFor(() => assert.equal(document.querySelector("[aria-busy='true']:not(.ts-host)"), null));
+  await waitFor(() => assert.ok(!document.querySelector("[aria-busy='true']:not(.ts-host)"), "still recovering"));
 }
 
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -232,7 +232,8 @@ test("second step: passkey runs options, browser prompt, verify, then continues"
   await waitFor(() => assert.deepEqual(t.navigations, ["/"]));
   assert.deepEqual(t.net.calls.map((c) => c.url).slice(1), ["/api/auth/webauthn/authenticate/options", "/api/auth/webauthn/authenticate/verify"]);
   assert.deepEqual(wa.asserted, [{ challenge: "abc" }]);
-  assert.equal(JSON.parse(t.net.calls[2].body!).id, "cred-1");
+  assert.deepEqual(JSON.parse(t.net.calls[2].body!), { response: { id: "cred-1", type: "public-key", response: { signature: "sig" } } });
+  assert.equal(t.net.calls[1].body, "{}", "options take an empty JSON object");
 });
 
 test("second step: dismissing the passkey prompt is quiet, no error message", async () => {
@@ -362,10 +363,24 @@ test("session already active (second step finished in another tab): continue to 
   await waitFor(() => assert.deepEqual(t.navigations, ["/records"]));
 });
 
-test("no session (401) leaves the page for a fresh login through the api client's redirect", async () => {
-  const t = makeEnv({ location: { pathname: "/login", search: "?step=mfa&next=%2Frecords" }, session: errorReply(401, "unauthenticated") });
-  render(<LoginPage env={t.env} />);
-  await waitFor(() => assert.deepEqual(t.net.navigations, ["/login?reason=expired&next=%2Frecords"]));
+test("no session (401) on reload: back to /login with the 04e expired screen, never the second-step form or a generic error", async () => {
+  for (const step of ["mfa", "enroll"]) {
+    const t = makeEnv({ location: { pathname: "/login", search: "?step=" + step + "&next=%2Frecords" }, session: errorReply(401, "unauthenticated") });
+    const { container } = render(<LoginPage env={t.env} />);
+    await waitFor(() => assert.deepEqual(t.net.navigations, ["/login?reason=expired&next=%2Frecords"]));
+    await act(async () => {});
+    assert.equal(screen.queryByLabelText("6 位验证码"), null, "no second-step form flashes up");
+    assert.equal(screen.queryByRole("button", { name: "添加通行密钥" }), null);
+    assert.equal(screen.queryByRole("alert"), null, "no generic error");
+    assert.equal(container.querySelector(".card"), null);
+    cleanup();
+  }
+  // ...and the page it lands on is the 04e screen
+  const landing = makeEnv({ location: { pathname: "/login", search: "?reason=expired&next=%2Frecords" } });
+  render(<LoginPage env={landing.env} />);
+  assert.ok(screen.getByRole("heading", { name: "重新登录" }));
+  assert.equal(screen.getByRole("status").textContent, "登录已过期，请重新登录。");
+  assert.equal(landing.net.calls.length, 0, "the expired screen does not call the session endpoint");
 });
 
 test("session endpoint unavailable (e.g. backend not on v1.3 yet): the page still renders with every method offered", async () => {
@@ -381,4 +396,46 @@ test("a normal login does not call /api/auth/session", async () => {
   await fillAndLogin();
   await screen.findByRole("heading", { name: "二步验证" });
   assert.deepEqual(t.net.calls.map((c) => c.url), ["/api/auth/login"]);
+});
+
+test("internal_error and network failures show only the SPEC fallback line, never the backend message or the requestId", async () => {
+  const backendMessage = "服务器出错了，请稍后再试";
+  const internal = { status: 500, json: { error: { code: "internal_error", message: backendMessage, requestId: "REQ-SECRET-123" } } };
+  for (const reply of [internal, new Error("offline")]) {
+    const t = makeEnv({ replies: [reply] });
+    render(<LoginPage env={t.env} />);
+    await fillAndLogin();
+    const alert = await screen.findByRole("alert");
+    assert.equal(alert.textContent, "出了点问题，请稍后再试。");
+    assert.ok(!document.body.textContent!.includes(backendMessage));
+    assert.ok(!document.body.textContent!.includes("REQ-SECRET-123"));
+    cleanup();
+  }
+});
+
+test("second step: internal_error and network failures use the fallback line too", async () => {
+  const internal = { status: 500, json: { error: { code: "internal_error", message: "服务器出错了，请稍后再试", requestId: "REQ-SECRET-123" } } };
+  for (const reply of [internal, new Error("offline")]) {
+    const t = makeEnv({ replies: [reply], location: { pathname: "/login", search: "?step=mfa" } });
+    await renderRecovered(t.env);
+    fireEvent.change(screen.getByLabelText("6 位验证码"), { target: { value: "123456" } });
+    fireEvent.click(submitButton("验证"));
+    assert.equal((await screen.findByRole("alert")).textContent, "出了点问题，请稍后再试。");
+    assert.ok(!document.body.textContent!.includes("服务器出错了"));
+    assert.ok(!document.body.textContent!.includes("REQ-SECRET-123"));
+    cleanup();
+  }
+});
+
+test("passkey failures: a server 500 gets the fallback line, a bad assertion gets the passkey line", async () => {
+  const internal = { status: 500, json: { error: { code: "internal_error", message: "服务器出错了，请稍后再试", requestId: "REQ-SECRET-123" } } };
+  const a = makeEnv({ replies: [ok({ challenge: "abc" }), internal], location: { pathname: "/login", search: "?step=mfa" } });
+  await renderRecovered(a.env);
+  fireEvent.click(screen.getByRole("button", { name: "用通行密钥验证" }));
+  assert.equal((await screen.findByRole("alert")).textContent, "出了点问题，请稍后再试。");
+  cleanup();
+  const b = makeEnv({ replies: [ok({ challenge: "abc" }), errorReply(401, "invalid_mfa_code")], location: { pathname: "/login", search: "?step=mfa" } });
+  await renderRecovered(b.env);
+  fireEvent.click(screen.getByRole("button", { name: "用通行密钥验证" }));
+  assert.equal((await screen.findByRole("alert")).textContent, "通行密钥没有验证通过，请再试一次。");
 });
