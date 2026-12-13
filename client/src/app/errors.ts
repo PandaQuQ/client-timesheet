@@ -1,0 +1,62 @@
+import { ApiError } from "../api/errors";
+import { APP_COPY, rateLimitText } from "./copy";
+
+/** The API client is already redirecting (04e or the second step); the page shows nothing for these. */
+export function isRedirecting(err: unknown): boolean {
+  return err instanceof ApiError && (err.code === "unauthenticated" || err.code === "mfa_required");
+}
+
+/**
+ * Page-level text for an error that has no field-specific place. Never the backend message or requestId:
+ * internal_error, unreadable responses and network failures all give the one generic sentence.
+ * Returns null while a redirect is under way.
+ */
+export function pageErrorText(err: unknown): string | null {
+  if (!(err instanceof ApiError)) return APP_COPY.generic;
+  switch (err.code) {
+    case "unauthenticated":
+    case "mfa_required":
+      return null;
+    case "not_found":
+      return APP_COPY.notFound;
+    case "too_many_attempts":
+      return rateLimitText(err.retryAfterSeconds);
+    case "already_clocked_in":
+      return APP_COPY.alreadyClockedIn;
+    case "not_clocked_in":
+      return APP_COPY.notClockedIn;
+    case "entry_too_short":
+      return APP_COPY.tooShort;
+    case "change_request_pending":
+      return APP_COPY.inReview;
+    case "change_request_not_pending":
+      return APP_COPY.crNotPending;
+    case "file_too_large":
+      return APP_COPY.fileTooLarge;
+    case "unsupported_file_type":
+      return APP_COPY.unsupportedFileType;
+    case "idempotency_key_required":
+      return APP_COPY.idempotencyRequired;
+    case "idempotency_key_reuse":
+      return APP_COPY.idempotencyReuse;
+    case "validation_failed":
+      return APP_COPY.fieldInvalid;
+    default:
+      return APP_COPY.generic;
+  }
+}
+
+/** details.field of a 422 validation_failed, if any. */
+export function failedField(err: unknown): string | undefined {
+  if (!(err instanceof ApiError) || err.code !== "validation_failed") return undefined;
+  const f = err.details?.field;
+  return typeof f === "string" ? f : undefined;
+}
+
+/** details.conflicting of a 409 entry_overlap; endedAt may be null (G2: in-progress entry). */
+export function overlapOf(err: unknown): { id: string; startedAt: string; endedAt: string | null } | undefined {
+  if (!(err instanceof ApiError) || err.code !== "entry_overlap") return undefined;
+  const c = err.details?.conflicting as Record<string, unknown> | undefined;
+  if (!c || typeof c.id !== "string" || typeof c.startedAt !== "string") return undefined;
+  return { id: c.id, startedAt: c.startedAt, endedAt: typeof c.endedAt === "string" ? c.endedAt : null };
+}

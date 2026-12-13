@@ -1,0 +1,62 @@
+import type {
+  ChangeRequest,
+  CreateChangeRequestRequest,
+  CreateReimbursementRequest,
+  CreateReimbursementResponse,
+  DateString,
+  Id,
+  MeResponse,
+  Paged,
+  Reimbursement,
+  ReimbursementQuery,
+  TimeEntry,
+  TimeEntryQuery,
+  UploadedFile,
+  UserTotals,
+} from "@shared/contract";
+import type { ApiClient } from "./client";
+
+export interface ChangeRequestQuery {
+  status?: ChangeRequest["status"];
+  targetKind?: ChangeRequest["targetKind"];
+  targetId?: Id;
+  limit?: number;
+  cursor?: string;
+}
+
+/**
+ * Contract 5.5 wraps the create response as {changeRequest}; for withdraw / approve / reject it only says "200 returns
+ * changeRequest". Accept both the bare object and the wrapper until the contract pins it (PR notes).
+ */
+export function unwrapChangeRequest(body: unknown): ChangeRequest {
+  if (body && typeof body === "object" && "changeRequest" in body) return (body as { changeRequest: ChangeRequest }).changeRequest;
+  return body as ChangeRequest;
+}
+
+const seg = (id: string) => encodeURIComponent(id);
+
+/** M2 employee endpoints (contract 5.3 lists, 5.4, 5.5, 5.6 /api/me/totals). Clock in/out live in clock.ts. */
+export function createTimesheetApi(api: ApiClient) {
+  return {
+    me: () => api.get<MeResponse>("/api/me"),
+    meTotals: (from: DateString, to: DateString) => api.get<UserTotals>("/api/me/totals", { query: { from, to } }),
+    listEntries: (q: TimeEntryQuery = {}) => api.get<Paged<TimeEntry>>("/api/time-entries", { query: { ...q } }),
+    getEntry: (id: Id) => api.get<TimeEntry>("/api/time-entries/" + seg(id)),
+    listReimbursements: (q: ReimbursementQuery = {}) => api.get<Paged<Reimbursement>>("/api/reimbursements", { query: { ...q } }),
+    getReimbursement: (id: Id) => api.get<Reimbursement>("/api/reimbursements/" + seg(id)),
+    createReimbursement: async (body: CreateReimbursementRequest) =>
+      (await api.post<CreateReimbursementResponse>("/api/reimbursements", body)).reimbursement,
+    /** G3 (approved): multipart/form-data with a single file field named "file". */
+    uploadFile: (file: Blob, name: string) => {
+      const form = new FormData();
+      form.append("file", file, name);
+      return api.post<UploadedFile>("/api/files", form);
+    },
+    createChangeRequest: async (body: CreateChangeRequestRequest) => unwrapChangeRequest(await api.post<unknown>("/api/change-requests", body)),
+    listChangeRequests: (q: ChangeRequestQuery = {}) => api.get<Paged<ChangeRequest>>("/api/change-requests", { query: { ...q } }),
+    getChangeRequest: async (id: Id) => unwrapChangeRequest(await api.get<unknown>("/api/change-requests/" + seg(id))),
+    withdrawChangeRequest: async (id: Id) => unwrapChangeRequest(await api.post<unknown>("/api/change-requests/" + seg(id) + "/withdraw", {})),
+  };
+}
+
+export type TimesheetApi = ReturnType<typeof createTimesheetApi>;

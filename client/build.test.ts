@@ -130,3 +130,9 @@ test("both colour schemes ship in the one stylesheet", () => {
   assert.match(css, /prefers-color-scheme:\s*dark/);
   assert.match(css, /data-theme=dark/);
 });
+
+test("the in-browser mock backend (screenshot build only) is not in any default build artefact", () => {
+  const all = [...fs.readdirSync(path.join(out, "assets"))].map((f) => fs.readFileSync(path.join(out, "assets", f), "utf8")).join("\n");
+  assert.doesNotMatch(all, /req-mock|01JUSERADMIN|01JENTRY0000|VITE_TIMESHEET_MOCK/);
+  assert.match(js(closure("index.html")), /\/api\/me\/totals/, "positive control: the app entry has the M2 api");
+});

@@ -1,0 +1,436 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import type { ChangeRequest, Reimbursement } from "@shared/contract";
+import { ApiError } from "../api/errors";
+import { useCountdown } from "../auth/countdown";
+import { APP_COPY, CATEGORIES, withdrawnLine } from "./copy";
+import { Fld, joinDescription, parseAmount, ReimbursementChangeSheet, splitDescription } from "./ChangeRequestSheet";
+import { serverToday, useEnv } from "./env";
+import { failedField, isRedirecting, pageErrorText } from "./errors";
+import { mdLabel, stampLabel } from "./time";
+import { Back, Diff, FileIcon, LoadError, Loading, money, Notice, PlusIcon, Tag, UndoIcon, type Tone } from "./ui";
+
+export const MAX_RECEIPT_BYTES = 5242880;
+export const RECEIPT_TYPES = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
+
+/** The reimbursement's own status (the admin's decision), separate from any change request. */
+export function reimbursementStatus(status: string): { text: string; tone: Tone } {
+  if (status === "approved") return { text: APP_COPY.reimbursementApproved, tone: "ok" };
+  if (status === "rejected") return { text: APP_COPY.rejectedTag, tone: "bad" };
+  return { text: APP_COPY.submitted, tone: "" };
+}
+
+/** Contract v1.4 (G1): void reimbursements are hidden from the employee, like void entries. */
+const visible = (r: Reimbursement) => r.status !== "void";
+
+function titleOf(r: Reimbursement): { title: string; sub: string } {
+  const d = splitDescription(r.description);
+  return { title: d.category ?? (d.text || "报销"), sub: mdLabel(r.expenseDate) + (d.category && d.text ? " " + d.text : "") };
+}
+
+/** 16b: left tag = the reimbursement's own status, right tag only while a change request is pending. */
+export function ReimbursementsPage() {
+  const env = useEnv();
+  const [items, setItems] = useState<Reimbursement[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    setError(null);
+    try {
+      const page = await env.ts.listReimbursements({ limit: 200 });
+      setItems(page.items.filter(visible));
+    } catch (e) {
+      const t = pageErrorText(e);
+      if (t) setError(t);
+    }
+  }, [env]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  return (
+    <main className="shell mid">
+      <div className="head row">
+        <div className="head">
+          <h1>我的报销</h1>
+          <p className="lede">{APP_COPY.reimbursementsLede}</p>
+        </div>
+        <a className="btn" href="#/reimbursements/new">
+          <PlusIcon />
+          {APP_COPY.newReimbursement}
+        </a>
+      </div>
+      {!items ? (
+        error ? (
+          <LoadError text={error} onRetry={() => void load()} />
+        ) : (
+          <Loading />
+        )
+      ) : (
+        <>
+          <div className="card">
+            {items.length === 0 ? (
+              <p className="hintline">{APP_COPY.noReimbursements}</p>
+            ) : (
+              <ul className="list">
+                {items.map((r) => {
+                  const t = titleOf(r);
+                  const s = reimbursementStatus(r.status);
+                  return (
+                    <li key={r.id} className="click" data-reimbursement={r.id}>
+                      <a className="row-link" href={"#/reimbursements/" + encodeURIComponent(r.id)}>
+                        <div className="main">
+                          <span className="t">{t.title}</span>
+                          <span className="s">{t.sub}</span>
+                        </div>
+                        <div className="end">
+                          <span className="hours">{money(r.amountMinor, r.currency)}</span>
+                          <span className="row-act">
+                            <Tag tone={s.tone}>{s.text}</Tag>
+                            {r.latestChangeRequest?.status === "pending" && <Tag tone="warn">{APP_COPY.inReview}</Tag>}
+                          </span>
+                        </div>
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+          <p className="hintline">{APP_COPY.statusLegend}</p>
+        </>
+      )}
+    </main>
+  );
+}
+
+function kb(bytes: number): string {
+  return bytes >= 1024 * 1024 ? (bytes / 1024 / 1024).toFixed(1) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB";
+}
+
+/**
+ * 15a: date, amount, category, description, receipt (<= 5 MiB, jpeg/png/webp/pdf). The receipt is uploaded when picked
+ * (POST /api/files, field "file"); 413 / 415 and the client-side checks show under the receipt field and nothing else
+ * in the form is lost. After submitting the employee cannot edit it.
+ * The contract has no category field: the category is stored as the description prefix 「交通 · 」 (PR notes).
+ */
+export function ReimbursementNew() {
+  const env = useEnv();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [date, setDate] = useState(() => serverToday(env));
+  const [amount, setAmount] = useState("");
+  const [category, setCategory] = useState<string>(CATEGORIES[0]);
+  const [text, setText] = useState("");
+  const [receipt, setReceipt] = useState<{ id: string; name: string; size: number } | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [errors, setErrors] = useState<{ date?: string; amount?: string; text?: string; receipt?: string; form?: string }>({});
+  const [busy, setBusy] = useState(false);
+  const countdown = useCountdown(env.now);
+
+  const pick = async (file: File | undefined) => {
+    if (fileRef.current) fileRef.current.value = "";
+    if (!file) return;
+    setErrors((e) => ({ ...e, receipt: undefined }));
+    if (file.size > MAX_RECEIPT_BYTES) return setErrors((e) => ({ ...e, receipt: APP_COPY.fileTooLarge }));
+    if (file.type && !RECEIPT_TYPES.includes(file.type)) return setErrors((e) => ({ ...e, receipt: APP_COPY.unsupportedFileType }));
+    setUploading(true);
+    try {
+      const up = await env.ts.uploadFile(file, file.name);
+      setReceipt({ id: up.id, name: file.name, size: up.sizeBytes });
+    } catch (e) {
+      if (isRedirecting(e)) return;
+      const text = e instanceof ApiError && e.is("file_too_large") ? APP_COPY.fileTooLarge : e instanceof ApiError && e.is("unsupported_file_type") ? APP_COPY.unsupportedFileType : pageErrorText(e);
+      setErrors((x) => ({ ...x, receipt: text ?? APP_COPY.generic }));
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const submit = async (ev: FormEvent) => {
+    ev.preventDefault();
+    const minor = parseAmount(amount);
+    const next: typeof errors = {};
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) next.date = APP_COPY.dateRequired;
+    if (minor === null) next.amount = APP_COPY.amountInvalid;
+    setErrors(next);
+    if (Object.keys(next).length || minor === null) return;
+    setBusy(true);
+    try {
+      const r = await env.ts.createReimbursement({
+        amountMinor: minor,
+        currency: "GBP",
+        expenseDate: date,
+        description: joinDescription(category, text),
+        ...(receipt ? { receiptFileId: receipt.id } : {}),
+      });
+      env.navigate("#/reimbursements/" + encodeURIComponent(r.id));
+    } catch (e) {
+      if (isRedirecting(e)) return;
+      const field = failedField(e);
+      if (field === "amountMinor") setErrors({ amount: APP_COPY.amountInvalid });
+      else if (field === "expenseDate") setErrors({ date: APP_COPY.fieldInvalid });
+      else if (field === "description") setErrors({ text: APP_COPY.fieldInvalid });
+      else if (field === "receiptFileId") setErrors({ receipt: APP_COPY.fieldInvalid });
+      else if (e instanceof ApiError && e.is("too_many_attempts")) countdown.start(e.retryAfterSeconds);
+      else setErrors({ form: pageErrorText(e) ?? APP_COPY.generic });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main className="shell mid">
+      <Back href="#/reimbursements">我的报销</Back>
+      <div className="head">
+        <h1>{APP_COPY.newReimbursement}</h1>
+        <p className="lede">{APP_COPY.newReimbursementLede}</p>
+      </div>
+      <form className="card sheet-form" onSubmit={(e) => void submit(e)} noValidate>
+        <div className="pair">
+          <Fld label="日期" error={errors.date}>
+            {(id, d) => <input id={id} type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-describedby={d} />}
+          </Fld>
+          <Fld label="金额" error={errors.amount}>
+            {(id, d) => (
+              <div className="pre">
+                <span>£</span>
+                <input id={id} type="text" inputMode="decimal" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} aria-describedby={d} />
+              </div>
+            )}
+          </Fld>
+        </div>
+        <Fld label="类别">
+          {(id, d) => (
+            <select id={id} value={category} onChange={(e) => setCategory(e.target.value)} aria-describedby={d}>
+              {CATEGORIES.map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+          )}
+        </Fld>
+        <Fld label="说明（可选）" error={errors.text}>
+          {(id, d) => <textarea id={id} value={text} maxLength={280} onChange={(e) => setText(e.target.value)} aria-describedby={d} />}
+        </Fld>
+        <div className={errors.receipt ? "fld err" : "fld"}>
+          <span className="lab" id="receipt-label">
+            凭证
+          </span>
+          {receipt && (
+            <div className="receipt">
+              <div className="ph">
+                <FileIcon />
+              </div>
+              <div className="nm">
+                <b>{receipt.name}</b>
+                <span className="muted small">{kb(receipt.size)}</span>
+              </div>
+              <button type="button" className="btn ghost sm push" onClick={() => setReceipt(null)}>
+                {APP_COPY.remove}
+              </button>
+            </div>
+          )}
+          {!receipt && (
+            <label className="drop">
+              <FileIcon />
+              {uploading ? APP_COPY.uploading : APP_COPY.addReceipt}
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,application/pdf"
+                aria-labelledby="receipt-label"
+                aria-describedby="receipt-note"
+                disabled={uploading}
+                onChange={(e) => void pick(e.target.files?.[0])}
+              />
+            </label>
+          )}
+          {errors.receipt ? (
+            <div className="msg" id="receipt-note" role="alert">
+              {errors.receipt}
+            </div>
+          ) : (
+            <div className="hint" id="receipt-note">
+              JPG、PNG、WebP 或 PDF，不超过 5 MB。
+            </div>
+          )}
+        </div>
+        {errors.form && <Notice tone="bad">{errors.form}</Notice>}
+        {countdown.locked && (
+          <Notice tone="bad">
+            {countdown.text}
+            <span className="cd">{countdown.remainingLabel}</span>
+          </Notice>
+        )}
+        <div className="actions end">
+          <a className="btn ghost" href="#/reimbursements">
+            {APP_COPY.cancel}
+          </a>
+          <button type="submit" className="btn" disabled={busy || uploading || countdown.locked}>
+            {APP_COPY.newReimbursement}
+          </button>
+        </div>
+      </form>
+    </main>
+  );
+}
+
+function crMoneyDiff(cr: ChangeRequest, r: Reimbursement) {
+  const d = cr.proposedDiff as { amountMinor?: number; expenseDate?: string; description?: string };
+  const rows: { k: string; ka: string; before: string; after: string }[] = [];
+  if (typeof d.amountMinor === "number") rows.push({ k: "金额 改前", ka: "金额 改后", before: money(r.amountMinor, r.currency), after: money(d.amountMinor, r.currency) });
+  if (d.expenseDate) rows.push({ k: "日期 改前", ka: "日期 改后", before: mdLabel(r.expenseDate), after: mdLabel(d.expenseDate) });
+  if (typeof d.description === "string") rows.push({ k: "说明 改前", ka: "说明 改后", before: splitDescription(r.description).text || "—", after: splitDescription(d.description).text || "—" });
+  return rows;
+}
+
+/**
+ * 17a: same pattern as 13b. pending: grey 「已在审批中」 + 撤回申请; rejected: 「再发一个申请」 and a grey line
+ * 「上次修改申请被驳回」 with latestChangeRequest.updatedAt; otherwise 「申请修改」.
+ */
+export function ReimbursementDetail({ id }: { id: string }) {
+  const env = useEnv();
+  const [item, setItem] = useState<Reimbursement | null>(null);
+  const [cr, setCr] = useState<ChangeRequest | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [sheet, setSheet] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    setError(null);
+    try {
+      const r = await env.ts.getReimbursement(id);
+      setItem(r);
+      setCr(r.latestChangeRequest?.status === "pending" ? await env.ts.getChangeRequest(r.latestChangeRequest.id).catch(() => null) : null);
+    } catch (e) {
+      const t = pageErrorText(e);
+      if (t) setError(t);
+    }
+  }, [env, id]);
+  useEffect(() => {
+    setItem(null);
+    void load();
+  }, [load]);
+
+  const withdraw = async () => {
+    if (!cr) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      await env.ts.withdrawChangeRequest(cr.id);
+      await load();
+    } catch (e) {
+      if (isRedirecting(e)) return;
+      setNotice(pageErrorText(e));
+      if (e instanceof ApiError && e.is("change_request_not_pending")) await load();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const back = <Back href="#/reimbursements">我的报销</Back>;
+  if (!item || !visible(item))
+    return (
+      <main className="shell mid">
+        {back}
+        {item ? <Notice tone="bad">{APP_COPY.notFound}</Notice> : error ? <LoadError text={error} onRetry={() => void load()} /> : <Loading />}
+      </main>
+    );
+
+  const tz = env.tz;
+  const t = titleOf(item);
+  const s = reimbursementStatus(item.status);
+  const lcr = item.latestChangeRequest;
+  const pending = lcr?.status === "pending";
+  return (
+    <main className="shell mid">
+      {back}
+      <div className="head row">
+        <div className="head">
+          <h1>
+            {t.title}，{money(item.amountMinor, item.currency)}
+          </h1>
+          <p className="lede">{t.sub}</p>
+        </div>
+        <span className="row-act">
+          <Tag tone={s.tone}>{s.text}</Tag>
+          {pending && <Tag tone="warn">{APP_COPY.inReview}</Tag>}
+        </span>
+      </div>
+      <div className="card">
+        <ul className="list">
+          <li>
+            <span className="t">凭证</span>
+            {item.receiptFileId ? (
+              <a className="s" href={"/api/files/" + encodeURIComponent(item.receiptFileId)} download>
+                {APP_COPY.receiptAttached}
+              </a>
+            ) : (
+              <span className="s">{APP_COPY.noReceipt}</span>
+            )}
+          </li>
+          {item.decisionNote && (
+            <li>
+              <span className="t">管理员备注</span>
+              <span className="s">{item.decisionNote}</span>
+            </li>
+          )}
+        </ul>
+        <p className="hintline">{APP_COPY.reimbursementLocked}</p>
+      </div>
+      {pending ? (
+        <div className="card req" data-state="pending">
+          <div className="sec-head">
+            <h2>我的修改申请</h2>
+            {cr && <span className="muted small">{stampLabel(cr.createdAt, tz)} 提交</span>}
+          </div>
+          {cr && (
+            <div className="diffs">
+              {crMoneyDiff(cr, item).map((r) => (
+                <Diff key={r.k} beforeLabel={r.k} before={r.before} afterLabel={r.ka} after={r.after} />
+              ))}
+            </div>
+          )}
+          {cr && <div className="quote">{cr.reason}</div>}
+          <p className="hintline">{APP_COPY.crWaitReimbursement}</p>
+          {notice && <Notice tone="bad">{notice}</Notice>}
+          <div className="actions">
+            <button type="button" className="btn danger" disabled={busy} onClick={() => void withdraw()}>
+              <UndoIcon />
+              {APP_COPY.withdraw}
+            </button>
+            <button type="button" className="btn ghost" aria-disabled="true" disabled>
+              {APP_COPY.inReview}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="card req" data-state={lcr?.status ?? "none"}>
+          <div className="sec-head">
+            <h2>修改申请</h2>
+          </div>
+          {lcr?.status === "rejected" && (
+            <p className="hintline">
+              {APP_COPY.lastRejected} {stampLabel(lcr.updatedAt, tz)}
+            </p>
+          )}
+          {lcr?.status === "withdrawn" && <p className="hintline">{withdrawnLine(lcr.updatedAt, tz, "reimbursement")}</p>}
+          {notice && <Notice tone="bad">{notice}</Notice>}
+          <div className="actions">
+            <button type="button" className="btn" onClick={() => setSheet(true)}>
+              {lcr?.status === "rejected" ? APP_COPY.requestAgain : APP_COPY.requestChange}
+            </button>
+          </div>
+        </div>
+      )}
+      {sheet && (
+        <ReimbursementChangeSheet
+          item={item}
+          onClose={() => setSheet(false)}
+          onSubmitted={() => {
+            setSheet(false);
+            void load();
+          }}
+        />
+      )}
+    </main>
+  );
+}

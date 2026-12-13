@@ -1,0 +1,596 @@
+/**
+ * Typed in-memory backend for the app screens: answers fetch() for the M2 endpoints exactly as contract v1.3
+ * (docs/contract.md 5.3-5.6, 5.8) describes them, including the error bodies and details. Used by the page tests and
+ * by the opt-in mock build for screenshots (VITE_TIMESHEET_MOCK=1, never part of the default build).
+ * Contract v1.4 (G1-G3) behaviour is modelled too: void reimbursements, endedAt null for an in-progress conflict, times later
+ * than the current server minute rejected with 422 validation_failed {field}, multipart POST /api/files with field
+ * "file", 413 / 415.
+ */
+import type {
+  ApiErrorBody,
+  AuditRow,
+  ChangeRequest,
+  ClockResponse,
+  ClockStatusResponse,
+  ErrorCode,
+  Id,
+  LatestChangeRequest,
+  MeResponse,
+  Paged,
+  Reimbursement,
+  SessionUser,
+  TimeEntry,
+  UploadedFile,
+  UserSummary,
+  UserTotals,
+} from "@shared/contract";
+import { ERROR_STATUS } from "@shared/contract";
+import { addDays, localDate, splitByDay, toIsoMinute, zonedToUtcMs } from "../app/time";
+
+export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+
+export type MockReimbursement = Reimbursement;
+
+export interface MockUser extends SessionUser {
+  status: "active" | "disabled";
+}
+
+export interface MockState {
+  users: MockUser[];
+  entries: TimeEntry[];
+  reimbursements: MockReimbursement[];
+  changeRequests: ChangeRequest[];
+  files: (UploadedFile & { ownerUserId: Id })[];
+  audit: AuditRow[];
+}
+
+export interface Fault {
+  status: number;
+  code: ErrorCode | string;
+  details?: Record<string, unknown>;
+  headers?: Record<string, string>;
+  /** Throw a TypeError instead of answering (a network failure). */
+  network?: boolean;
+}
+
+export interface MockBackendOptions {
+  meId: Id;
+  ledgerTimezone?: string;
+  /** Server clock in epoch ms. */
+  now: () => number;
+  state?: Partial<MockState>;
+}
+
+const FILE_MIME = ["image/jpeg", "image/png", "image/webp", "application/pdf"] as const;
+
+function sniff(bytes: Uint8Array): UploadedFile["mime"] | null {
+  const b = (i: number) => bytes[i];
+  if (b(0) === 0xff && b(1) === 0xd8 && b(2) === 0xff) return "image/jpeg";
+  if (b(0) === 0x89 && b(1) === 0x50 && b(2) === 0x4e && b(3) === 0x47) return "image/png";
+  if (b(0) === 0x25 && b(1) === 0x50 && b(2) === 0x44 && b(3) === 0x46) return "application/pdf";
+  const ascii = (from: number, to: number) => String.fromCharCode(...bytes.slice(from, to));
+  if (bytes.length >= 12 && ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "image/webp";
+  return null;
+}
+
+class HttpError extends Error {
+  constructor(
+    readonly code: ErrorCode,
+    readonly details?: Record<string, unknown>,
+    readonly headers?: Record<string, string>,
+  ) {
+    super(code);
+  }
+}
+
+export function createMockBackend(opts: MockBackendOptions) {
+  const tz = opts.ledgerTimezone ?? "Europe/London";
+  const state: MockState = {
+    users: opts.state?.users ?? [],
+    entries: opts.state?.entries ?? [],
+    reimbursements: opts.state?.reimbursements ?? [],
+    changeRequests: opts.state?.changeRequests ?? [],
+    files: opts.state?.files ?? [],
+    audit: opts.state?.audit ?? [],
+  };
+  const faults = new Map<string, Fault[]>();
+  const idempotency = new Map<string, { body: string; status: number; json: unknown }>();
+  let seq = 0;
+  let meId = opts.meId;
+
+  const newId = () => "01JMOCK" + String(++seq).padStart(19, "0");
+  const serverNowIso = () => new Date(opts.now()).toISOString();
+  const nowMinute = () => toIsoMinute(opts.now());
+  const nowStamp = () => new Date(Math.floor(opts.now() / 1000) * 1000).toISOString().slice(0, 19) + "Z";
+  const me = () => {
+    const u = state.users.find((x) => x.id === meId);
+    if (!u) throw new HttpError("unauthenticated");
+    return u;
+  };
+  const isAdmin = () => me().role === "admin";
+
+  function latest(kind: ChangeRequest["targetKind"], id: Id): LatestChangeRequest | null {
+    const crs = state.changeRequests
+      .filter((c) => c.targetKind === kind && c.targetId === id)
+      .sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1));
+    const c = crs[0];
+    if (!c) return null;
+    return { id: c.id, status: c.status, updatedAt: (c.decidedAt ?? c.createdAt).slice(0, 17) + "00Z" };
+  }
+  const entryOut = (e: TimeEntry): TimeEntry => ({ ...e, latestChangeRequest: latest("time_entry", e.id) });
+  const reimbOut = (r: MockReimbursement): MockReimbursement => ({ ...r, latestChangeRequest: latest("reimbursement", r.id) });
+
+  function ownEntry(id: Id): TimeEntry {
+    const e = state.entries.find((x) => x.id === id);
+    if (!e || (!isAdmin() && e.userId !== meId)) throw new HttpError("not_found");
+    return e;
+  }
+  function ownReimb(id: Id): MockReimbursement {
+    const r = state.reimbursements.find((x) => x.id === id);
+    if (!r || (!isAdmin() && r.userId !== meId)) throw new HttpError("not_found");
+    return r;
+  }
+
+  /** Overlap rule (G2): an open entry counts as [startedAt, +inf); touching ends do not overlap. */
+  function findOverlap(userId: Id, startedAt: string, endedAt: string | null, exceptId?: Id): TimeEntry | undefined {
+    const s = Date.parse(startedAt);
+    const e = endedAt ? Date.parse(endedAt) : Infinity;
+    return state.entries.find((x) => {
+      if (x.userId !== userId || x.id === exceptId || x.status === "void") return false;
+      const xs = Date.parse(x.startedAt);
+      const xe = x.endedAt ? Date.parse(x.endedAt) : Infinity;
+      return xs < e && s < xe;
+    });
+  }
+  const overlapError = (c: TimeEntry) =>
+    new HttpError("entry_overlap", { conflicting: { id: c.id, startedAt: c.startedAt, endedAt: c.endedAt } });
+
+  function checkTimes(startedAt: string, endedAt: string | null) {
+    const minute = Date.parse(nowMinute());
+    if (Date.parse(startedAt) > minute) throw new HttpError("validation_failed", { field: "startedAt" });
+    if (endedAt !== null) {
+      if (Date.parse(endedAt) <= Date.parse(startedAt)) throw new HttpError("validation_failed", { field: "endedAt" });
+      if (Date.parse(endedAt) > minute) throw new HttpError("validation_failed", { field: "endedAt" });
+    }
+  }
+
+  function inRange(e: TimeEntry, from?: string, to?: string): boolean {
+    if (from) {
+      const start = zonedToUtcMs(from, "00:00", tz);
+      if (e.endedAt && Date.parse(e.endedAt) <= start) return false;
+    }
+    if (to) {
+      const end = zonedToUtcMs(addDays(to, 1), "00:00", tz);
+      if (Date.parse(e.startedAt) >= end) return false;
+    }
+    return true;
+  }
+
+  function page<T>(items: T[], q: URLSearchParams): Paged<T> {
+    const limit = Math.min(200, Math.max(1, Number(q.get("limit") ?? 50) || 50));
+    const offset = Number(q.get("cursor") ?? 0) || 0;
+    const slice = items.slice(offset, offset + limit);
+    return { items: slice, nextCursor: offset + limit < items.length ? String(offset + limit) : null };
+  }
+
+  function totals(userIds: Id[], from: string, to: string): UserTotals {
+    const days: UserTotals["days"] = [];
+    for (let d = from; d <= to; d = addDays(d, 1)) days.push({ date: d, byUser: Object.fromEntries(userIds.map((u) => [u, 0])), totalMinutes: 0 });
+    for (const e of state.entries) {
+      if (e.status !== "closed" || !e.endedAt || !userIds.includes(e.userId)) continue;
+      for (const part of splitByDay(e.startedAt, e.endedAt, tz)) {
+        const day = days.find((x) => x.date === part.date);
+        if (!day) continue;
+        day.byUser[e.userId] += part.minutes;
+        day.totalMinutes += part.minutes;
+      }
+    }
+    const perUser = userIds.map((u) => ({ userId: u, totalMinutes: days.reduce((s, d) => s + (d.byUser[u] ?? 0), 0) }));
+    return { perUser, days, grandTotalMinutes: perUser.reduce((s, p) => s + p.totalMinutes, 0) };
+  }
+
+  function audit(action: string, targetKind: string, targetId: Id, before: unknown, after: unknown, meta?: Record<string, unknown>) {
+    state.audit.unshift({
+      id: newId(),
+      at: nowStamp(),
+      actorUserId: meId,
+      actorKind: "user",
+      action,
+      targetKind,
+      targetId,
+      before: (before as Record<string, unknown>) ?? null,
+      after: (after as Record<string, unknown>) ?? null,
+      meta: meta ?? null,
+      ip: null,
+      userAgent: null,
+    });
+  }
+
+  const ENTRY_DIFF = ["startedAt", "endedAt", "project", "note"];
+  const REIMB_DIFF = ["amountMinor", "currency", "expenseDate", "description", "receiptFileId"];
+
+  function validateReimbFields(r: Partial<MockReimbursement>) {
+    if (r.amountMinor !== undefined && (!Number.isInteger(r.amountMinor) || r.amountMinor <= 0 || r.amountMinor > 100000000))
+      throw new HttpError("validation_failed", { field: "amountMinor" });
+    if (r.currency !== undefined && !/^[A-Z]{3}$/.test(r.currency)) throw new HttpError("validation_failed", { field: "currency" });
+    if (r.expenseDate !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(r.expenseDate)) throw new HttpError("validation_failed", { field: "expenseDate" });
+    if (r.description !== undefined && (typeof r.description !== "string" || !r.description.trim() || r.description.length > 300))
+      throw new HttpError("validation_failed", { field: "description" });
+    if (r.receiptFileId !== undefined && r.receiptFileId !== null) {
+      const f = state.files.find((x) => x.id === r.receiptFileId);
+      if (!f || f.ownerUserId !== meId) throw new HttpError("validation_failed", { field: "receiptFileId" });
+    }
+  }
+
+  /** Applies a change request's diff to its target (approve) after the same checks as a direct edit. */
+  function applyDiff(cr: ChangeRequest): { before: Record<string, unknown>; after: Record<string, unknown> } {
+    if (cr.targetKind === "time_entry") {
+      const e = state.entries.find((x) => x.id === cr.targetId)!;
+      if (e.status === "void") throw new HttpError("validation_failed", { field: "status" });
+      if (e.version !== cr.baseVersion) throw new HttpError("target_changed");
+      const before = { ...e };
+      if (cr.op === "void") {
+        e.status = "void";
+      } else {
+        const d = cr.proposedDiff as Partial<TimeEntry>;
+        const startedAt = d.startedAt ?? e.startedAt;
+        const endedAt = d.endedAt !== undefined ? d.endedAt : e.endedAt;
+        checkTimes(startedAt, endedAt);
+        const c = findOverlap(e.userId, startedAt, endedAt, e.id);
+        if (c) throw overlapError(c);
+        Object.assign(e, d);
+        if (e.endedAt) {
+          e.durationMinutes = Math.round((Date.parse(e.endedAt) - Date.parse(e.startedAt)) / 60000);
+          if (e.status === "open") e.status = "closed";
+        }
+      }
+      e.version += 1;
+      e.updatedAt = nowMinute();
+      return { before, after: { ...e } };
+    }
+    const r = state.reimbursements.find((x) => x.id === cr.targetId)!;
+    if (r.status === "void") throw new HttpError("validation_failed", { field: "status" });
+    if (r.version !== cr.baseVersion) throw new HttpError("target_changed");
+    const before = { ...r };
+    if (cr.op === "void") r.status = "void";
+    else Object.assign(r, cr.proposedDiff);
+    r.version += 1;
+    return { before, after: { ...r } };
+  }
+
+  async function handle(method: string, path: string, q: URLSearchParams, headers: Record<string, string>, body: unknown): Promise<[number, unknown]> {
+    let m: RegExpExecArray | null;
+    const user = me();
+
+    if (method === "GET" && path === "/api/me") {
+      const res: MeResponse = {
+        user: { id: user.id, email: user.email, displayName: user.displayName, role: user.role, timezone: user.timezone },
+        csrfToken: "csrf-mock",
+        mfa: { required: user.role === "admin", enrolled: user.role === "admin", methods: user.role === "admin" ? ["totp"] : [] },
+        onboarding: { mfaDone: true, hasClockedIn: state.entries.some((e) => e.userId === user.id) },
+        ledgerTimezone: tz,
+      };
+      return [200, res];
+    }
+
+    if (method === "GET" && path === "/api/clock/status") {
+      const open = state.entries.find((e) => e.userId === meId && e.status === "open");
+      const res: ClockStatusResponse = { open: open ? entryOut(open) : null, serverNow: serverNowIso() };
+      return [200, res];
+    }
+
+    if (method === "POST" && (path === "/api/clock/in" || path === "/api/clock/out")) {
+      const key = headers["idempotency-key"];
+      // v1.4: missing or malformed (1-128 chars of [A-Za-z0-9_-]) -> 400 idempotency_key_required
+      if (!key || !/^[A-Za-z0-9_-]{1,128}$/.test(key)) throw new HttpError("idempotency_key_required");
+      const cacheKey = meId + " " + path + " " + key;
+      const raw = JSON.stringify(body ?? {});
+      const hit = idempotency.get(cacheKey);
+      if (hit) {
+        if (hit.body !== raw) throw new HttpError("idempotency_key_reuse");
+        return [hit.status, hit.json];
+      }
+      const open = state.entries.find((e) => e.userId === meId && e.status === "open");
+      let result: [number, ClockResponse];
+      if (path === "/api/clock/in") {
+        if (open) throw new HttpError("already_clocked_in", { entryId: open.id, startedAt: open.startedAt, serverNow: serverNowIso() });
+        const b = (body ?? {}) as { project?: string; note?: string };
+        const t = nowMinute();
+        const e: TimeEntry = {
+          id: newId(),
+          userId: meId,
+          startedAt: t,
+          endedAt: null,
+          durationMinutes: null,
+          project: b.project ?? null,
+          note: b.note ?? null,
+          status: "open",
+          source: "clock",
+          version: 1,
+          latestChangeRequest: null,
+          createdAt: t,
+          updatedAt: t,
+        };
+        state.entries.push(e);
+        result = [201, { entry: entryOut(e), serverNow: serverNowIso() }];
+      } else {
+        if (!open) throw new HttpError("not_clocked_in", { serverNow: serverNowIso() });
+        const end = nowMinute();
+        if (Date.parse(end) <= Date.parse(open.startedAt))
+          throw new HttpError("entry_too_short", { entryId: open.id, startedAt: open.startedAt, serverNow: serverNowIso() });
+        const b = (body ?? {}) as { note?: string };
+        open.endedAt = end;
+        open.durationMinutes = Math.round((Date.parse(end) - Date.parse(open.startedAt)) / 60000);
+        open.status = "closed";
+        if (!open.note && b.note) open.note = b.note;
+        open.version += 1;
+        open.updatedAt = end;
+        result = [200, { entry: entryOut(open), serverNow: serverNowIso() }];
+      }
+      idempotency.set(cacheKey, { body: raw, status: result[0], json: result[1] });
+      return result;
+    }
+
+    if (method === "GET" && path === "/api/time-entries") {
+      const userId = isAdmin() ? q.get("userId") ?? undefined : meId;
+      const status = q.get("status");
+      const items = state.entries
+        .filter((e) => (!userId || e.userId === userId) && (status ? e.status === status : e.status !== "void"))
+        .filter((e) => inRange(e, q.get("from") ?? undefined, q.get("to") ?? undefined))
+        .sort((a, b) => (a.startedAt === b.startedAt ? (a.id < b.id ? 1 : -1) : a.startedAt < b.startedAt ? 1 : -1))
+        .map(entryOut);
+      return [200, page(items, q)];
+    }
+    if (method === "GET" && (m = /^\/api\/time-entries\/([^/]+)$/.exec(path))) return [200, entryOut(ownEntry(decodeURIComponent(m[1])))];
+
+    if (method === "GET" && path === "/api/me/totals") {
+      const from = q.get("from") ?? localDate(opts.now(), tz);
+      const to = q.get("to") ?? from;
+      if (from > to) throw new HttpError("range_invalid");
+      return [200, totals([meId], from, to)];
+    }
+
+    if (method === "GET" && path === "/api/reimbursements") {
+      const userId = isAdmin() ? q.get("userId") ?? undefined : meId;
+      const status = q.get("status");
+      const items = state.reimbursements
+        .filter((r) => (!userId || r.userId === userId) && (status ? r.status === status : r.status !== "void"))
+        .sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1))
+        .map(reimbOut);
+      return [200, page(items, q)];
+    }
+    if (method === "GET" && (m = /^\/api\/reimbursements\/([^/]+)$/.exec(path))) return [200, reimbOut(ownReimb(decodeURIComponent(m[1])))];
+    if (method === "POST" && path === "/api/reimbursements") {
+      const b = (body ?? {}) as Partial<MockReimbursement>;
+      for (const k of Object.keys(b)) if (!REIMB_DIFF.includes(k)) throw new HttpError("validation_failed", { field: k });
+      for (const k of ["amountMinor", "currency", "expenseDate", "description"] as const)
+        if (b[k] === undefined) throw new HttpError("validation_failed", { field: k });
+      validateReimbFields(b);
+      const r: MockReimbursement = {
+        id: newId(),
+        userId: meId,
+        amountMinor: b.amountMinor!,
+        currency: b.currency!,
+        expenseDate: b.expenseDate!,
+        description: b.description!,
+        receiptFileId: b.receiptFileId ?? null,
+        status: "submitted",
+        decidedBy: null,
+        decidedAt: null,
+        decisionNote: null,
+        version: 1,
+        latestChangeRequest: null,
+        createdAt: nowMinute(),
+      };
+      state.reimbursements.push(r);
+      return [201, { reimbursement: reimbOut(r) }];
+    }
+
+    if (method === "POST" && path === "/api/files") {
+      if (typeof FormData === "undefined" || !(body instanceof FormData)) throw new HttpError("validation_failed", { field: "file" });
+      const files = body.getAll("file");
+      if (files.length !== 1 || typeof files[0] === "string") throw new HttpError("validation_failed", { field: "file" });
+      const blob = files[0] as Blob;
+      if (blob.size > MAX_FILE_BYTES) throw new HttpError("file_too_large");
+      const head = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+      const mime = sniff(head);
+      if (!mime || !FILE_MIME.includes(mime)) throw new HttpError("unsupported_file_type");
+      const f = { id: newId(), mime, sizeBytes: blob.size, ownerUserId: meId };
+      state.files.push(f);
+      return [201, { id: f.id, mime: f.mime, sizeBytes: f.sizeBytes }];
+    }
+
+    if (method === "POST" && path === "/api/change-requests") {
+      if (isAdmin()) throw new HttpError("not_found");
+      const b = (body ?? {}) as Partial<ChangeRequest> & { proposedDiff?: Record<string, unknown> };
+      if (b.targetKind !== "time_entry" && b.targetKind !== "reimbursement") throw new HttpError("validation_failed", { field: "targetKind" });
+      if (b.op !== "update" && b.op !== "void") throw new HttpError("validation_failed", { field: "op" });
+      if (typeof b.reason !== "string" || !b.reason.trim() || b.reason.length > 500) throw new HttpError("validation_failed", { field: "reason" });
+      const diff = b.proposedDiff ?? {};
+      const target = b.targetKind === "time_entry" ? ownEntry(String(b.targetId)) : ownReimb(String(b.targetId));
+      if (target.userId !== meId) throw new HttpError("not_found");
+      if (target.status === "void") throw new HttpError("validation_failed", { field: "targetId" });
+      if (state.changeRequests.some((c) => c.targetKind === b.targetKind && c.targetId === target.id && c.status === "pending"))
+        throw new HttpError("change_request_pending");
+      if (b.op === "update") {
+        const allowed = b.targetKind === "time_entry" ? ENTRY_DIFF : REIMB_DIFF;
+        const keys = Object.keys(diff);
+        for (const k of keys) if (!allowed.includes(k)) throw new HttpError("validation_failed", { field: k });
+        const changed = keys.filter((k) => (target as unknown as Record<string, unknown>)[k] !== diff[k]);
+        if (changed.length === 0) throw new HttpError("validation_failed", { field: "proposedDiff" });
+        if (b.targetKind === "time_entry") {
+          const e = target as TimeEntry;
+          const startedAt = (diff.startedAt as string | undefined) ?? e.startedAt;
+          const endedAt = diff.endedAt !== undefined ? (diff.endedAt as string | null) : e.endedAt;
+          checkTimes(startedAt, endedAt);
+          const c = findOverlap(e.userId, startedAt, endedAt, e.id);
+          if (c) throw overlapError(c);
+        } else validateReimbFields(diff as Partial<MockReimbursement>);
+      }
+      const cr: ChangeRequest = {
+        id: newId(),
+        requesterId: meId,
+        targetKind: b.targetKind,
+        targetId: target.id,
+        op: b.op,
+        proposedDiff: b.op === "void" ? {} : diff,
+        baseVersion: target.version,
+        reason: b.reason,
+        status: "pending",
+        reviewerId: null,
+        reviewNote: null,
+        appliedBefore: null,
+        appliedAfter: null,
+        createdAt: nowStamp(),
+        decidedAt: null,
+      };
+      state.changeRequests.push(cr);
+      return [201, { changeRequest: cr }];
+    }
+    if (method === "GET" && path === "/api/change-requests") {
+      const items = state.changeRequests
+        .filter((c) => (isAdmin() ? !q.get("requesterId") || c.requesterId === q.get("requesterId") : c.requesterId === meId))
+        .filter((c) => (!q.get("status") || c.status === q.get("status")) && (!q.get("targetKind") || c.targetKind === q.get("targetKind")))
+        .filter((c) => !q.get("targetId") || c.targetId === q.get("targetId"))
+        .sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1));
+      return [200, page(items, q)];
+    }
+    const crPath = /^\/api\/change-requests\/([^/]+)(?:\/(withdraw|approve|reject))?$/.exec(path);
+    if (crPath) {
+      const cr = state.changeRequests.find((c) => c.id === decodeURIComponent(crPath[1]));
+      if (!cr || (!isAdmin() && cr.requesterId !== meId)) throw new HttpError("not_found");
+      const action = crPath[2];
+      if (method === "GET" && !action) return [200, cr];
+      if (method === "POST" && action === "withdraw") {
+        if (cr.requesterId !== meId) throw new HttpError("not_found");
+        if (cr.status !== "pending") throw new HttpError("change_request_not_pending");
+        cr.status = "withdrawn";
+        cr.decidedAt = nowStamp();
+        return [200, cr];
+      }
+      if (method === "POST" && (action === "approve" || action === "reject")) {
+        if (!isAdmin()) throw new HttpError("not_found");
+        if (cr.status !== "pending") throw new HttpError("change_request_not_pending");
+        const note = ((body ?? {}) as { note?: string }).note;
+        if (action === "reject") {
+          if (typeof note !== "string" || !note.trim()) throw new HttpError("validation_failed", { field: "note" });
+          cr.status = "rejected";
+          cr.reviewerId = meId;
+          cr.reviewNote = note;
+          cr.decidedAt = nowStamp();
+          return [200, cr];
+        }
+        if (cr.requesterId === meId) throw new HttpError("self_approval_forbidden");
+        const { before, after } = applyDiff(cr);
+        cr.status = "approved";
+        cr.reviewerId = meId;
+        cr.reviewNote = note ?? null;
+        cr.appliedBefore = before;
+        cr.appliedAfter = after;
+        cr.decidedAt = nowStamp();
+        audit("change_request.approved", cr.targetKind, cr.targetId, before, after, { changeRequestId: cr.id });
+        return [200, cr];
+      }
+    }
+
+    if (method === "PATCH" && (m = /^\/api\/admin\/time-entries\/([^/]+)$/.exec(path))) {
+      if (!isAdmin()) throw new HttpError("not_found");
+      const e = state.entries.find((x) => x.id === decodeURIComponent(m![1]));
+      if (!e) throw new HttpError("not_found");
+      const b = (body ?? {}) as Record<string, unknown>;
+      if (typeof b.reason !== "string" || !b.reason.trim()) throw new HttpError("validation_failed", { field: "reason" });
+      for (const k of Object.keys(b)) if (![...ENTRY_DIFF, "reason", "expectedVersion"].includes(k)) throw new HttpError("validation_failed", { field: k });
+      if (e.status === "void") throw new HttpError("validation_failed", { field: "status" });
+      if (typeof b.expectedVersion === "number" && b.expectedVersion !== e.version) throw new HttpError("version_conflict");
+      const startedAt = (b.startedAt as string | undefined) ?? e.startedAt;
+      const endedAt = b.endedAt !== undefined ? (b.endedAt as string | null) : e.endedAt;
+      checkTimes(startedAt, endedAt);
+      const c = findOverlap(e.userId, startedAt, endedAt, e.id);
+      if (c) throw overlapError(c);
+      const before = { ...e };
+      for (const k of ENTRY_DIFF) if (b[k] !== undefined) (e as unknown as Record<string, unknown>)[k] = b[k];
+      if (e.endedAt) e.durationMinutes = Math.round((Date.parse(e.endedAt) - Date.parse(e.startedAt)) / 60000);
+      e.version += 1;
+      e.updatedAt = nowMinute();
+      audit("time_entry.updated", "time_entry", e.id, before, { ...e }, { reason: b.reason });
+      return [200, entryOut(e)];
+    }
+    if (method === "GET" && path === "/api/admin/audit-log") {
+      if (!isAdmin()) throw new HttpError("not_found");
+      const items = state.audit.filter(
+        (a) => (!q.get("targetKind") || a.targetKind === q.get("targetKind")) && (!q.get("targetId") || a.targetId === q.get("targetId")),
+      );
+      return [200, page(items, q)];
+    }
+    if (method === "GET" && path === "/api/users") {
+      if (!isAdmin()) throw new HttpError("not_found");
+      const items: UserSummary[] = state.users.map((u) => ({
+        id: u.id,
+        email: u.email,
+        displayName: u.displayName,
+        role: u.role,
+        status: u.status,
+        mfaEnrolled: u.role === "admin",
+        createdAt: "2026-11-01T09:00:00Z",
+      }));
+      return [200, page(items, q)];
+    }
+    if (method === "GET" && path === "/api/admin/totals") {
+      if (!isAdmin()) throw new HttpError("not_found");
+      const ids = (q.get("userIds") ?? "").split(",").filter(Boolean);
+      const from = q.get("from") ?? localDate(opts.now(), tz);
+      return [200, totals(ids.length ? ids : state.users.map((u) => u.id), from, q.get("to") ?? from)];
+    }
+    throw new HttpError("not_found");
+  }
+
+  function respond(status: number, json: unknown, headers: Record<string, string> = {}): Response {
+    return new Response(status === 204 ? null : JSON.stringify(json), { status, headers: { "Content-Type": "application/json", ...headers } });
+  }
+  function errorBody(code: string, details?: Record<string, unknown>): ApiErrorBody {
+    return { error: { code: code as ErrorCode, message: "mock " + code, requestId: "req-mock", ...(details ? { details } : {}) } };
+  }
+
+  const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input instanceof Request ? input.url : input), "mock:/");
+    const method = (init?.method ?? "GET").toUpperCase();
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries((init?.headers as Record<string, string>) ?? {})) headers[k.toLowerCase()] = v;
+    const fault = faults.get(method + " " + url.pathname)?.shift();
+    if (fault) {
+      if (fault.network) throw new TypeError("Failed to fetch");
+      return respond(fault.status, errorBody(String(fault.code), fault.details), fault.headers);
+    }
+    let body: unknown;
+    if (typeof init?.body === "string") body = JSON.parse(init.body);
+    else if (init?.body !== undefined && init?.body !== null) body = init.body;
+    try {
+      const [status, json] = await handle(method, url.pathname, url.searchParams, headers, body);
+      return respond(status, json);
+    } catch (e) {
+      if (e instanceof HttpError) {
+        const extra = e.code === "too_many_attempts" ? { "Retry-After": String(e.details?.retryAfterSeconds ?? 60) } : undefined;
+        return respond(ERROR_STATUS[e.code], errorBody(e.code, e.details), { ...extra, ...e.headers });
+      }
+      return respond(500, errorBody("internal_error"));
+    }
+  };
+
+  return {
+    fetch: fetchImpl as typeof fetch,
+    state,
+    tz,
+    /** Queue a canned answer for the next "METHOD /api/path" call (path without query). */
+    failNext(route: string, fault: Fault) {
+      const list = faults.get(route) ?? [];
+      list.push(fault);
+      faults.set(route, list);
+    },
+    signInAs(id: Id) {
+      meId = id;
+    },
+    newId,
+  };
+}
+
+export type MockBackend = ReturnType<typeof createMockBackend>;

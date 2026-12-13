@@ -1,0 +1,262 @@
+import { useCallback, useEffect, useState } from "react";
+import type { TimeEntry, UserTotals } from "@shared/contract";
+import { ApiError } from "../api/errors";
+import { useCountdown } from "../auth/countdown";
+import { Toast, type ToastState } from "../components/Toast";
+import { APP_COPY } from "./copy";
+import { serverNowMs, serverToday, useEnv, useTick } from "./env";
+import { isRedirecting, pageErrorText } from "./errors";
+import { addDays, fmtHoursShort, fmtMinutes, hm, longDayLabel, rangeLabel, WEEK_CHARS, weekStart, zonedToUtcMs } from "./time";
+import { entryTag, LoadError, Loading, Notice, Tag } from "./ui";
+
+type Data = { open: TimeEntry | null; today: TimeEntry[]; week: UserTotals | null; date: string };
+
+export function tzLabel(tz: string): string {
+  return tz === "Europe/London" ? "伦敦时间" : "账本时间";
+}
+
+/** Today's segments on a 0-24 h axis (ledger timezone). The running one ends at server now and is gold. */
+function Timeline({ entries, date, nowMs, tz }: { entries: TimeEntry[]; date: string; nowMs: number; tz: string }) {
+  const dayStart = zonedToUtcMs(date, "00:00", tz);
+  const dayEnd = zonedToUtcMs(addDays(date, 1), "00:00", tz);
+  const span = dayEnd - dayStart;
+  return (
+    <div className="tl">
+      <div className="tl-track" role="img" aria-label="今天的时段">
+        {entries.map((e) => {
+          const s = Math.max(dayStart, Date.parse(e.startedAt));
+          const end = Math.min(dayEnd, e.endedAt ? Date.parse(e.endedAt) : Math.max(nowMs, s));
+          const left = ((s - dayStart) / span) * 100;
+          const width = Math.max(0.2, ((end - s) / span) * 100);
+          const minutes = e.endedAt ? (e.durationMinutes ?? 0) : Math.floor((nowMs - Date.parse(e.startedAt)) / 60000);
+          return (
+            <div
+              key={e.id}
+              className={e.status === "open" ? "tl-seg live" : "tl-seg"}
+              style={{ left: left.toFixed(2) + "%", width: width.toFixed(2) + "%" }}
+            >
+              {width >= 9 && minutes >= 1 ? fmtMinutes(minutes) : ""}
+            </div>
+          );
+        })}
+      </div>
+      <div className="tl-axis" aria-hidden="true">
+        <span>0</span>
+        <span>6</span>
+        <span>12</span>
+        <span>18</span>
+        <span>24</span>
+      </div>
+    </div>
+  );
+}
+
+/** This week (Monday to Sunday, ledger dates) from GET /api/me/totals; bars scaled 8 h = 62 px like the wireframe. */
+function Week({ totals, today }: { totals: UserTotals | null; today: string }) {
+  const start = weekStart(today);
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const date = addDays(start, i);
+    return { date, minutes: totals?.days.find((d) => d.date === date)?.totalMinutes ?? 0 };
+  });
+  return (
+    <div className="card">
+      <div className="sec-head">
+        <h2>本周</h2>
+        <span className="muted small">
+          {start.slice(5)} 至 {addDays(start, 6).slice(5)}
+        </span>
+      </div>
+      <div className="week">
+        {days.map((d, i) => (
+          <div key={d.date} className={d.date === today ? "d now" : "d"}>
+            <span className="v">{fmtHoursShort(d.minutes)}</span>
+            <div className={d.minutes > 0 ? "b" : "b zero"} style={{ height: (d.minutes > 0 ? Math.max(4, Math.round((Math.min(d.minutes, 720) / 480) * 62)) : 3) + "px" }} />
+            <span>{WEEK_CHARS[i]}</span>
+          </div>
+        ))}
+      </div>
+      <div className="sumline">
+        <span className="muted">本周已记</span>
+        <span className="big">{fmtMinutes(totals?.grandTotalMinutes ?? 0)}</span>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 10a idle, 10b running, 10c done (can clock another segment), 10d under a minute (toast, shift keeps running),
+ * 10e the admin's own punch page. The clock time and the running timer use serverNow (ServerClock), never the
+ * device clock. No time picker: the server decides the times. No edit entry point for the running entry in M2.
+ */
+export function ClockPage() {
+  const env = useEnv();
+  useTick(1000);
+  const isAdmin = env.me.user.role === "admin";
+  const [data, setData] = useState<Data | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const countdown = useCountdown(env.now);
+  const closeToast = useCallback(() => setToast(null), []);
+
+  const load = useCallback(async () => {
+    setLoadError(null);
+    try {
+      const status = await env.clock.status();
+      const date = serverToday(env);
+      const ws = weekStart(date);
+      const [today, week] = await Promise.all([env.ts.listEntries({ from: date, to: date }), env.ts.meTotals(ws, addDays(ws, 6))]);
+      const entries = today.items.filter((e) => e.status !== "void");
+      if (status.open && !entries.some((e) => e.id === status.open!.id)) entries.push(status.open);
+      entries.sort((a, b) => (a.startedAt < b.startedAt ? -1 : 1));
+      setData({ open: status.open, today: entries, week, date });
+    } catch (e) {
+      const text = pageErrorText(e);
+      if (text) setLoadError(text);
+    }
+  }, [env]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const act = async (kind: "in" | "out") => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      if (kind === "in") await env.clock.clockIn({});
+      else await env.clock.clockOut(note.trim() ? { note: note.trim() } : {});
+      if (kind === "out") setNote("");
+      await load();
+    } catch (e) {
+      if (isRedirecting(e)) return;
+      if (e instanceof ApiError && e.is("entry_too_short")) {
+        setToast({ id: Date.now(), text: APP_COPY.tooShort });
+      } else if (e instanceof ApiError && e.is("too_many_attempts")) {
+        countdown.start(e.retryAfterSeconds);
+      } else {
+        setNotice(pageErrorText(e));
+        if (e instanceof ApiError && (e.is("already_clocked_in") || e.is("not_clocked_in"))) await load();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const title = isAdmin ? "打卡" : "今天";
+  if (!data) {
+    return (
+      <main className="shell">
+        <div className="head">
+          <h1>{title}</h1>
+        </div>
+        {loadError ? <LoadError text={loadError} onRetry={() => void load()} /> : <Loading />}
+      </main>
+    );
+  }
+
+  const nowMs = serverNowMs(env);
+  const today = data.date;
+  const open = data.open;
+  const closedToday = data.today.filter((e) => e.status === "closed");
+  const last = closedToday[closedToday.length - 1];
+  const elapsed = open ? env.serverClock.elapsedSeconds(open.startedAt, env.now()) : 0;
+  const locked = countdown.locked;
+
+  return (
+    <main className="shell">
+      <div className="head">
+        <h1>{title}</h1>
+        <p className="lede">{longDayLabel(today)}</p>
+      </div>
+      <div className="cols wide-l">
+        <div className="stack">
+          <div className="card">
+            <div className="clock">
+              <div className="state">
+                {tzLabel(env.tz)}，{longDayLabel(today)}
+              </div>
+              <div className="time" aria-label="现在时间">
+                {hm(nowMs, env.tz)}
+              </div>
+              {open ? (
+                <div className="state" data-testid="clock-state">
+                  从 <b>{hm(open.startedAt, env.tz)}</b> 开始，已上班 <b>{elapsed < 60 ? APP_COPY.underAMinute : fmtMinutes(Math.floor(elapsed / 60))}</b>
+                </div>
+              ) : last ? (
+                <div className="state" data-testid="clock-state">
+                  <b>今天已下班。</b>
+                  {rangeLabel(last.startedAt, last.endedAt, env.tz)}，共 {fmtMinutes(last.durationMinutes ?? 0)}，已提交。
+                </div>
+              ) : (
+                <div className="state" data-testid="clock-state">
+                  <b>{APP_COPY.notClockedYet}</b>
+                  {APP_COPY.systemTime}
+                </div>
+              )}
+              {open ? (
+                <button type="button" className="btn big" disabled={busy || locked} onClick={() => void act("out")}>
+                  {APP_COPY.clockOut}
+                </button>
+              ) : (
+                <button type="button" className={last ? "btn big ghost" : "btn big"} disabled={busy || locked} onClick={() => void act("in")}>
+                  {last ? APP_COPY.clockAgain : APP_COPY.clockIn}
+                </button>
+              )}
+              {locked && (
+                <Notice tone="bad">
+                  {countdown.text}
+                  <span className="cd">{countdown.remainingLabel}</span>
+                </Notice>
+              )}
+              {notice && <Notice tone="bad">{notice}</Notice>}
+            </div>
+            {open && (
+              <div className="fld">
+                <label htmlFor="clock-note">备注（可选）</label>
+                <input id="clock-note" type="text" value={note} maxLength={500} placeholder={APP_COPY.notePlaceholder} onChange={(e) => setNote(e.target.value)} />
+                <div className="hint" />
+              </div>
+            )}
+            <div className="rule" />
+            <h2 className="sub">今天的时段</h2>
+            <Timeline entries={data.today} date={today} nowMs={nowMs} tz={env.tz} />
+            {data.today.length === 0 && <p className="hintline">{APP_COPY.noSegmentsToday}</p>}
+            {!open && closedToday.length > 0 && (
+              <ul className="list">
+                {closedToday.map((e) => {
+                  const tag = entryTag(e.latestChangeRequest);
+                  return (
+                    <li key={e.id}>
+                      <div className="main">
+                        <span className="t">{rangeLabel(e.startedAt, e.endedAt, env.tz)}</span>
+                        <span className="s">{fmtMinutes(e.durationMinutes ?? 0)}</span>
+                      </div>
+                      <Tag tone={tag.tone}>{tag.text}</Tag>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+          {isAdmin ? (
+            <Notice tone="info">
+              <b>{APP_COPY.adminSelfTitle}</b>
+              <span>{APP_COPY.adminSelfBody}</span>
+            </Notice>
+          ) : open ? (
+            <p className="hintline">{APP_COPY.hintRunning}</p>
+          ) : last ? null : (
+            <p className="hintline">{APP_COPY.hintIdle}</p>
+          )}
+        </div>
+        <div className="stack">
+          <Week totals={data.week} today={today} />
+        </div>
+      </div>
+      <Toast toast={toast} onClose={closeToast} />
+    </main>
+  );
+}
