@@ -45,8 +45,12 @@ test("create validation: not yours 404, admin 404, void target 422 targetId, whi
     assert.equal(errField(await create(t, { targetId: e.id, proposedDiff: { durationMinutes: 5 } })), "proposedDiff");
     assert.equal(errField(await create(t, { targetId: e.id, proposedDiff: {} })), "proposedDiff");
     assert.equal(errField(await create(t, { targetId: e.id, proposedDiff: { endedAt: e.endedAt } })), "proposedDiff", "must change something");
-    assert.equal(errField(await create(t, { targetId: e.id, proposedDiff: { endedAt: "2026-12-14T12:01:00Z" } })), "endedAt");
-    assert.equal(errField(await create(t, { targetId: e.id, proposedDiff: { endedAt: "2026-12-14T09:00:00Z" } })), "endedAt");
+    const late = await create(t, { targetId: e.id, proposedDiff: { endedAt: "2026-12-14T12:01:00Z" } });
+    assert.deepEqual(late.body.error.details, { field: "endedAt", reason: "after_now" });
+    const early = await create(t, { targetId: e.id, proposedDiff: { endedAt: "2026-12-14T09:00:00Z" } });
+    assert.deepEqual(early.body.error.details, { field: "endedAt", reason: "before_start" });
+    const lateStart = await create(t, { targetId: e.id, proposedDiff: { startedAt: "2026-12-14T12:01:00Z" } });
+    assert.deepEqual(lateStart.body.error.details, { field: "startedAt", reason: "after_now" });
     assert.equal(errField(await create(t, { targetId: e.id, proposedDiff: { note: "x" }, reason: "" })), "reason");
     const e2 = await amyEntry(t, "2026-12-14T10:30:00Z", "2026-12-14T11:00:00Z");
     const ov = await create(t, { targetId: e.id, proposedDiff: { endedAt: "2026-12-14T10:45:00Z" } });
@@ -62,10 +66,13 @@ test("withdraw: requester only, then withdrawn; terminal states are 409 change_r
     const cr = (await create(t, { targetId: e.id, proposedDiff: { note: "x" } })).body.changeRequest;
     assert.equal((await t.ben.client.post("/api/change-requests/" + cr.id + "/withdraw")).status, 404);
     assert.equal((await t.ben.client.get("/api/change-requests/" + cr.id)).status, 404);
+    const own = await t.amy.client.get("/api/change-requests/" + cr.id);
+    assert.deepEqual(Object.keys(own.body), ["changeRequest"], "single responses are {changeRequest} (v1.5)");
+    assert.equal(own.body.changeRequest.id, cr.id);
     assert.equal((await t.admin.client.post("/api/change-requests/" + cr.id + "/withdraw")).status, 404);
     t.h.clock.advance(60_000);
     const w = await t.amy.client.post("/api/change-requests/" + cr.id + "/withdraw");
-    assert.deepEqual([w.status, w.body.status, w.body.decidedAt], [200, "withdrawn", "2026-12-14T12:01:00Z"]);
+    assert.deepEqual([w.status, w.body.changeRequest.status, w.body.changeRequest.decidedAt], [200, "withdrawn", "2026-12-14T12:01:00Z"]);
     assert.deepEqual((await t.amy.client.get("/api/time-entries/" + e.id)).body.latestChangeRequest, { id: cr.id, status: "withdrawn", updatedAt: "2026-12-14T12:01:00Z" });
     assert.equal(errCode(await t.amy.client.post("/api/change-requests/" + cr.id + "/withdraw")), "change_request_not_pending");
     assert.equal(errCode(await t.admin.client.post("/api/change-requests/" + cr.id + "/approve", {})), "change_request_not_pending");
@@ -80,16 +87,16 @@ test("reject needs a note; approve applies the diff in one step with applied_bef
     assert.equal(errField(await t.admin.client.post("/api/change-requests/" + cr1.id + "/reject", {})), "note");
     t.h.clock.advance(60_000);
     const rej = await t.admin.client.post("/api/change-requests/" + cr1.id + "/reject", { note: "not needed" });
-    assert.deepEqual([rej.body.status, rej.body.reviewerId, rej.body.reviewNote], ["rejected", t.admin.userId, "not needed"]);
+    assert.deepEqual([rej.body.changeRequest.status, rej.body.changeRequest.reviewerId, rej.body.changeRequest.reviewNote], ["rejected", t.admin.userId, "not needed"]);
     assert.equal((await t.amy.client.get("/api/time-entries/" + e.id)).body.latestChangeRequest.status, "rejected");
 
     t.h.clock.advance(60_000);
     const cr2 = (await create(t, { targetId: e.id, proposedDiff: { startedAt: "2026-12-14T08:30:00Z", project: "Site" } })).body.changeRequest;
     t.h.clock.advance(60_000);
     const ok = await t.admin.client.post("/api/change-requests/" + cr2.id + "/approve", { note: "ok" });
-    assert.deepEqual([ok.status, ok.body.status, ok.body.reviewNote], [200, "approved", "ok"]);
-    assert.equal(ok.body.appliedBefore.startedAt, "2026-12-14T09:00:00Z");
-    assert.deepEqual([ok.body.appliedAfter.startedAt, ok.body.appliedAfter.durationMinutes, ok.body.appliedAfter.version, ok.body.appliedAfter.project], ["2026-12-14T08:30:00Z", 90, 2, "Site"]);
+    assert.deepEqual([ok.status, ok.body.changeRequest.status, ok.body.changeRequest.reviewNote], [200, "approved", "ok"]);
+    assert.equal(ok.body.changeRequest.appliedBefore.startedAt, "2026-12-14T09:00:00Z");
+    assert.deepEqual([ok.body.changeRequest.appliedAfter.startedAt, ok.body.changeRequest.appliedAfter.durationMinutes, ok.body.changeRequest.appliedAfter.version, ok.body.changeRequest.appliedAfter.project], ["2026-12-14T08:30:00Z", 90, 2, "Site"]);
     const entry = (await t.amy.client.get("/api/time-entries/" + e.id)).body;
     assert.deepEqual([entry.version, entry.latestChangeRequest.id, entry.latestChangeRequest.status], [2, cr2.id, "approved"]);
     const log = (await t.admin.client.get("/api/admin/audit-log?targetKind=time_entry&targetId=" + e.id)).body.items.map((x: { action: string }) => x.action);
@@ -108,7 +115,7 @@ test("approve re-checks: target_changed after a direct edit or void; entry_overl
     const cr = (await create(t, { targetId: e.id, proposedDiff: { note: "x" } })).body.changeRequest;
     await t.admin.client.req("PATCH", "/api/admin/time-entries/" + e.id, { project: "P", reason: "r" });
     assert.equal(errCode(await t.admin.client.post("/api/change-requests/" + cr.id + "/approve", {})), "target_changed");
-    assert.equal((await t.admin.client.get("/api/change-requests/" + cr.id)).body.status, "pending");
+    assert.equal((await t.admin.client.get("/api/change-requests/" + cr.id)).body.changeRequest.status, "pending");
     await t.admin.client.post("/api/change-requests/" + cr.id + "/reject", { note: "redo" });
 
     const v = await amyEntry(t, "2026-12-13T09:00:00Z", "2026-12-13T10:00:00Z");
@@ -121,7 +128,7 @@ test("approve re-checks: target_changed after a direct edit or void; entry_overl
     const b = await amyEntry(t, "2026-12-12T10:15:00Z", "2026-12-12T10:45:00Z");
     const ov = await t.admin.client.post("/api/change-requests/" + crA.id + "/approve", {});
     assert.deepEqual([errCode(ov), ov.body.error.details.conflicting], ["entry_overlap", { id: b.id, startedAt: b.startedAt, endedAt: b.endedAt }]);
-    assert.equal((await t.admin.client.get("/api/change-requests/" + crA.id)).body.status, "pending");
+    assert.equal((await t.admin.client.get("/api/change-requests/" + crA.id)).body.changeRequest.status, "pending");
     assert.equal((await t.amy.client.get("/api/time-entries/" + a.id)).body.version, 1, "nothing applied");
   }));
 
@@ -143,7 +150,7 @@ test("void requests on entries; open entries: approving endedAt closes, clock-ou
     const e = await amyEntry(t);
     const crv = (await create(t, { targetId: e.id, op: "void", proposedDiff: {} })).body.changeRequest;
     const ok = await t.admin.client.post("/api/change-requests/" + crv.id + "/approve", {});
-    assert.deepEqual([ok.body.appliedAfter.status, ok.body.appliedAfter.version], ["void", 2]);
+    assert.deepEqual([ok.body.changeRequest.appliedAfter.status, ok.body.changeRequest.appliedAfter.version], ["void", 2]);
     assert.equal((await t.amy.client.get("/api/time-entries")).body.items.length, 0);
 
     at(t.h, "2026-12-14T13:00:00Z");
@@ -159,6 +166,6 @@ test("void requests on entries; open entries: approving endedAt closes, clock-ou
     at(t.h, "2026-12-14T23:00:00Z");
     const cr2 = (await create(t, { targetId: open2.id, proposedDiff: { endedAt: "2026-12-14T17:00:00Z" } })).body.changeRequest;
     const ap = await t.admin.client.post("/api/change-requests/" + cr2.id + "/approve", {});
-    assert.deepEqual([ap.body.appliedAfter.status, ap.body.appliedAfter.durationMinutes], ["closed", 120]);
+    assert.deepEqual([ap.body.changeRequest.appliedAfter.status, ap.body.changeRequest.appliedAfter.durationMinutes], ["closed", 120]);
     assert.equal((await t.amy.client.get("/api/clock/status")).body.open, null);
   }));

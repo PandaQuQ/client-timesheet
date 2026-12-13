@@ -5,7 +5,7 @@ import path from "node:path";
 import { PNG_BYTES, at, errCode, errField, pdfOfSize, upload, uploadPng, withM2, type M2 } from "./m2-test-helpers";
 
 const claim = (t: M2, extra: Record<string, unknown> = {}, c = t.amy.client) =>
-  c.post("/api/reimbursements", { amountMinor: 1250, currency: "GBP", expenseDate: "2026-12-10", description: "Train", ...extra });
+  c.post("/api/reimbursements", { amountMinor: 1250, currency: "GBP", expenseDate: "2026-12-10", description: "Train", category: "transport", ...extra });
 
 test("create: 201 {reimbursement}, validation (amount range, currency, real dates, future allowed), receipts must be the owner's", () =>
   withM2(async (t) => {
@@ -16,6 +16,9 @@ test("create: 201 {reimbursement}, validation (amount range, currency, real date
       [r.body.reimbursement.status, r.body.reimbursement.amountMinor, r.body.reimbursement.version, r.body.reimbursement.latestChangeRequest, r.body.reimbursement.receiptFileId],
       ["submitted", 1250, 1, null, null],
     );
+    assert.deepEqual([r.body.reimbursement.category, r.body.reimbursement.receipt], ["transport", null]);
+    assert.equal(errField(await t.amy.client.post("/api/reimbursements", { amountMinor: 1, currency: "GBP", expenseDate: "2026-12-10", description: "x" })), "category", "category is required (v1.5)");
+    assert.equal(errField(await claim(t, { category: "fun" })), "category");
     for (const [k, v] of [["amountMinor", 0], ["amountMinor", 100_000_001], ["amountMinor", 1.5], ["currency", "gbp"], ["expenseDate", "2026-02-30"], ["description", " "], ["description", "x".repeat(301)]] as const) {
       assert.equal(errField(await claim(t, { [k]: v })), k, k + "=" + v);
     }
@@ -25,7 +28,9 @@ test("create: 201 {reimbursement}, validation (amount range, currency, real date
     assert.equal(errField(await claim(t, { receiptFileId: benFile })), "receiptFileId");
     assert.equal(errField(await claim(t, { receiptFileId: "01NOPE" })), "receiptFileId");
     const amyFile = await uploadPng(t.h, t.amy.client);
-    assert.equal((await claim(t, { receiptFileId: amyFile })).body.reimbursement.receiptFileId, amyFile);
+    const withReceipt = (await claim(t, { receiptFileId: amyFile })).body.reimbursement;
+    assert.deepEqual([withReceipt.receiptFileId, withReceipt.receipt], [amyFile, { mime: "image/png", sizeBytes: 19 }]);
+    assert.deepEqual((await t.amy.client.get("/api/reimbursements/" + withReceipt.id)).body.receipt, { mime: "image/png", sizeBytes: 19 });
   }));
 
 test("amounts are only visible to the owner and admins", () =>
@@ -51,7 +56,7 @@ test("void (G1): approving op=void sets status void, version+1, hidden by defaul
     const cr = (await t.amy.client.post("/api/change-requests", { targetKind: "reimbursement", targetId: r.id, op: "void", proposedDiff: {}, reason: "duplicate" })).body.changeRequest;
     assert.equal((await t.amy.client.get("/api/reimbursements")).body.items[0].latestChangeRequest.status, "pending");
     const ok = await t.admin.client.post("/api/change-requests/" + cr.id + "/approve", {});
-    assert.deepEqual([ok.body.appliedAfter.status, ok.body.appliedAfter.version], ["void", 2]);
+    assert.deepEqual([ok.body.changeRequest.appliedAfter.status, ok.body.changeRequest.appliedAfter.version], ["void", 2]);
     assert.equal((await t.amy.client.get("/api/reimbursements")).body.items.length, 0);
     assert.equal((await t.admin.client.get("/api/reimbursements")).body.items.length, 0);
     assert.equal((await t.amy.client.get("/api/reimbursements?status=void")).body.items[0].id, r.id);
@@ -70,13 +75,14 @@ test("update requests, admin edits and repeatable decisions (each audited, versi
     assert.equal(errField(bad), "proposedDiff");
     const cr = (await t.amy.client.post("/api/change-requests", { targetKind: "reimbursement", targetId: r.id, op: "update", proposedDiff: { amountMinor: 1500 }, reason: "typo" })).body.changeRequest;
     const ap = await t.admin.client.post("/api/change-requests/" + cr.id + "/approve", {});
-    assert.deepEqual([ap.body.appliedBefore.amountMinor, ap.body.appliedAfter.amountMinor], [1250, 1500]);
+    assert.deepEqual([ap.body.changeRequest.appliedBefore.amountMinor, ap.body.changeRequest.appliedAfter.amountMinor], [1250, 1500]);
     const d1 = await t.admin.client.post("/api/admin/reimbursements/" + r.id + "/decision", { decision: "approved", note: "ok" });
     assert.deepEqual([d1.body.status, d1.body.decidedBy, d1.body.decisionNote, d1.body.version, d1.body.latestChangeRequest.status], ["approved", t.admin.userId, "ok", 3, "approved"]);
     const d2 = await t.admin.client.post("/api/admin/reimbursements/" + r.id + "/decision", { decision: "rejected" });
     assert.deepEqual([d2.body.status, d2.body.version, d2.body.decisionNote], ["rejected", 4, null]);
-    const edit = await t.admin.client.req("PATCH", "/api/admin/reimbursements/" + r.id, { description: "Train to client", reason: "clarify" });
-    assert.deepEqual([edit.status, edit.body.description, edit.body.version], [200, "Train to client", 5]);
+    const edit = await t.admin.client.req("PATCH", "/api/admin/reimbursements/" + r.id, { description: "Train to client", category: "other", reason: "clarify" });
+    assert.deepEqual([edit.status, edit.body.description, edit.body.category, edit.body.version], [200, "Train to client", "other", 5]);
+    assert.equal(errField(await t.admin.client.req("PATCH", "/api/admin/reimbursements/" + r.id, { category: "fun", reason: "r" })), "category");
     assert.equal(errField(await t.admin.client.req("PATCH", "/api/admin/reimbursements/" + r.id, { reason: "r" })), "body");
     assert.equal(errField(await t.admin.client.req("PATCH", "/api/admin/reimbursements/" + r.id, { amountMinor: 5 })), "reason");
     const actions = (await t.admin.client.get("/api/admin/audit-log?targetKind=reimbursement&targetId=" + r.id)).body.items.map((x: { action: string }) => x.action);

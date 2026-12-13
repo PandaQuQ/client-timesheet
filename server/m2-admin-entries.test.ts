@@ -2,16 +2,19 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { adminCreate, at, clockIn, errCode, errField, withM2 } from "./m2-test-helpers";
 
+const why = (r: { body: { error?: { details?: { field?: string; reason?: string } } } }) => [r.body.error?.details?.field, r.body.error?.details?.reason];
+
 test("admin create: times not after the current minute, endedAt after startedAt, reason required", () =>
   withM2(async (t) => {
     at(t.h, "2026-12-14T12:00:30Z");
     const u = t.amy.userId;
     let r = await adminCreate(t, u, "2026-12-14T11:00:00Z", "2026-12-14T12:01:00Z");
-    assert.deepEqual([r.status, errField(r)], [422, "endedAt"]);
+    assert.deepEqual([r.status, ...why(r)], [422, "endedAt", "after_now"]);
+    assert.equal((await adminCreate(t, u, "2026-12-14T11:00:00Z", "2026-12-14T12:00:00Z", { reason: "now is fine" })).status, 201, "the current minute itself is allowed");
     r = await adminCreate(t, u, "2026-12-14T12:01:00Z", "2026-12-14T12:02:00Z");
-    assert.deepEqual([r.status, errField(r)], [422, "startedAt"]);
-    r = await adminCreate(t, u, "2026-12-14T11:00:00Z", "2026-12-14T11:00:00Z");
-    assert.deepEqual([r.status, errField(r)], [422, "endedAt"]);
+    assert.deepEqual([r.status, ...why(r)], [422, "startedAt", "after_now"]);
+    r = await adminCreate(t, u, "2026-12-14T10:00:00Z", "2026-12-14T10:00:00Z");
+    assert.deepEqual([r.status, ...why(r)], [422, "endedAt", "before_start"]);
     r = await adminCreate(t, u, "2026-12-14T11:00:30Z", "2026-12-14T11:30:00Z");
     assert.deepEqual([r.status, errField(r)], [422, "startedAt"], "seconds must be 00");
     r = await adminCreate(t, u, "2026-12-14T11:00:00Z", "2026-12-14T11:30:00Z", { reason: " " });
@@ -20,7 +23,7 @@ test("admin create: times not after the current minute, endedAt after startedAt,
     assert.deepEqual([r.status, errField(r)], [422, "reason"]);
     r = await adminCreate(t, "01NOPE", "2026-12-14T11:00:00Z", "2026-12-14T11:30:00Z");
     assert.deepEqual([r.status, errField(r)], [422, "userId"]);
-    r = await adminCreate(t, u, "2026-12-14T11:00:00Z", "2026-12-14T12:00:00Z", { project: "P", note: "n" });
+    r = await adminCreate(t, u, "2026-12-14T09:00:00Z", "2026-12-14T10:00:00Z", { project: "P", note: "n" });
     assert.equal(r.status, 201);
     assert.deepEqual([r.body.source, r.body.status, r.body.durationMinutes, r.body.version, r.body.latestChangeRequest], ["admin", "closed", 60, 1, null]);
   }));
@@ -58,10 +61,11 @@ test("admin patch: endedAt = startedAt is 422 and nothing changes; version_confl
     const e = (await adminCreate(t, t.amy.userId, "2026-12-14T09:00:00Z", "2026-12-14T10:00:00Z")).body;
     const path = "/api/admin/time-entries/" + e.id;
     const bad = await t.admin.client.req("PATCH", path, { endedAt: e.startedAt, reason: "r" });
-    assert.deepEqual([bad.status, errField(bad)], [422, "endedAt"]);
+    assert.deepEqual([bad.status, ...why(bad)], [422, "endedAt", "before_start"]);
     assert.deepEqual((await t.admin.client.get("/api/time-entries/" + e.id)).body, e, "record unchanged");
     assert.equal(errField(await t.admin.client.req("PATCH", path, { reason: "r" })), "body");
-    assert.equal(errField(await t.admin.client.req("PATCH", path, { endedAt: "2026-12-14T12:01:00Z", reason: "r" })), "endedAt");
+    assert.deepEqual(why(await t.admin.client.req("PATCH", path, { endedAt: "2026-12-14T12:01:00Z", reason: "r" })), ["endedAt", "after_now"]);
+    assert.deepEqual(why(await t.admin.client.req("PATCH", path, { startedAt: "2026-12-14T10:00:00Z", reason: "r" })), ["endedAt", "before_start"]);
     assert.equal(errCode(await t.admin.client.req("PATCH", path, { note: "n", reason: "r", expectedVersion: 7 })), "version_conflict");
     t.h.clock.advance(60_000);
     const ok = await t.admin.client.req("PATCH", path, { endedAt: "2026-12-14T10:30:00Z", note: "fixed", reason: "forgot", expectedVersion: 1 });

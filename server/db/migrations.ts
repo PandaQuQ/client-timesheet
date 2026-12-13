@@ -188,6 +188,7 @@ CREATE TABLE reimbursements (
   currency TEXT NOT NULL DEFAULT 'GBP' CHECK (length(currency) = 3 AND currency = upper(currency)),
   expense_date TEXT NOT NULL,
   description TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('transport','meals','lodging','supplies','other')),
   receipt_file_id TEXT REFERENCES files(id),
   status TEXT NOT NULL CHECK (status IN ('submitted','approved','rejected','void')),
   decided_by TEXT REFERENCES users(id),

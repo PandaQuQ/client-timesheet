@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import { Router } from "express";
-import type { CreateReimbursementResponse, Reimbursement } from "../../shared/contract";
 import { tx } from "../db";
 import { EXTENSION, findFile, storagePath, storeFile, toUploadedFile } from "../files/files";
 import { readReceiptUpload } from "../files/upload";
@@ -21,6 +20,7 @@ import {
   reimbursementsJson,
   writeDecision,
   writeReimbursementFields,
+  type Reimbursement,
   type ReimbursementFields,
   type ReimbursementStatus,
 } from "../reimbursements/reimbursements";
@@ -43,6 +43,7 @@ export function reimbursementRoutes(s: Services): Router {
       currency: { type: "json" },
       expenseDate: { type: "json" },
       description: { type: "json" },
+      category: { type: "json", optional: true },
       receiptFileId: { type: "json", optional: true },
     });
     const f = parseReimbursementFields(raw, false) as ReimbursementFields;
@@ -51,7 +52,7 @@ export function reimbursementRoutes(s: Services): Router {
       const now = s.now();
       const row = insertReimbursement(s.db, now, user.id, { ...f, receiptFileId: f.receiptFileId ?? null });
       audit(s, res, { action: "reimbursement.submitted", targetKind: "reimbursement", targetId: row.id, after: reimbursementSnapshot(row) });
-      return { reimbursement: reimbursementJson(s.db, row) } satisfies CreateReimbursementResponse;
+      return { reimbursement: reimbursementJson(s.db, row) } satisfies { reimbursement: Reimbursement };
     });
     res.status(201).json(out);
   }));
@@ -101,6 +102,7 @@ export function reimbursementRoutes(s: Services): Router {
       currency: { type: "json", optional: true },
       expenseDate: { type: "json", optional: true },
       description: { type: "json", optional: true },
+      category: { type: "json", optional: true },
       receiptFileId: { type: "json", optional: true },
       reason: { type: "json" },
     });

@@ -7,7 +7,7 @@ type Call = [method: string, path: string, body: unknown, who: "amy" | "admin"];
 const CALLS: Call[] = [
   ["POST", "/api/clock/in", {}, "amy"],
   ["POST", "/api/clock/out", {}, "amy"],
-  ["POST", "/api/reimbursements", { amountMinor: 1, currency: "GBP", expenseDate: "2026-12-01", description: "x" }, "amy"],
+  ["POST", "/api/reimbursements", { amountMinor: 1, currency: "GBP", expenseDate: "2026-12-01", description: "x", category: "other" }, "amy"],
   ["POST", "/api/change-requests", { targetKind: "time_entry", targetId: "x", op: "void", proposedDiff: {}, reason: "r" }, "amy"],
   ["POST", "/api/change-requests/x/withdraw", {}, "amy"],
   ["POST", "/api/change-requests/x/approve", {}, "admin"],

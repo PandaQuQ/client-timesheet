@@ -1,4 +1,4 @@
-import type { Reimbursement } from "../../shared/contract";
+import type { Reimbursement as ReimbursementV14, UploadedFile } from "../../shared/contract";
 import { latestChangeRequests } from "../change-requests/latest";
 import { all, get, run, type Db } from "../db";
 import { validationFailed } from "../http/errors";
@@ -9,7 +9,16 @@ import { isValidDate } from "../lib/ledger-time";
 import { ulid } from "../lib/ids";
 import { isoSeconds } from "../lib/time";
 
-/** reimbursements repository and rules (contract 1.5, 5.4, v1.4 G1/D5/D9). Callers own the transaction. */
+/** reimbursements repository and rules (contract 1.5, 5.4, v1.4 G1/D5/D9, v1.5). Callers own the transaction. */
+
+/** v1.5 (PM-approved; shared/contract.ts follows in the contract PR): expense category, required. */
+export const CATEGORIES = ["transport", "meals", "lodging", "supplies", "other"] as const;
+export type ReimbursementCategory = (typeof CATEGORIES)[number];
+/** v1.5: receipt metadata (the client's file name is never stored). */
+export type ReceiptInfo = Pick<UploadedFile, "mime" | "sizeBytes">;
+/** Server-local v1.5 shape until shared/contract.ts gains category and receipt. */
+export type Reimbursement = ReimbursementV14 & { category: ReimbursementCategory; receipt: ReceiptInfo | null };
+
 export type ReimbursementStatus = Reimbursement["status"];
 
 export interface ReimbursementRow {
@@ -19,6 +28,7 @@ export interface ReimbursementRow {
   currency: string;
   expense_date: string;
   description: string;
+  category: ReimbursementCategory;
   receipt_file_id: string | null;
   status: ReimbursementStatus;
   decided_by: string | null;
@@ -33,7 +43,7 @@ export const AMOUNT_MAX = 100_000_000;
 export const DESCRIPTION_MAX = 300;
 const CURRENCY_RE = /^[A-Z]{3}$/;
 
-export type ReimbursementSnapshot = Omit<Reimbursement, "latestChangeRequest">;
+export type ReimbursementSnapshot = Omit<Reimbursement, "latestChangeRequest" | "receipt">;
 
 export function reimbursementSnapshot(r: ReimbursementRow): ReimbursementSnapshot {
   return {
@@ -43,6 +53,7 @@ export function reimbursementSnapshot(r: ReimbursementRow): ReimbursementSnapsho
     currency: r.currency,
     expenseDate: r.expense_date,
     description: r.description,
+    category: r.category,
     receiptFileId: r.receipt_file_id,
     status: r.status,
     decidedBy: r.decided_by,
@@ -55,7 +66,11 @@ export function reimbursementSnapshot(r: ReimbursementRow): ReimbursementSnapsho
 
 export function reimbursementsJson(db: Db, rows: readonly ReimbursementRow[]): Reimbursement[] {
   const latest = latestChangeRequests(db, "reimbursement", rows.map((r) => r.id));
-  return rows.map((r) => ({ ...reimbursementSnapshot(r), latestChangeRequest: latest.get(r.id) ?? null }));
+  const receipt = (id: string | null): ReceiptInfo | null => {
+    const f = id ? findFile(db, id) : undefined;
+    return f ? { mime: f.mime, sizeBytes: f.size_bytes } : null;
+  };
+  return rows.map((r) => ({ ...reimbursementSnapshot(r), receipt: receipt(r.receipt_file_id), latestChangeRequest: latest.get(r.id) ?? null }));
 }
 
 export function reimbursementJson(db: Db, row: ReimbursementRow): Reimbursement {
@@ -72,6 +87,7 @@ export interface ReimbursementFields {
   currency: string;
   expenseDate: string;
   description: string;
+  category: ReimbursementCategory;
   receiptFileId: string | null;
 }
 export type ReimbursementDiff = Partial<ReimbursementFields>;
@@ -103,6 +119,10 @@ export function parseReimbursementFields(input: Record<string, unknown>, partial
         out.description = t;
         break;
       }
+      case "category":
+        if (typeof v !== "string" || !(CATEGORIES as readonly string[]).includes(v)) throw validationFailed(k);
+        out.category = v as ReimbursementCategory;
+        break;
       case "receiptFileId":
         if (v === null && partial) {
           out.receiptFileId = null;
@@ -115,7 +135,7 @@ export function parseReimbursementFields(input: Record<string, unknown>, partial
         throw validationFailed(unknownField ?? k);
     }
   }
-  if (!partial) for (const k of ["amountMinor", "currency", "expenseDate", "description"] as const) if (out[k] === undefined) throw validationFailed(k);
+  if (!partial) for (const k of ["amountMinor", "currency", "expenseDate", "description", "category"] as const) if (out[k] === undefined) throw validationFailed(k);
   return out;
 }
 
@@ -131,13 +151,14 @@ export function insertReimbursement(db: Db, nowMs: number, userId: string, f: Re
   const at = isoSeconds(nowMs);
   run(
     db,
-    "INSERT INTO reimbursements(id, user_id, amount_minor, currency, expense_date, description, receipt_file_id, status, version, created_at, updated_at) VALUES (?,?,?,?,?,?,?,'submitted',1,?,?)",
+    "INSERT INTO reimbursements(id, user_id, amount_minor, currency, expense_date, description, category, receipt_file_id, status, version, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,'submitted',1,?,?)",
     id,
     userId,
     f.amountMinor,
     f.currency,
     f.expenseDate,
     f.description,
+    f.category,
     f.receiptFileId,
     at,
     at,
@@ -146,7 +167,7 @@ export function insertReimbursement(db: Db, nowMs: number, userId: string, f: Re
 }
 
 export function fieldsOf(r: ReimbursementRow): ReimbursementFields {
-  return { amountMinor: r.amount_minor, currency: r.currency, expenseDate: r.expense_date, description: r.description, receiptFileId: r.receipt_file_id };
+  return { amountMinor: r.amount_minor, currency: r.currency, expenseDate: r.expense_date, description: r.description, category: r.category, receiptFileId: r.receipt_file_id };
 }
 
 export function reimbursementDiffChanges(r: ReimbursementRow, d: ReimbursementDiff): boolean {
@@ -159,11 +180,12 @@ export function writeReimbursementFields(db: Db, nowMs: number, r: Reimbursement
   const f = { ...fieldsOf(r), ...d };
   run(
     db,
-    "UPDATE reimbursements SET amount_minor = ?, currency = ?, expense_date = ?, description = ?, receipt_file_id = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ?",
+    "UPDATE reimbursements SET amount_minor = ?, currency = ?, expense_date = ?, description = ?, category = ?, receipt_file_id = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ?",
     f.amountMinor,
     f.currency,
     f.expenseDate,
     f.description,
+    f.category,
     f.receiptFileId,
     isoSeconds(nowMs),
     r.id,

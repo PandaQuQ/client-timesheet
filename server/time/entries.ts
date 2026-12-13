@@ -151,6 +151,12 @@ export function valuesOf(row: EntryRow): EntryValues {
   return { startedAt: row.started_at, endedAt: row.ended_at, project: row.project, note: row.note, status: row.status };
 }
 
+/** v1.5: 422 for a time rule carries details.reason so the client never has to guess from its own clock. */
+export type TimeInvalidReason = "before_start" | "after_now";
+export function timeInvalid(field: "startedAt" | "endedAt", reason: TimeInvalidReason): ApiError {
+  return new ApiError("validation_failed", { field, reason });
+}
+
 /** A time-entry diff (admin PATCH and change requests; contract 5.5 whitelist). Only given keys are present. */
 export interface EntryDiff {
   startedAt?: string;
@@ -200,7 +206,7 @@ export function applyEntryDiff(base: EntryValues, diff: EntryDiff, nowMs: number
   const nowMinute = isoMinute(nowMs);
   for (const k of ["startedAt", "endedAt"] as const) {
     const v = diff[k];
-    if (v !== undefined && v > nowMinute) throw validationFailed(k);
+    if (v !== undefined && v > nowMinute) throw timeInvalid(k, "after_now");
   }
   const next: EntryValues = {
     startedAt: diff.startedAt ?? base.startedAt,
@@ -209,7 +215,7 @@ export function applyEntryDiff(base: EntryValues, diff: EntryDiff, nowMs: number
     note: diff.note !== undefined ? diff.note : base.note,
     status: base.status,
   };
-  if (next.endedAt !== null && next.endedAt <= next.startedAt) throw validationFailed("endedAt");
+  if (next.endedAt !== null && next.endedAt <= next.startedAt) throw timeInvalid("endedAt", "before_start");
   if (next.status === "open" && next.endedAt !== null) next.status = "closed";
   return next;
 }

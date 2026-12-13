@@ -26,7 +26,7 @@ import { audit } from "./shared";
 const STATUSES: CrStatus[] = ["pending", "approved", "rejected", "withdrawn"];
 const KINDS: TargetKind[] = ["time_entry", "reimbursement"];
 
-/** Contract 5.5 and 5.8. Audit rows point at the record (time_entry / reimbursement), so its history shows them. */
+/** Contract 5.5 and 5.8. v1.5: every single-request response is {changeRequest}; lists are {items, nextCursor}. Audit rows point at the record (time_entry / reimbursement), so its history shows them. */
 export function changeRequestRoutes(s: Services): Router {
   const r = Router();
   const session = requireSession(s);
@@ -84,7 +84,7 @@ export function changeRequestRoutes(s: Services): Router {
     const { user } = authed(res);
     const cr = findCr(s.db, String(req.params.id));
     if (!cr || !canRead(user, cr.requester_id)) throw new ApiError("not_found");
-    res.json(crJson(cr) satisfies ChangeRequest);
+    res.json({ changeRequest: crJson(cr) } satisfies { changeRequest: ChangeRequest });
   }));
 
   r.post("/change-requests/:id/withdraw", session, h((req, res) => {
@@ -93,7 +93,7 @@ export function changeRequestRoutes(s: Services): Router {
     const out = tx(s.db, () => {
       const cr = withdrawChangeRequest(s.db, s.now(), user.id, String(req.params.id));
       auditCr(res, "change_request.withdrawn", cr);
-      return crJson(cr);
+      return { changeRequest: crJson(cr) };
     });
     res.json(out);
   }));
@@ -104,7 +104,7 @@ export function changeRequestRoutes(s: Services): Router {
     const out = tx(s.db, () => {
       const { cr, before, after } = approveChangeRequest(s.db, s.now(), user.id, String(req.params.id), b.note ? b.note : null);
       auditCr(res, "change_request.approved", cr, { before, after });
-      return crJson(cr);
+      return { changeRequest: crJson(cr) };
     });
     res.json(out);
   }));
@@ -116,7 +116,7 @@ export function changeRequestRoutes(s: Services): Router {
     const out = tx(s.db, () => {
       const cr = rejectChangeRequest(s.db, s.now(), user.id, String(req.params.id), note);
       auditCr(res, "change_request.rejected", cr, { meta: { note } });
-      return crJson(cr);
+      return { changeRequest: crJson(cr) };
     });
     res.json(out);
   }));
