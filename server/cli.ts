@@ -37,10 +37,11 @@ export function runCli(db: Db, args: string[], nowMs: number = Date.now()): CliR
   return tx(db, () => {
     const user = findUserByEmail(db, email);
     if (!user) return { ok: false, err: "no such user" } as const;
-    resetMfa(db, nowMs, user.id);
-    const count = new Sessions(db, () => nowMs).revokeAll(user.id);
-    writeAudit(db, nowMs, { action: "mfa.reset_by_admin", actorKind: "cli", targetKind: "user", targetId: user.id, meta: { target_user_id: user.id } });
-    writeAudit(db, nowMs, { action: "user.sessions_revoked", actorKind: "cli", targetKind: "user", targetId: user.id, meta: { count, reason: "mfa_reset" } });
+    // v1.8: the same audit rules as HTTP mfa/reset (v1.7 B2).
+    const hadSecondFactor = resetMfa(db, nowMs, user.id);
+    const count = new Sessions(db, () => nowMs).revokeAllLive(user.id);
+    if (hadSecondFactor) writeAudit(db, nowMs, { action: "mfa.reset_by_admin", actorKind: "cli", targetKind: "user", targetId: user.id, meta: { target_user_id: user.id } });
+    if (count > 0) writeAudit(db, nowMs, { action: "user.sessions_revoked", actorKind: "cli", targetKind: "user", targetId: user.id, meta: { count, reason: "mfa_reset" } });
     return { ok: true, out: "Second factors and sessions cleared for " + email + ". Next login goes through enrolment again." } as const;
   });
 }
