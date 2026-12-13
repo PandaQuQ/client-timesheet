@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v1.5 (docs/contract.md, sha256 prefix 1cb9ca05883c).
+ * TypeScript types for the backend contract v1.6 (docs/contract.md, sha256 prefix 8266104edbc6).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -551,8 +551,14 @@ export interface AdminPatchTimeEntryRequest extends TimeEntryDiff {
   reason: string;
   expectedVersion?: number;
 }
+/** v1.6 (M3): GET and PATCH /api/admin/settings. ledgerTimezone is the canonical name stored by the server. */
 export interface AdminSettings {
   ledgerTimezone: string;
+}
+
+/** v1.6 (M3): GET /api/admin/settings/timezones. The server's Intl.supportedValuesOf('timeZone') list, in that order. */
+export interface AdminTimezonesResponse {
+  timezones: string[];
 }
 
 // ---------- 6 share pages and totals ----------
@@ -709,5 +715,7 @@ export const AUDIT_ACTIONS = [
   "user.sessions_revoked",
   "user.disabled",
   "user.enabled",
+  // settings (v1.6, M3): before/after are {ledgerTimezone}
+  "settings.ledger_timezone_changed",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

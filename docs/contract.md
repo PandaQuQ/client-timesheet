@@ -1,7 +1,7 @@
-# client-timesheet 后端数据模型与 API 契约（v1.5）
+# client-timesheet 后端数据模型与 API 契约（v1.6）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
-状态：**v1.5**（已批准（#28 → `8c37d80`；第 11 项见 #31，第 12 项见 #37）；在 v1.4 基础上只增不改补 12 项）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
+状态：**v1.6**（待 PM 审批；在 v1.5 基础上为 M3 账本时区设置和成员管理只增不改补充规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
 
 **v1.1 变更**（只增不改，PM 2026-12-13 批准）：
 1. `429 too_many_attempts` 的所有返回都带响应头 `Retry-After`（秒）和 `details.retryAfterSeconds`（整数）；通用提示文案不变。
@@ -51,6 +51,17 @@
 11. **总计 `userIds` 的上限**：`GET /api/admin/totals` 的 `userIds` 最多 200 个 id（去重后计数），超过返回 `422 validation_failed {field:'userIds'}`；给了 `userIds` 但去掉空白后为空时，也返回同样的 `422 validation_failed {field:'userIds'}`（见 §5.6）。
 12. **审计日志的 `action` 枚举**：列出 `GET /api/admin/audit-log` 会返回的全部 `action` 值，共 40 个，按 `server/` 实际写入的值列出，并注明各组的 `targetKind`；列表只增不改，以后只会新增；客户端遇到不认识的 `action` 时，退回只显示 before/after（见 §5.6）。
 
+**v1.6 变更**（只增不改，M3；PM 2026-12-13 在群里定了 M3 范围）：
+1. **账本时区设置接口**：`GET /api/admin/settings` 返回 `200 {ledgerTimezone}`；`PATCH /api/admin/settings` 请求 `{ledgerTimezone}`，返回 `200 {ledgerTimezone}`，返回的是规范化后的值；`ledgerTimezone` 缺失、不是字符串或不是可接受的时区名时返回 `422 validation_failed {field:'ledgerTimezone'}`；新值和当前值相同时返回 `200`，不写审计（见 §5.6）。
+2. **时区名的接受和规范化，以及时区列表接口**：新增 `GET /api/admin/settings/timezones`（仅 admin），返回 `200 {timezones: string[]}`，内容是服务端 `Intl.supportedValuesOf('timeZone')` 的列表，前端下拉只用这个列表。`PATCH /api/admin/settings` 接受服务端 ICU 认识的任何别名（例如 `Europe/Kyiv`），存成该列表里对应的规范名，响应返回存下来的 `{ledgerTimezone}`，前端以响应为准。输入不含 `/` 时（例如 `EST`、`GB`、`UTC`），在交给 ICU 解析之前就拒绝，返回 `422 validation_failed {field:'ledgerTimezone'}`；固定偏移（如 `+01:00`、`Etc/GMT-1`）也返回同样的 `422`。存下来的名字以服务端 ICU 为准，列表里的旧名（例如 `Europe/Kiev`、`Asia/Calcutta`）原样存储；城市显示名只由前端处理，不改变存下来的值。别名换成的规范名与当前值相同时算没变，返回 `200`，不写审计（见 §5.6）。
+3. **审计**：修改账本时区写 `settings.ledger_timezone_changed`，`before`/`after` 记录 `{ledgerTimezone}` 的旧值和新值；该 action 加入 `AUDIT_ACTIONS`，共 41 个（见 §1.10、§5.6）。
+4. **改时区追溯全部历史**：改时区会按新时区重新划分所有历史记录的每日和每周汇总；工时列表和审计日志的 `from`/`to` 边界、`GET /api/me` 返回的 `ledgerTimezone`、M4 展示页的汇总都按当前的 `ledgerTimezone` 计算。汇总不落库、按需计算，没有缓存（见 §6.3、§7）。
+5. **整数分钟和夏令时边界测试**：每天的分钟数保持整数，各天之和等于总分钟数；必须有 2026-03-29 和 2026-10-25（Europe/London 夏令时切换日）的边界测试（见 §6.3）。
+6. **成员列表和修改的现有行为**：`GET /api/users` 的 `status` 或 `role` 非法时返回 `422 validation_failed`，`details.field` 为对应参数；`PATCH /api/users/:id` 请求体没有任何字段时返回 `422 validation_failed {field:'body'}`；提交的值和当前值全部相同时返回 `200`，不写审计。不加成员搜索和成员详情接口（见 §5.2）。
+7. **角色和停用的连带行为**：改角色或停用会撤销该用户的全部会话；升为 admin 时 `mfa_required` 置为 1，如果该用户没有二步，下次登录进入 `enroll_required`。管理员可以停用或降级自己，由 `409 last_admin` 保证至少保留一个 active 管理员。成员修改没有版本号，并发修改时后写覆盖先写（见 §5.2）。
+8. **停用成员的影响**：停用不会关闭进行中的打卡，也不会改变待处理的修改申请和报销；管理员可以给停用成员代建工时；给停用成员签发密码重置码返回 `422 validation_failed {field:'status'}`。总计和列表包含停用成员（见 §5.2、§5.6）。
+9. **对自己的安全操作**：管理员可以对自己重置二步、撤销会话，结果是自己被登出（见 §5.2）。
+10. **注册码列表按类型过滤**：`GET /api/registration-codes` 增加可选参数 `kind=signup|password_reset`，非法值返回 `422 validation_failed {field:'kind'}`（见 §5.2）。
 ## 0. 已定事项与约定
 
 | 项 | 定案 |
@@ -239,6 +250,8 @@
 | 展示链接 | `share.created`、`share.revoked`、`share.updated` |
 | 设置 | `settings.ledger_timezone_changed` |
 
+**v1.6**：`settings.ledger_timezone_changed` 的 `before`/`after` 为 `{ledgerTimezone}` 的旧值和新值（规范化后的名字）；新值和当前值相同时不写。该 action 加入 v1.5 第 12 项的 `action` 枚举和 `AUDIT_ACTIONS`。
+
 **v1.5**：修改申请的审计行（`change_request.created/withdrawn/approved/rejected`）挂在目标记录上：`target_kind` 和 `target_id` 是那条工时记录或报销（`time_entry` 或 `reimbursement`），不是修改申请本身；修改申请的 id 写在 `meta.change_request_id` 里。这样按 `targetKind`/`targetId` 查审计日志时，一条记录的历史（包括针对它的修改申请）是完整的。
 
 ## 2. 注册码与注册引导
@@ -367,6 +380,18 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 | GET /api/registration-codes | admin | `?status=active|used|expired|revoked` | 列表（无明文，无 hash）。**v1.2**：`{items:[registrationCode], nextCursor}`，列表项见下 |
 | POST /api/registration-codes/:id/revoke | admin | — | `204`；已用的 `409 code_not_active` |
 
+**v1.6 新增（M3 成员管理）**：
+- `GET /api/users`：`status` 只能是 `active` 或 `disabled`，`role` 只能是 `admin` 或 `employee`，否则返回 `422 validation_failed`，`details.field` 为 `status` 或 `role`。不加搜索参数，也不加 `GET /api/users/:id` 详情接口。
+- `PATCH /api/users/:id`：请求体里 `role`、`status`、`displayName` 都没有时，返回 `422 validation_failed {field:'body'}`。提交的值和当前值全部相同时返回 `200`，不写审计，也不撤销会话。
+- 改角色会撤销该用户的全部会话（`user.sessions_revoked`，`meta.reason = 'role_changed'`），并同步 `mfa_required`：升为 admin 时置为 1。升为 admin 的用户如果没有二步，下次登录进入 `enroll_required`，必须先绑定二步。
+- 停用会撤销该用户的全部会话（`user.sessions_revoked`，`meta.reason = 'disabled'`）；启用不会恢复旧会话，用户重新登录即可。
+- 管理员可以停用或降级自己，由 `409 last_admin` 保证至少保留一个 active 管理员。
+- 成员没有版本号，`PATCH /api/users/:id` 不接受 `expectedVersion`；两个管理员同时修改同一成员时，后写覆盖先写。
+- 停用不会关闭该成员进行中（open）的打卡，也不会改变其待处理的修改申请和报销，管理员仍可审批；由管理员决定是否直接修改或作废。管理员可以给停用成员代建工时。
+- `POST /api/users/:id/password-reset-code`：目标成员已停用时，返回 `422 validation_failed {field:'status'}`。
+- `POST /api/users/:id/mfa/reset` 和 `POST /api/users/:id/sessions/revoke` 可以对调用者自己使用，结果是自己被登出。
+- `GET /api/registration-codes` 增加可选参数 `kind`，取值 `signup` 或 `password_reset`，只返回该类型的码；可以和 `status` 同时使用；其他值返回 `422 validation_failed {field:'kind'}`。撤销已撤销、已用或已过期的码返回 `409 code_not_active`。
+
 **v1.2 新增** registrationCode JSON（列表项）：`{id, kind, status, targetUserId, presetRole, presetDisplayName, note, expiresAt, createdBy, createdAt, usedAt, usedBy, revokedAt, revokedBy}`。
 - `kind`：`'signup' | 'password_reset'`；`targetUserId` 仅重置码非 null。
 - `status`：由列推导，`'active' | 'used' | 'revoked' | 'expired'`（见 §1.3）。
@@ -467,6 +492,24 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 | GET /api/admin/totals | admin | `?userIds=a,b&from=&to=` | `totals` 结构（`6`），含真实 userId |
 | GET /api/admin/settings、PATCH | admin | `{ledgerTimezone}` | IANA 校验，写审计（**v1.4**：M3） |
 | GET /api/me/totals | 会话 | `?from=&to=` | 只含自己的 `totals` |
+
+**v1.6 新增（M3 账本时区设置）**：
+- `GET /api/admin/settings` 返回 `200 {ledgerTimezone}`。`PATCH /api/admin/settings` 请求 `{ledgerTimezone}`，成功返回 `200 {ledgerTimezone}`，值是规范化后的名字。两个接口都只允许 admin，员工调用返回 `404 not_found`。
+- `ledgerTimezone` 缺失、不是字符串、为空、超过 64 个字符，或不是下面规则接受的时区名时，返回 `422 validation_failed {field:'ledgerTimezone'}`。
+- `GET /api/admin/settings/timezones`（仅 admin，员工调用返回 `404 not_found`）返回 `200 {timezones: string[]}`，内容是服务端 `Intl.supportedValuesOf('timeZone')` 的列表，顺序与该函数返回的顺序相同。前端的时区下拉只用这个列表，不用浏览器自己的列表。
+- 接受和规范化规则（PM 2026-12-13 定）：
+  1. 先检查输入是否包含 `/`。不含 `/` 的输入（例如 `EST`、`CET`、`GB`、`UTC`、`GMT`）一律拒绝，返回 `422 validation_failed {field:'ledgerTimezone'}`，不再交给 ICU 解析。
+  2. 输入必须能被服务端的 `Intl.DateTimeFormat` 识别为时区，否则拒绝。
+  3. 规范名 = `new Intl.DateTimeFormat('en', {timeZone: 输入}).resolvedOptions().timeZone`。规范名必须在服务端 `Intl.supportedValuesOf('timeZone')` 列表中，否则拒绝。存储和返回这个规范名。
+  4. 因此固定偏移被拒绝：`+01:00`、`-05:00` 解析后仍是自身，`Etc/GMT-1`、`Etc/GMT+5` 解析后仍是自身，这些结果都不在列表中。`UTC`、`GMT` 不含 `/`，按第 1 步拒绝；`Etc/UTC` 解析为 `UTC`，不在列表中，按第 3 步拒绝。
+  5. 在 Node 24（ICU 78.3，tz 2026e）上验证：列表有 418 项，每一项都包含 `/`，每一项解析后都等于自身；列表里用的是旧名，例如 `Europe/Kiev`、`Asia/Calcutta`，没有 `Europe/Kyiv`、`Asia/Kolkata`，也没有 `UTC` 和任何 `Etc/*`。别名解析到列表中的代表名：`Europe/Kyiv` → `Europe/Kiev`，`Asia/Kolkata` → `Asia/Calcutta`，`US/Eastern` → `America/New_York`，`Asia/Kathmandu` → `Asia/Katmandu`；大小写不敏感，`europe/kiev` → `Europe/Kiev`。不含 `/` 的缩写即使 ICU 认识也按第 1 步拒绝，例如 `EST`（ICU 会解析为 `America/Panama`）、`GB`（ICU 会解析为 `Europe/London`）。
+  6. 存下来的名字以服务端 ICU 为准：列表里用的是旧名，例如 `Europe/Kiev`、`Asia/Calcutta`，这些旧名原样存储和返回，不换成 `Europe/Kyiv`、`Asia/Kolkata`。城市显示名（例如把 `Europe/Kiev` 显示成 Kyiv）只由前端处理，不改变存下来的值。
+  7. 列表内容取决于服务端 ICU 和 tz 数据的版本，升级后可能变化；已存的值不会自动改写。
+- 新值规范化后与当前值相同时（包括传入的是别名的情况）算没变，返回 `200`，不写审计。
+- 值改变时写审计 `settings.ledger_timezone_changed`，`before`/`after` 为 `{ledgerTimezone}` 的旧值和新值。
+- 改时区追溯全部历史：所有历史记录的每日和每周汇总都按新时区重新划分；工时列表和审计日志的 `from`/`to` 边界、`GET /api/me` 的 `ledgerTimezone`、M4 展示页的汇总都按当前 `ledgerTimezone` 计算。汇总不落库、按需计算，没有缓存。
+- 改时区不改变任何错误码和 `details` 字段；`details.conflicting` 里的时间仍是 UTC。
+- `GET /api/admin/totals` 省略 `userIds` 时统计全部用户，包括已停用的用户；显式给出已停用用户的 id 也接受。`GET /api/time-entries` 管理员不带 `userId` 时也包含已停用用户的记录。
 
 **v1.4 新增（G2、D8）**：
 - 管理员新建、修改、作废工时和修改报销时，`reason` 必填，1–500 个字符；管理员新建、修改的 `startedAt`、`endedAt` 受 §5.3 的「不得晚于当前分钟」规则约束。
@@ -576,6 +619,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 4. 每人、每天求和；每人合计 = 各天之和；全员每天合计 = 各人当天之和；`grandTotalMinutes` = 全部之和。三者在构造上一致，契约测试断言互相相等。
 5. 视图所在时区、用户自己的时区都**不参与**。
 6. **v1.4**：在 M3 实现账本时区设置之前，本节的总计和跨午夜切分都使用默认账本时区 `Europe/London`。
+7. **v1.6**：M3 起使用当前的 `settings.ledger_timezone`。修改账本时区会按新时区重新划分所有历史记录的每日和每周汇总，包括 M4 展示页的汇总。每天的分钟数保持整数，各天之和等于总分钟数。必须有 2026-03-29 和 2026-10-25（Europe/London 夏令时切换日）的边界测试，断言各天分钟数为整数且之和等于总分钟数。
 
 ## 7. 时区与日期
 
