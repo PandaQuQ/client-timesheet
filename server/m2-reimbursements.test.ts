@@ -88,8 +88,11 @@ test("update requests, admin edits and repeatable decisions (each audited, versi
     const actions = (await t.admin.client.get("/api/admin/audit-log?targetKind=reimbursement&targetId=" + r.id)).body.items.map((x: { action: string }) => x.action);
     for (const a of ["reimbursement.submitted", "change_request.approved", "reimbursement.approved", "reimbursement.rejected", "reimbursement.admin_edited"]) assert.ok(actions.includes(a), a);
     const own = (await claim(t, {}, t.admin.client)).body.reimbursement;
-    const self = await t.admin.client.post("/api/admin/reimbursements/" + own.id + "/decision", { decision: "approved" });
-    assert.deepEqual([self.status, errCode(self)], [403, "self_approval_forbidden"]);
+    for (const decision of ["approved", "rejected"]) {
+      const self = await t.admin.client.post("/api/admin/reimbursements/" + own.id + "/decision", { decision });
+      assert.deepEqual([self.status, errCode(self)], [403, "self_approval_forbidden"], "own reimbursement: " + decision);
+    }
+    assert.equal((await t.admin.client.get("/api/reimbursements/" + own.id)).body.status, "submitted", "nothing decided");
     assert.equal((await t.amy.client.post("/api/admin/reimbursements/" + r.id + "/decision", { decision: "approved" })).status, 404);
   }));
 
@@ -140,4 +143,27 @@ test("receipt limits: 5 MiB exactly is fine, one byte more is 413; type by magic
     }
     const json = await c.post("/api/files", { file: "x" });
     assert.deepEqual([json.status, errField(json)], [422, "file"]);
+  }));
+
+test("oversized upload: 413 and nothing left in FILES_DIR; a large body is cut off early, not buffered whole", () =>
+  withM2(async (t) => {
+    const dir = t.h.s.config.filesDir;
+    const before = fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [];
+    const big = await upload(t.h, t.amy.client, [{ name: "file", filename: "big.pdf", data: pdfOfSize(5_242_881) }]);
+    assert.deepEqual([big.status, errCode(big)], [413, "file_too_large"]);
+    const huge = await upload(t.h, t.amy.client, [{ name: "file", filename: "huge.pdf", data: pdfOfSize(20 * 1024 * 1024) }]);
+    assert.deepEqual([huge.status, errCode(huge)], [413, "file_too_large"]);
+    const extra = await upload(t.h, t.amy.client, [
+      { name: "file", filename: "a.png", data: PNG_BYTES },
+      { name: "file", filename: "b.png", data: PNG_BYTES },
+    ]);
+    assert.deepEqual([extra.status, errField(extra)], [422, "file"], "extra part after the file");
+    const field = await upload(t.h, t.amy.client, [
+      { name: "file", filename: "a.png", data: PNG_BYTES },
+      { name: "note", data: "hi" },
+    ]);
+    assert.deepEqual([field.status, errField(field)], [422, "file"], "extra field after the file");
+    const after = fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [];
+    assert.deepEqual(after, before, "no file remains in FILES_DIR");
+    assert.equal((t.h.s.db.prepare("SELECT COUNT(*) AS n FROM files").get() as { n: number }).n, 0);
   }));

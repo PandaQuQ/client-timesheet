@@ -141,6 +141,9 @@ test("self-approval: an admin cannot approve a request they filed (as an employe
       .run(t.admin.userId, e.id);
     const r = await t.admin.client.post("/api/change-requests/01OLDREQUEST0000000000000A/approve", {});
     assert.deepEqual([r.status, errCode(r)], [403, "self_approval_forbidden"]);
+    const rj = await t.admin.client.post("/api/change-requests/01OLDREQUEST0000000000000A/reject", { note: "no" });
+    assert.deepEqual([rj.status, errCode(rj)], [403, "self_approval_forbidden"], "own request: reject");
+    assert.equal((await t.admin.client.get("/api/change-requests/01OLDREQUEST0000000000000A")).body.changeRequest.status, "pending");
     assert.equal((await t.admin.client.post("/api/change-requests/01OLDREQUEST0000000000000A/withdraw")).status, 200, "the requester can still withdraw");
   }));
 

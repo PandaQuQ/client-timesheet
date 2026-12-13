@@ -171,6 +171,8 @@ export function withdrawChangeRequest(db: Db, nowMs: number, actorId: string, id
 export function rejectChangeRequest(db: Db, nowMs: number, adminId: string, id: string, note: string): CrRow {
   const cr = findCr(db, id);
   if (!cr) throw new ApiError("not_found");
+  // PM final 2026-12-13: the requester cannot reject their own request, same as approve.
+  if (cr.requester_id === adminId) throw new ApiError("self_approval_forbidden");
   requirePending(cr);
   run(db, "UPDATE change_requests SET status = 'rejected', reviewer_id = ?, review_note = ?, decided_at = ? WHERE id = ? AND status = 'pending'", adminId, note, isoSeconds(nowMs), id);
   return findCr(db, id)!;
