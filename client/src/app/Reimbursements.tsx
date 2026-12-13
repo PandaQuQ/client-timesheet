@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { ChangeRequest, Reimbursement, ReimbursementCategory } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
@@ -22,8 +22,13 @@ export function reimbursementStatus(status: string): { text: string; tone: Tone 
 /** Contract v1.4 (G1): void reimbursements are hidden from the employee, like void entries. */
 const visible = (r: Reimbursement) => r.status !== "void";
 
-function titleOf(r: Reimbursement): { title: string; sub: string } {
-  return { title: r.description || "报销", sub: CATEGORY_LABEL[r.category] + " · " + mdLabel(r.expenseDate) };
+function titleOf(r: Reimbursement): { title: string; sub: ReactNode } {
+  return { title: r.description || "报销", sub: (
+      <>
+        {CATEGORY_LABEL[r.category]}<span className="gap-sep">{mdLabel(r.expenseDate)}</span>
+      </>
+    ),
+  };
 }
 
 /** 16b: left tag = the reimbursement's own status, right tag only while a change request is pending. */

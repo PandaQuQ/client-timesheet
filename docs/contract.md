@@ -1,7 +1,7 @@
-# client-timesheet 后端数据模型与 API 契约（v1.8）
+# client-timesheet 后端数据模型与 API 契约（v1.9）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
-状态：**v1.8**（待 PM 审批；在 v1.7 基础上只增不改补充设置审计的 targetKind 和无会话可撤销时的审计规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
+状态：**v1.9**（待 PM 审批；在 v1.8 基础上为 M4 展示页只增不改补充审计 action、targetKind 和展示页规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
 
 **v1.1 变更**（只增不改，PM 2026-12-13 批准）：
 1. `429 too_many_attempts` 的所有返回都带响应头 `Retry-After`（秒）和 `details.retryAfterSeconds`（整数）；通用提示文案不变。
@@ -74,6 +74,14 @@
 1. **设置审计的 targetKind**：`settings.ledger_timezone_changed` 的审计行使用 `targetKind:'settings'`、`targetId:'ledger_timezone'`。`targetKind` 的取值因此增加 `settings`（见 §1.10、§5.6）。
 2. **没有会话可撤销时不写审计**：`POST /api/users/:id/sessions/revoke` 如果没有实际撤销任何会话（目标用户没有有效、未过期的会话），仍返回 `204`，但不写 `user.sessions_revoked` 审计行，与 D2「没变化就不写审计」一致；实际撤销了至少一个会话时，照常写 `user.sessions_revoked`（见 §5.2）。
 3. **CLI 重置二步的审计**：命令行 `reset-mfa` 与 HTTP 的 B2 规则相同：没有清除任何二步时不写 `mfa.reset_by_admin`；`user.sessions_revoked` 只在实际撤销了至少一个会话时写（见 §1.10）。
+**v1.9 变更**（只增不改，M4；PM 2026-12-13 定）：
+1. **展示页审计 action 和 targetKind**：`share.created`、`share.updated`、`share.revoked` 加入 v1.5 第 12 项的 `action` 枚举和 `AUDIT_ACTIONS`，共 44 个。这三个审计行的 `targetKind` 为 `share_page`，`targetId` 为展示页 id；`targetKind` 的取值因此增加 `share_page`（见 §1.10、§5.6）。
+2. **展示页响应键名契约测试的例外**：§6.2 的键名正则不放宽，字段不改名。唯一的例外键是 `generatedAt`（它包含 “rate”）；测试断言命中的键只有这一个（见 §6.2）。
+3. **创建展示页的 `userIds` 和 `title`**：`POST /api/share-pages` 的 `userIds` 去重后为 1–200 个，重复的 id 去掉，保留第一次出现的位置和顺序；`title` 去掉首尾空白后为 1–80 个字符（按 Unicode 码点计）。不满足时返回 `422 validation_failed`，`details.field` 为 `userIds` 或 `title`（见 §6.1）。
+4. **`expiresAt`**：必须是整分钟的将来时刻，或 `null` 表示永不过期；创建时不传则默认为创建时刻加 30 天（截断到整分钟）。不满足时返回 `422 validation_failed {field:'expiresAt'}`（见 §6.1）。
+5. **重复撤销**：对已撤销的展示页再次调用 `POST /api/share-pages/:id/revoke` 返回 `204`，保留第一次撤销的时间和撤销人，只写 1 条 `share.revoked` 审计行（见 §6.1）。
+6. **修改已撤销或已过期的展示页**：`PATCH /api/share-pages/:id` 可以修改已撤销和已过期的展示页。已撤销的展示页修改后仍是已撤销；已过期的展示页把 `expiresAt` 延长到将来（或改为 `null`）后恢复为有效（见 §6.1）。
+7. **访问计数**：`access_count` 和 `lastAccessedAt` 每个展示页每分钟最多写一次，因此短时间内的多次访问会被少计（见 §1.8、§6.2）。
 ## 0. 已定事项与约定
 
 | 项 | 定案 |
@@ -262,7 +270,7 @@
 | 展示链接 | `share.created`、`share.revoked`、`share.updated` |
 | 设置 | `settings.ledger_timezone_changed` |
 
-**v1.6**：`settings.ledger_timezone_changed` 的 `before`/`after` 为 `{ledgerTimezone}` 的旧值和新值（规范化后的名字）；新值和当前值相同时不写。该 action 加入 v1.5 第 12 项的 `action` 枚举和 `AUDIT_ACTIONS`。**v1.7（B1）**：这一形状不变。**v1.7（B2）**：`POST /api/users/:id/mfa/reset` 的目标本来没有任何二步时，不写 `mfa.reset_by_admin`（见 §5.2）。**v1.8**：`settings.ledger_timezone_changed` 的 `target_kind` 为 `settings`，`target_id` 为 `ledger_timezone`；审计日志的 `targetKind` 取值因此包括 `settings`。命令行 `reset-mfa`（`actor_kind = cli`）的审计规则与 HTTP 的 B2 相同：目标本来没有任何二步时不写 `mfa.reset_by_admin`；`user.sessions_revoked` 只在实际撤销了至少一个会话时写，一个会话都没有撤销时不写。
+**v1.6**：`settings.ledger_timezone_changed` 的 `before`/`after` 为 `{ledgerTimezone}` 的旧值和新值（规范化后的名字）；新值和当前值相同时不写。该 action 加入 v1.5 第 12 项的 `action` 枚举和 `AUDIT_ACTIONS`。**v1.7（B1）**：这一形状不变。**v1.7（B2）**：`POST /api/users/:id/mfa/reset` 的目标本来没有任何二步时，不写 `mfa.reset_by_admin`（见 §5.2）。**v1.8**：`settings.ledger_timezone_changed` 的 `target_kind` 为 `settings`，`target_id` 为 `ledger_timezone`；审计日志的 `targetKind` 取值因此包括 `settings`。命令行 `reset-mfa`（`actor_kind = cli`）的审计规则与 HTTP 的 B2 相同：目标本来没有任何二步时不写 `mfa.reset_by_admin`；`user.sessions_revoked` 只在实际撤销了至少一个会话时写，一个会话都没有撤销时不写。**v1.9**：`share.created`、`share.updated`、`share.revoked` 加入 v1.5 第 12 项的 `action` 枚举和 `AUDIT_ACTIONS`，共 44 个；它们的 `target_kind` 为 `share_page`，`target_id` 为展示页 id。审计行不包含 token。
 
 **v1.5**：修改申请的审计行（`change_request.created/withdrawn/approved/rejected`）挂在目标记录上：`target_kind` 和 `target_id` 是那条工时记录或报销（`time_entry` 或 `reimbursement`），不是修改申请本身；修改申请的 id 写在 `meta.change_request_id` 里。这样按 `targetKind`/`targetId` 查审计日志时，一条记录的历史（包括针对它的修改申请）是完整的。
 
@@ -558,11 +566,12 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 | 注册码 / 重置码 | `registration_code`；`regcode.failed` 没有 targetKind（为 `null`） | `regcode.created`、`regcode.redeemed`、`regcode.failed`、`regcode.revoked` |
 | 成员 | `user` | `user.created`、`user.display_name_changed`、`user.profile_updated`、`user.role_changed`、`user.password_reset`、`user.sessions_revoked`、`user.disabled`、`user.enabled` |
 | 设置（**v1.8**） | `settings`，`targetId` 为 `ledger_timezone` | `settings.ledger_timezone_changed` |
+| 展示链接（**v1.9**） | `share_page`，`targetId` 为展示页 id | `share.created`、`share.updated`、`share.revoked` |
 
 - `reimbursement.approved` 和 `reimbursement.rejected` 由 `POST /api/admin/reimbursements/:id/decision` 写入，取请求里的 `decision`（只能是 `approved` 或 `rejected`）。
 - 批准 `op:'void'` 的修改申请使记录作废时，写的是 `change_request.approved`，不另写 `time_entry.voided`。
 - `user.disabled`、`user.enabled` 由管理员修改成员状态时写入。
-- **v1.8**：`settings.ledger_timezone_changed` 在 v1.6 加入 `action` 枚举，这里补上它的 `targetKind`：`settings`，`targetId` 为 `ledger_timezone`。审计日志的 `targetKind` 目前的取值有 `time_entry`、`reimbursement`、`user`、`webauthn_credential`、`registration_code`、`settings`，以及没有目标时的 `null`；`targetKind` 查询参数按这些值过滤。
+- **v1.8**：`settings.ledger_timezone_changed` 在 v1.6 加入 `action` 枚举，这里补上它的 `targetKind`：`settings`，`targetId` 为 `ledger_timezone`。审计日志的 `targetKind` 目前的取值有 `time_entry`、`reimbursement`、`user`、`webauthn_credential`、`registration_code`、`settings`，以及没有目标时的 `null`；`targetKind` 查询参数按这些值过滤。**v1.9**：取值再增加 `share_page`。
 - 列表**只增不改**：以后只会新增 `action`，不会删除或改名。客户端遇到不认识的 `action` 时，退回只显示 before/after。
 
 **v1.2 新增** totals 接口的响应体：两个接口都**直接返回** §6.2 响应里的 `totals` 对象本身，不外包一层，也不带 §6.2 的 `page` 和 `users`；与展示页共用 §6.3 的同一个计算函数。
@@ -598,6 +607,13 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 | GET /api/share-pages | admin | `?status=active|expired|revoked&limit&cursor` | 元数据 + `accessCount` + `lastAccessedAt`；**不含 token**。**v1.2**：`{items:[sharePage], nextCursor}`，列表项见下 |
 | PATCH /api/share-pages/:id | admin | `{title?, expiresAt?}` | 更新后的元数据 |
 | POST /api/share-pages/:id/revoke | admin | — | `204`，立即生效 |
+
+**v1.9 新增（M4，PM 2026-12-13 定）**：
+- `POST /api/share-pages`：`userIds` 必须是字符串数组，去重后为 1–200 个；重复的 id 去掉，保留第一次出现的位置和顺序，上限按去重后的个数计算。`title` 去掉首尾空白后为 1–80 个字符（按 Unicode 码点计），存去掉首尾空白后的值。不满足时返回 `422 validation_failed`，`details.field` 为 `userIds` 或 `title`。
+- `expiresAt`：创建和修改时，必须是整分钟（秒为 00）的将来时刻，或 `null` 表示永不过期。创建时不传 `expiresAt`，默认为创建时刻加 30 天，截断到整分钟。不是整分钟、不是将来时刻或格式不对时，返回 `422 validation_failed {field:'expiresAt'}`。
+- `POST /api/share-pages/:id/revoke`：对已撤销的展示页再次撤销，返回 `204`，保留第一次撤销的 `revokedAt` 和 `revokedBy`，不再写 `share.revoked` 审计行；因此每个展示页最多只有 1 条 `share.revoked`。
+- `PATCH /api/share-pages/:id`：可以修改已撤销和已过期的展示页。已撤销的展示页修改后仍是已撤销。已过期的展示页把 `expiresAt` 改为将来的时刻或 `null` 后，状态恢复为 `active`。提交的值和当前值全部相同时返回 `200` 和当前的 sharePage，不写审计。
+- 审计：`share.created` 的 `after` 为 `{title, userIds, from, to, expiresAt}`；`share.updated` 的 `before`/`after` 只含实际改变的 `title` 和 `expiresAt`；`share.revoked` 的 `after` 为 `{revokedAt}`。三者的 `targetKind` 为 `share_page`，`targetId` 为展示页 id。
 前端链接形如 `https://<host>/s/<token>`（页面壳），数据来自 `GET /api/share/:token`。
 
 **v1.2 新增** sharePage JSON（列表项）：`{id, title, status, userIds, from, to, expiresAt, revokedAt, revokedBy, createdBy, createdAt, lastAccessedAt, accessCount}`。
@@ -637,7 +653,8 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 ```
 - `users[].days` 只含有工时的日子，每个 slice 是**已按账本时区日界裁剪**的片段；`totals.days` 含区间内**每一天**（无工时为 0），供总计页的「按天明细」直接渲染；`grandTotalMinutes` 即「全员总计」那一行。
 - 只统计 `status='closed'` 的记录；open 和 void 不计入、不出现。
-- 契约测试：展示页响应的所有键名不得匹配 `/amount|rate|currency|pay|cost|price|money|email|reimb/i`。
+- 契约测试：展示页响应的所有键名不得匹配 `/amount|rate|currency|pay|cost|price|money|email|reimb/i`。**v1.9**：正则不放宽，字段不改名。唯一的例外键是 `page.generatedAt`，因为它包含 “rate”；测试断言命中正则的键只有 `generatedAt` 这一个。
+- **v1.9**：每次成功访问都会记录 `access_count` 和 `lastAccessedAt`，但每个展示页每分钟最多写一次：距上次写入不足 1 分钟的访问不再写入。因此 `accessCount` 会少计短时间内的多次访问。
 
 ### 6.3 总计的计算（服务端，`GET /api/admin/totals` 与展示页共用同一函数；**v1.4**：函数和 `/api/me/totals`、`/api/admin/totals` 在 M2 实现，展示页在 M4）
 1. 区间 [from, to] 为账本时区的本地日期，含首尾，转成 UTC 窗口 `[from 00:00 local, (to+1天) 00:00 local)`。

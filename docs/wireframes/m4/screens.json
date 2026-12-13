@@ -1,0 +1,92 @@
+[
+ {
+  "id": "m4-30a",
+  "label": "展示页：总计",
+  "sheet": false
+ },
+ {
+  "id": "m4-30b",
+  "label": "展示页：总计，成员较多",
+  "sheet": false
+ },
+ {
+  "id": "m4-31a",
+  "label": "展示页：成员标签（有跨午夜的班次）",
+  "sheet": false
+ },
+ {
+  "id": "m4-32a",
+  "label": "展示页：这段时间没有记录",
+  "sheet": false
+ },
+ {
+  "id": "m4-32b",
+  "label": "展示页：成员标签，这个人没有记录",
+  "sheet": false
+ },
+ {
+  "id": "m4-33a",
+  "label": "链接无效或已撤销（404，三种情况同一页）",
+  "sheet": false
+ },
+ {
+  "id": "m4-33b",
+  "label": "限频（429）",
+  "sheet": false
+ },
+ {
+  "id": "m4-20a",
+  "label": "成员页：多了「展示页」入口",
+  "sheet": false
+ },
+ {
+  "id": "m4-26a",
+  "label": "展示页列表（管理员）",
+  "sheet": false
+ },
+ {
+  "id": "m4-26b",
+  "label": "展示页列表：还没有",
+  "sheet": false
+ },
+ {
+  "id": "m4-27a",
+  "label": "新建展示页（弹层）",
+  "sheet": true
+ },
+ {
+  "id": "m4-27b",
+  "label": "新建展示页：日期区间不对（400）（弹层）",
+  "sheet": true
+ },
+ {
+  "id": "m4-27c",
+  "label": "链接已生成（弹层）",
+  "sheet": true
+ },
+ {
+  "id": "m4-27d",
+  "label": "链接已生成：复制成功（弹层）",
+  "sheet": true
+ },
+ {
+  "id": "m4-27e",
+  "label": "链接已生成：复制失败（弹层）",
+  "sheet": true
+ },
+ {
+  "id": "m4-27f",
+  "label": "编辑展示页：标题和有效期（弹层）",
+  "sheet": true
+ },
+ {
+  "id": "m4-28a",
+  "label": "撤销确认（弹层）",
+  "sheet": true
+ },
+ {
+  "id": "m4-28b",
+  "label": "已撤销",
+  "sheet": false
+ }
+]
