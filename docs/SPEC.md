@@ -2,7 +2,7 @@
 
 仓库：`PandaQuQ/client-timesheet`（private）。
 
-状态：本版同步到后端契约 v1.5（#28，已合入 main `8c37d80`，契约文档 sha256 前 12 位 `5bef3c46a12a`，见 [docs/contract.md](contract.md)），此前同步到 v1.4（#23，已合入 main `506d307`，契约文档 sha256 前 12 位 `096b4e79a876`）以及 v1.2、v1.3；并合入 UI 线框（见 §12）。契约 §11 各项经 PM 审阅同意；原 3 个待定项按默认冻住；此前 SPEC 与契约的差异已由 PM 逐条定案。字段级细节以 `docs/contract.md` 为准。
+状态：本版同步到后端契约 v1.5（#28，已合入 main `8c37d80`；#31，已合入 main `0a74689`；契约文档 sha256 前 12 位 `ebeb433ba902`，见 [docs/contract.md](contract.md)），此前同步到 v1.4（#23，已合入 main `506d307`，契约文档 sha256 前 12 位 `096b4e79a876`）以及 v1.2、v1.3；并合入 UI 线框（见 §12）。契约 §11 各项经 PM 审阅同意；原 3 个待定项按默认冻住；此前 SPEC 与契约的差异已由 PM 逐条定案。字段级细节以 `docs/contract.md` 为准。
 
 ## 1. 范围
 
@@ -180,6 +180,7 @@ v1.3：重置码默认 24 小时有效，最长 72 小时。同一用户同一�
 - 管理员直接修改不经申请，必须填原因，写审计；若该记录上有 pending 申请，申请不会自动处理，之后批准会因 `target_changed` 失败。
 - 空的管理员修改（v1.5）：`PATCH /api/admin/time-entries/:id` 和 `PATCH /api/admin/reimbursements/:id` 的请求体里如果没有任何可改字段（工时：`startedAt`、`endedAt`、`project`、`note`；报销：§5.5 白名单里的字段），只有 `reason`（以及工时的 `expectedVersion`），返回 `422 validation_failed {field:'body'}`。与 §5.5 修改申请的规则（diff 必须至少改动一个值）一致：如果带上来的可改字段与当前值比较后都没变，也算空 PATCH，返回同样的 `422 validation_failed {field:'body'}`，目标不变，不写审计行。如果至少有一个字段的值真的变了，只更新真正变了的字段，审计的 before/after 也只记录这些字段。审计也记派生字段（`durationMinutes`、`status`），但只在其值真的变了时才记；例如时间改了但时长没变，就不记 `durationMinutes`。这属于契约「只记录真正变了的字段」的范围。例：给进行中（open）的记录补上 `endedAt`，审计记 `endedAt`、`status`（open→closed）和 `durationMinutes`；只改 `note`，审计只记 `note`。
 - 总计的 `userIds`（v1.5）：`GET /api/admin/totals` 的 `userIds` 里有不存在的用户 id 时，返回 `422 validation_failed {field:'userIds'}`；省略 `userIds` 表示统计全部用户。
+- 总计 `userIds` 的上限（v1.5，#31）：`GET /api/admin/totals` 的 `userIds` 最多 200 个 id（按逗号拆分、去掉空白并去重后计数）；超过 200 个返回 `422 validation_failed`，`details.field = 'userIds'`。给了 `userIds` 但去掉空白后为空（例如 `?userIds=`）时，也返回同样的 `422 validation_failed`，`details.field = 'userIds'`。
 - 修改申请的审计归属（v1.5）：修改申请的审计行（`change_request.created/withdrawn/approved/rejected`）挂在目标记录上：`target_kind` 和 `target_id` 是那条工时记录或报销，不是修改申请本身；修改申请的 id 写在 `meta.change_request_id` 里。这样按 `targetKind`/`targetId` 查审计日志时，一条记录的历史（包括针对它的修改申请）是完整的（契约 §1.10）。
 
 ## 9. 会话
@@ -227,7 +228,7 @@ v1.3：重置码默认 24 小时有效，最长 72 小时。同一用户同一�
 | 422 | `weak_password` | 密码不合策略（12–128 字符，拒绝常见弱密码） |
 | 400 | `turnstile_failed` | 人机验证失败或不可用（不可用时拒绝） |
 | 400 | `range_invalid` | 日期区间非法（起晚于止，或超过 366 天） |
-| 422 | `validation_failed` | 参数校验失败；管理员新建/修改或修改申请中 `endedAt <= startedAt` 时 `field: endedAt`。v1.4 起还包括：时间晚于服务器当前分钟时 `field` 为 `startedAt` 或 `endedAt`；上传文件缺少或多出 part 时 `field:'file'`；收据文件不属于报销所有者时 `field:'receiptFileId'`；对已作废目标发起申请时 `field:'targetId'`；管理员操作已作废记录时 `field:'status'`。v1.5 起：`startedAt`/`endedAt` 的时间校验另带 `details.reason`（`'before_start'`：`endedAt <= startedAt`；`'after_now'`：晚于服务器当前分钟；两者都违反时先报 `after_now`）；报销的 `category` 缺失、不在枚举内或为 `null` 时 `field:'category'`；管理员 PATCH 为空（没有可改字段，或带上来的字段值都没变）时 `field:'body'`；`GET /api/admin/totals` 的 `userIds` 含不存在的用户 id 时 `field:'userIds'` |
+| 422 | `validation_failed` | 参数校验失败；管理员新建/修改或修改申请中 `endedAt <= startedAt` 时 `field: endedAt`。v1.4 起还包括：时间晚于服务器当前分钟时 `field` 为 `startedAt` 或 `endedAt`；上传文件缺少或多出 part 时 `field:'file'`；收据文件不属于报销所有者时 `field:'receiptFileId'`；对已作废目标发起申请时 `field:'targetId'`；管理员操作已作废记录时 `field:'status'`。v1.5 起：`startedAt`/`endedAt` 的时间校验另带 `details.reason`（`'before_start'`：`endedAt <= startedAt`；`'after_now'`：晚于服务器当前分钟；两者都违反时先报 `after_now`）；报销的 `category` 缺失、不在枚举内或为 `null` 时 `field:'category'`；管理员 PATCH 为空（没有可改字段，或带上来的字段值都没变）时 `field:'body'`；`GET /api/admin/totals` 的 `userIds` 含不存在的用户 id、按逗号拆分、去掉空白并去重后超过 200 个、或给了但去掉空白后为空时 `field:'userIds'` |
 | 400 | `idempotency_key_required` | 打卡请求缺 `Idempotency-Key`，或格式不符（v1.4：1–128 个字符，只含 `[A-Za-z0-9_-]`） |
 | 401 | `unauthenticated` | 没有会话、会话过期或被撤销；前端跳登录页 |
 | 401 | `invalid_credentials` | 登录失败（账号不存在、密码错、已停用，不区分） |
