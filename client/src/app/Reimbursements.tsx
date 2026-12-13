@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import type { ChangeRequest, Reimbursement, ReimbursementCategory } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
-import { APP_COPY, CATEGORIES, CATEGORY_LABEL, receiptLine, withdrawnLine } from "./copy";
+import { APP_COPY, CATEGORIES, CATEGORY_LABEL, receiptLine, sizeLabel, withdrawnLine } from "./copy";
 import { Fld, parseAmount, ReimbursementChangeSheet } from "./ChangeRequestSheet";
 import { serverToday, useEnv } from "./env";
 import { failedField, isRedirecting, pageErrorText } from "./errors";
@@ -101,9 +101,8 @@ export function ReimbursementsPage() {
   );
 }
 
-function kb(bytes: number): string {
-  return bytes >= 1024 * 1024 ? (bytes / 1024 / 1024).toFixed(1) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB";
-}
+/** Same size rules as the receipt line (SPEC §12.2). */
+const kb = sizeLabel;
 
 /**
  * 15a: date, amount, description, receipt (<= 5 MiB, jpeg/png/webp/pdf). The receipt is uploaded when picked
