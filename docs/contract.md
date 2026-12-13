@@ -64,7 +64,7 @@
 10. **注册码列表按类型过滤**：`GET /api/registration-codes` 增加可选参数 `kind=signup|password_reset`，非法值返回 `422 validation_failed {field:'kind'}`（见 §5.2）。
 **v1.7 变更**（只增不改，M3；PM 2026-12-13 定了 UI姐提出的契约缺口 B1–B11）：
 1. **B1 设置审计的 before/after**：`settings.ledger_timezone_changed` 的 `before`/`after` 为 `{ledgerTimezone}` 的旧值和新值（规范化后的名字），与 v1.6 第 3 项一致，不变（见 §1.10、§5.6）。
-2. **B2 管理员重置二步**：`POST /api/users/:id/mfa/reset` 清除目标用户的 TOTP 验证器、全部通行密钥和恢复码，并撤销该用户的全部会话，返回 `204`。目标是管理员时，下次登录进入 `enroll_required`；目标是员工时，员工的二步是可选的，下次登录直接进入 `active`，不要求绑定。目标本来没有任何二步（没有 TOTP、没有未撤销的通行密钥、没有恢复码）时，仍返回 `204`，但不写 `mfa.reset_by_admin` 审计行（见 §3.1、§5.2）。
+2. **B2 管理员重置二步**：`POST /api/users/:id/mfa/reset` 清除目标用户的 TOTP 验证器、全部通行密钥和恢复码，并撤销该用户的全部会话，返回 `204`。目标是管理员时，下次登录进入 `enroll_required`；目标是员工时，员工的二步是可选的，下次登录直接进入 `active`，不要求绑定。目标本来没有任何二步（没有 TOTP、没有未撤销的通行密钥、没有恢复码）时，仍返回 `204`，不写 `mfa.reset_by_admin` 审计行；这次确实撤销了会话时写 `user.sessions_revoked`，一个会话都没有撤销时不写 `user.sessions_revoked`（见 §3.1、§5.2）。
 3. **B3 已停用成员改角色**：`PATCH /api/users/:id` 对已停用的成员提交与当前不同的 `role` 时，返回 `422 validation_failed {field:'status'}`，不修改任何字段（见 §5.2）。
 4. **B4 成员修改的响应**：`PATCH /api/users/:id` 成功时返回 `200`，响应体是修改后的 `UserSummary`（见 §5.2）。
 5. **B5 `UserSummary` 增加 `hasOpenEntry`**：`UserSummary` 增加必填字段 `hasOpenEntry: boolean`，表示该成员当前有一条进行中的打卡（`status='open'`，即 `ended_at` 为空且未作废）。`GET /api/users` 的列表项和 `PATCH /api/users/:id` 的响应都带这个字段（见 §5.2）。
@@ -405,7 +405,7 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 - `PATCH /api/users/:id` 成功返回 `200`，响应体是修改后的 `UserSummary`，包括提交的值和当前值全部相同、没有写审计的情况。
 - `PATCH /api/users/:id`：目标成员当前已停用，且请求里的 `role` 与当前 `role` 不同时，返回 `422 validation_failed {field:'status'}`，不修改任何字段，也不写审计。同一个请求里同时把 `status` 改为 `active` 并改 `role` 时，目标在修改前仍是停用状态，同样返回这个 `422`；要先恢复，再改角色。请求里的 `role` 与当前相同时不算改角色，照常处理。
 - `POST /api/users/:id/mfa/reset`：清除目标用户的 TOTP 验证器、全部通行密钥（标记撤销）和全部恢复码，并撤销该用户的全部会话，返回 `204`。目标是管理员时，`mfa_required` 为 1，下次登录进入 `enroll_required`，必须先绑定二步。目标是员工时，员工的二步是可选的（§11 第 4 项），下次登录按 §3 的登录流程直接进入 `active`，不要求绑定，员工可以之后自己再绑定。
-- `POST /api/users/:id/mfa/reset`：目标本来没有任何二步（没有 TOTP、没有未撤销的通行密钥、没有恢复码）时，仍返回 `204`，仍撤销该用户的全部会话，但不写 `mfa.reset_by_admin` 审计行；如果这次撤销了会话，`user.sessions_revoked` 照常写。目标原有任何一种二步时，照常写 `mfa.reset_by_admin`。
+- `POST /api/users/:id/mfa/reset`：目标本来没有任何二步（没有 TOTP、没有未撤销的通行密钥、没有恢复码）时，仍返回 `204`，仍撤销该用户的全部会话，但不写 `mfa.reset_by_admin` 审计行；这次确实撤销了至少一个会话时写 `user.sessions_revoked`，一个会话都没有撤销时不写 `user.sessions_revoked`。目标原有任何一种二步时，照常写 `mfa.reset_by_admin`。
 - 对自己的操作：管理员对自己调用 `POST /api/users/:id/mfa/reset`、`POST /api/users/:id/sessions/revoke`，或用 `PATCH /api/users/:id` 停用自己时，服务端先完成写入并返回成功响应（前两个是 `204`，停用是 `200` 和修改后的 `UserSummary`），该管理员的会话（包括当前会话）在响应之后失效；调用者的下一个请求返回 `401 unauthenticated`。
 
 **v1.2 新增** registrationCode JSON（列表项）：`{id, kind, status, targetUserId, presetRole, presetDisplayName, note, expiresAt, createdBy, createdAt, usedAt, usedBy, revokedAt, revokedBy}`。
