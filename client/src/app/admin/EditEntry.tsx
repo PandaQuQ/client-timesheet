@@ -20,18 +20,9 @@ const TIME_KEYS: [keyof TimeEntry, string][] = [
   ["durationMinutes", ADMIN_COPY.duration],
   ["status", ADMIN_COPY.status],
 ];
-const STATUS_LABEL: Record<string, string> = { open: "进行中", closed: "已结束", void: "已作废" };
-/**
- * Audit action names are not listed in the contract (PR notes); these are the ones the screens know. Unknown actions
- * show only their before/after changes.
- */
-const ACTION_LABEL: Record<string, string> = {
-  "time_entry.clock_out": "下班打卡",
-  "time_entry.created": "补了一条记录",
-  "time_entry.voided": "作废了这条记录",
-  "change_request.approved": "批准了修改申请",
-};
+import { auditActionLabel, isRecordTimelineAction } from "./auditActions";
 
+const STATUS_LABEL: Record<string, string> = { open: "进行中", closed: "已结束", void: "已作废" };
 function show(key: string, v: unknown, tz: string): string {
   if (v == null || v === "") return "—";
   if ((key === "startedAt" || key === "endedAt") && typeof v === "string") return hm(v, tz);
@@ -45,10 +36,11 @@ function AuditItem({ row, users, tz }: { row: AuditRow; users: Map<string, UserS
   const actor = row.actorKind === "user" ? nameOf(users, row.actorUserId) + (users.get(row.actorUserId ?? "")?.role === "admin" ? "，" + ADMIN_COPY.adminRole : "") : row.actorKind === "cli" ? "命令行" : "系统";
   const before = row.before ?? {};
   const after = row.after ?? {};
-  const label = ACTION_LABEL[row.action];
+  const label = auditActionLabel(row.action, row.meta);
   const changes = row.before
     ? TIME_KEYS.filter(([k]) => k in after && before[k] !== after[k]).map(([k, l]) => ({ k, l, from: show(k, before[k], tz), to: show(k, after[k], tz) }))
     : [];
+  // A row without "before" is a creation-type event: show the record's range under the heading.
   const created = !row.before && typeof after.startedAt === "string" ? rangeLabel(after.startedAt, typeof after.endedAt === "string" ? after.endedAt : null, tz) : null;
   const meta = row.meta ?? {};
   const note = typeof meta.reason === "string" ? meta.reason : null;
@@ -58,16 +50,14 @@ function AuditItem({ row, users, tz }: { row: AuditRow; users: Map<string, UserS
         <span>{stampLabel(row.at, tz)}</span>
         <span>{actor}</span>
       </div>
-      {created && (
-        <div className="ch">
-          <span>
-            {label ?? "记录"}，提交 {created}
-          </span>
+      {label && (
+        <div className="ch act">
+          <span>{label}</span>
         </div>
       )}
-      {!created && label && changes.length === 0 && (
+      {created && (
         <div className="ch">
-          <span>{label}</span>
+          <span>提交 {created}</span>
         </div>
       )}
       {changes.map((c) => (
@@ -115,7 +105,7 @@ export function EditEntry({ userId, entryId }: { userId: string; entryId: string
       setEnd(e.endedAt ? hm(e.endedAt, tz) : "");
       setReason("");
       setUsers(new Map(us.items.map((u) => [u.id, u])));
-      setAudit(log.items);
+      setAudit(log.items.filter((r) => isRecordTimelineAction(r.action)));
     } catch (err) {
       const t = pageErrorText(err);
       if (t) setLoadError(t);
@@ -172,7 +162,7 @@ export function EditEntry({ userId, entryId }: { userId: string; entryId: string
       setEntry(updated);
       setReason("");
       const log = await env.admin.auditLog({ targetKind: "time_entry", targetId: entry.id, limit: 50 });
-      setAudit(log.items);
+      setAudit(log.items.filter((r) => isRecordTimelineAction(r.action)));
       setNotice({ tone: "info", text: ADMIN_COPY.saved });
     } catch (err) {
       if (isRedirecting(err)) return;

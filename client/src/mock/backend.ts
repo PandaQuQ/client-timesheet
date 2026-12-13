@@ -534,7 +534,7 @@ export function createMockBackend(opts: MockBackendOptions) {
       const next = e as unknown as Record<string, unknown>;
       const logged = [...changedKeys, "durationMinutes", "status"].filter((k) => prev[k] !== next[k]);
       const pick = (o: Record<string, unknown>) => Object.fromEntries(logged.map((k) => [k, o[k] ?? null]));
-      audit("time_entry.updated", "time_entry", e.id, pick(prev), pick(next), { reason: b.reason });
+      audit("time_entry.admin_edited", "time_entry", e.id, pick(prev), pick(next), { reason: b.reason });
       return [200, entryOut(e)];
     }
     if (method === "GET" && path === "/api/admin/audit-log") {
