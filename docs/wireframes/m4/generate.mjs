@@ -287,10 +287,10 @@ const act = {
   revoke: btn("撤销", "danger sm"),
 };
 const ROWS = {
-  week: { title: "12 月第 2 周工时", names: "成员 B、成员 C、成员 D", range: "12-07 至 12-13", expiry: "01-12 11:40 前有效（" + CITY + "时间）", access: "已打开 7 次，最近 12-13 09:12" },
-  nov: { title: "11 月工时", names: "成员 B、成员 C", range: "11-01 至 11-30", expiry: "永不过期", access: "已打开 3 次，最近 12-02 16:20" },
+  week: { title: "12 月第 2 周工时", names: "成员 B、成员 C、成员 D", range: "12-07 至 12-13", expiry: "01-12 11:40 前有效（" + CITY + "时间）", access: "最近打开 12-13 09:12" },
+  nov: { title: "11 月工时", names: "成员 B、成员 C", range: "11-01 至 11-30", expiry: "永不过期", access: "最近打开 12-02 16:20" },
   oct: { title: "10 月工时", names: "成员 B、成员 C、成员 D", range: "10-01 至 10-31", expiry: "11-30 11:40 已过期（" + CITY + "时间）", access: "还没人打开过" },
-  sep: { title: "9 月试用期工时", names: "成员 B、成员 C", range: "09-01 至 09-30", expiry: "管理员 A 在 10-05 14:08 撤销（" + CITY + "时间）", access: "已打开 2 次，最近 10-04 10:15" },
+  sep: { title: "9 月试用期工时", names: "成员 B、成员 C", range: "09-01 至 09-30", expiry: "管理员 A 在 10-05 14:08 撤销（" + CITY + "时间）", access: "最近打开 10-04 10:15" },
 };
 const listHead = (extra = "") =>
   back("成员") + extra +
