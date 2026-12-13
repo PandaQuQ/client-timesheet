@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v1.8 (docs/contract.md, sha256 prefix 0b911956422d).
+ * TypeScript types for the backend contract v1.9 (docs/contract.md, sha256 prefix d170ddf76136).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -719,5 +719,9 @@ export const AUDIT_ACTIONS = [
   "user.enabled",
   // settings (v1.6, M3): before/after are {ledgerTimezone}
   "settings.ledger_timezone_changed",
+  // share pages (v1.9, M4): targetKind share_page, targetId = share page id
+  "share.created",
+  "share.updated",
+  "share.revoked",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
