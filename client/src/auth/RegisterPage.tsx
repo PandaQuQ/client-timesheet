@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { tzTimeLabel } from "../app/tz";
 import type { RegisterResponse, Role } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { Icon } from "../components/Icon";
@@ -240,13 +241,13 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
   );
 }
 
-/** London wall clock for the first-clock card: "伦敦时间，12 月 13 日 周日" and "09:12". */
-export function londonClockFace(ms: number): { day: string; time: string } {
+/** Ledger wall clock for the first-clock card: "伦敦时间，12 月 13 日 周日" and "09:12" (the city follows the ledger, M3). */
+export function londonClockFace(ms: number, tz: string = LEDGER_TZ): { day: string; time: string } {
   const parts = (opts: Intl.DateTimeFormatOptions) =>
-    Object.fromEntries(new Intl.DateTimeFormat("zh-CN", { timeZone: LEDGER_TZ, ...opts }).formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
+    Object.fromEntries(new Intl.DateTimeFormat("zh-CN", { timeZone: tz, ...opts }).formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
   const d = parts({ month: "numeric", day: "numeric", weekday: "short" });
   const t = parts({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  return { day: "伦敦时间，" + d.month + " 月 " + d.day + " 日 " + d.weekday, time: t.hour + ":" + t.minute };
+  return { day: tzTimeLabel(tz) + "，" + d.month + " 月 " + d.day + " 日 " + d.weekday, time: t.hour + ":" + t.minute };
 }
 
 function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
@@ -263,7 +264,17 @@ function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
     return () => clearInterval(id);
   }, []);
   void tick;
-  const face = londonClockFace(env.serverNow());
+  const [ledgerTz, setLedgerTz] = useState(LEDGER_TZ);
+  useEffect(() => {
+    let live = true;
+    env.ledgerTimezone?.()
+      .then((tz) => live && tz && setLedgerTz(tz))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [env]);
+  const face = londonClockFace(env.serverNow(), ledgerTz);
 
   const clockIn = async () => {
     setBusy(true);
@@ -303,7 +314,7 @@ function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
   return (
     <>
       <Steps step={3} label="第一次打卡" />
-      <Head title={"欢迎，" + name} lede="打卡按伦敦时间记。下班打卡后记录就提交了，不能自己改；要改就发修改申请。" />
+      <Head title={"欢迎，" + name} lede={"打卡按" + tzTimeLabel(ledgerTz) + "记。下班打卡后记录就提交了，不能自己改；要改就发修改申请。"} />
       <div className="card">
         <div className="clock">
           <div className="state">{face.day}</div>

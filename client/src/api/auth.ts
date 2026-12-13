@@ -1,4 +1,5 @@
 import type {
+  MeResponse,
   DeleteTotpRequest,
   LoginRequest,
   LoginResponse,
@@ -29,6 +30,8 @@ export function createAuthApi(api: ApiClient) {
   return {
     /** Recovers state, methods and the CSRF token after a reload on /login?step=mfa|enroll (v1.3; 401 when there is no session). */
     session: () => api.get<SessionResponse>("/api/auth/session"),
+    /** After registering (session active): the ledger timezone for the first-clock card (M3). */
+    me: () => api.get<MeResponse>("/api/me"),
     checkCode: (code: string, turnstileToken: string) =>
       api.post<RegisterCheckResponse>("/api/auth/register/check", { code, turnstileToken }),
     register: (req: RegisterRequest) => api.post<RegisterResponse>("/api/auth/register", req),

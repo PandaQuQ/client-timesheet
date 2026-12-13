@@ -421,3 +421,7 @@ test("register turnstile_failed: SPEC copy, the code is kept, widget reset, the 
   assert.equal(JSON.parse(t.net.calls[0].body!).turnstileToken, "tok-1");
   assert.equal(JSON.parse(t.net.calls[1].body!).turnstileToken, "tok-2");
 });
+
+test("M3: the first-clock face follows the ledger timezone", () => {
+  assert.deepEqual(londonClockFace(Date.UTC(2026, 11, 13, 9, 12, 30), "Asia/Shanghai"), { day: "上海时间，12 月 13 日 周日", time: "17:12" });
+});

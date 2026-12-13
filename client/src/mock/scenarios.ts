@@ -326,7 +326,7 @@ function m3Scenario(id: string, s: MockState, base: Scenario): Scenario {
     case "m3-22b":
       return { ...admin, hash: "#/codes?kind=password_reset" };
     case "m3-24b":
-      return { ...admin, hash: "#/members/" + U_E };
+      return { ...admin, serverAt: at("12:00:00"), hash: "#/members/" + U_E };
     case "m3-29d":
       return { ...admin, hash: "#/settings", faults: [["PATCH /api/admin/settings", { status: 422, code: "validation_failed", details: { field: "ledgerTimezone" } }]] };
     case "m3-29a":

@@ -259,6 +259,14 @@ test("second step: without passkey support the TOTP box is the primary option", 
   assert.equal(submitButton("验证").className, "btn block");
 });
 
+test("M3: after signing yourself out, /login?reason=signed_out shows 你已登出。 and not the 04e wording", async () => {
+  const a = makeEnv({ location: { pathname: "/login", search: "?reason=signed_out" } });
+  render(<LoginPage env={a.env} />);
+  assert.ok(screen.getByRole("heading", { name: "登录" }));
+  assert.equal(screen.getByRole("status").textContent, "你已登出。");
+  assert.ok(!screen.queryByText("登录已过期，请重新登录。"));
+});
+
 test("session expired page (04e) and password reset done page (04i)", async () => {
   const a = makeEnv({ location: { pathname: "/login", search: "?reason=expired&next=%2Frecords" } });
   render(<LoginPage env={a.env} />);

@@ -32,8 +32,9 @@ function downloadText(filename: string, text: string): void {
 
 /** The real browser environment for the /login, /register and /redeem entries. */
 export function createBrowserEnv(): AuthEnv {
+  const authApi = createAuthApi(api);
   return {
-    auth: createAuthApi(api),
+    auth: authApi,
     Turnstile,
     webauthn: browserWebauthn,
     get location() {
@@ -52,6 +53,7 @@ export function createBrowserEnv(): AuthEnv {
       }
     },
     clockIn: () => clockApi.clockIn(),
+    ledgerTimezone: () => authApi.me().then((m) => m.ledgerTimezone),
     copyText,
     downloadText,
   };
