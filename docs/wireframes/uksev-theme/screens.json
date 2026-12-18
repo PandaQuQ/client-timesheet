@@ -1,0 +1,18 @@
+[
+  {
+    "id": "uksev-01-login",
+    "label": "登录页"
+  },
+  {
+    "id": "uksev-02-clock",
+    "label": "管理员打卡页（进行中）"
+  },
+  {
+    "id": "uksev-03-share-admin",
+    "label": "展示页管理列表"
+  },
+  {
+    "id": "uksev-04-share-public",
+    "label": "甲方展示页，总计"
+  }
+]

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><title>uksev-motion 交互与动效演示</title><link rel="stylesheet" href="../tokens.css"><link rel="stylesheet" href="../theme.css"></head>
+<body data-screen="uksev-motion"><header class="top"><div class="brand">工时账本<small>团队版</small></div></header>
+<main class="shell"><div class="head"><h1>交互与动效演示</h1><p class="lede">在浏览器里打开，点按钮看状态。规范见本目录说明里的「交互与动效规范」。</p></div>
+<div class="demo-grid">
+<section class="demo-box"><h2>按压与加载</h2><button type="button" class="btn" data-demo-loading><span>登录</span><i class="spin" aria-hidden="true"></i></button><button type="button" class="btn ghost">编辑</button><button type="button" class="btn danger">撤销</button><p class="small muted">按下：scale(0.985)，颜色反转，120ms。加载：宽度不变，文字隐藏，细圈转动。</p></section>
+<section class="demo-box"><h2>滑动指示条</h2><div class="utabs" role="group"><button type="button" class="on">全部</button><button type="button">有效</button><button type="button">已过期</button><button type="button">已撤销</button><span class="ind" aria-hidden="true"></span></div></section>
+<section class="demo-box"><h2>弹层</h2><button type="button" class="btn ghost" data-open="sheet1">打开底部弹层</button><button type="button" class="btn ghost" data-open="dlg1">打开桌面对话框</button></section>
+<section class="demo-box"><h2>提示条展开</h2><button type="button" class="btn ghost" data-notice="n1">显示或收起提示</button><div class="curtain" id="n1" role="status"><div><div class="notice-line"><b>已撤销刚才的打卡。</b></div></div></div></section>
+<section class="demo-box"><h2>骨架屏</h2><div class="sk-row" aria-hidden="true"><span class="sk" style="width:40%"></span><span class="sk" style="width:80%"></span><span class="sk" style="width:64%"></span></div><p class="small muted">平涂低对比，没有扫光。内容出来时 160ms 淡入。</p></section>
+</div></main>
+<div class="layer" id="sheet1" hidden><div class="scrim"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="撤销这次打卡？"><div class="grab" aria-hidden="true"></div><h2>撤销这次打卡？</h2><p>09:00 开始的打卡会被作废，不计入工时。之后可以重新上班打卡。</p><div class="actions"><button type="button" class="btn ghost" data-close>取消</button><button type="button" class="btn danger" data-close>撤销打卡</button></div></div></div>
+<div class="layer" id="dlg1" hidden><div class="scrim"></div><div class="dlg" role="dialog" aria-modal="true" aria-label="撤销这条记录？"><h2>撤销这条记录？</h2><p>09:00 至 17:00（8 小时）会被作废，不计入工时。撤销后不能恢复。</p><div class="actions"><button type="button" class="btn ghost" data-close>取消</button><button type="button" class="btn danger" data-close>撤销打卡</button></div></div></div>
+<script src="../motion.js"></script></body></html>

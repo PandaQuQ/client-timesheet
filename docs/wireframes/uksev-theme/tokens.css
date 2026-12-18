@@ -1,0 +1,163 @@
+/* Hallmark · v2.0.0 · shape: app screen · copy: verbatim from the shipped client and the v1.10 wireframes · theme: custom (by request: UKSEV, https://uksev.co.uk, crossed with postmodern structural layout) · posture: restrained · nav: linear top bar on desktop, docked bottom bar on phones · footer: none · hero: inverted charcoal clock block · surface: absolute */
+/* critique: a British engineering brand's timesheet tool drawn as an editorial print layout: hairline grid, oversized numerals, inverted blocks, amber and teal as flat structural marks, not as pastel tints. */
+/* Hallmark · waive · 24b: spacing follows the shipped client's own rhythm (multiples of 2 and 4) so the frontend can swap tokens without re-spacing. */
+
+/* UKSEV theme tokens.
+   Source: https://uksev.co.uk, /_next/static/css/1820b24df8589491.css (:root), fetched 2026-12-18.
+   The site is dark only. Its :root values are copied as the dark set below. The light set is the same palette
+   turned over: the site's --photo-ground #f4f4f2 becomes the ground, the site's ground #0a0c0e becomes the ink.
+   Every value the light set derives (not present on the site) is marked "derived" in README.md.
+
+   Names on the left are the client's own token names (client/src/styles.css), so the frontend can replace the
+   :root and dark blocks in styles.css one for one. New names are prefixed --u-. */
+
+@font-face {
+  font-family: "Syne";
+  src: url("/usr/share/fonts/truetype/sand-box/google/Syne/Syne-VariableFont_wght.ttf") format("truetype");
+  font-weight: 400 800;
+  font-display: block;
+}
+@font-face {
+  font-family: "Sora";
+  src: url("/usr/share/fonts/truetype/sand-box/google/Sora/Sora-VariableFont_wght.ttf") format("truetype");
+  font-weight: 100 800;
+  font-display: block;
+}
+
+/* ---------- light (derived from the site's dark palette, see README) ---------- */
+:root {
+  --ink: #0a0c0e;            /* site --ground, used as ink */
+  --ink-2: #3d4347;          /* derived secondary ink */
+  --muted: #5c6366;          /* derived, 5.6:1 on bone */
+  --paper: #f4f4f2;          /* site --photo-ground */
+  --card: #f4f4f2;           /* no separate card surface: sections sit on the ground */
+  --surface: #ffffff;        /* derived, inputs and sheets */
+  --soft: #ebebe8;           /* derived, skeleton and quiet fills */
+  --line: #0a0c0e29;         /* derived hairline, ink at 16% */
+  --line-strong: #0a0c0e;    /* structural 1px rule in ink */
+  --navy: #0a0c0e;           /* primary action = solid charcoal */
+  --navy-2: #26292c;
+  --on-navy: #f4f4f2;
+  --amber: #e8913c;          /* site --amber, fills and bars only on light */
+  --amber-text: #9a5a12;     /* derived, 5.0:1 on bone */
+  --teal: #2e6b72;           /* site --teal, 5.5:1 on bone */
+  --teal-ink: #2e6b72;
+  --gold: #9a5a12;
+  --green: #2e6b72;
+  --warn: #9a5a12;
+  --warn-bg: transparent;
+  --warn-edge: #e8913c;
+  --danger: #a8322a;         /* derived, 6.0:1 on bone */
+  --danger-bg: transparent;
+  --ok-bg: transparent;
+  --info-bg: transparent;
+  --tab-bg: #ebebe8;
+  --field: #ffffff;
+  --glow: transparent;
+  --scrim: #0a0c0e7a;
+  --shadow: none;
+
+  /* inverted focal block: charcoal on the light page */
+  --u-inv-bg: #0a0c0e;
+  --u-inv-ink: #ede7dc;      /* site --ink */
+  --u-inv-ink-2: #9ea5a8;    /* site --ink-2 */
+  --u-inv-line: #ede7dc33;   /* site --hair-2 */
+  --u-inv-btn-bg: #ede7dc;
+  --u-inv-btn-ink: #0a0c0e;
+  --u-inv-amber: #e8913c;
+
+  --font: "Sora", "Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", system-ui, sans-serif;
+  --display: "Syne", "Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", system-ui, sans-serif;
+  --mono: var(--font);
+
+  /* shape: sharp corners, one radius family */
+  --u-radius: 0px;
+  --u-radius-sm: 2px;
+  --u-hair: 1px;
+  --u-edge: 3px;             /* amber / teal structural edge bar */
+
+  /* motion: one weighted curve, no bounce */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.64, 0, 0.78, 0);
+  --dur-press: 120ms;
+  --dur-fast: 180ms;
+  --dur-panel: 260ms;
+  --dur-cross: 160ms;
+  --press-scale: 0.985;
+
+  color-scheme: light dark;
+}
+
+/* ---------- dark: the site's own :root values ---------- */
+:root[data-theme="dark"] {
+  --ink: #ede7dc;
+  --ink-2: #9ea5a8;
+  --muted: #8a9195;          /* derived; site --muted #6c7378 is 4.1:1 on #0a0c0e, below AA for small text */
+  --paper: #0a0c0e;          /* site --ground */
+  --card: #0a0c0e;
+  --surface: #12161a;        /* site --surface */
+  --soft: #1b2024;           /* derived */
+  --line: #ede7dc29;         /* site --ink-16 */
+  --line-strong: #ede7dc;
+  --navy: #ede7dc;           /* primary action = solid bone */
+  --navy-2: #ffffff;
+  --on-navy: #0a0c0e;
+  --amber: #e8913c;
+  --amber-text: #e8913c;     /* 8.0:1 on #0a0c0e */
+  --teal: #2e6b72;
+  --teal-ink: #7fbcc3;       /* site --teal-ink */
+  --gold: #e8913c;
+  --green: #7fbcc3;
+  --warn: #e8913c;
+  --warn-edge: #e8913c;
+  --danger: #ea918b;
+  --field: #12161a;
+  --scrim: #000000a3;
+
+  /* inverted focal block: bone on the dark page */
+  --u-inv-bg: #ede7dc;
+  --u-inv-ink: #0a0c0e;
+  --u-inv-ink-2: #4d5457;
+  --u-inv-line: #0a0c0e33;
+  --u-inv-btn-bg: #0a0c0e;
+  --u-inv-btn-ink: #ede7dc;
+  --u-inv-amber: #9a5a12;
+  color-scheme: dark;
+}
+:root[data-theme="light"] { color-scheme: light; }
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ink: #ede7dc;
+    --ink-2: #9ea5a8;
+    --muted: #8a9195;
+    --paper: #0a0c0e;
+    --card: #0a0c0e;
+    --surface: #12161a;
+    --soft: #1b2024;
+    --line: #ede7dc29;
+    --line-strong: #ede7dc;
+    --navy: #ede7dc;
+    --navy-2: #ffffff;
+    --on-navy: #0a0c0e;
+    --amber: #e8913c;
+    --amber-text: #e8913c;
+    --teal: #2e6b72;
+    --teal-ink: #7fbcc3;
+    --gold: #e8913c;
+    --green: #7fbcc3;
+    --warn: #e8913c;
+    --warn-edge: #e8913c;
+    --danger: #ea918b;
+    --field: #12161a;
+    --scrim: #000000a3;
+    --u-inv-bg: #ede7dc;
+    --u-inv-ink: #0a0c0e;
+    --u-inv-ink-2: #4d5457;
+    --u-inv-line: #0a0c0e33;
+    --u-inv-btn-bg: #0a0c0e;
+    --u-inv-btn-ink: #ede7dc;
+    --u-inv-amber: #9a5a12;
+    color-scheme: dark;
+  }
+}
