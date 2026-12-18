@@ -1,6 +1,6 @@
 # client-timesheet
 
-A multi-user worklog with a read-only showcase page for clients. Specification: [docs/SPEC.md](docs/SPEC.md). API contract (v1.5): [docs/contract.md](docs/contract.md). Deployment: [docs/DEPLOY.md](docs/DEPLOY.md).
+A multi-user worklog with a read-only showcase page for clients. Specification: [docs/SPEC.md](docs/SPEC.md). API contract (v1.10): [docs/contract.md](docs/contract.md). Deployment: [docs/DEPLOY.md](docs/DEPLOY.md).
 
 Requires Node 24.24.0 (pinned in `.nvmrc`). Install with `npm ci`.
 
@@ -8,7 +8,7 @@ Requires Node 24.24.0 (pinned in `.nvmrc`). Install with `npm ci`.
 
 ```
 client/   React 18 + Vite + TypeScript (multi-page build)
-server/   Express server: M1 API (accounts, sessions, MFA, registration codes, members) and static files
+server/   Express server: API for M1 to M4 and v1.10 (accounts, sessions, MFA, registration codes, members, clock, records, reimbursements, change requests, ledger settings, share pages, self-void) and static files
 shared/   Types shared by client and server; shared/contract.ts mirrors docs/contract.md
 docs/     SPEC, API contract, deployment guide
 ```
@@ -25,7 +25,7 @@ The build has exactly five HTML entries. A CSP is only enforced for the document
 | `/redeem` | `client/redeem/index.html` | redeems signup **and** password_reset codes; Turnstile allowed. There is no `/reset` entry |
 | `/s/*` | `client/s/index.html` | anonymous share page; `no-referrer`, `noindex`, `no-store`; its bundle must not contain auth/session/CSRF/Turnstile code (tested) |
 
-The pages are placeholders until the UI wireframes are implemented.
+M1 to M4 are implemented and deployed: sign-in and two-step verification, clock in/out, records, reimbursements, change requests, ledger settings, member management and the client share pages. The v1.10 contract and specification are merged; the v1.10 backend self-void endpoint is merged, and the v1.10 frontend is in progress.
 
 ### API client (`client/src/api`)
 
@@ -44,7 +44,7 @@ For local development only, `vite dev` answers `GET /api/config` with Cloudflare
 
 ## Server
 
-`server/` implements the M1 API under `/api` and serves the built files from `dist/client` with the per-entry security headers (`server/security-headers.ts`). The M1 routes cover:
+`server/` implements the API under `/api` for M1 to M4 and v1.10, and serves the built files from `dist/client` with the per-entry security headers (`server/security-headers.ts`). The routes cover:
 
 - public config: `GET /api/config`
 - login, logout and sessions: `/api/auth/login`, `/api/auth/logout`, `/api/auth/logout-all`, `GET /api/auth/session`
@@ -52,6 +52,13 @@ For local development only, `vite dev` answers `GET /api/config` with Cloudflare
 - registration and password reset: `/api/auth/register/check`, `/api/auth/register`, `/api/auth/password/reset`
 - own profile and password: `GET`/`PATCH /api/me`, `POST /api/auth/password`
 - admin: members (`/api/users`), registration codes (`/api/registration-codes`), password reset codes, MFA reset, session revocation
+- clock and records (M2): `/api/clock/in`, `/api/clock/out`, `/api/clock/status`, `GET /api/time-entries`, `GET /api/time-entries/:id`
+- self-void (v1.10): `POST /api/time-entries/:id/self-void`, for one's own open entry or a closed entry within 15 minutes of clock-out
+- reimbursements and receipts (M2): `/api/reimbursements`, `POST /api/files`, `GET /api/files/:id`
+- change requests (M2): `/api/change-requests`, including withdraw, approve and reject
+- admin review and direct edits (M2): `/api/admin/time-entries`, `/api/admin/reimbursements`, `GET /api/admin/audit-log`, totals
+- ledger settings (M3): `GET/PATCH /api/admin/settings`
+- share pages (M4): admin `/api/share-pages` and the anonymous `GET /api/share/:token`, shown at `/s/<token>`
 
 Data is stored in SQLite through the built-in `node:sqlite`, at `DATABASE_PATH` (default `data/timesheet.db`). The schema is migrated automatically when the database is opened. Configuration comes from environment variables (see `.env.example` and [docs/DEPLOY.md](docs/DEPLOY.md)); the server does not load a `.env` file by itself. In production it refuses to start without the required secrets and https origins.
 
