@@ -1,3 +1,4 @@
+import { useSlidingIndicator } from "../../components/useSlidingIndicator";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Notice, Sheet, Tag } from "../ui";
 import { M3_COPY } from "./m3copy";
@@ -159,15 +160,18 @@ export function TzLines({ city, offset, iana, isDefault }: { city: string; offse
   );
 }
 
-/** A labelled group of chips (filters). */
+/** A labelled group of underline filter tabs with a sliding 3px active indicator. */
 export function Chips<T extends string | number>({ label, value, options, onChange }: { label: string; value: NoInfer<T>; options: readonly (readonly [T, string])[]; onChange(v: T): void }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useSlidingIndicator(ref, value);
   return (
-    <div className="chips" role="group" aria-label={label}>
+    <div ref={ref} className="chips utabs" role="group" aria-label={label}>
       {options.map(([k, text]) => (
         <button key={String(k)} type="button" className={value === k ? "chip on" : "chip"} aria-pressed={value === k} onClick={() => onChange(k)}>
           {text}
         </button>
       ))}
+      <span className="ind" aria-hidden="true" />
     </div>
   );
 }

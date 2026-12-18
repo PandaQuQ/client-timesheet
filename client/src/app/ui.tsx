@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { LatestChangeRequest } from "@shared/contract";
 import { Icon } from "../components/Icon";
 import { Notice } from "../auth/ui";
@@ -70,7 +70,7 @@ export const FileIcon = () => (
   </Svg>
 );
 
-/** Before / after pair (改前删除线, 改后绿底). */
+/** Before / after pair (改前删除线, 改后 teal 边). */
 export function Diff({ beforeLabel, before, afterLabel, after }: { beforeLabel: string; before: string; afterLabel: string; after: string }) {
   return (
     <div className="diff">
@@ -101,16 +101,82 @@ export function LoadError({ text, onRetry }: { text: string; onRetry(): void }) 
   );
 }
 
-export function Loading() {
+/** Quiet, layout-matched static skeleton (no shimmer). Waits 200ms before appearing so fast loads do not flash. */
+export function Loading({ variant = "list", delayMs = 200 }: { variant?: "clock" | "list" | "detail"; delayMs?: number }) {
+  const [shown, setShown] = useState(delayMs === 0);
+  useEffect(() => {
+    if (delayMs === 0) return;
+    const t = window.setTimeout(() => setShown(true), delayMs);
+    return () => window.clearTimeout(t);
+  }, [delayMs]);
+
   return (
-    <p className="lede loading" aria-busy="true">
-      {APP_COPY.loading}
-    </p>
+    <div className="sk-wrap" role="status" aria-busy="true">
+      <span className="sr-only">{APP_COPY.loading}</span>
+      {shown &&
+        (variant === "clock" ? (
+          <div className="cols wide-l" aria-hidden="true">
+            <div className="stack">
+              <div className="sk sk-hero" />
+              <div className="sk-sec">
+                <span className="sk sk-line w-35" />
+                <span className="sk sk-bar" />
+              </div>
+            </div>
+            <div className="stack">
+              <div className="sk-sec">
+                <span className="sk sk-line w-35" />
+                <span className="sk sk-week" />
+              </div>
+            </div>
+          </div>
+        ) : variant === "detail" ? (
+          <div className="sk-sec" aria-hidden="true">
+            <span className="sk sk-line w-60" />
+            <span className="sk sk-line w-85" />
+            <span className="sk sk-line w-45" />
+          </div>
+        ) : (
+          <div className="sk-list" aria-hidden="true">
+            <div className="sk-row">
+              <span className="sk sk-line w-55" />
+              <span className="sk sk-line w-35" />
+            </div>
+            <div className="sk-row">
+              <span className="sk sk-line w-70" />
+              <span className="sk sk-line w-45" />
+            </div>
+            <div className="sk-row">
+              <span className="sk sk-line w-50" />
+              <span className="sk sk-line w-30" />
+            </div>
+          </div>
+        ))}
+    </div>
   );
 }
 
-/** Bottom sheet on phones, centred dialog on desktop. Escape and the scrim close it. */
+/**
+ * Bottom sheet on phones (slides up + drag-down handle to dismiss), centred dialog on desktop (opacity + scale).
+ * Locks background scroll while open, closes on Escape / scrim click / >96px drag down, and restores focus on close.
+ */
 export function Sheet({ label, onClose, children }: { label: string; onClose(): void; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const scrimRef = useRef<HTMLDivElement | null>(null);
+  const drag = useRef({ active: false, startY: 0, dy: 0 });
+
+  useEffect(() => {
+    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const raf = window.requestAnimationFrame(() => setOpen(true));
+    document.body.classList.add("sheet-open");
+    return () => {
+      window.cancelAnimationFrame(raf);
+      document.body.classList.remove("sheet-open");
+      if (prev && document.contains(prev)) prev.focus();
+    };
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -118,18 +184,63 @@ export function Sheet({ label, onClose, children }: { label: string; onClose(): 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
-  useEffect(() => {
-    document.body.classList.add("sheet-open");
-    return () => document.body.classList.remove("sheet-open");
-  }, []);
+
+  const onGrabDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    drag.current = { active: true, startY: e.clientY, dy: 0 };
+    if (typeof e.currentTarget.setPointerCapture === "function") {
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // synthetic pointer events in tests may not have an active pointerId
+      }
+    }
+    if (dialogRef.current) dialogRef.current.style.transition = "none";
+  };
+
+  const onGrabMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!drag.current.active) return;
+    const dy = Math.max(0, e.clientY - drag.current.startY);
+    drag.current.dy = dy;
+    const dlg = dialogRef.current;
+    if (dlg) {
+      dlg.style.transform = `translateY(${dy}px)`;
+      if (scrimRef.current) {
+        const h = dlg.offsetHeight || 320;
+        scrimRef.current.style.opacity = String(Math.max(0, 1 - dy / h));
+      }
+    }
+  };
+
+  const onGrabEnd = () => {
+    if (!drag.current.active) return;
+    drag.current.active = false;
+    const dy = drag.current.dy;
+    const dlg = dialogRef.current;
+    if (dlg) dlg.style.transition = "";
+    if (scrimRef.current) scrimRef.current.style.opacity = "";
+    if (dy > 96) {
+      if (dlg) dlg.style.transform = "translateY(100%)";
+      onClose();
+    } else if (dlg) {
+      dlg.style.transform = "";
+    }
+  };
+
   return (
-    <>
-      <div className="scrim" onClick={onClose} />
-      <div className="dialog" role="dialog" aria-modal="true" aria-label={label}>
-        <div className="grab" />
+    <div className={open ? "layer open" : "layer"}>
+      <div ref={scrimRef} className="scrim" onClick={onClose} />
+      <div ref={dialogRef} className="dialog" role="dialog" aria-modal="true" aria-label={label}>
+        <div
+          className="grab"
+          data-testid="sheet-grab"
+          onPointerDown={onGrabDown}
+          onPointerMove={onGrabMove}
+          onPointerUp={onGrabEnd}
+          onPointerCancel={onGrabEnd}
+        />
         {children}
       </div>
-    </>
+    </div>
   );
 }
 

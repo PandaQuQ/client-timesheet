@@ -2,6 +2,8 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { api, serverClock } from "../api";
 import { App, type AppDeps } from "../app/App";
+import "@fontsource-variable/syne";
+import "@fontsource-variable/sora";
 import "../styles.css";
 import "../app.css";
 import "../share/share.css";

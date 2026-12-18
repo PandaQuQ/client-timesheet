@@ -9,6 +9,7 @@ import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, weekStart } f
 import { Back, entryTag, LoadError, Loading, Notice, Tag } from "../ui";
 import { ADMIN_COPY } from "./copy";
 import { M3_COPY } from "./m3copy";
+import { Chips } from "./m3ui";
 import { memberEntryHref } from "./ReviewPage";
 
 export const memberHref = (userId: string) => "#/members/" + encodeURIComponent(userId);
@@ -85,19 +86,16 @@ export function MemberHours({ userId }: { userId: string }) {
           <span>{M3_COPY.openEntryDisabled}</span>
         </Notice>
       )}
-      <div className="chips" role="group" aria-label="时间范围">
-        {(
-          [
-            ["week", ADMIN_COPY.thisWeek],
-            ["lastWeek", ADMIN_COPY.lastWeek],
-            ["month", ADMIN_COPY.thisMonth],
-          ] as const
-        ).map(([k, label]) => (
-          <button key={k} type="button" className={range === k ? "chip on" : "chip"} aria-pressed={range === k} onClick={() => setRange(k)}>
-            {label}
-          </button>
-        ))}
-      </div>
+      <Chips<Range>
+        label="时间范围"
+        value={range}
+        onChange={setRange}
+        options={[
+          ["week", ADMIN_COPY.thisWeek],
+          ["lastWeek", ADMIN_COPY.lastWeek],
+          ["month", ADMIN_COPY.thisMonth],
+        ] as const}
+      />
       {error ? (
         <LoadError text={error} onRetry={() => void load()} />
       ) : !data ? (

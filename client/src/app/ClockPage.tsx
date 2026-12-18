@@ -17,7 +17,7 @@ export function tzLabel(tz: string): string {
   return tzTimeLabel(tz);
 }
 
-/** Today's segments on a 0-24 h axis (ledger timezone). The running one ends at server now and is gold. */
+/** Today's segments on a 0-24 h axis (ledger timezone). The running one ends at server now and is amber. */
 function Timeline({ entries, date, nowMs, tz }: { entries: TimeEntry[]; date: string; nowMs: number; tz: string }) {
   const dayStart = zonedToUtcMs(date, "00:00", tz);
   const dayEnd = zonedToUtcMs(addDays(date, 1), "00:00", tz);
@@ -53,7 +53,7 @@ function Timeline({ entries, date, nowMs, tz }: { entries: TimeEntry[]; date: st
   );
 }
 
-/** This week (Monday to Sunday, ledger dates) from GET /api/me/totals; bars scaled 8 h = 62 px like the wireframe. */
+/** This week (Monday to Sunday, ledger dates) from GET /api/me/totals; square bars on a baseline rule. */
 function Week({ totals, today }: { totals: UserTotals | null; today: string }) {
   const start = weekStart(today);
   const days = Array.from({ length: 7 }, (_, i) => {
@@ -61,7 +61,7 @@ function Week({ totals, today }: { totals: UserTotals | null; today: string }) {
     return { date, minutes: totals?.days.find((d) => d.date === date)?.totalMinutes ?? 0 };
   });
   return (
-    <div className="card">
+    <section className="card">
       <div className="sec-head">
         <h2>本周</h2>
         <span className="muted small">
@@ -81,14 +81,13 @@ function Week({ totals, today }: { totals: UserTotals | null; today: string }) {
         <span className="muted">本周已记</span>
         <span className="big">{fmtMinutes(totals?.grandTotalMinutes ?? 0)}</span>
       </div>
-    </div>
+    </section>
   );
 }
 
 /**
  * 10a idle, 10b running, 10c done (can clock another segment), 10d under a minute (toast, shift keeps running),
- * 10e the admin's own punch page. The clock time and the running timer use serverNow (ServerClock), never the
- * device clock. No time picker: the server decides the times. No edit entry point for the running entry in M2.
+ * 10e the admin's own punch page. UKSEV inverted charcoal clock hero + 3px amber structural bar.
  */
 export function ClockPage() {
   const env = useEnv();
@@ -187,7 +186,7 @@ export function ClockPage() {
         <div className="head">
           <h1>{title}</h1>
         </div>
-        {loadError ? <LoadError text={loadError} onRetry={() => void load()} /> : <Loading />}
+        {loadError ? <LoadError text={loadError} onRetry={() => void load()} /> : <Loading variant="clock" />}
       </main>
     );
   }
@@ -199,9 +198,10 @@ export function ClockPage() {
   const last = closedToday[closedToday.length - 1];
   const elapsed = open ? env.serverClock.elapsedSeconds(open.startedAt, env.now()) : 0;
   const locked = countdown.locked;
+  const phase = open ? "open" : last ? "done" : "idle";
 
   return (
-    <main className="shell">
+    <main className="shell fade-in">
       {voidNotice && (
         <Notice tone="info">
           <span>{voidNotice}</span>
@@ -213,45 +213,63 @@ export function ClockPage() {
       </div>
       <div className="cols wide-l">
         <div className="stack">
-          <div className="card">
+          <section className="inv clock-hero">
             <div className="clock">
-              <div className="state">
-                {tzLabel(env.tz)}，{longDayLabel(today)}
+              <div className="clock-top">
+                <span className="k">
+                  {tzLabel(env.tz)}，{longDayLabel(today)}
+                </span>
+                {open && (
+                  <span className="live">
+                    <i aria-hidden="true" />
+                    进行中
+                  </span>
+                )}
               </div>
               <div className="time" aria-label="现在时间">
                 {hm(nowMs, env.tz)}
               </div>
-              {open ? (
-                <div className="state" data-testid="clock-state">
-                  从 <b>{hm(open.startedAt, env.tz)}</b> 开始，已上班 <b>{elapsed < 60 ? APP_COPY.underAMinute : fmtMinutes(Math.floor(elapsed / 60))}</b>
-                </div>
-              ) : last ? (
-                <div className="state" data-testid="clock-state">
-                  <b>今天已下班。</b>
-                  {rangeLabel(last.startedAt, last.endedAt, env.tz)}，共 {fmtMinutes(last.durationMinutes ?? 0)}，已提交。
-                </div>
-              ) : (
-                <div className="state" data-testid="clock-state">
-                  <b>{APP_COPY.notClockedYet}</b>
-                  {APP_COPY.systemTime}
-                </div>
-              )}
-              {open ? (
-                <>
-                  <button type="button" className="btn big" disabled={busy || locked} onClick={() => void act("out")}>
-                    {APP_COPY.clockOut}
-                  </button>
-                  <div className="void-row">
-                    <button type="button" className="textbtn danger" disabled={busy || locked} onClick={() => setVoidSheet(true)}>
-                      {APP_COPY.selfVoidOpen}
+              <div key={phase} className="state clock-fade" data-testid="clock-state">
+                {open ? (
+                  <>
+                    从 <b>{hm(open.startedAt, env.tz)}</b> 开始，已上班 <b>{elapsed < 60 ? APP_COPY.underAMinute : fmtMinutes(Math.floor(elapsed / 60))}</b>
+                  </>
+                ) : last ? (
+                  <>
+                    <b>今天已下班。</b>
+                    {rangeLabel(last.startedAt, last.endedAt, env.tz)}，共 {fmtMinutes(last.durationMinutes ?? 0)}，已提交。
+                  </>
+                ) : (
+                  <>
+                    <b>{APP_COPY.notClockedYet}</b>
+                    {APP_COPY.systemTime}
+                  </>
+                )}
+              </div>
+              <div className="clock-actions">
+                {open ? (
+                  <>
+                    <button type="button" className="btn big" disabled={busy || locked} aria-busy={busy || undefined} onClick={() => void act("out")}>
+                      {APP_COPY.clockOut}
                     </button>
-                  </div>
-                </>
-              ) : (
-                <button type="button" className={last ? "btn big ghost" : "btn big"} disabled={busy || locked} onClick={() => void act("in")}>
-                  {last ? APP_COPY.clockAgain : APP_COPY.clockIn}
-                </button>
-              )}
+                    <div className="void-row">
+                      <button type="button" className="textbtn danger" disabled={busy || locked} onClick={() => setVoidSheet(true)}>
+                        {APP_COPY.selfVoidOpen}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className={last ? "btn big ghost" : "btn big"}
+                    disabled={busy || locked}
+                    aria-busy={busy || undefined}
+                    onClick={() => void act("in")}
+                  >
+                    {last ? APP_COPY.clockAgain : APP_COPY.clockIn}
+                  </button>
+                )}
+              </div>
               {locked && (
                 <Notice tone="bad">
                   {countdown.text}
@@ -261,13 +279,13 @@ export function ClockPage() {
               {notice && <Notice tone="bad">{notice}</Notice>}
             </div>
             {open && (
-              <div className="fld">
+              <div className="note">
                 <label htmlFor="clock-note">备注（可选）</label>
                 <input id="clock-note" type="text" value={note} maxLength={500} placeholder={APP_COPY.notePlaceholder} onChange={(e) => setNote(e.target.value)} />
-                <div className="hint" />
               </div>
             )}
-            <div className="rule" />
+          </section>
+          <section className="card">
             <h2 className="sub">今天的时段</h2>
             <Timeline entries={data.today} date={today} nowMs={nowMs} tz={env.tz} />
             {data.today.length === 0 && <p className="hintline">{APP_COPY.noSegmentsToday}</p>}
@@ -287,7 +305,7 @@ export function ClockPage() {
                 })}
               </ul>
             )}
-          </div>
+          </section>
           {isAdmin ? (
             <>
               <Notice tone="info">
@@ -348,7 +366,7 @@ export function ClockPage() {
             <button type="button" className="btn ghost" disabled={busy} onClick={() => setVoidSheet(false)}>
               {APP_COPY.cancel}
             </button>
-            <button type="button" className="btn danger" disabled={busy} onClick={() => void selfVoid()}>
+            <button type="button" className="btn danger" disabled={busy} aria-busy={busy || undefined} onClick={() => void selfVoid()}>
               {APP_COPY.selfVoidAction}
             </button>
           </div>

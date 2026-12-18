@@ -1,43 +1,102 @@
-/* Hallmark · v2.0.0 · shape: app screen · copy: verbatim from SPEC, gaps listed in README · theme: custom (by request: the shipped client of PandaQuQ/client-timesheet, every token from client/src/styles.css) · posture: restrained · nav: none on the share page, the client's three-item nav on admin pages · footer: none · hero: settled · surface: absolute */
-/* critique: wireframes of a read-only page for a client and its admin screens, inside an existing system; nothing is re-themed, only the layout rules the client does not have yet (tabs, day table, bars, check rows). Dashed gold tags are wireframe annotations, not UI. */
-/* Hallmark · answered · 15: the client's own CSS (client.css) is copied untouched and carries no stamp; this file holds the stamp. */
-/* Hallmark · waive · 24b: spacing follows the shipped client's own scale (6, 10, 14, 18px), not the 4px scale; wireframes must match the client. */
-/* Hallmark · answered · F3: .dayhead and .dayrow are table rows, not display heads. */
+/* Public share page (/s/<token>) & admin share management: UKSEV x Postmodern layout. */
 
-
-/* share page: its own narrower frame, no app nav */
-.shell.share { max-width: 920px; }
-body.public .top { max-width: 920px; }
+.shell.share { max-width: 1000px; }
 .shell.share .head h1 { overflow-wrap: anywhere; }
 
-.ptabs { display: flex; gap: 4px; padding: 4px; max-width: 100%; background: var(--tab-bg); border-radius: 999px; overflow-x: auto; scrollbar-width: none; justify-self: start; }
-.ptabs a { flex: none; display: inline-flex; align-items: center; padding: 8px 16px; border-radius: 999px; color: var(--ink); text-decoration: none; font-size: 14px; white-space: nowrap; }
-.ptabs a.on { background: var(--navy); color: var(--on-navy); font-weight: 600; }
-@media (max-width: 719px) { .ptabs { justify-self: stretch; } }
+/* totals section: inverted grand-total banner + hairline per-person industrial bars */
+.card.totals { border-top: 0; padding-top: 0; gap: 0; }
+.totals .inv {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 6px 16px;
+  padding: 22px 20px;
+}
+.totals .inv .lbl {
+  grid-column: 1;
+  grid-row: 1;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 20px;
+  letter-spacing: -0.02em;
+  align-self: start;
+}
+.totals .inv .sub {
+  grid-column: 1;
+  grid-row: 2;
+  font-size: 13px;
+  color: var(--u-inv-ink-2);
+}
+.totals .inv .grand {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 64px;
+  line-height: 0.9;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
 
-.dbar { display: block; height: 4px; border-radius: 2px; background: var(--tab-bg); overflow: clip; }
-.dbar > i { display: block; height: 100%; width: var(--w); border-radius: 2px; background: var(--navy); }
-.list > li .dbar.full { margin-top: 4px; }
-.sumline.grand { padding-top: 14px; border-top: 1px solid var(--line); }
-.sumline .big { font-variant-numeric: tabular-nums; }
+/* industrial 6px square duration bars; longest bar in teal */
+.dbar {
+  display: block;
+  height: 6px;
+  border-radius: var(--u-radius);
+  background: var(--soft);
+  overflow: clip;
+}
+.dbar > i {
+  display: block;
+  height: 100%;
+  width: var(--w);
+  border-radius: var(--u-radius);
+  background: var(--ink);
+}
+.dbar.lead > i { background: var(--teal); }
+:root[data-theme="dark"] .dbar.lead > i { background: var(--teal-ink); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .dbar.lead > i { background: var(--teal-ink); }
+}
 
-/* day table: one markup, a list on phones and a table from 720px */
+.list > li .dbar.full { grid-column: 1 / -1; margin-top: 6px; }
+.sumline.grand { padding-top: 14px; border-top: var(--u-hair) solid var(--line-strong); }
+
+/* day table: one markup, a list on phones and a hairline grid table from 720px */
 .daytable { display: grid; gap: 0; }
 .dayhead { display: none; }
 .dayrows { list-style: none; margin: 0; padding: 0; }
-.dayrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; align-items: baseline; padding: 12px 0; border-bottom: 1px solid var(--line); }
-.dayrow:first-child { padding-top: 2px; }
-.dayrow:last-child { border-bottom: 0; padding-bottom: 2px; }
+.dayrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 14px;
+  align-items: baseline;
+  padding: 12px 0;
+  border-bottom: var(--u-hair) solid var(--line);
+}
+.dayrow:first-child { padding-top: 4px; }
+.dayrow:last-child { border-bottom: 0; padding-bottom: 4px; }
 .dayrow .dd { grid-column: 1; grid-row: 1; font-weight: 600; }
-.dayrow .dt { grid-column: 2; grid-row: 1; font-weight: 700; text-align: right; }
-.dayrow .ucs { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; gap: 0 14px; font-size: 13px; color: var(--muted); }
+.dayrow .dt { grid-column: 2; grid-row: 1; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.dayrow .ucs { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; gap: 0 16px; font-size: 13px; color: var(--muted); }
 .dayrow .uc.z { display: none; }
-.dayrow .uc b { font-weight: 600; color: var(--ink); }
+.dayrow .uc b { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
 .dayrow.zero .dd, .dayrow.zero .dt { color: var(--muted); font-weight: 400; }
 .dayrow.zero .ucs { display: none; }
+
 @media (min-width: 720px) {
-  .dayhead, .dayrow { grid-template-columns: 6rem repeat(var(--n), minmax(0, 1fr)) 5rem; gap: 0 10px; align-items: baseline; }
-  .dayhead { display: grid; padding: 0 0 8px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+  .totals .inv { padding: 32px 32px 30px; }
+  .totals .inv .grand { font-size: 96px; }
+  .totals .inv .lbl { font-size: 26px; }
+
+  .dayhead, .dayrow { grid-template-columns: 8rem repeat(var(--n), minmax(0, 1fr)) 6rem; gap: 0 12px; align-items: baseline; }
+  .dayhead {
+    display: grid;
+    padding: 0 0 10px;
+    border-bottom: var(--u-hair) solid var(--line-strong);
+    font-size: 13px;
+    color: var(--muted);
+  }
   .dayhead .hc, .dayrow .uc, .dayrow .dt { text-align: right; }
   .dayrow .ucs { display: contents; }
   .dayrow .dd, .dayrow .dt { grid-column: auto; grid-row: auto; }
@@ -45,21 +104,40 @@ body.public .top { max-width: 920px; }
   .dayrow .uc b { font-weight: 400; }
   .dayrow .uc .un { display: none; }
   .dayrow .uc.z { display: block; }
-  .dayrow .uc.z b { color: var(--muted); font-weight: 400; }
+  .dayrow .uc.z b, .dayrow.zero .uc { color: var(--muted); font-weight: 400; }
   .dayrow.zero .ucs { display: contents; }
-  .dayrow.zero .uc { color: var(--muted); }
 }
 
 .empty p { max-width: 44ch; }
 .split-note { margin-top: 2px; }
-.card.calm { gap: 8px; padding: 28px 22px; }
-.card.calm h1 { font-size: 24px; }
+.card.calm { gap: 8px; padding: 24px 0 0; }
+.card.calm h1 { font-size: 28px; }
 
-/* admin: check rows, link box, list rows */
+/* admin share form: sharp check rows, link box, scrolling sheet body */
 .chklist { display: grid; gap: 6px; }
-.chk { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); }
-.chk .box { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid var(--muted); background: var(--field); color: var(--on-navy); }
-.chk.on { border-color: var(--navy); background: var(--info-bg); }
+.chk {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: var(--u-hair) solid var(--line);
+  border-radius: var(--u-radius);
+  background: var(--surface);
+  cursor: pointer;
+}
+.chk .box {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--u-radius);
+  border: var(--u-hair) solid var(--ink);
+  background: var(--field);
+  color: var(--on-navy);
+}
+.chk.on { border-color: var(--ink); background: var(--soft); }
 .chk.on .box { background: var(--navy); border-color: var(--navy); }
 .chk .tag { margin-left: auto; }
 .fld .chk { margin-top: 2px; }
@@ -67,15 +145,10 @@ body.public .top { max-width: 920px; }
 .lede { max-width: 52ch; text-wrap: balance; }
 .list .s.meta + .s.meta { margin-top: 0; }
 .dialog .actions.end .copywrap { align-items: stretch; }
-.tag.cont { margin-left: 6px; padding: 0 8px; }
-.list > li .dbar.full { grid-column: 1 / -1; }
+.tag.cont { margin-left: 6px; padding: 0 7px; }
 
-/* 27b (UI review 2026-12-18): the sheet title sits outside the scrolling form, so validation errors never scroll it away,
-   and the form scrolls on its own so the bottom buttons stay reachable. */
 .dialog:has(> .share-form) { display: flex; flex-direction: column; overflow: hidden; }
-/* Fields scroll in their own area; the action row sits below it, never over the fields. */
 .dialog:has(> .share-form) > .share-form { display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
 .dialog:has(> .share-form) .share-form-body { display: grid; gap: 16px; overflow-y: auto; min-height: 0; padding: 2px; margin: -2px; }
 .dialog:has(> .share-form) > .share-form > .actions.end { flex: none; padding-top: 4px; }
-/* 26b: the empty-state 「新建展示页」 button. */
 .empty .empty-cta { margin-top: 8px; }

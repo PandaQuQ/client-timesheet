@@ -136,3 +136,14 @@ test("the in-browser mock backend (screenshot build only) is not in any default 
   assert.doesNotMatch(all, /req-mock|01JUSERADMIN|01JENTRY0000|VITE_TIMESHEET_MOCK/);
   assert.match(js(closure("index.html")), /\/api\/me\/totals/, "positive control: the app entry has the M2 api");
 });
+
+test("self-hosted Syne and Sora woff2 fonts ship in dist/client/assets with zero external font CDNs", () => {
+  const files = fs.readdirSync(path.join(out, "assets"));
+  assert.ok(files.some((f) => /^syne-.*.woff2$/.test(f)), "missing syne woff2");
+  assert.ok(files.some((f) => /^sora-.*.woff2$/.test(f)), "missing sora woff2");
+  const textAssets = files
+    .filter((f) => /.(css|js)$/.test(f))
+    .map((f) => fs.readFileSync(path.join(out, "assets", f), "utf8"))
+    .join("\n");
+  assert.doesNotMatch(textAssets, /fonts\.googleapis\.com|fonts\.gstatic\.com|data:font\//i);
+});

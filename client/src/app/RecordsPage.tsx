@@ -1,3 +1,4 @@
+import { Chips } from "./admin/m3ui";
 import { useCallback, useEffect, useState } from "react";
 import type { ChangeRequest, TimeEntry, UserTotals } from "@shared/contract";
 import { ApiError } from "../api/errors";
@@ -86,21 +87,16 @@ export function RecordsPage() {
     <main className="shell mid">
       {head}
       {!isAdmin && (
-      <div className="chips" role="group" aria-label="筛选">
-        <button type="button" className={filter === "all" ? "chip on" : "chip"} aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
-          全部
-        </button>
-        {pendingN > 0 && (
-          <button type="button" className={filter === "pending" ? "chip on" : "chip"} aria-pressed={filter === "pending"} onClick={() => setFilter("pending")}>
-            {APP_COPY.crPendingTag} {pendingN}
-          </button>
-        )}
-        {rejectedN > 0 && (
-          <button type="button" className={filter === "rejected" ? "chip on" : "chip"} aria-pressed={filter === "rejected"} onClick={() => setFilter("rejected")}>
-            {APP_COPY.rejectedTag} {rejectedN}
-          </button>
-        )}
-      </div>
+        <Chips<Filter>
+          label="筛选"
+          value={filter}
+          onChange={setFilter}
+          options={[
+            ["all", "全部"] as const,
+            ...(pendingN > 0 ? ([["pending", `${APP_COPY.crPendingTag} ${pendingN}`]] as const) : []),
+            ...(rejectedN > 0 ? ([["rejected", `${APP_COPY.rejectedTag} ${rejectedN}`]] as const) : []),
+          ]}
+        />
       )}
       {weeks.size === 0 && (
         <div className="card">

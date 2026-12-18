@@ -1,6 +1,8 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { SharePage } from "../share/SharePage";
+import "@fontsource-variable/syne";
+import "@fontsource-variable/sora";
 import "../styles.css";
 import "../app.css";
 import "../share/share.css";
