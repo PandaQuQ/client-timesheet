@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v1.9 (docs/contract.md, sha256 prefix d170ddf76136).
+ * TypeScript types for the backend contract v1.10 (docs/contract.md, sha256 prefix b7c587ebf9e9).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -46,6 +46,8 @@ export const ERROR_STATUS = {
   change_request_not_pending: 409,
   target_changed: 409,
   version_conflict: 409,
+  /** v1.10: POST /api/time-entries/:id/self-void on a closed entry more than 15 minutes after endedAt. */
+  void_window_expired: 409,
   code_not_active: 409,
   email_taken: 409,
   display_name_taken: 409,
@@ -676,6 +678,8 @@ export const AUDIT_ACTIONS = [
   "time_entry.admin_created",
   "time_entry.admin_edited",
   "time_entry.voided",
+  // v1.10: self-void of one's own entry (open, or closed within 15 minutes of endedAt)
+  "time_entry.self_voided",
   // reimbursements
   "reimbursement.submitted",
   "reimbursement.admin_edited",
