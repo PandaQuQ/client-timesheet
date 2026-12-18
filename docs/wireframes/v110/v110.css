@@ -1,0 +1,24 @@
+/* Hallmark · v2.0.0 · shape: app screen · copy: PM decision v1.10, gaps listed in README · theme: custom (by request: the shipped client of PandaQuQ/client-timesheet, every token from client/src/styles.css) · posture: restrained · nav: the client's own nav, admin three items or employee three items · footer: none · hero: settled · surface: absolute */
+/* critique: wireframes inside an existing system; nothing is re-themed, only the two rules the client does not have yet (a quiet danger text button, and room for the new-item tag). Dashed gold tags are wireframe annotations, not UI. */
+/* Hallmark · answered · 15: the client's own CSS (client.css) is copied untouched and carries no stamp; this file holds the stamp. */
+/* Hallmark · waive · 24b: spacing follows the shipped client's own scale (6, 10, 14, 18px), not the 4px scale; wireframes must match the client. */
+
+.wf { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px dashed var(--gold); border-radius: 6px; font-size: 11px; line-height: 1.6; font-weight: 600; color: var(--warn); vertical-align: middle; white-space: nowrap; }
+.card > .wf, .notice .wf { justify-self: start; }
+.entries .t .wf { margin-left: 8px; }
+.actions .wf { align-self: center; }
+
+/* 34a: same grouped entry card as the members page (20a) */
+.entries .list a.row-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.entries .main { display: grid; gap: 2px; }
+.entries .go { color: var(--muted); display: inline-flex; }
+
+/* 35a: a restrained secondary danger text button under the main punch button */
+.void-row { display: flex; align-items: center; justify-content: center; gap: 4px; margin-top: -4px; }
+.textbtn { background: none; border: 0; min-height: 44px; padding: 0 12px; font: inherit; font-weight: 600; font-size: 15px; cursor: pointer; border-radius: 10px; }
+.textbtn.danger { color: var(--danger); }
+.textbtn.danger:hover { background: var(--danger-bg); }
+.textbtn:focus-visible { outline: 2px solid var(--navy-2); outline-offset: 2px; }
+
+.lede .wf, .hintline .wf { margin-left: 6px; }
+.notice > div > .wf { margin-left: 6px; }
