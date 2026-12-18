@@ -93,7 +93,7 @@ export const APP_COPY = {
   myRecordsSub: "查看和修改自己的工时",
   myReimbursements: "我的报销",
   myReimbursementsSub: "提交和查看自己的报销",
-  adminRecordsLede: "点任意记录可直接修改或作废。",
+  adminRecordsLede: "点任意记录可直接修改。",
   adminReimbursementLocked: "提交后不能自己改，需由其他管理员处理。",
   adminSelfReimbursementNotice: "不能审批自己的报销，需由其他管理员处理。",
   selfVoidOpen: "撤销这次打卡",

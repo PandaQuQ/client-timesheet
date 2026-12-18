@@ -3,7 +3,7 @@ import type { ChangeRequest, TimeEntry, UserTotals } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { APP_COPY, selfVoidClosedBody, selfVoidDeadlineLine, splitDetail, splitNote, withdrawnLine } from "./copy";
 import { EntryChangeSheet } from "./ChangeRequestSheet";
-import { serverNowMs, useEnv } from "./env";
+import { serverNowMs, useEnv, useTick } from "./env";
 import { isRedirecting, pageErrorText } from "./errors";
 import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, splitByDay, stampLabel, weekStart } from "./time";
 import { Back, Diff, entryTag, LoadError, Loading, Notice, Sheet, SplitIcon, Tag, UndoIcon } from "./ui";
@@ -174,6 +174,7 @@ export function RecordDetail({ id }: { id: string }) {
   const [sheet, setSheet] = useState(false);
   const [voidSheet, setVoidSheet] = useState(false);
   const [busy, setBusy] = useState(false);
+  useTick(15000); // re-check the 15-minute self-void window while the page stays open
 
   const load = useCallback(async () => {
     setError(null);

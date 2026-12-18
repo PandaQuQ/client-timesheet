@@ -1,7 +1,7 @@
 import "../test-dom";
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { U_ADMIN, V110_ADMIN_ENTRY, V110_ADMIN_REIMB, V110_CLOSED_ENTRY, V110_OPEN_ENTRY } from "../mock/scenarios";
 import { renderApp } from "./test-support";
 
@@ -53,7 +53,7 @@ test("v110-34b: admin #/records shows back to 打卡, highlights 打卡 nav, pas
   let calls: ReturnType<typeof spyFetch> = [];
   const t = renderApp("v110-34b", { setup: (b) => { calls = spyFetch(b); } });
   await screen.findByText("12-11 周五");
-  assert.ok(screen.getByText("点任意记录可直接修改或作废。"));
+  assert.ok(screen.getByText("点任意记录可直接修改。"));
   // Back link to 打卡
   const back = document.querySelector("a.back") as HTMLAnchorElement | null;
   assert.ok(back);
@@ -258,4 +258,16 @@ test("v110-36a: RecordDetail syncs serverClock when opened directly on a skewed 
   renderApp("v110-36a", { deviceSkewMs: 2 * 3600_000 });
   await screen.findByText("17:15 前可直接撤销（伦敦时间）");
   assert.ok(screen.getByRole("button", { name: "撤销打卡" }));
+});
+
+test("v110-36a: staying on the page past the 15-minute window hides the self-void button on the next tick", async () => {
+  const t = renderApp("v110-36a");
+  await screen.findByText("17:15 前可直接撤销（伦敦时间）");
+  assert.ok(screen.getByRole("button", { name: "撤销打卡" }));
+  // 17:05 -> 17:15:30, past endedAt (17:00) + 15 minutes; no click, only the 15 s tick re-renders.
+  t.device.ms += 10.5 * 60_000;
+  await act(() => new Promise((r) => setTimeout(r, 15500)));
+  assert.equal(screen.queryByRole("button", { name: "撤销打卡" }), null);
+  assert.equal(screen.queryByText(/前可直接撤销/), null);
+  assert.ok(screen.getByRole("button", { name: "申请修改" }));
 });
