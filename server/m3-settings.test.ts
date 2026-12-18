@@ -169,4 +169,22 @@ test("day splitting: integer minutes that add up for every supported zone, inclu
   // Asia/Katmandu (+05:45) midnights are whole minutes; London 1840 (LMT -00:01:15) is rounded up to the whole minute.
   assert.equal(new Date(localMidnight("2026-12-01", "Asia/Katmandu")).toISOString(), "2026-11-30T18:15:00.000Z");
   assert.equal(new Date(localMidnight("1840-01-01", "Europe/London")).toISOString(), "1840-01-01T00:02:00.000Z");
+  // Midnight fall-back (DST repeat):
+  // - America/Havana 2026-11-01 repeats 00:00 (01:00 -04 -> 00:00 -05): day starts at the first 00:00 (04:00Z), 25 h day.
+  assert.equal(new Date(localMidnight("2026-11-01", "America/Havana")).toISOString(), "2026-11-01T04:00:00.000Z");
+  assert.equal(localMidnight("2026-11-02", "America/Havana") - localMidnight("2026-11-01", "America/Havana"), 25 * 3_600_000);
+  assert.deepEqual(
+    splitByLocalDay(Date.parse("2026-11-01T03:00:00Z"), Date.parse("2026-11-01T06:00:00Z"), "America/Havana"),
+    [{ date: "2026-10-31", minutes: 60 }, { date: "2026-11-01", minutes: 120 }],
+  );
+  // - America/Santiago 2026-04-05 falls back at midnight (24:00 -03 -> 23:00 -04): 04-04 is 25 h and 04-05 starts at 04:00Z.
+  assert.equal(new Date(localMidnight("2026-04-05", "America/Santiago")).toISOString(), "2026-04-05T04:00:00.000Z");
+  assert.equal(localMidnight("2026-04-05", "America/Santiago") - localMidnight("2026-04-04", "America/Santiago"), 25 * 3_600_000);
+  assert.deepEqual(
+    splitByLocalDay(Date.parse("2026-04-05T02:00:00Z"), Date.parse("2026-04-05T05:00:00Z"), "America/Santiago"),
+    [{ date: "2026-04-04", minutes: 120 }, { date: "2026-04-05", minutes: 60 }],
+  );
+  // - America/Sao_Paulo 2019-02-17 historical midnight fall-back: 02-16 is 25 h and 02-17 starts at 03:00Z.
+  assert.equal(new Date(localMidnight("2019-02-17", "America/Sao_Paulo")).toISOString(), "2019-02-17T03:00:00.000Z");
+  assert.equal(localMidnight("2019-02-17", "America/Sao_Paulo") - localMidnight("2019-02-16", "America/Sao_Paulo"), 25 * 3_600_000);
 });
