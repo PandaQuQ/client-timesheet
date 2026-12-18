@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ChangeRequest, TimeEntry, UserTotals } from "@shared/contract";
 import { ApiError } from "../api/errors";
-import { APP_COPY, splitDetail, splitNote, withdrawnLine } from "./copy";
+import { APP_COPY, selfVoidClosedBody, selfVoidDeadlineLine, splitDetail, splitNote, withdrawnLine } from "./copy";
 import { EntryChangeSheet } from "./ChangeRequestSheet";
-import { useEnv } from "./env";
+import { serverNowMs, useEnv } from "./env";
 import { isRedirecting, pageErrorText } from "./errors";
 import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, splitByDay, stampLabel, weekStart } from "./time";
-import { Back, Diff, entryTag, LoadError, Loading, Notice, SplitIcon, Tag, UndoIcon } from "./ui";
+import { Back, Diff, entryTag, LoadError, Loading, Notice, Sheet, SplitIcon, Tag, UndoIcon } from "./ui";
 
 type Filter = "all" | "pending" | "rejected";
+
+/** Contract v1.10: closed entries can be self-voided within 15 minutes of endedAt (server clock). */
+export const SELF_VOID_WINDOW_MS = 15 * 60 * 1000;
 
 /** Visible to the employee: void entries are hidden (wireframe SPEC 9.2). */
 const visible = (e: TimeEntry) => e.status !== "void";
@@ -23,6 +26,7 @@ export function entrySplit(e: TimeEntry, tz: string): { date: string; label: str
 /** 12a: my records grouped by ledger week. Tag only from latestChangeRequest; open entries untagged; void hidden. */
 export function RecordsPage() {
   const env = useEnv();
+  const isAdmin = env.me.user.role === "admin";
   const [entries, setEntries] = useState<TimeEntry[] | null>(null);
   const [totals, setTotals] = useState<UserTotals | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -31,7 +35,7 @@ export function RecordsPage() {
   const load = useCallback(async () => {
     setError(null);
     try {
-      const page = await env.ts.listEntries({ limit: 200 });
+      const page = await env.ts.listEntries({ limit: 200, ...(isAdmin ? { userId: env.me.user.id } : {}) });
       const items = page.items.filter(visible);
       setEntries(items);
       if (items.length) {
@@ -43,16 +47,19 @@ export function RecordsPage() {
       const t = pageErrorText(e);
       if (t) setError(t);
     }
-  }, [env]);
+  }, [env, isAdmin]);
   useEffect(() => {
     void load();
   }, [load]);
 
   const head = (
-    <div className="head">
-      <h1>我的记录</h1>
-      <p className="lede">{APP_COPY.recordsLede}</p>
-    </div>
+    <>
+      {isAdmin && <Back href="#/">{APP_COPY.backToClock}</Back>}
+      <div className="head">
+        <h1>{APP_COPY.myRecords}</h1>
+        <p className="lede">{isAdmin ? APP_COPY.adminRecordsLede : APP_COPY.recordsLede}</p>
+      </div>
+    </>
   );
   if (!entries)
     return (
@@ -78,6 +85,7 @@ export function RecordsPage() {
   return (
     <main className="shell mid">
       {head}
+      {!isAdmin && (
       <div className="chips" role="group" aria-label="筛选">
         <button type="button" className={filter === "all" ? "chip on" : "chip"} aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
           全部
@@ -93,6 +101,7 @@ export function RecordsPage() {
           </button>
         )}
       </div>
+      )}
       {weeks.size === 0 && (
         <div className="card">
           <p className="hintline">{APP_COPY.noRecords}</p>
@@ -111,7 +120,7 @@ export function RecordsPage() {
             <ul className="list">
               {list.map((e) => {
                 const split = entrySplit(e, env.tz);
-                const tag = e.status === "open" ? null : entryTag(e.latestChangeRequest);
+                const tag = e.status === "open" ? null : isAdmin ? entryTag(null) : entryTag(e.latestChangeRequest);
                 return (
                   <li key={e.id} className="click" data-entry={e.id}>
                     <a className="row-link" href={"#/records/" + encodeURIComponent(e.id)}>
@@ -160,13 +169,16 @@ export function RecordDetail({ id }: { id: string }) {
   const [cr, setCr] = useState<ChangeRequest | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [expiredNotice, setExpiredNotice] = useState<string | null>(null);
+  const [voidExpired, setVoidExpired] = useState(false);
   const [sheet, setSheet] = useState(false);
+  const [voidSheet, setVoidSheet] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     setError(null);
     try {
-      const e = await env.ts.getEntry(id);
+      const [e] = await Promise.all([env.ts.getEntry(id), env.serverClock.isSynced ? Promise.resolve(null) : env.clock.status().catch(() => null)]);
       setEntry(e);
       setCr(e.latestChangeRequest ? await env.ts.getChangeRequest(e.latestChangeRequest.id).catch(() => null) : null);
     } catch (e) {
@@ -177,6 +189,9 @@ export function RecordDetail({ id }: { id: string }) {
   useEffect(() => {
     setEntry(null);
     setNotice(null);
+    setExpiredNotice(null);
+    setVoidExpired(false);
+    setVoidSheet(false);
     void load();
   }, [load]);
 
@@ -196,7 +211,33 @@ export function RecordDetail({ id }: { id: string }) {
     }
   };
 
-  const back = <Back href="#/records">我的记录</Back>;
+  const selfVoid = async () => {
+    if (!entry) return;
+    setBusy(true);
+    setNotice(null);
+    setExpiredNotice(null);
+    try {
+      await env.ts.selfVoidEntry(entry.id, entry.version);
+      setVoidSheet(false);
+      env.navigate("#/records");
+    } catch (e) {
+      if (isRedirecting(e)) return;
+      setVoidSheet(false);
+      if (e instanceof ApiError && e.is("void_window_expired")) {
+        setVoidExpired(true);
+        setExpiredNotice(APP_COPY.voidWindowExpired);
+      } else {
+        setNotice(pageErrorText(e));
+        if (e instanceof ApiError && (e.is("version_conflict") || e.is("change_request_pending") || e.is("not_found") || e.is("validation_failed"))) {
+          await load();
+        }
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const back = <Back href="#/records">{APP_COPY.myRecords}</Back>;
   if (!entry || entry.status === "void")
     return (
       <main className="shell mid">
@@ -211,6 +252,14 @@ export function RecordDetail({ id }: { id: string }) {
   const tag = entry.status === "open" ? null : entryTag(lcr);
   const split = entrySplit(entry, tz);
   const date = localDate(entry.startedAt, tz);
+  const endedMs = entry.endedAt ? Date.parse(entry.endedAt) : NaN;
+  const deadlineMs = endedMs + SELF_VOID_WINDOW_MS;
+  const canSelfVoid =
+    entry.status === "closed" &&
+    Number.isFinite(endedMs) &&
+    serverNowMs(env) - endedMs <= SELF_VOID_WINDOW_MS &&
+    status !== "pending" &&
+    !voidExpired;
   const reqCardHead = cr && (
     <div className="sec-head">
       <h2>我的修改申请</h2>
@@ -227,6 +276,11 @@ export function RecordDetail({ id }: { id: string }) {
 
   return (
     <main className="shell mid">
+      {expiredNotice && (
+        <Notice>
+          <span>{expiredNotice}</span>
+        </Notice>
+      )}
       {back}
       <div className="head row">
         <div className="head">
@@ -285,20 +339,38 @@ export function RecordDetail({ id }: { id: string }) {
             <b>{APP_COPY.rejectedTitle}</b>
             {cr?.reviewNote && <span>理由：{cr.reviewNote}</span>}
           </Notice>
+          {canSelfVoid && <p className="hintline">{selfVoidDeadlineLine(deadlineMs, tz)}</p>}
+          {notice && <Notice tone="bad">{notice}</Notice>}
           <div className="actions">
             <button type="button" className="btn" onClick={() => setSheet(true)}>
               {APP_COPY.requestAgain}
             </button>
+            {canSelfVoid && (
+              <button type="button" className="btn danger" disabled={busy} onClick={() => setVoidSheet(true)}>
+                {APP_COPY.selfVoidAction}
+              </button>
+            )}
           </div>
         </div>
       ) : (
         <div className="card" data-state={status ?? "none"}>
-          <p className="hintline">{status === "withdrawn" && lcr ? withdrawnLine(lcr.updatedAt, tz) : APP_COPY.recordLocked}</p>
+          <p className="hintline">
+            {canSelfVoid
+              ? selfVoidDeadlineLine(deadlineMs, tz)
+              : status === "withdrawn" && lcr
+                ? withdrawnLine(lcr.updatedAt, tz)
+                : APP_COPY.recordLocked}
+          </p>
           {notice && <Notice tone="bad">{notice}</Notice>}
           <div className="actions">
             <button type="button" className="btn" onClick={() => setSheet(true)}>
               {APP_COPY.requestChange}
             </button>
+            {canSelfVoid && (
+              <button type="button" className="btn danger" disabled={busy} onClick={() => setVoidSheet(true)}>
+                {APP_COPY.selfVoidAction}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -311,6 +383,34 @@ export function RecordDetail({ id }: { id: string }) {
             void load();
           }}
         />
+      )}
+      {voidSheet && (
+        <Sheet
+          label={APP_COPY.selfVoidClosedTitle}
+          onClose={() => {
+            if (!busy) setVoidSheet(false);
+          }}
+        >
+          <div className="sheet-title">
+            <h2>{APP_COPY.selfVoidClosedTitle}</h2>
+          </div>
+          <div className="sbody">
+            <p>
+              {selfVoidClosedBody(
+                rangeLabel(entry.startedAt, entry.endedAt, tz),
+                entry.durationMinutes !== null ? fmtMinutes(entry.durationMinutes) : null,
+              )}
+            </p>
+          </div>
+          <div className="actions end">
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => setVoidSheet(false)}>
+              {APP_COPY.cancel}
+            </button>
+            <button type="button" className="btn danger" disabled={busy} onClick={() => void selfVoid()}>
+              {APP_COPY.selfVoidAction}
+            </button>
+          </div>
+        </Sheet>
       )}
     </main>
   );

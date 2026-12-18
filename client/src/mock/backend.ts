@@ -683,6 +683,28 @@ export function createMockBackend(opts: MockBackendOptions) {
       return [200, page(items, q)];
     }
     if (method === "GET" && (m = /^\/api\/time-entries\/([^/]+)$/.exec(path))) return [200, entryOut(ownEntry(decodeURIComponent(m[1])))];
+    if (method === "POST" && (m = /^\/api\/time-entries\/([^/]+)\/self-void$/.exec(path))) {
+      const id = decodeURIComponent(m[1]);
+      const e = state.entries.find((x) => x.id === id && x.userId === meId);
+      if (!e) throw new HttpError("not_found");
+      const b = (body ?? {}) as { expectedVersion?: unknown };
+      if (typeof b.expectedVersion !== "number" || !Number.isInteger(b.expectedVersion) || b.expectedVersion < 1) {
+        throw new HttpError("validation_failed", { field: "expectedVersion" });
+      }
+      if (e.status === "void") throw new HttpError("validation_failed", { field: "status" });
+      if (e.version !== b.expectedVersion) throw new HttpError("version_conflict");
+      const hasPending = state.changeRequests.some((c) => c.targetKind === "time_entry" && c.targetId === e.id && c.status === "pending");
+      if (hasPending) throw new HttpError("change_request_pending");
+      if (e.status === "closed") {
+        const endedMs = e.endedAt ? Date.parse(e.endedAt) : NaN;
+        if (!Number.isFinite(endedMs) || opts.now() - endedMs > 15 * 60 * 1000) {
+          throw new HttpError("void_window_expired");
+        }
+      }
+      e.status = "void";
+      e.version += 1;
+      return [200, entryOut(e)];
+    }
 
     if (method === "GET" && path === "/api/me/totals") {
       const from = q.get("from") ?? localDate(opts.now(), tz);

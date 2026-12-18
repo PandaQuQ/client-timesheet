@@ -77,7 +77,7 @@ function AuditItem({ row, users, tz }: { row: AuditRow; users: Map<string, UserS
  * note and the admin-only change log beside it. Only changed fields are sent; 保存修改 stays disabled until a value
  * differs. entry_overlap sits under 下班 (SPEC §12.2), a void entry gives 「这条已经作废，不能再改。」 plus 刷新.
  */
-export function EditEntry({ userId, entryId }: { userId: string; entryId: string }) {
+export function EditEntry({ userId, entryId, backHref, backLabel }: { userId: string; entryId: string; backHref?: string; backLabel?: string }) {
   const env = useEnv();
   const tz = env.tz;
   const [entry, setEntry] = useState<TimeEntry | null>(null);
@@ -115,7 +115,8 @@ export function EditEntry({ userId, entryId }: { userId: string; entryId: string
     void load();
   }, [load]);
 
-  const back = <Back href={memberHref(userId)}>{ADMIN_COPY.backToHours}</Back>;
+  const returnHref = backHref ?? memberHref(userId);
+  const back = <Back href={returnHref}>{backLabel ?? ADMIN_COPY.backToHours}</Back>;
   if (loadError)
     return (
       <main className="shell">
@@ -142,7 +143,8 @@ export function EditEntry({ userId, entryId }: { userId: string; entryId: string
   const changed = Object.keys(diff).length > 0;
   const afterMinutes = Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.round((endMs - startMs) / 60000) : null;
   const who = nameOf(users, entry.userId);
-  const openConflict = (id: string) => env.navigate(memberEntryHref(userId, id));
+  const conflictHref = (id: string) => (backHref === "#/records" ? "#/records/" + encodeURIComponent(id) : memberEntryHref(userId, id));
+  const openConflict = (id: string) => env.navigate(conflictHref(id));
 
   const save = async (ev: FormEvent) => {
     ev.preventDefault();
@@ -174,7 +176,7 @@ export function EditEntry({ userId, entryId }: { userId: string; entryId: string
             <>
               {overlapText(conflict, tz)}
               <a
-                href={memberEntryHref(userId, conflict.id)}
+                href={conflictHref(conflict.id)}
                 onClick={(e) => {
                   e.preventDefault();
                   openConflict(conflict.id);
@@ -259,7 +261,7 @@ export function EditEntry({ userId, entryId }: { userId: string; entryId: string
                 </Notice>
               )}
               <div className="actions end">
-                <a className="btn ghost" href={memberHref(userId)}>
+                <a className="btn ghost" href={returnHref}>
                   {APP_COPY.cancel}
                 </a>
                 <button type="submit" className="btn" disabled={busy || !changed || countdown.locked}>

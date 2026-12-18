@@ -34,24 +34,26 @@ function titleOf(r: Reimbursement): { title: string; sub: ReactNode } {
 /** 16b: left tag = the reimbursement's own status, right tag only while a change request is pending. */
 export function ReimbursementsPage() {
   const env = useEnv();
+  const isAdmin = env.me.user.role === "admin";
   const [items, setItems] = useState<Reimbursement[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
     setError(null);
     try {
-      const page = await env.ts.listReimbursements({ limit: 200 });
+      const page = await env.ts.listReimbursements({ limit: 200, ...(isAdmin ? { userId: env.me.user.id } : {}) });
       setItems(page.items.filter(visible));
     } catch (e) {
       const t = pageErrorText(e);
       if (t) setError(t);
     }
-  }, [env]);
+  }, [env, isAdmin]);
   useEffect(() => {
     void load();
   }, [load]);
 
   return (
     <main className="shell mid">
+      {isAdmin && <Back href="#/">{APP_COPY.backToClock}</Back>}
       <div className="head row">
         <div className="head">
           <h1>我的报销</h1>
@@ -89,7 +91,7 @@ export function ReimbursementsPage() {
                           <span className="hours">{money(r.amountMinor, r.currency)}</span>
                           <span className="row-act">
                             <Tag tone={s.tone}>{s.text}</Tag>
-                            {r.latestChangeRequest?.status === "pending" && <Tag tone="warn">{APP_COPY.inReview}</Tag>}
+                            {!isAdmin && r.latestChangeRequest?.status === "pending" && <Tag tone="warn">{APP_COPY.inReview}</Tag>}
                           </span>
                         </div>
                       </a>
@@ -99,7 +101,7 @@ export function ReimbursementsPage() {
               </ul>
             )}
           </div>
-          <p className="hintline">{APP_COPY.statusLegend}</p>
+          {!isAdmin && <p className="hintline">{APP_COPY.statusLegend}</p>}
         </>
       )}
     </main>
@@ -118,6 +120,7 @@ const kb = sizeLabel;
  */
 export function ReimbursementNew() {
   const env = useEnv();
+  const isAdmin = env.me.user.role === "admin";
   const fileRef = useRef<HTMLInputElement>(null);
   const [date, setDate] = useState(() => serverToday(env));
   const [amount, setAmount] = useState("");
@@ -189,7 +192,7 @@ export function ReimbursementNew() {
       <Back href="#/reimbursements">我的报销</Back>
       <div className="head">
         <h1>{APP_COPY.newReimbursement}</h1>
-        <p className="lede">{APP_COPY.newReimbursementLede}</p>
+        <p className="lede">{isAdmin ? APP_COPY.adminReimbursementLocked : APP_COPY.newReimbursementLede}</p>
       </div>
       <form className="card sheet-form" onSubmit={(e) => void submit(e)} noValidate>
         <div className="pair">
@@ -302,6 +305,7 @@ function crMoneyDiff(cr: ChangeRequest, r: Reimbursement) {
  */
 export function ReimbursementDetail({ id }: { id: string }) {
   const env = useEnv();
+  const isAdmin = env.me.user.role === "admin";
   const [item, setItem] = useState<Reimbursement | null>(null);
   const [cr, setCr] = useState<ChangeRequest | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -314,12 +318,12 @@ export function ReimbursementDetail({ id }: { id: string }) {
     try {
       const r = await env.ts.getReimbursement(id);
       setItem(r);
-      setCr(r.latestChangeRequest?.status === "pending" ? await env.ts.getChangeRequest(r.latestChangeRequest.id).catch(() => null) : null);
+      setCr(!isAdmin && r.latestChangeRequest?.status === "pending" ? await env.ts.getChangeRequest(r.latestChangeRequest.id).catch(() => null) : null);
     } catch (e) {
       const t = pageErrorText(e);
       if (t) setError(t);
     }
-  }, [env, id]);
+  }, [env, id, isAdmin]);
   useEffect(() => {
     setItem(null);
     void load();
@@ -367,7 +371,7 @@ export function ReimbursementDetail({ id }: { id: string }) {
         </div>
         <span className="row-act">
           <Tag tone={s.tone}>{s.text}</Tag>
-          {pending && <Tag tone="warn">{APP_COPY.inReview}</Tag>}
+          {!isAdmin && pending && <Tag tone="warn">{APP_COPY.inReview}</Tag>}
         </span>
       </div>
       <div className="card">
@@ -393,9 +397,15 @@ export function ReimbursementDetail({ id }: { id: string }) {
             </li>
           )}
         </ul>
-        <p className="hintline">{APP_COPY.reimbursementLocked}</p>
+        <p className="hintline">{isAdmin ? APP_COPY.adminReimbursementLocked : APP_COPY.reimbursementLocked}</p>
       </div>
-      {pending ? (
+      {isAdmin ? (
+        item.status === "submitted" ? (
+          <Notice tone="info">
+            <span>{APP_COPY.adminSelfReimbursementNotice}</span>
+          </Notice>
+        ) : null
+      ) : pending ? (
         <div className="card req" data-state="pending">
           <div className="sec-head">
             <h2>我的修改申请</h2>
@@ -440,7 +450,7 @@ export function ReimbursementDetail({ id }: { id: string }) {
           </div>
         </div>
       )}
-      {sheet && (
+      {!isAdmin && sheet && (
         <ReimbursementChangeSheet
           item={item}
           onClose={() => setSheet(false)}

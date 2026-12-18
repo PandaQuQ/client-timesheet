@@ -193,6 +193,7 @@ export function scenario(id: string): Scenario {
     default:
       if (id.startsWith("m3-")) return m3Scenario(id, s, base);
       if (id.startsWith("m4-")) return m4Scenario(id, s, base);
+      if (id.startsWith("v110-")) return v110Scenario(id, s, base);
       return base;
   }
 }
@@ -409,5 +410,106 @@ function m4Scenario(id: string, s: MockState, base: Scenario): Scenario {
     default:
       if (id.startsWith("m4-2")) return { ...sc, hash: "#/share-pages" };
       return sc;
+  }
+}
+
+export const V110_ADMIN_REIMB = "01JV110ADMINREIMB000000001";
+export const V110_ADMIN_ENTRY = "01JV110ADMINENTRY000000001";
+export const V110_OPEN_ENTRY = "01JV110OPENENTRY0000000001";
+export const V110_CLOSED_ENTRY = "01JV110CLOSEDENTRY00000001";
+
+/**
+ * v1.10 screens (wireframes docs/wireframes/v110): admin personal 记录 / 报销 entry (34a-34c)
+ * and self-void of open or within-15-min closed punches (35a-35c, 36a-36c).
+ */
+function v110Scenario(id: string, s: MockState, base: Scenario): Scenario {
+  s.codes = [];
+  s.audit = [];
+  s.changeRequests = [];
+  s.shares = [];
+  const adminWeek: TimeEntry[] = [
+    entry(V110_ADMIN_ENTRY, U_ADMIN, "2026-12-11T09:00:00Z", "2026-12-11T17:00:00Z"),
+    entry("01JV110ADMINENTRY000000002", U_ADMIN, "2026-12-10T09:00:00Z", "2026-12-10T11:00:00Z"),
+    entry("01JV110ADMINENTRY000000003", U_ADMIN, "2026-12-09T09:00:00Z", "2026-12-09T15:00:00Z"),
+    entry("01JV110ADMINENTRY000000004", U_ADMIN, "2026-12-08T09:00:00Z", "2026-12-08T17:00:00Z"),
+    entry("01JV110ADMINENTRY000000005", U_ADMIN, "2026-12-07T09:00:00Z", "2026-12-07T17:00:00Z"),
+  ];
+  const empWeek: TimeEntry[] = [
+    entry("01JV110EMPENTRY00000000001", U_B, "2026-12-11T09:00:00Z", "2026-12-11T17:00:00Z"),
+    entry("01JV110EMPENTRY00000000002", U_B, "2026-12-10T09:00:00Z", "2026-12-10T11:00:00Z"),
+    entry("01JV110EMPENTRY00000000003", U_B, "2026-12-09T09:00:00Z", "2026-12-09T15:00:00Z"),
+    entry("01JV110EMPENTRY00000000004", U_B, "2026-12-08T09:00:00Z", "2026-12-08T17:00:00Z"),
+    entry("01JV110EMPENTRY00000000005", U_B, "2026-12-07T09:00:00Z", "2026-12-07T17:00:00Z"),
+  ];
+  const otherToday = entry("01JV110OTHERENTRY000000001", U_C, "2026-12-13T08:00:00Z", "2026-12-13T10:00:00Z");
+  const adminReimb: MockReimbursement = {
+    id: V110_ADMIN_REIMB,
+    userId: U_ADMIN,
+    amountMinor: 840,
+    currency: "GBP",
+    expenseDate: "2026-12-11",
+    description: "去现场的地铁票",
+    category: "transport",
+    receiptFileId: "01JV110FILE000000000000001",
+    receipt: { mime: "image/jpeg", sizeBytes: 204800 },
+    status: "submitted",
+    decidedBy: null,
+    decidedAt: null,
+    decisionNote: null,
+    version: 1,
+    latestChangeRequest: null,
+    createdAt: "2026-12-11T18:00:00Z",
+  };
+  const empReimb: MockReimbursement = {
+    id: "01JV110EMPREIMB00000000001",
+    userId: U_B,
+    amountMinor: 1500,
+    currency: "GBP",
+    expenseDate: "2026-12-11",
+    description: "员工的午餐",
+    category: "meals",
+    receiptFileId: null,
+    receipt: null,
+    status: "submitted",
+    decidedBy: null,
+    decidedAt: null,
+    decisionNote: null,
+    version: 1,
+    latestChangeRequest: null,
+    createdAt: "2026-12-11T13:00:00Z",
+  };
+  s.entries = [...adminWeek, ...empWeek, otherToday];
+  s.reimbursements = [adminReimb, empReimb];
+
+  switch (id) {
+    case "v110-34a":
+      return { ...base, meId: U_ADMIN, serverAt: "2026-12-13T09:12:00Z", hash: "#/" };
+    case "v110-34b":
+      return { ...base, meId: U_ADMIN, serverAt: "2026-12-13T09:12:00Z", hash: "#/records" };
+    case "v110-34c":
+      return { ...base, meId: U_ADMIN, serverAt: "2026-12-13T09:12:00Z", hash: "#/reimbursements/" + V110_ADMIN_REIMB };
+    case "v110-35a":
+    case "v110-35b":
+    case "v110-35c":
+      s.entries.push(entry(V110_OPEN_ENTRY, U_B, "2026-12-13T09:00:00Z", null));
+      return { ...base, meId: U_B, serverAt: "2026-12-13T12:20:00Z", hash: "#/" };
+    case "v110-36a-shanghai":
+      s.entries.push(entry(V110_CLOSED_ENTRY, U_B, "2026-12-13T09:00:00Z", "2026-12-13T17:00:00Z"));
+      return { ...base, meId: U_B, ledgerTimezone: "Asia/Shanghai", serverAt: "2026-12-13T17:05:00Z", hash: "#/records/" + V110_CLOSED_ENTRY };
+    case "v110-36a":
+    case "v110-36b":
+      s.entries.push(entry(V110_CLOSED_ENTRY, U_B, "2026-12-13T09:00:00Z", "2026-12-13T17:00:00Z"));
+      return { ...base, meId: U_B, serverAt: "2026-12-13T17:05:00Z", hash: "#/records/" + V110_CLOSED_ENTRY };
+    case "v110-36c":
+      s.entries.push(entry(V110_CLOSED_ENTRY, U_B, "2026-12-13T09:00:00Z", "2026-12-13T17:00:00Z"));
+      return {
+        ...base,
+        meId: U_B,
+        serverAt: "2026-12-13T17:05:00Z",
+        hash: "#/records/" + V110_CLOSED_ENTRY,
+        faults: [["POST /api/time-entries/" + V110_CLOSED_ENTRY + "/self-void", { status: 409, code: "void_window_expired" }]],
+      };
+    default:
+      return { ...base, meId: U_ADMIN, serverAt: "2026-12-13T09:12:00Z", hash: "#/" };
   }
 }

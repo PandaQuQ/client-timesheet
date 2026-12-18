@@ -3,12 +3,13 @@ import type { TimeEntry, UserTotals } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
 import { Toast, type ToastState } from "../components/Toast";
-import { APP_COPY } from "./copy";
+import { ChevR } from "./admin/m3ui";
+import { APP_COPY, selfVoidOpenBody } from "./copy";
 import { tzTimeLabel } from "./tz";
 import { serverNowMs, serverToday, useEnv, useTick } from "./env";
 import { isRedirecting, pageErrorText } from "./errors";
 import { addDays, fmtHoursShort, fmtMinutes, hm, longDayLabel, rangeLabel, WEEK_CHARS, weekStart, zonedToUtcMs } from "./time";
-import { entryTag, LoadError, Loading, Notice, Tag } from "./ui";
+import { entryTag, LoadError, Loading, Notice, Sheet, Tag } from "./ui";
 
 type Data = { open: TimeEntry | null; today: TimeEntry[]; week: UserTotals | null; date: string };
 
@@ -98,6 +99,8 @@ export function ClockPage() {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [voidNotice, setVoidNotice] = useState<string | null>(null);
+  const [voidSheet, setVoidSheet] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const countdown = useCountdown(env.now);
   const closeToast = useCallback(() => setToast(null), []);
@@ -108,7 +111,10 @@ export function ClockPage() {
       const status = await env.clock.status();
       const date = serverToday(env);
       const ws = weekStart(date);
-      const [today, week] = await Promise.all([env.ts.listEntries({ from: date, to: date }), env.ts.meTotals(ws, addDays(ws, 6))]);
+      const [today, week] = await Promise.all([
+        env.ts.listEntries({ from: date, to: date, ...(isAdmin ? { userId: env.me.user.id } : {}) }),
+        env.ts.meTotals(ws, addDays(ws, 6)),
+      ]);
       const entries = today.items.filter((e) => e.status !== "void");
       if (status.open && !entries.some((e) => e.id === status.open!.id)) entries.push(status.open);
       entries.sort((a, b) => (a.startedAt < b.startedAt ? -1 : 1));
@@ -117,7 +123,7 @@ export function ClockPage() {
       const text = pageErrorText(e);
       if (text) setLoadError(text);
     }
-  }, [env]);
+  }, [env, isAdmin]);
 
   useEffect(() => {
     void load();
@@ -126,6 +132,7 @@ export function ClockPage() {
   const act = async (kind: "in" | "out") => {
     setBusy(true);
     setNotice(null);
+    setVoidNotice(null);
     try {
       if (kind === "in") await env.clock.clockIn({});
       else await env.clock.clockOut(note.trim() ? { note: note.trim() } : {});
@@ -140,6 +147,33 @@ export function ClockPage() {
       } else {
         setNotice(pageErrorText(e));
         if (e instanceof ApiError && (e.is("already_clocked_in") || e.is("not_clocked_in"))) await load();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const selfVoid = async () => {
+    if (!data?.open) return;
+    setBusy(true);
+    setNotice(null);
+    setVoidNotice(null);
+    try {
+      await env.ts.selfVoidEntry(data.open.id, data.open.version);
+      setVoidSheet(false);
+      setNote("");
+      setVoidNotice(APP_COPY.selfVoidDone);
+      await load();
+    } catch (e) {
+      if (isRedirecting(e)) return;
+      setVoidSheet(false);
+      if (e instanceof ApiError && e.is("too_many_attempts")) {
+        countdown.start(e.retryAfterSeconds);
+      } else {
+        setNotice(pageErrorText(e));
+        if (e instanceof ApiError && (e.is("version_conflict") || e.is("change_request_pending") || e.is("not_found") || e.is("validation_failed"))) {
+          await load();
+        }
       }
     } finally {
       setBusy(false);
@@ -168,6 +202,11 @@ export function ClockPage() {
 
   return (
     <main className="shell">
+      {voidNotice && (
+        <Notice tone="info">
+          <span>{voidNotice}</span>
+        </Notice>
+      )}
       <div className="head">
         <h1>{title}</h1>
         <p className="lede">{longDayLabel(today)}</p>
@@ -198,9 +237,16 @@ export function ClockPage() {
                 </div>
               )}
               {open ? (
-                <button type="button" className="btn big" disabled={busy || locked} onClick={() => void act("out")}>
-                  {APP_COPY.clockOut}
-                </button>
+                <>
+                  <button type="button" className="btn big" disabled={busy || locked} onClick={() => void act("out")}>
+                    {APP_COPY.clockOut}
+                  </button>
+                  <div className="void-row">
+                    <button type="button" className="textbtn danger" disabled={busy || locked} onClick={() => setVoidSheet(true)}>
+                      {APP_COPY.selfVoidOpen}
+                    </button>
+                  </div>
+                </>
               ) : (
                 <button type="button" className={last ? "btn big ghost" : "btn big"} disabled={busy || locked} onClick={() => void act("in")}>
                   {last ? APP_COPY.clockAgain : APP_COPY.clockIn}
@@ -243,10 +289,38 @@ export function ClockPage() {
             )}
           </div>
           {isAdmin ? (
-            <Notice tone="info">
-              <b>{APP_COPY.adminSelfTitle}</b>
-              <span>{APP_COPY.adminSelfBody}</span>
-            </Notice>
+            <>
+              <Notice tone="info">
+                <b>{APP_COPY.adminSelfTitle}</b>
+                <span>{APP_COPY.adminSelfBody}</span>
+              </Notice>
+              <section className="card entries mine" aria-label="我的">
+                <ul className="list">
+                  <li>
+                    <a className="row-link" href="#/records">
+                      <span className="main">
+                        <span className="t">{APP_COPY.myRecords}</span>
+                        <span className="s">{APP_COPY.myRecordsSub}</span>
+                      </span>
+                      <span className="go">
+                        <ChevR />
+                      </span>
+                    </a>
+                  </li>
+                  <li>
+                    <a className="row-link" href="#/reimbursements">
+                      <span className="main">
+                        <span className="t">{APP_COPY.myReimbursements}</span>
+                        <span className="s">{APP_COPY.myReimbursementsSub}</span>
+                      </span>
+                      <span className="go">
+                        <ChevR />
+                      </span>
+                    </a>
+                  </li>
+                </ul>
+              </section>
+            </>
           ) : open ? (
             <p className="hintline">{APP_COPY.hintRunning}</p>
           ) : last ? null : (
@@ -257,6 +331,29 @@ export function ClockPage() {
           <Week totals={data.week} today={today} />
         </div>
       </div>
+      {voidSheet && open && (
+        <Sheet
+          label={APP_COPY.selfVoidOpenTitle}
+          onClose={() => {
+            if (!busy) setVoidSheet(false);
+          }}
+        >
+          <div className="sheet-title">
+            <h2>{APP_COPY.selfVoidOpenTitle}</h2>
+          </div>
+          <div className="sbody">
+            <p>{selfVoidOpenBody(open.startedAt, env.tz)}</p>
+          </div>
+          <div className="actions end">
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => setVoidSheet(false)}>
+              {APP_COPY.cancel}
+            </button>
+            <button type="button" className="btn danger" disabled={busy} onClick={() => void selfVoid()}>
+              {APP_COPY.selfVoidAction}
+            </button>
+          </div>
+        </Sheet>
+      )}
       <Toast toast={toast} onClose={closeToast} />
     </main>
   );
