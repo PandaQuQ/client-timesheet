@@ -11,6 +11,7 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   "time_entry.admin_created": "管理员补录",
   "time_entry.admin_edited": "管理员修改",
   "time_entry.voided": "作废",
+  "time_entry.self_voided": "撤销打卡",
   "reimbursement.submitted": "提交报销",
   "reimbursement.admin_edited": "管理员修改报销",
   "reimbursement.approved": "批准报销",

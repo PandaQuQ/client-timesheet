@@ -1,7 +1,7 @@
-# client-timesheet 后端数据模型与 API 契约（v1.9）
+# client-timesheet 后端数据模型与 API 契约（v1.10）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
-状态：**v1.9**（待 PM 审批；在 v1.8 基础上为 M4 展示页只增不改补充审计 action、targetKind 和展示页规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
+状态：**v1.10**（v1.9 已随 #56 合入 main `7f55474`；v1.10 由 PM 2026-12-18 定，待 PM 审批。v1.9 起草时：待 PM 审批；在 v1.8 基础上为 M4 展示页只增不改补充审计 action、targetKind 和展示页规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
 
 **v1.1 变更**（只增不改，PM 2026-12-13 批准）：
 1. `429 too_many_attempts` 的所有返回都带响应头 `Retry-After`（秒）和 `details.retryAfterSeconds`（整数）；通用提示文案不变。
@@ -82,6 +82,11 @@
 5. **重复撤销**：对已撤销的展示页再次调用 `POST /api/share-pages/:id/revoke` 返回 `204`，保留第一次撤销的时间和撤销人，只写 1 条 `share.revoked` 审计行（见 §6.1）。
 6. **修改已撤销或已过期的展示页**：`PATCH /api/share-pages/:id` 可以修改已撤销和已过期的展示页。已撤销的展示页修改后仍是已撤销；已过期的展示页把 `expiresAt` 延长到将来（或改为 `null`）后恢复为有效（见 §6.1）。
 7. **访问计数**：`access_count` 和 `lastAccessedAt` 每个展示页每分钟最多写一次，因此短时间内的多次访问会被少计（见 §1.8、§6.2）。
+
+**v1.10 变更**（只增不改；PM 2026-12-18 定）：
+1. **管理员的个人记录和报销**：管理员可以进入员工端的个人页面 `#/records` 和 `#/reimbursements`，也可以提交报销。后端不用改：`GET /api/time-entries`、`GET /api/time-entries/:id`、`GET /api/reimbursements`、`GET /api/reimbursements/:id`、`POST /api/reimbursements` 和 `POST /api/files` 的 Role 都是「会话」，管理员的 active 会话都能调；管理员看自己的记录或报销时带 `?userId=<自己的 id>`。管理员提交的报销归管理员自己，审批仍受 `403 self_approval_forbidden` 限制：管理员不能批准或驳回自己的报销。管理员看、改自己的工时记录仍走现有的管理员直接修改和作废（`PATCH /api/admin/time-entries/:id`、`POST /api/admin/time-entries/:id/void`）；管理员仍然不能发起修改申请（`POST /api/change-requests` 对管理员返回 `404 not_found`）。接口和字段都不变，只补充角色说明（见 §5.3、§5.4）。
+2. **自助撤销打卡**：新增 `POST /api/time-entries/:id/self-void`，员工或管理员一键把自己的工时记录置为 `void`（状态仍是现有的 `'void'`，不物理删除，不需要数据库迁移）。可以撤销的是：(a) 自己进行中（`open`）的记录，没有时间限制；或 (b) 自己已提交（`closed`）的记录，服务器当前时刻减 `endedAt` 不超过 15 分钟（正好 15 分钟算在内）。两种情况都要求这条记录上没有 pending 的修改申请。超过 15 分钟返回 `409 void_window_expired`，仍走修改申请。请求体 `{expectedVersion}`，版本不符返回 `409 version_conflict`。新增错误码只有 `void_window_expired`（409）；记录上有 pending 修改申请时沿用现有的 `409 change_request_pending`。新增审计 action `time_entry.self_voided`，`targetKind` 为 `time_entry`，`AUDIT_ACTIONS` 共 45 个（见 §5.3、§1.10、§5.6）。
+
 ## 0. 已定事项与约定
 
 | 项 | 定案 |
@@ -265,6 +270,7 @@
 | 成员 | `user.created`（注册兑换）、`user.role_changed`、`user.disabled/enabled`、`user.sessions_revoked` |
 | 注册码 / 重置码 | `regcode.created`、`regcode.revoked`、`regcode.redeemed`、`regcode.failed`（限频后合并计数）；`details.kind` 必填（`signup` / `password_reset`），重置码另写 `target_user_id`；生成、使用、撤销重置码分别对应 `regcode.created/redeemed/revoked`（`kind=password_reset`），撤销走同一个 `POST /api/registration-codes/:id/revoke`；重置成功另写 `user.password_reset` |
 | 工时 | `time_entry.admin_created/admin_edited/voided`（before/after 必填）、`time_entry.clock_in/out`（可选，量大可只留表本身） |
+| 工时（**v1.10**） | `time_entry.self_voided`（自助撤销自己的记录，before/after 必填） |
 | 申请 | `change_request.created/withdrawn/approved/rejected`（approved 带 applied_before/after） |
 | 报销 | `reimbursement.submitted/approved/rejected/admin_edited` |
 | 展示链接 | `share.created`、`share.revoked`、`share.updated` |
@@ -437,6 +443,7 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 | GET /api/clock/status | 会话 | — | `{open: entry|null, serverNow}` |
 | GET /api/time-entries | 会话 | `?userId=(仅admin)&from=&to=&status=&limit=&cursor=` | `{items:[entry], nextCursor}`；日期区间见 `7。**v1.5**：管理员不带 `userId` 时返回全部用户的记录；员工不带 `userId` 时只返回自己的记录，带自己的 `userId` 可以，带别人的 `userId` 返回 `404 not_found` |
 | GET /api/time-entries/:id | 会话 | — | entry（别人的 → `404`） |
+| POST /api/time-entries/:id/self-void（**v1.10**） | 会话（员工或管理员，只能撤销自己的） | `{expectedVersion}` | `200` entry（`status` 为 `void`，`version+1`）；错误见下面 v1.10 第 2 项 |
 时间一律用**服务器时间**，客户端不能传打卡时刻；秒截断到分钟。`serverNow` 是服务器当前 UTC 时间（ISO 8601，精确到毫秒，不截断），只用于前端算手机时钟偏差、显示进行中的计时，不参与计费或落库。`409` 的打卡错误体里 `details` 也带 `serverNow`。截断后不满 1 分钟的下班返回 `409 entry_too_short`，不写库，绝不让 `CHECK ended_at > started_at` 冒成 500。管理员直接新建或修改、修改申请的 `proposedDiff` 里给出的 `endedAt <= startedAt`，一律在校验层返回 `422 validation_failed`（`field: endedAt`），批准时再校验一次。
 
 测试（M2 必须有）：
@@ -459,6 +466,22 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 - **v1.5**：上述时间校验的 `422 validation_failed` 在 `details.field` 之外增加 `details.reason`：给出的 `endedAt <= startedAt` → `details.reason = 'before_start'`（`details.field = 'endedAt'`，同上文）；`startedAt` 或 `endedAt` 晚于服务器当前分钟 → `details.reason = 'after_now'`。如果同一个值两条都违反，先报 `after_now`。适用于管理员新建、管理员修改和修改申请的 `proposedDiff`，批准修改申请时的再次校验也一样。下班接口的 `409 entry_too_short` 不是 `422`，不带 `reason`。
 - `GET /api/time-entries` 默认不含 `void` 记录（员工和管理员一样），显式带 `?status=void` 才列出；记录的所有者仍可以按 id 读取自己的 void 记录。
 - 列表接口的 `from`、`to` 各自可选；只有两个都给时才检查 `400 range_invalid`。
+
+**v1.10 新增（自助撤销打卡）**：
+- `POST /api/time-entries/:id/self-void`：员工和管理员都能调，需要 active 会话和 CSRF。请求体 `{expectedVersion: number}`，必填，为正整数；缺失或不是正整数返回 `422 validation_failed {field:'expectedVersion'}`。不需要 `reason`，不使用 `Idempotency-Key`。
+- 所有权：只能撤销自己的记录。记录不存在或属于别人，返回 `404 not_found`。管理员也可以对自己的记录调用；管理员作废任何人的记录仍可用 `POST /api/admin/time-entries/:id/void`。
+- 可以撤销的记录：(a) `status='open'` 的进行中记录，没有时间限制；(b) `status='closed'` 的记录，且服务器当前时刻减 `endedAt` 不超过 15 分钟，正好 15 分钟算在内。按服务器时间判断，不看客户端时间。
+- closed 记录超过 15 分钟：返回 `409 void_window_expired`，记录不变；仍可对这条记录发起修改申请。
+- 记录上有 pending 的修改申请：返回 `409 change_request_pending`（沿用现有错误码），记录不变。
+- `expectedVersion` 与记录当前的 `version` 不同：返回 `409 version_conflict`，记录不变。
+- 记录已经是 `void`：返回 `422 validation_failed`，`details.field = 'status'`，与管理员作废已作废记录相同。重复调用因此不会再写审计。
+- 判断顺序：404（不存在或别人的）→ 422（请求体不合法）→ 已是 void 的 422 → `version_conflict` → pending 申请的 409 → 超过 15 分钟的 409 → 成功。
+- 成功：记录置为 `status='void'`，`version+1`，不物理删除，不再参与汇总和重叠检查（同其他 void 记录）。撤销进行中的记录后，该用户没有进行中的记录，可以重新上班打卡。返回 `200` 和作废后的 entry（含 `latestChangeRequest`）。
+- 审计：写一条 `time_entry.self_voided`，`target_kind` 为 `time_entry`，`target_id` 为记录 id，`before`/`after` 为作废前、后的记录快照（与 `time_entry.voided` 相同），不写 `meta.reason`。
+- 限频：不新增限频。
+- 列表：`GET /api/time-entries` 默认不含 void 记录的规则不变。
+
+**v1.10 新增（管理员的个人记录）**：`GET /api/time-entries` 和 `GET /api/time-entries/:id` 对管理员开放，规则不变：管理员不带 `userId` 时返回全部用户的记录，所以管理员看自己的记录时带自己的 `userId`。管理员改、作废自己的记录仍用 §5.6 的管理员接口。
 
 ### 5.4 报销与收据（M2）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
@@ -483,6 +506,8 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 - `GET /api/reimbursements` 默认不含 `void` 的报销（员工和管理员一样），显式带 `?status=void` 才列出；所有者仍可以按 id 读取。
 
 **v1.2 新增**：`GET /api/reimbursements/:id` 返回 reimbursement 本身（不是列表结构）；`PATCH /api/admin/reimbursements/:id` 和 `POST /api/admin/reimbursements/:id/decision` 的 `200` 返回修改或审批后的 reimbursement。
+
+**v1.10 新增（管理员的个人报销）**：`POST /api/reimbursements`、`GET /api/reimbursements`、`GET /api/reimbursements/:id` 和 `POST /api/files` 对管理员开放，后端不用改。管理员提交的报销归管理员自己，规则与员工相同；管理员批准或驳回自己的报销仍返回 `403 self_approval_forbidden`。管理员对自己的报销发起修改申请仍然不行（`POST /api/change-requests` 对管理员返回 `404 not_found`）。
 
 ### 5.5 修改申请（M2）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
@@ -558,7 +583,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 
 | 类别 | `targetKind` | `action` |
 |---|---|---|
-| 工时 | `time_entry` | `time_entry.clock_in`、`time_entry.clock_out`、`time_entry.admin_created`、`time_entry.admin_edited`、`time_entry.voided` |
+| 工时 | `time_entry` | `time_entry.clock_in`、`time_entry.clock_out`、`time_entry.admin_created`、`time_entry.admin_edited`、`time_entry.voided`、`time_entry.self_voided`（**v1.10**） |
 | 报销 | `reimbursement` | `reimbursement.submitted`、`reimbursement.admin_edited`、`reimbursement.approved`、`reimbursement.rejected` |
 | 修改申请 | 目标记录，即 `time_entry` 或 `reimbursement`（v1.5 第 10 项） | `change_request.created`、`change_request.withdrawn`、`change_request.approved`、`change_request.rejected` |
 | 登录与会话 | `user`；`auth.login.failure` 和登录阶段的 `auth.lockout` 没有 targetKind（为 `null`） | `auth.login.success`、`auth.login.failure`、`auth.lockout`、`auth.logout`、`auth.logout_all`、`auth.password_changed`、`auth.mfa.success`、`auth.mfa.failure` |
