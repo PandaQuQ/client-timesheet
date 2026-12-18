@@ -8,6 +8,11 @@ import type {
   PasswordResetCodeResponse,
   PatchUserRequest,
   RegistrationCodeItem,
+  CreateSharePageRequest,
+  CreateSharePageResponse,
+  PatchSharePageRequest,
+  SharePageItem,
+  SharePageStatus,
   RegistrationCodeStatus,
   AuditRow,
   ChangeRequest,
@@ -66,6 +71,16 @@ export function createAdminApi(api: ApiClient) {
       const ids = userIds ? [...new Set(userIds.filter(Boolean))].slice(0, 200) : [];
       return api.get<UserTotals>("/api/admin/totals", { query: { userIds: ids.length ? ids.join(",") : undefined, from, to } });
     },
+    // ---- M4 share pages (contract §6.1) ----
+    sharePages: (status?: SharePageStatus, cursor?: string) =>
+      api.get<Paged<SharePageItem>>("/api/share-pages", { query: { status, limit: 200, cursor } }),
+    /** token and url come back only here, once (contract §6.1). userIds are de-duplicated, title trimmed. */
+    createSharePage: (body: CreateSharePageRequest) =>
+      api.post<CreateSharePageResponse>("/api/share-pages", { ...body, title: body.title.trim(), userIds: [...new Set(body.userIds)] }),
+    patchSharePage: (id: Id, body: PatchSharePageRequest) =>
+      api.patch<SharePageItem>("/api/share-pages/" + seg(id), body.title === undefined ? body : { ...body, title: body.title.trim() }),
+    /** 204; revoking an already revoked page is 204 too (v1.9). */
+    revokeSharePage: (id: Id) => api.post<void>("/api/share-pages/" + seg(id) + "/revoke"),
   };
 }
 

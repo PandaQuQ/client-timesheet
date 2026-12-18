@@ -488,6 +488,21 @@ test("follow-up: every step 2 timezone option shows the city name, with the curr
   assert.equal(screen.getByLabelText("时区").querySelector(".tzsel-city")!.textContent, "伦敦");
 });
 
+test("review: the step 2 timezone field shows a decorative chevron so it reads as a dropdown", () => {
+  const t = makeEnv();
+  withHandoff(t);
+  render(<RegisterPage env={t.env} />);
+  const sel = screen.getByLabelText("时区");
+  const chev = sel.querySelector(".tzsel-chev svg");
+  assert.ok(chev, "chevron on the trigger");
+  assert.equal(chev!.getAttribute("aria-hidden"), "true");
+  assert.equal(chev!.getAttribute("stroke"), "currentColor");
+  assert.equal(sel.querySelector(".tzsel-chev")!.textContent, "");
+  assert.equal(sel.textContent, sel.querySelector(".tzsel-lines")!.textContent);
+  fireEvent.click(sel);
+  for (const o of screen.getAllByRole("option")) assert.equal(o.querySelector(".tzsel-chev"), null);
+});
+
 test("follow-up: the chosen timezone from the listbox is sent on register", async () => {
   const t = makeEnv({ replies: [ok({ user, session: { state: "active" }, csrfToken: "c" })] });
   withHandoff(t);

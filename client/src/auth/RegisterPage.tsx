@@ -100,6 +100,10 @@ function TimezoneSelect({ zones, value, onChange }: { zones: string[]; value: st
           <span className="tzsel-city">{current.city}</span>
           <span className="tzsel-iana">{current.iana}</span>
         </span>
+        {/* Decorative chevron so the field reads as a dropdown, not a read-only value (same glyph as 29c). */}
+        <span className="tzsel-chev">
+          <Icon name="chev" size={18} />
+        </span>
       </button>
       {open && (
         <ul className="tzsel-list" role="listbox" aria-labelledby="tz-label">

@@ -4,6 +4,7 @@ import { api, serverClock } from "../api";
 import { App, type AppDeps } from "../app/App";
 import "../styles.css";
 import "../app.css";
+import "../share/share.css";
 
 const deps: AppDeps = {
   api,

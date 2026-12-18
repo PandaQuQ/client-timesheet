@@ -3,7 +3,7 @@
  * Names and emails are placeholders («成员 A», «成员 B», example.test), never real people.
  */
 import type { ChangeRequest, TimeEntry } from "@shared/contract";
-import { createMockBackend, type MockBackend, type Fault, type MockCode, type MockReimbursement, type MockState, type MockUser } from "./backend";
+import { createMockBackend, type MockBackend, type Fault, type MockCode, type MockShare, type MockReimbursement, type MockState, type MockUser } from "./backend";
 
 export const U_ADMIN = "01JUSERADMIN0000000000000A";
 export const U_B = "01JUSEREMPLOYEE00000000000B";
@@ -112,6 +112,7 @@ export function baseState(): MockState {
     ],
     audit: [],
     codes: [],
+    shares: [],
   };
 }
 
@@ -191,6 +192,7 @@ export function scenario(id: string): Scenario {
       return adminScenario(id, s, base);
     default:
       if (id.startsWith("m3-")) return m3Scenario(id, s, base);
+      if (id.startsWith("m4-")) return m4Scenario(id, s, base);
       return base;
   }
 }
@@ -339,5 +341,73 @@ function m3Scenario(id: string, s: MockState, base: Scenario): Scenario {
       return { ...admin, hash: "#/settings" };
     default:
       return { ...admin, hash: "#/members" };
+  }
+}
+
+/** The share link token used by the M4 screenshots (the wireframes' example link). */
+export const M4_TOKEN = "Q7mK2xV9dL4rTn8YbH3uZc0WfA6sPjE1oGiXeNtRyUk";
+
+/**
+ * M4 screens (wireframes docs/wireframes/m4): the anonymous share page at /s/<token> (m4-30a ... m4-33b, the screenshot
+ * script opens /s/<token>?mock=<id>) and the admin share-page management (m4-20a, m4-26a ... m4-28b; dialogs are reached by
+ * clicking). Members B, C and D are on the page; E is disabled.
+ */
+function m4Scenario(id: string, s: MockState, base: Scenario): Scenario {
+  m3Scenario("m3-24a", s, base);
+  s.codes = [];
+  s.audit = [];
+  s.changeRequests = [];
+  s.reimbursements = [];
+  const e = (n: string, u: string, a: string, b: string) => entry("01JM4ENTRY" + n.padStart(16, "0"), u, "2026-12-" + a + "Z", "2026-12-" + b + "Z");
+  s.entries = [
+    e("1", U_B, "07T09:00:00", "07T17:00:00"), e("2", U_B, "08T09:00:00", "08T17:30:00"), e("3", U_B, "09T09:00:00", "09T13:00:00"), e("4", U_B, "09T14:00:00", "09T18:00:00"),
+    e("5", U_B, "10T09:00:00", "10T17:00:00"), e("6", U_B, "11T09:00:00", "11T17:00:00"), e("7", U_B, "11T22:00:00", "12T02:00:00"),
+    e("8", U_C, "07T09:00:00", "07T17:00:00"), e("9", U_C, "08T09:00:00", "08T15:00:00"), e("10", U_C, "10T09:30:00", "10T13:30:00"), e("11", U_C, "11T09:00:00", "11T12:30:00"),
+    e("12", U_D, "09T09:00:00", "09T17:00:00"), e("13", U_D, "10T09:00:00", "10T17:00:00"),
+  ];
+  const page = (over: Partial<MockShare> & Pick<MockShare, "id" | "title" | "userIds" | "from" | "to" | "expiresAt">): MockShare => ({
+    token: "tok" + over.id, revokedAt: null, revokedBy: null, createdBy: U_ADMIN, createdAt: "2026-12-06T11:40:00Z", lastAccessedAt: null, accessCount: 0, ...over,
+  });
+  s.shares = [
+    page({ id: "01JM4SHARE0000000000000001", token: M4_TOKEN, title: "12 月第 2 周工时", userIds: [U_B, U_C, U_D], from: "2026-12-07", to: "2026-12-13", expiresAt: "2027-01-12T11:40:00Z", accessCount: 7, lastAccessedAt: "2026-12-13T09:12:00Z" }),
+    page({ id: "01JM4SHARE0000000000000002", title: "11 月工时", userIds: [U_B, U_C], from: "2026-11-01", to: "2026-11-30", expiresAt: null, accessCount: 3, lastAccessedAt: "2026-12-02T16:20:00Z" }),
+    page({ id: "01JM4SHARE0000000000000003", title: "10 月工时", userIds: [U_B, U_C, U_D], from: "2026-10-01", to: "2026-10-31", expiresAt: "2026-11-30T11:40:00Z" }),
+    page({ id: "01JM4SHARE0000000000000004", title: "9 月试用期工时", userIds: [U_B, U_C], from: "2026-09-01", to: "2026-09-30", expiresAt: "2026-12-30T11:40:00Z", revokedAt: "2026-10-05T14:08:00Z", revokedBy: U_ADMIN, accessCount: 2, lastAccessedAt: "2026-10-04T10:15:00Z" }),
+  ];
+  const sc: Scenario = { ...base, meId: U_ADMIN, serverAt: "2026-12-13T11:00:30Z", hash: "" };
+  switch (id) {
+    case "m4-30b": {
+      const names = ["F", "G", "H", "J", "K"];
+      const ids: string[] = [U_B, U_C, U_D];
+      names.forEach((n, i) => {
+        const uid = "01JUSEREMPLOYEEM4" + n.padStart(8, "0");
+        ids.push(uid);
+        s.users.push({ id: uid, email: "member." + n.toLowerCase() + "@example.test", displayName: "成员 " + n, role: "employee", timezone: "Europe/London", status: "active", mfaEnrolled: false, createdAt: "2026-11-20T09:00:00Z" });
+        for (const d of ["07", "08", "09", "10", "11"]) if ((Number(d) + i) % 4 !== 0) s.entries.push(e(n + d, uid, d + "T09:00:00", d + "T17:30:00"));
+      });
+      s.shares[0].userIds = ids;
+      return { ...sc, hash: "" };
+    }
+    case "m4-31a":
+      return { ...sc, hash: "#u1" };
+    case "m4-32a":
+      s.entries = [];
+      return sc;
+    case "m4-32b":
+      s.entries = s.entries.filter((x) => x.userId !== U_D);
+      return { ...sc, hash: "#u3", serverAt: "2026-12-13T11:00:30Z" };
+    case "m4-33a":
+      s.shares = [];
+      return sc;
+    case "m4-33b":
+      return { ...sc, faults: [["GET /api/share/" + M4_TOKEN, { status: 429, code: "too_many_attempts", details: { retryAfterSeconds: 600 } }]] };
+    case "m4-26b":
+      s.shares = [];
+      return { ...sc, hash: "#/share-pages" };
+    case "m4-20a":
+      return { ...sc, hash: "#/members" };
+    default:
+      if (id.startsWith("m4-2")) return { ...sc, hash: "#/share-pages" };
+      return sc;
   }
 }

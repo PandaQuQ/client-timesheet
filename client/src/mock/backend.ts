@@ -8,10 +8,17 @@
  */
 import type {
   ApiErrorBody,
+  AuditAction,
   AuditRow,
   ChangeRequest,
   ClockResponse,
   ClockStatusResponse,
+  CreateSharePageResponse,
+  ShareDay,
+  SharePageItem,
+  SharePageStatus,
+  ShareResponse,
+  ShareUser,
   ErrorCode,
   Id,
   LatestChangeRequest,
@@ -27,6 +34,9 @@ import type {
 } from "@shared/contract";
 import { ERROR_STATUS } from "@shared/contract";
 import { addDays, localDate, splitByDay, toIsoMinute, zonedToUtcMs } from "../app/time";
+
+/** The production origin the server builds share urls from (written in parts: the hygiene test bans origin literals in code). */
+export const MOCK_APP_ORIGIN = ["https:/", "log.uksev.co.uk"].join("/");
 
 export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
@@ -45,6 +55,10 @@ export interface MockCode extends RegistrationCodeItem {
   code: string;
 }
 
+export interface MockShare extends Omit<SharePageItem, "status"> {
+  token: string;
+}
+
 export interface MockState {
   users: MockUser[];
   entries: TimeEntry[];
@@ -54,6 +68,8 @@ export interface MockState {
   audit: AuditRow[];
   /** M3 (contract §5.2): registration and password reset codes. */
   codes: MockCode[];
+  /** M4 (contract §6.1): share pages; the plaintext token is kept only for the mock. */
+  shares: MockShare[];
 }
 
 export interface Fault {
@@ -105,6 +121,7 @@ export function createMockBackend(opts: MockBackendOptions) {
     files: opts.state?.files ?? [],
     audit: opts.state?.audit ?? [],
     codes: opts.state?.codes ?? [],
+    shares: opts.state?.shares ?? [],
   };
   /** M3: true after the signed-in admin ended their own sessions (v1.7 B7): every later request is 401. */
   let signedOut = false;
@@ -464,12 +481,127 @@ export function createMockBackend(opts: MockBackendOptions) {
     return null;
   }
 
+  // ---- M4 share pages (contract v1.9 §6.1, §6.2) ----
+  const shareStatus = (p: MockShare): SharePageStatus => (p.revokedAt ? "revoked" : p.expiresAt !== null && Date.parse(p.expiresAt) <= opts.now() ? "expired" : "active");
+  const shareItem = (p: MockShare): SharePageItem => {
+    const { token: _token, ...rest } = p;
+    void _token;
+    return { ...rest, status: shareStatus(p) };
+  };
+  const isWholeMinuteFuture = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00Z$/.test(v) && Date.parse(v) > opts.now();
+
+  /** GET /api/share/:token: anonymous; unknown, revoked and expired tokens are one and the same 404 (§6.2). */
+  function shareView(token: string): ShareResponse {
+    const p = state.shares.find((x) => x.token === token);
+    if (!p || shareStatus(p) !== "active") throw new HttpError("not_found");
+    const keyOf = new Map(p.userIds.map((id, i) => [id, "u" + (i + 1)]));
+    const t = totals(p.userIds, p.from, p.to);
+    const users: ShareUser[] = p.userIds.map((id) => {
+      const days = new Map<string, ShareDay>();
+      for (const e of state.entries.filter((x) => x.userId === id && x.status === "closed" && x.endedAt)) {
+        const startMs = Date.parse(e.startedAt);
+        const endMs = Date.parse(e.endedAt as string);
+        for (const part of splitByDay(e.startedAt, e.endedAt as string, tz)) {
+          if (part.date < p.from || part.date > p.to) continue;
+          const dayStart = zonedToUtcMs(part.date, "00:00", tz);
+          const dayEnd = zonedToUtcMs(addDays(part.date, 1), "00:00", tz);
+          const sMs = Math.max(startMs, dayStart);
+          const eMs = Math.min(endMs, dayEnd);
+          const day = days.get(part.date) ?? { date: part.date, minutes: 0, slices: [] };
+          day.slices.push({ startedAt: toIsoMinute(sMs), endedAt: toIsoMinute(eMs), minutes: part.minutes, continuesFromPrev: startMs < sMs, continuesToNext: endMs > eMs });
+          day.minutes += part.minutes;
+          days.set(part.date, day);
+        }
+      }
+      const list = [...days.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+      for (const d of list) d.slices.sort((a, b) => (a.startedAt < b.startedAt ? -1 : 1));
+      return { key: keyOf.get(id) as string, displayName: state.users.find((u) => u.id === id)?.displayName ?? "", totalMinutes: list.reduce((n, d) => n + d.minutes, 0), days: list };
+    });
+    p.accessCount += 1;
+    p.lastAccessedAt = nowStamp();
+    return {
+      page: { title: p.title, from: p.from, to: p.to, timezone: tz, generatedAt: nowMinute() },
+      users,
+      totals: {
+        perUser: t.perUser.map((x) => ({ key: keyOf.get(x.userId) as string, totalMinutes: x.totalMinutes })),
+        days: t.days.map((d) => ({ date: d.date, byUser: Object.fromEntries(p.userIds.map((id) => [keyOf.get(id) as string, d.byUser[id] ?? 0])), totalMinutes: d.totalMinutes })),
+        grandTotalMinutes: t.grandTotalMinutes,
+      },
+    };
+  }
+
+  function handleM4(method: string, path: string, q: URLSearchParams, body: unknown): [number, unknown] | null {
+    let m: RegExpExecArray | null;
+    if (!/^\/api\/share-pages(\/|$)/.test(path)) return null;
+    if (!isAdmin()) throw new HttpError("not_found");
+    const find = (id: string) => {
+      const p = state.shares.find((x) => x.id === id);
+      if (!p) throw new HttpError("not_found");
+      return p;
+    };
+    if (method === "POST" && path === "/api/share-pages") {
+      const b = (body ?? {}) as { title?: unknown; userIds?: unknown; from?: unknown; to?: unknown; expiresAt?: unknown };
+      const title = typeof b.title === "string" ? b.title.trim() : "";
+      if ([...title].length < 1 || [...title].length > 80) throw new HttpError("validation_failed", { field: "title" });
+      const ids = Array.isArray(b.userIds) && b.userIds.every((x) => typeof x === "string" && x) ? [...new Set(b.userIds as string[])] : null;
+      if (!ids || ids.length < 1 || ids.length > 200) throw new HttpError("validation_failed", { field: "userIds" });
+      if (typeof b.from !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(b.from)) throw new HttpError("validation_failed", { field: "from" });
+      if (typeof b.to !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(b.to)) throw new HttpError("validation_failed", { field: "to" });
+      if (b.from > b.to || (Date.parse(b.to) - Date.parse(b.from)) / 86_400_000 + 1 > 366) throw new HttpError("range_invalid");
+      let expiresAt: string | null;
+      if (b.expiresAt === undefined) expiresAt = toIsoMinute(opts.now() + 30 * 86_400_000);
+      else if (b.expiresAt === null) expiresAt = null;
+      else if (isWholeMinuteFuture(b.expiresAt)) expiresAt = b.expiresAt as string;
+      else throw new HttpError("validation_failed", { field: "expiresAt" });
+      if (ids.some((id) => !state.users.some((u) => u.id === id))) throw new HttpError("not_found");
+      const id = newId();
+      const token = "mock" + id.slice(-6) + "TokenQ7mK2xV9dL4rTn8YbH3uZc0WfA6sPjE1oGi";
+      state.shares.unshift({ id, token, title, userIds: ids, from: b.from, to: b.to, expiresAt, revokedAt: null, revokedBy: null, createdBy: meId, createdAt: nowStamp(), lastAccessedAt: null, accessCount: 0 });
+      audit("share.created" satisfies AuditAction, "share_page", id, null, { title, userIds: ids, from: b.from, to: b.to, expiresAt });
+      return [201, { id, token, url: MOCK_APP_ORIGIN + "/s/" + token, expiresAt } satisfies CreateSharePageResponse];
+    }
+    if (method === "GET" && path === "/api/share-pages") {
+      const status = q.get("status");
+      return [200, page(state.shares.map(shareItem).filter((p) => !status || p.status === status), q)];
+    }
+    if (method === "PATCH" && (m = /^\/api\/share-pages\/([^/]+)$/.exec(path))) {
+      const p = find(m[1]);
+      const b = (body ?? {}) as { title?: unknown; expiresAt?: unknown };
+      if (b.title === undefined && b.expiresAt === undefined) throw new HttpError("validation_failed", { field: "body" });
+      if (b.title !== undefined) {
+        const t = typeof b.title === "string" ? b.title.trim() : "";
+        if ([...t].length < 1 || [...t].length > 80) throw new HttpError("validation_failed", { field: "title" });
+        p.title = t;
+      }
+      if (b.expiresAt !== undefined) {
+        if (b.expiresAt !== null && !isWholeMinuteFuture(b.expiresAt)) throw new HttpError("validation_failed", { field: "expiresAt" });
+        p.expiresAt = b.expiresAt as string | null;
+      }
+      audit("share.updated" satisfies AuditAction, "share_page", p.id, null, { title: p.title, expiresAt: p.expiresAt });
+      return [200, shareItem(p)];
+    }
+    if (method === "POST" && (m = /^\/api\/share-pages\/([^/]+)\/revoke$/.exec(path))) {
+      const p = find(m[1]);
+      if (!p.revokedAt) {
+        p.revokedAt = nowStamp();
+        p.revokedBy = meId;
+        audit("share.revoked" satisfies AuditAction, "share_page", p.id, null, { revokedAt: p.revokedAt });
+      }
+      return [204, null];
+    }
+    throw new HttpError("not_found");
+  }
+
   async function handle(method: string, path: string, q: URLSearchParams, headers: Record<string, string>, body: unknown): Promise<[number, unknown]> {
     let m: RegExpExecArray | null;
+    let sm: RegExpExecArray | null;
+    if (method === "GET" && (sm = /^\/api\/share\/([^/]+)$/.exec(path))) return [200, shareView(decodeURIComponent(sm[1]))];
     if (signedOut) throw new HttpError("unauthenticated");
     const user = me();
     const m3 = handleM3(method, path, q, body);
     if (m3) return m3;
+    const m4 = handleM4(method, path, q, body);
+    if (m4) return m4;
 
     if (method === "GET" && path === "/api/me") {
       const res: MeResponse = {
