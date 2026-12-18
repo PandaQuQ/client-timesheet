@@ -151,7 +151,7 @@ export function createChangeRequest(db: Db, nowMs: number, requesterId: string, 
   return findCr(db, id)!;
 }
 
-function pendingFor(db: Db, kind: TargetKind, id: string): boolean {
+export function pendingFor(db: Db, kind: TargetKind, id: string): boolean {
   return !!get(db, "SELECT 1 AS x FROM change_requests WHERE target_kind = ? AND target_id = ? AND status = 'pending'", kind, id);
 }
 

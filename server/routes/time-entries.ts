@@ -1,5 +1,6 @@
 import { Router } from "express";
-import type { TimeEntry } from "../../shared/contract";
+import type { AuditAction, TimeEntry } from "../../shared/contract";
+import { pendingFor } from "../change-requests/change-requests";
 import { tx } from "../db";
 import { authed, h } from "../http/context";
 import { ApiError, validationFailed } from "../http/errors";
@@ -32,6 +33,8 @@ import { parseReason } from "./admin-shared";
 import { audit } from "./shared";
 
 const STATUSES: EntryStatus[] = ["open", "closed", "void"];
+const SELF_VOID_WINDOW_MS = 15 * 60_000;
+const SELF_VOID_AUDIT: AuditAction = "time_entry.self_voided";
 
 /** Contract 5.3 (lists, detail) and the time-entry half of 5.6 (admin create, edit, void). */
 export function timeEntryRoutes(s: Services): Router {
@@ -55,6 +58,38 @@ export function timeEntryRoutes(s: Services): Router {
     const row = findEntry(s.db, String(req.params.id));
     if (!row || !canRead(user, row.user_id)) throw new ApiError("not_found");
     res.json(entryJson(s.db, row) satisfies TimeEntry);
+  }));
+
+  r.post("/time-entries/:id/self-void", session, h((req, res) => {
+    const { user } = authed(res);
+    const id = String(req.params.id);
+    // Contract v1.10 order: 404 (missing or not owner) -> 422 (body) -> 422 (already void) -> 409 version_conflict -> 409 change_request_pending -> 409 void_window_expired.
+    const existing = findEntry(s.db, id);
+    if (!existing || existing.user_id !== user.id) throw new ApiError("not_found");
+    const b = body<{ expectedVersion: number }>(req, res, {
+      expectedVersion: { type: "int", min: 1, max: Number.MAX_SAFE_INTEGER },
+    });
+    const out = tx(s.db, () => {
+      const row = findEntry(s.db, id);
+      if (!row || row.user_id !== user.id) throw new ApiError("not_found");
+      if (row.status === "void") throw validationFailed("status");
+      if (row.version !== b.expectedVersion) throw new ApiError("version_conflict");
+      if (pendingFor(s.db, "time_entry", row.id)) throw new ApiError("change_request_pending");
+      const now = s.now();
+      if (row.status === "closed" && now - Date.parse(row.ended_at!) > SELF_VOID_WINDOW_MS) {
+        throw new ApiError("void_window_expired");
+      }
+      const next = writeEntry(s.db, now, row, { ...valuesOf(row), status: "void" });
+      audit(s, res, {
+        action: SELF_VOID_AUDIT,
+        targetKind: "time_entry",
+        targetId: row.id,
+        before: entrySnapshot(row),
+        after: entrySnapshot(next),
+      });
+      return entryJson(s.db, next) satisfies TimeEntry;
+    });
+    res.json(out);
   }));
 
   r.post("/admin/time-entries", ...admin, h((req, res) => {

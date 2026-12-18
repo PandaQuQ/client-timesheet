@@ -34,6 +34,7 @@ const MESSAGES: Partial<Record<ServerErrorCode, string>> = {
   change_request_not_pending: "这个申请已经处理过了",
   target_changed: "记录在申请提交后已经变了",
   version_conflict: "记录已经被改过，请刷新后再试",
+  void_window_expired: "已超过 15 分钟，不能直接撤销",
   file_too_large: "文件超过 5 MiB",
   unsupported_file_type: "只支持 JPEG、PNG、WebP 和 PDF",
 };
