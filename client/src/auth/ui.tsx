@@ -1,8 +1,8 @@
 import { useId, type InputHTMLAttributes, type ReactNode } from "react";
 import { Icon } from "../components/Icon";
 
-/** Header with the brand only (no navigation) and the narrow column every auth screen sits in. */
-export function AuthShell({ children }: { children: ReactNode }) {
+/** Header with the brand only (no navigation). When split is set (login), desktop renders the UKSEV 5/7 poster split. */
+export function AuthShell({ split, children }: { split?: boolean; children: ReactNode }) {
   return (
     <>
       <header className="top">
@@ -10,7 +10,26 @@ export function AuthShell({ children }: { children: ReactNode }) {
           工时账本<small>团队版</small>
         </div>
       </header>
-      <main className="shell narrow">{children}</main>
+      {split ? (
+        <main className="login">
+          <aside className="panel" aria-hidden="true">
+            <div className="big-mark">
+              工时
+              <br />
+              账本
+            </div>
+            <div className="foot">
+              <span>团队版</span>
+              <span>伦敦时间</span>
+            </div>
+          </aside>
+          <div className="form-col">
+            <div className="form-wrap">{children}</div>
+          </div>
+        </main>
+      ) : (
+        <main className="shell narrow">{children}</main>
+      )}
     </>
   );
 }
@@ -40,13 +59,17 @@ export function Head({ title, lede }: { title: string; lede?: string }) {
   );
 }
 
-/** warn = the gold-edged default, info = quiet blue, bad = red. Errors are announced, the rest is polite. */
+/** warn = amber-edged default, info = teal-edged, bad = danger-edged. Smooth curtain reveal without page jump. */
 export function Notice({ tone = "warn", icon, children }: { tone?: "warn" | "info" | "bad"; icon?: "info" | "warn"; children: ReactNode }) {
   const glyph = icon ?? (tone === "bad" ? "warn" : "info");
   return (
-    <div className={tone === "warn" ? "notice" : "notice " + tone} role={tone === "bad" ? "alert" : "status"}>
-      <Icon name={glyph} size={16} />
-      <div>{children}</div>
+    <div className="notice-curtain">
+      <div className="notice-curtain-inner">
+        <div className={tone === "warn" ? "notice" : "notice " + tone} role={tone === "bad" ? "alert" : "status"}>
+          <Icon name={glyph} size={16} />
+          <div>{children}</div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -112,7 +135,7 @@ export function OtpField({
       <div className="otp">
         {[0, 1, 2, 3, 4, 5].map((i) => (
           <i key={i} className={i === value.length ? "cur" : ""} aria-hidden="true">
-            {value[i] ?? "\u00a0"}
+            {value[i] ?? " "}
           </i>
         ))}
         <input

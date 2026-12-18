@@ -100,7 +100,7 @@ export function LoginPage({ env }: { env: AuthEnv }) {
         }}
       />
     );
-  return <AuthShell>{body}</AuthShell>;
+  return <AuthShell split={step === "credentials" && !recovering}>{body}</AuthShell>;
 }
 
 function Credentials({
@@ -155,7 +155,7 @@ function Credentials({
         <Head title="登录" lede="用邮箱和密码登录。" />
       )}
       <form
-        className="card"
+        className="form"
         noValidate
         onSubmit={(e) => {
           e.preventDefault();
@@ -193,7 +193,7 @@ function Credentials({
         <TextField label="邮箱" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} value={email} onChange={setEmail} />
         <TextField label="密码" type="password" autoComplete="current-password" value={password} onChange={setPassword} />
         <Turnstile onToken={setToken} resetSignal={resetSignal} />
-        <button type="submit" className="btn block" disabled={!ready}>
+        <button type="submit" className="btn big block" disabled={!ready} aria-busy={busy || undefined}>
           登录
         </button>
         <p className="hintline">
