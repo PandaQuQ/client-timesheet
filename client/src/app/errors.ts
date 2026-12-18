@@ -31,6 +31,10 @@ export function pageErrorText(err: unknown): string | null {
       return APP_COPY.inReview;
     case "change_request_not_pending":
       return APP_COPY.crNotPending;
+    case "void_window_expired":
+      return APP_COPY.voidWindowExpired;
+    case "version_conflict":
+      return APP_COPY.versionConflict;
     case "file_too_large":
       return APP_COPY.fileTooLarge;
     case "unsupported_file_type":

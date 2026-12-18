@@ -87,6 +87,22 @@ export const APP_COPY = {
   categoryRequired: "请选类别。", // NEW
   idempotencyRequired: "没保存成功，请再试一次。",
   idempotencyReuse: "没保存成功，请刷新后再试。",
+  // v1.10: admin personal entry & self-void (34a-34c, 35a-35c, 36a-36c)
+  backToClock: "打卡",
+  myRecords: "我的记录",
+  myRecordsSub: "查看和修改自己的工时",
+  myReimbursements: "我的报销",
+  myReimbursementsSub: "提交和查看自己的报销",
+  adminRecordsLede: "点任意记录可直接修改。",
+  adminReimbursementLocked: "提交后不能自己改，需由其他管理员处理。",
+  adminSelfReimbursementNotice: "不能审批自己的报销，需由其他管理员处理。",
+  selfVoidOpen: "撤销这次打卡",
+  selfVoidOpenTitle: "撤销这次打卡？",
+  selfVoidAction: "撤销打卡",
+  selfVoidDone: "已撤销刚才的打卡。",
+  selfVoidClosedTitle: "撤销这条记录？",
+  voidWindowExpired: "已超过 15 分钟，不能直接撤销。请点「申请修改」提交作废申请。",
+  versionConflict: "这条记录刚刚被改动，已刷新。",
 } as const;
 
 /** "你在 12-12 18:40 撤回了这条记录的修改申请，记录保持原样。" (13f) */
@@ -145,4 +161,19 @@ export function sizeLabel(bytes: number): string {
 /** 17a detail: 「已附凭证（PDF，1.2 MB）」 from v1.5 receipt meta. */
 export function receiptLine(receipt: ReceiptMeta): string {
   return "已附凭证（" + (MIME_LABEL[receipt.mime] ?? "文件") + "，" + sizeLabel(receipt.sizeBytes) + "）";
+}
+
+/** v1.10 (35b): "09:00 开始的打卡会被作废，不计入工时。之后可以重新上班打卡。" */
+export function selfVoidOpenBody(startedAt: string, tz: string): string {
+  return hm(startedAt, tz) + " 开始的打卡会被作废，不计入工时。之后可以重新上班打卡。";
+}
+
+/** v1.10 (36a): "17:15 前可直接撤销（伦敦时间）" */
+export function selfVoidDeadlineLine(deadlineMs: number, tz: string): string {
+  return hm(deadlineMs, tz) + " 前可直接撤销（" + tzTimeLabel(tz) + "）";
+}
+
+/** v1.10 (36b, PM ruling: keep 「，共 8h」): "09:00 至 17:00，共 8h，会被作废，不计入工时。撤销后不能恢复。" */
+export function selfVoidClosedBody(range: string, duration: string | null): string {
+  return range + (duration ? "，共 " + duration : "") + "，会被作废，不计入工时。撤销后不能恢复。";
 }

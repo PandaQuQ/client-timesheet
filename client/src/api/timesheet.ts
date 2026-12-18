@@ -43,6 +43,7 @@ export function createTimesheetApi(api: ApiClient) {
     meTotals: (from: DateString, to: DateString) => api.get<UserTotals>("/api/me/totals", { query: { from, to } }),
     listEntries: (q: TimeEntryQuery = {}) => api.get<Paged<TimeEntry>>("/api/time-entries", { query: { ...q } }),
     getEntry: (id: Id) => api.get<TimeEntry>("/api/time-entries/" + seg(id)),
+    selfVoidEntry: (id: Id, expectedVersion: number) => api.post<TimeEntry>("/api/time-entries/" + seg(id) + "/self-void", { expectedVersion }),
     listReimbursements: (q: ReimbursementQuery = {}) => api.get<Paged<Reimbursement>>("/api/reimbursements", { query: { ...q } }),
     getReimbursement: (id: Id) => api.get<Reimbursement>("/api/reimbursements/" + seg(id)),
     createReimbursement: async (body: CreateReimbursementRequest) =>

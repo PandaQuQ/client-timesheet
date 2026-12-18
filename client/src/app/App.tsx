@@ -70,7 +70,7 @@ const EMPLOYEE_NAV = [
 ];
 /** Admin: 打卡 (10e), 成员 (24a/25a), 审批 (23a-d). Codes and share pages arrive with M3/M4. */
 const ADMIN_NAV = [
-  { href: "#/", label: "打卡", match: ["clock"] },
+  { href: "#/", label: "打卡", match: ["clock", "records", "record", "reimbursements", "reimbursementNew", "reimbursement"] },
   { href: "#/members", label: "成员", match: ["members", "member", "memberEntry", "memberManage", "codes", "settings", "sharePages"] },
   { href: "#/review", label: "审批", match: ["review"], badge: true },
 ];
@@ -97,9 +97,9 @@ export function Shell({ env, route }: { env: AppEnv; route: Route }) {
   else if (isAdmin && route.name === "settings") page = <SettingsPage />;
   else if (isAdmin && route.name === "sharePages") page = <SharePagesPage />;
   else if (isAdmin && route.name === "memberEntry") page = <EditEntry userId={route.userId} entryId={route.entryId} />;
-  else if (isAdmin) page = <ClockPage />;
   else if (route.name === "records") page = <RecordsPage />;
-  else if (route.name === "record") page = <RecordDetail id={route.id} />;
+  else if (route.name === "record")
+    page = isAdmin ? <EditEntry userId={env.me.user.id} entryId={route.id} backHref="#/records" backLabel={APP_COPY.myRecords} /> : <RecordDetail id={route.id} />;
   else if (route.name === "reimbursements") page = <ReimbursementsPage />;
   else if (route.name === "reimbursementNew") page = <ReimbursementNew />;
   else if (route.name === "reimbursement") page = <ReimbursementDetail id={route.id} />;
@@ -185,7 +185,7 @@ export function App({ deps }: { deps: AppDeps }) {
 
   const route = parseRoute(hash);
   // form pages (15a, and the admin edit form 25a/25b) show no bottom nav
-  const formPage = route.name === "reimbursementNew" || route.name === "memberEntry" || route.name === "settings";
+  const formPage = route.name === "reimbursementNew" || route.name === "memberEntry" || (me?.user.role === "admin" && route.name === "record") || route.name === "settings";
   const hasNav = !!me && !formPage;
   useEffect(() => {
     document.body.classList.toggle("has-nav", hasNav);
