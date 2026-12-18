@@ -1,4 +1,4 @@
-# client-timesheet 后端数据模型与 API 契约（v1.10）
+# client-timesheet 后端数据模型与 API 契约（v1.11）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
 状态：**v1.10**（v1.9 已随 #56 合入 main `7f55474`；v1.10 由 PM 2026-12-18 定，待 PM 审批。v1.9 起草时：待 PM 审批；在 v1.8 基础上为 M4 展示页只增不改补充审计 action、targetKind 和展示页规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
@@ -87,6 +87,30 @@
 1. **管理员的个人记录和报销**：管理员可以进入员工端的个人页面 `#/records` 和 `#/reimbursements`，也可以提交报销。后端不用改：`GET /api/time-entries`、`GET /api/time-entries/:id`、`GET /api/reimbursements`、`GET /api/reimbursements/:id`、`POST /api/reimbursements` 和 `POST /api/files` 的 Role 都是「会话」，管理员的 active 会话都能调；管理员看自己的记录或报销时带 `?userId=<自己的 id>`。管理员提交的报销归管理员自己，审批仍受 `403 self_approval_forbidden` 限制：管理员不能批准或驳回自己的报销。管理员看、改自己的工时记录仍走现有的管理员直接修改和作废（`PATCH /api/admin/time-entries/:id`、`POST /api/admin/time-entries/:id/void`）；管理员仍然不能发起修改申请（`POST /api/change-requests` 对管理员返回 `404 not_found`）。接口和字段都不变，只补充角色说明（见 §5.3、§5.4）。
 2. **自助撤销打卡**：新增 `POST /api/time-entries/:id/self-void`，员工或管理员一键把自己的工时记录置为 `void`（状态仍是现有的 `'void'`，不物理删除，不需要数据库迁移）。可以撤销的是：(a) 自己进行中（`open`）的记录，没有时间限制；或 (b) 自己已提交（`closed`）的记录，服务器当前时刻减 `endedAt` 不超过 15 分钟（正好 15 分钟算在内）。两种情况都要求这条记录上没有 pending 的修改申请。超过 15 分钟返回 `409 void_window_expired`，仍走修改申请。请求体 `{expectedVersion}`，版本不符返回 `409 version_conflict`。新增错误码只有 `void_window_expired`（409）；记录上有 pending 修改申请时沿用现有的 `409 change_request_pending`。新增审计 action `time_entry.self_voided`，`targetKind` 为 `time_entry`，`AUDIT_ACTIONS` 共 45 个（见 §5.3、§1.10、§5.6）。
 
+**v1.11 变更**（只增不改；个人偏好：登录状态超时时长 + 界面语言；PM 2026-12-18 定，Panda 要求每个用户都能设置登录超时、并能自选时长，从几小时到一个月，界面语言用 `zh-HK` 而不是 `zh-TW`）：
+1. **个人偏好，按用户保存**：每个用户（员工和管理员）各自设置自己的登录状态超时时长和界面语言，存在 `users` 表的新列里，不放管理员的账本设置（`GET/PATCH /api/admin/settings` 和 `settings` 表不变）。入口在个人账号页，员工和管理员都能进，不放仅管理员可见的 `#/settings`（见 §1.1、§5.1）。
+2. **数据库迁移 v4（一次迁表，v1.12 不再改表结构）**：`users` 新增两列：
+   - `session_timeout_hours INTEGER NULL CHECK (session_timeout_hours IS NULL OR (session_timeout_hours >= 1 AND session_timeout_hours <= 720))`：`NULL` 表示用角色默认值。
+   - `locale TEXT NOT NULL DEFAULT 'auto' CHECK (locale IN ('auto', 'zh-CN', 'zh-HK', 'en-GB', 'hi'))`。
+   已有用户迁移后两列分别为 `NULL` 和 `'auto'`，行为与现在相同（见 §1.1）。
+3. **登录状态超时时长 `sessionTimeoutHours`**：单个字段，取整数 `1..720`（单位小时，即 1 小时到 30 天），或 `null`（恢复角色默认值）。员工和管理员用同一个范围。界面提供快捷档 `4`、`12`、`24`、`168`、`720` 小时（4 小时 / 12 小时 / 24 小时 / 7 天 / 30 天），也允许在 `1..720` 内自定义小时数。
+   - 设为整数 `h`（`1..720`）时：空闲时长 = `h` 小时；绝对时长 = `min(720, max(h, 168))` 小时，即至少 7 天、最多 30 天。例如 `h = 4` 时空闲 4 小时、绝对 7 天；`h = 168` 时两者都是 7 天；`h = 720` 时两者都是 30 天。
+   - 为 `null` 时用角色默认值，与现在相同：管理员空闲 12 小时、绝对 7 天；员工空闲 7 天、绝对 30 天。
+   - 会话 cookie `__Host-sid` 的 `Max-Age` 等于生效的绝对时长。
+   - `mfa_pending` / `enroll_required` 半会话仍固定 10 分钟，不可设置。
+   - 生效：新登录（以及会话升级为 `active` 时）按用户当前的设置签发会话和 cookie `Max-Age`。已有会话在下一次请求时，按用户当前生效的空闲和绝对时长判断是否过期：绝对时长从会话成为 `active` 的时刻起算，空闲时长从 `last_seen_at` 起算；已超过的按现有规则返回 `401 unauthenticated`，需要重新登录。未过期时，续期（`touch`）按当前生效的空闲时长计算，且不超过当前生效的绝对到期时刻。保存设置时不撤销任何会话，也不把用户踢下线。
+   - 改角色：范围对两种角色相同，已存的 `session_timeout_hours` 在改角色后仍然有效，不清除、不改写；为 `NULL` 的用户改角色后按新角色的默认值（见 §5.2 改角色会撤销该用户全部会话，重新登录时按新角色默认值签发）。
+4. **界面语言 `locale`**：`'auto' | 'zh-CN' | 'zh-HK' | 'en-GB' | 'hi'`，默认 `'auto'`。v1.11 只保存和返回这个值；全站四语界面在 v1.12 实现。v1.12 的解析规则：
+   - 已登录用户的 `locale` 不是 `'auto'` 时，以服务器保存的 `locale` 为准。
+   - `locale` 为 `'auto'`，或未登录页（`/login`、`/register`、`/redeem`）和展示页 `/s/<token>`，按浏览器语言（请求的 `Accept-Language` 或 `navigator.languages`）匹配：`zh-HK`、`zh-MO`、`zh-TW`、`zh-Hant` 及它们的下级标签都映射到 `zh-HK`（香港繁體職場用語，不用台灣用語）；其他中文标签映射到 `zh-CN`；`en` 及其下级标签映射到 `en-GB`；`hi` 及其下级标签映射到 `hi`；都不匹配时回退 `zh-CN`。
+   - 未登录页和 `/s/<token>` 提供快捷语言切换。
+   - 语言选项固定用母语原名显示：`自动` / `简体中文` / `繁體中文` / `English` / `हिन्दी`。
+   - 四种语言的文案要符合各自语言环境，不用机器翻译：`zh-CN` 简体中文，`zh-HK` 香港繁體職場用語，`en-GB` 英式英语，`hi` 自然的印地语。
+5. **接口**：
+   - `GET /api/me` 的响应增加 `preferences: {sessionTimeoutHours: number | null, locale}`。后端实现 v1.11 后总是返回 `preferences`。`shared/contract.ts` 里 `MeResponse.preferences` 暂定为可选，这样后端实现之前现有的 `server/` 仍能通过类型检查。
+   - 新增 `PATCH /api/me/preferences`：员工和管理员的 active 会话都能调，需要 CSRF。请求体 `{sessionTimeoutHours?: number | null, locale?}`，两个字段都可选，但至少要有一个；请求体为 `{}` 或没有任何已知字段时返回 `422 validation_failed {field:'body'}`。`sessionTimeoutHours` 不是 `null` 也不是 `1..720` 的整数时返回 `422 validation_failed {field:'sessionTimeoutHours'}`；`locale` 不在上面五个值里时返回 `422 validation_failed {field:'locale'}`。提交的值与当前保存的值全部相同时返回 `200`，不写审计。成功返回 `200 {preferences}`，`preferences` 是保存后的值（见 §5.1）。
+6. **审计**：新增 `user.session_timeout_changed` 和 `user.locale_changed`，`targetKind` 为 `user`，`targetId` 为调用者自己的 id。`user.session_timeout_changed` 的 `before`/`after` 为 `{sessionTimeoutHours}` 的旧值和新值；`user.locale_changed` 的 `before`/`after` 为 `{locale}` 的旧值和新值。同一次 `PATCH /api/me/preferences` 同时改了超时和语言时，两条审计各写一条。两个 action 加入 `AUDIT_ACTIONS`，共 47 个。审计日志里的中文名：`user.session_timeout_changed` 为「修改登录超时」，`user.locale_changed` 为「切换界面语言」（UI 定）（见 §1.10、§5.6）。
+
 ## 0. 已定事项与约定
 
 | 项 | 定案 |
@@ -132,6 +156,8 @@
 | mfa_required | INTEGER | NOT NULL，0/1；admin 恒为 1（由应用保证，CHECK (role<>'admin' OR mfa_required=1)） |
 | created_at / updated_at | TEXT | NOT NULL |
 | created_via_code_id | TEXT | FK registration_codes.id，可空（bootstrap 也走注册码，故通常非空） |
+| session_timeout_hours | INTEGER | **v1.11 新增**（迁移 v4）。可空，CHECK (`session_timeout_hours IS NULL OR (session_timeout_hours >= 1 AND session_timeout_hours <= 720)`)；NULL 表示用角色默认值。个人登录状态超时时长，单位小时（见 v1.11 第 3 项） |
+| locale | TEXT | **v1.11 新增**（迁移 v4）。NOT NULL，默认 `'auto'`，CHECK IN (`'auto', 'zh-CN', 'zh-HK', 'en-GB', 'hi'`)。个人界面语言（见 v1.11 第 4 项） |
 索引：UNIQUE(email)；**v1.1 新增** UNIQUE(display_name_norm)；(role,status)（查最后管理员）。**不做物理删除**，只停用。
 
 ### 1.2 `sessions`
@@ -275,6 +301,7 @@
 | 报销 | `reimbursement.submitted/approved/rejected/admin_edited` |
 | 展示链接 | `share.created`、`share.revoked`、`share.updated` |
 | 设置 | `settings.ledger_timezone_changed` |
+| 个人偏好（**v1.11**） | `user.session_timeout_changed`、`user.locale_changed`（`target_kind` 为 `user`，`target_id` 为调用者自己的 id） |
 
 **v1.6**：`settings.ledger_timezone_changed` 的 `before`/`after` 为 `{ledgerTimezone}` 的旧值和新值（规范化后的名字）；新值和当前值相同时不写。该 action 加入 v1.5 第 12 项的 `action` 枚举和 `AUDIT_ACTIONS`。**v1.7（B1）**：这一形状不变。**v1.7（B2）**：`POST /api/users/:id/mfa/reset` 的目标本来没有任何二步时，不写 `mfa.reset_by_admin`（见 §5.2）。**v1.8**：`settings.ledger_timezone_changed` 的 `target_kind` 为 `settings`，`target_id` 为 `ledger_timezone`；审计日志的 `targetKind` 取值因此包括 `settings`。命令行 `reset-mfa`（`actor_kind = cli`）的审计规则与 HTTP 的 B2 相同：目标本来没有任何二步时不写 `mfa.reset_by_admin`；`user.sessions_revoked` 只在实际撤销了至少一个会话时写，一个会话都没有撤销时不写。**v1.9**：`share.created`、`share.updated`、`share.revoked` 加入 v1.5 第 12 项的 `action` 枚举和 `AUDIT_ACTIONS`，共 44 个；它们的 `target_kind` 为 `share_page`，`target_id` 为展示页 id。审计行不包含 token。
 
@@ -392,8 +419,9 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 | POST /api/auth/password | 会话 | `{currentPassword, newPassword}` | `204`，撤销其他会话 |
 | POST /api/auth/password/reset | — | `{code, newPassword, turnstileToken}` | `204`；`invalid_code` |
 | GET /api/auth/session | 会话（`mfa_pending`、`enroll_required`、`active`） | — | **v1.3 新增**。`{state:'mfa_pending'|'enroll_required'|'active', methods, csrfToken}`。`methods` 在 `mfa_pending` 时是可用的二步方式（同登录响应），其他状态为 `[]`。不含任何用户资料。没有会话、会话过期或被撤销：`401 unauthenticated`。用途：刷新页面后恢复登录进度（包括 CSRF token）。GET 不需要 CSRF |
-| GET /api/me | 会话 | — | **v1.3 说明**：仍只接受 `active` 会话，`mfa_pending` / `enroll_required` 继续返回 `403 mfa_required`。`{user:{id,email,displayName,role,timezone}, csrfToken, mfa:{required,enrolled,methods}, onboarding:{mfaDone, hasClockedIn}, ledgerTimezone}` |
+| GET /api/me | 会话 | — | **v1.3 说明**：仍只接受 `active` 会话，`mfa_pending` / `enroll_required` 继续返回 `403 mfa_required`。`{user:{id,email,displayName,role,timezone}, csrfToken, mfa:{required,enrolled,methods}, onboarding:{mfaDone, hasClockedIn}, ledgerTimezone}`。**v1.11**：响应增加 `preferences:{sessionTimeoutHours, locale}`（见 v1.11 第 5 项） |
 | PATCH /api/me | 会话 | `{displayName?, timezone?}` | 更新后的 user；**v1.1** `409 display_name_taken` |
+| PATCH /api/me/preferences（**v1.11**） | 会话（员工或管理员，只能改自己的） | `{sessionTimeoutHours?: number, locale?}`（`sessionTimeoutHours` 可为 `null`） | `200 {preferences}`，`preferences` = `{sessionTimeoutHours, locale}`；`422 validation_failed`（见 v1.11 第 5 项） |
 
 ### 5.2 成员与注册码（M1）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |

@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v1.10 (docs/contract.md, sha256 prefix b7c587ebf9e9).
+ * TypeScript types for the backend contract v1.11 (docs/contract.md, sha256 prefix cc1707e47f07).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -359,6 +359,40 @@ export interface MeResponse {
   mfa: { required: boolean; enrolled: boolean; methods: MfaMethod[] };
   onboarding: { mfaDone: boolean; hasClockedIn: boolean };
   ledgerTimezone: string;
+  /** v1.11: always present once the backend implements v1.11; optional here so current server code still typechecks. */
+  preferences?: UserPreferences;
+}
+
+// ---------- v1.11 user preferences (session timeout + locale) ----------
+/** v1.11: users.locale. 'auto' follows the browser language (resolved in v1.12). */
+export const USER_LOCALES = ["auto", "zh-CN", "zh-HK", "en-GB", "hi"] as const;
+export type UserLocale = (typeof USER_LOCALES)[number];
+export const DEFAULT_USER_LOCALE: UserLocale = "auto";
+/** v1.12: the languages the UI is rendered in, after resolving 'auto'. */
+export const RESOLVED_LOCALES = ["zh-CN", "zh-HK", "en-GB", "hi"] as const;
+export type ResolvedLocale = (typeof RESOLVED_LOCALES)[number];
+export const FALLBACK_LOCALE: ResolvedLocale = "zh-CN";
+
+/** v1.11: sessionTimeoutHours is a whole number of hours in [MIN, MAX], or null for the role default. */
+export const SESSION_TIMEOUT_MIN_HOURS = 1;
+export const SESSION_TIMEOUT_MAX_HOURS = 720;
+/** v1.11: quick choices in the UI: 4 h, 12 h, 24 h, 7 d, 30 d. Custom values within the range are allowed too. */
+export const SESSION_TIMEOUT_PRESET_HOURS = [4, 12, 24, 168, 720] as const;
+/** v1.11: when set to h hours, absolute lifetime = min(720, max(h, 168)) hours. */
+export const SESSION_ABSOLUTE_MIN_HOURS = 168;
+
+/** v1.11: GET /api/me preferences and PATCH /api/me/preferences response preferences. Stored values; null = role default. */
+export interface UserPreferences {
+  sessionTimeoutHours: number | null;
+  locale: UserLocale;
+}
+/** v1.11: PATCH /api/me/preferences. At least one field is required. */
+export interface PatchMePreferencesRequest {
+  sessionTimeoutHours?: number | null;
+  locale?: UserLocale;
+}
+export interface PatchMePreferencesResponse {
+  preferences: UserPreferences;
 }
 export interface PatchMeRequest {
   displayName?: string;
@@ -727,5 +761,8 @@ export const AUDIT_ACTIONS = [
   "share.created",
   "share.updated",
   "share.revoked",
+  // user preferences (v1.11): targetKind user, targetId = caller id; before/after {sessionTimeoutHours} / {locale}
+  "user.session_timeout_changed",
+  "user.locale_changed",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
