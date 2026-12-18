@@ -69,3 +69,13 @@ body.public .top { max-width: 920px; }
 .dialog .actions.end .copywrap { align-items: stretch; }
 .tag.cont { margin-left: 6px; padding: 0 8px; }
 .list > li .dbar.full { grid-column: 1 / -1; }
+
+/* 27b (UI review 2026-12-18): the sheet title sits outside the scrolling form, so validation errors never scroll it away,
+   and the form scrolls on its own so the bottom buttons stay reachable. */
+.dialog:has(> .share-form) { display: flex; flex-direction: column; overflow: hidden; }
+/* Fields scroll in their own area; the action row sits below it, never over the fields. */
+.dialog:has(> .share-form) > .share-form { display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
+.dialog:has(> .share-form) .share-form-body { display: grid; gap: 16px; overflow-y: auto; min-height: 0; padding: 2px; margin: -2px; }
+.dialog:has(> .share-form) > .share-form > .actions.end { flex: none; padding-top: 4px; }
+/* 26b: the empty-state 「新建展示页」 button. */
+.empty .empty-cta { margin-top: 8px; }

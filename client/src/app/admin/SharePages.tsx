@@ -7,7 +7,7 @@ import { hm, localDate, mdLabel, stampLabel, toIsoMinute, zonedToUtcMs } from ".
 import { tzDisplayName, tzTimeLabel } from "../tz";
 import { Back, FieldMessage, LoadError, Loading, Notice, Sheet, Tag, type Tone } from "../ui";
 import { expiredLine, openedLine, rangeLine, revokedLine, revokeTitle, SHARE_COPY as C, validUntilLine } from "../../share/copy";
-import { Chips, ConfirmSheet, CopyButton, Lines, PanelSheet, Seg } from "./m3ui";
+import { Chips, ConfirmSheet, CopyButton, Lines, PanelSheet, Seg, Svg } from "./m3ui";
 import { dedupeIds, expiresAtOk, expiryAfterDays, SHARE_DEFAULT_EXPIRY_DAYS, titleOk, userIdsOk } from "./shareRules";
 
 export const sharePagesHref = "#/share-pages";
@@ -73,6 +73,7 @@ export function SharePagesPage() {
     }
   };
 
+  const listEmpty = filter === "all" && items !== null && items.length === 0 && !error;
   const names = new Map(users.map((u) => [u.id, u.displayName]));
   const tz = env.tz;
   const tzLabel = tzTimeLabel(tz);
@@ -111,6 +112,8 @@ export function SharePagesPage() {
       )}
       <div className="head row">
         <h1>{C.listTitle}</h1>
+        {/* Empty list (26b): the only 「新建展示页」 is inside the empty card (PM 2026-12-18). */}
+        {!listEmpty && (
         <button
           type="button"
           className="btn sm"
@@ -121,6 +124,7 @@ export function SharePagesPage() {
         >
           {C.create}
         </button>
+        )}
       </div>
       <p className="lede">{C.listLine}</p>
       {!(filter === "all" && items?.length === 0 && !error) && <Chips<Filter> label={C.listTitle} value={filter} options={FILTERS} onChange={setFilter} />}
@@ -133,6 +137,18 @@ export function SharePagesPage() {
           <div className="empty">
             <h2>{C.emptyList}</h2>
             {filter === "all" && <p className="muted">{C.emptyListLine}</p>}
+            {filter === "all" && (
+              <button
+                type="button"
+                className="btn sm empty-cta"
+                onClick={() => {
+                  setNotice(null);
+                  setSheet({ kind: "create" });
+                }}
+              >
+                {C.create}
+              </button>
+            )}
           </div>
         </section>
       ) : (
@@ -233,7 +249,9 @@ export function SharePagesPage() {
 function Check({ on, onToggle, children, disabled }: { on: boolean; onToggle(): void; children: React.ReactNode; disabled?: boolean }) {
   return (
     <button type="button" role="checkbox" aria-checked={on} className={on ? "chk on" : "chk"} onClick={onToggle} disabled={disabled}>
-      <span className="box" aria-hidden="true" />
+      <span className="box" aria-hidden="true">
+        {on && <Svg d="M5 12.5l4.5 4.5L19 7.5" size={14} />}
+      </span>
       {children}
     </button>
   );
@@ -319,17 +337,18 @@ function CreateShareSheet({ users, onClose }: { users: UserSummary[]; onClose():
 
   return (
     <Sheet label={C.create} onClose={onClose}>
+      <div className="sheet-title">
+        <h2>{C.create}</h2>
+      </div>
       <form
-        className="sheet-form"
+        className="sheet-form share-form"
         noValidate
         onSubmit={(e) => {
           e.preventDefault();
           void submit();
         }}
       >
-        <div className="sheet-title">
-          <h2>{C.create}</h2>
-        </div>
+        <div className="share-form-body">
         <div className={errs.title ? "fld err" : "fld"}>
           <label htmlFor="sp-title">{C.title}</label>
           <input id="sp-title" value={title} onChange={(e) => setTitle(e.target.value)} aria-invalid={errs.title ? true : undefined} aria-describedby="sp-title-note" />
@@ -375,6 +394,7 @@ function CreateShareSheet({ users, onClose }: { users: UserSummary[]; onClose():
             <b>{error}</b>
           </Notice>
         )}
+        </div>
         <div className="actions end">
           <button type="button" className="btn ghost" onClick={onClose}>
             {C.cancel}
@@ -414,6 +434,7 @@ function ShareCopyButton({ text }: { text: string }) {
           );
         }}
       >
+        {state === "done" && <Svg d="M5 12.5l4.5 4.5L19 7.5" />}
         {state === "done" ? C.copied : C.copyLink}
       </button>
       <span className="sr-only" role="status">
@@ -475,17 +496,18 @@ function EditShareSheet({ page, onClose }: { page: SharePageItem; onClose(): voi
     page.expiresAt === null ? C.never : (page.status === "expired" ? expiredLine : validUntilLine)(stampLabel(page.expiresAt, env.tz), tzTimeLabel(env.tz));
   return (
     <Sheet label={C.editTitle} onClose={onClose}>
+      <div className="sheet-title">
+        <h2>{C.editTitle}</h2>
+      </div>
       <form
-        className="sheet-form"
+        className="sheet-form share-form"
         noValidate
         onSubmit={(e) => {
           e.preventDefault();
           void submit();
         }}
       >
-        <div className="sheet-title">
-          <h2>{C.editTitle}</h2>
-        </div>
+        <div className="share-form-body">
         <div className={errs.title ? "fld err" : "fld"}>
           <label htmlFor="se-title">{C.title}</label>
           <input id="se-title" value={title} onChange={(e) => setTitle(e.target.value)} aria-invalid={errs.title ? true : undefined} />
@@ -509,6 +531,7 @@ function EditShareSheet({ page, onClose }: { page: SharePageItem; onClose(): voi
             <b>{error}</b>
           </Notice>
         )}
+        </div>
         <div className="actions end">
           <button type="button" className="btn ghost" onClick={onClose}>
             {C.cancel}
