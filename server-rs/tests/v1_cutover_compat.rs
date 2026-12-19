@@ -635,3 +635,131 @@ fn turnstile_fail_closed_and_success_with_mock_siteverify() {
     );
     assert_eq!(r_ok.status, 200);
 }
+
+#[test]
+fn time_entries_one_open_excludes_void_entries_on_import_and_runtime() {
+    let tmp = unique_dir("one-open-void");
+    let v1_db = tmp.join("v1.db");
+    let ledger_dir = tmp.join("ledger");
+
+    // Build a v1.15 SQLite DB where the same user has TWO void entries with ended_at IS NULL
+    // plus ONE live open entry with ended_at IS NULL.
+    let py = r#"
+import sqlite3, sys
+conn = sqlite3.connect(sys.argv[1])
+conn.executescript("""
+CREATE TABLE users (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  role TEXT NOT NULL,
+  status TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE time_entries (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  ended_at TEXT,
+  status TEXT NOT NULL,
+  source TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+INSERT INTO users VALUES ('u1','u1@example.com','hash','U1','employee','active','2026-12-01T00:00:00Z');
+INSERT INTO time_entries VALUES ('te-void-1','u1','2026-12-01T08:00:00Z',NULL,'void','clock','2026-12-01T08:00:00Z','2026-12-01T08:05:00Z');
+INSERT INTO time_entries VALUES ('te-void-2','u1','2026-12-02T08:00:00Z',NULL,'void','clock','2026-12-02T08:00:00Z','2026-12-02T08:05:00Z');
+INSERT INTO time_entries VALUES ('te-open-1','u1','2026-12-03T08:00:00Z',NULL,'open','clock','2026-12-03T08:00:00Z','2026-12-03T08:00:00Z');
+""")
+conn.commit()
+conn.close()
+"#;
+    let status = Command::new("python3")
+        .arg("-c")
+        .arg(py)
+        .arg(&v1_db)
+        .status()
+        .expect("python3 must run");
+    assert!(status.success());
+
+    let bin = env!("CARGO_BIN_EXE_timesheet-server");
+    let imp = Command::new(bin)
+        .arg("sqlite-import")
+        .arg(&v1_db)
+        .arg(&ledger_dir)
+        .output()
+        .unwrap();
+    assert!(
+        imp.status.success(),
+        "sqlite-import must allow void+open NULL ended_at entries: {}",
+        String::from_utf8_lossy(&imp.stderr)
+    );
+
+    let ver = Command::new(bin)
+        .arg("verify")
+        .arg(&ledger_dir)
+        .output()
+        .unwrap();
+    assert!(
+        ver.status.success(),
+        "verify failed: {}",
+        String::from_utf8_lossy(&ver.stderr)
+    );
+
+    // Runtime check: a second live open entry for u1 must be rejected,
+    // then voiding te-open-1 (setting deleted_at) must allow a new live open entry.
+    let mut store = ledger_store::LedgerStore::open(&ledger_dir).unwrap();
+    timesheet_server::schema::register_all_tables(&mut store).unwrap();
+
+    let mut dup_open = ledger_store::Row::new();
+    dup_open.insert("id".into(), ledger_store::Value::Text("te-open-dup".into()));
+    dup_open.insert("user_id".into(), ledger_store::Value::Text("u1".into()));
+    dup_open.insert(
+        "started_at".into(),
+        ledger_store::Value::Text("2026-12-03T09:00:00Z".into()),
+    );
+    dup_open.insert("ended_at".into(), ledger_store::Value::Null);
+    dup_open.insert("deleted_at".into(), ledger_store::Value::Null);
+    dup_open.insert("status".into(), ledger_store::Value::Text("open".into()));
+    {
+        let mut tx = store.begin_write();
+        assert!(
+            tx.put_row("time_entries", dup_open).is_err(),
+            "second live open entry for same user must fail time_entries_one_open"
+        );
+    }
+
+    // Soft-delete te-open-1 by setting deleted_at.
+    let mut existing = store
+        .get_row("time_entries", &[ledger_store::Value::Text("te-open-1".into())])
+        .unwrap()
+        .expect("te-open-1 must exist");
+    existing.insert(
+        "deleted_at".into(),
+        ledger_store::Value::Text("2026-12-03T08:30:00Z".into()),
+    );
+    existing.insert("status".into(), ledger_store::Value::Text("void".into()));
+    {
+        let mut tx = store.begin_write();
+        tx.put_row("time_entries", existing).unwrap();
+        tx.commit().unwrap();
+    }
+
+    // Now inserting a fresh live open entry for u1 must succeed.
+    let mut next_open = ledger_store::Row::new();
+    next_open.insert("id".into(), ledger_store::Value::Text("te-open-2".into()));
+    next_open.insert("user_id".into(), ledger_store::Value::Text("u1".into()));
+    next_open.insert(
+        "started_at".into(),
+        ledger_store::Value::Text("2026-12-03T09:00:00Z".into()),
+    );
+    next_open.insert("ended_at".into(), ledger_store::Value::Null);
+    next_open.insert("deleted_at".into(), ledger_store::Value::Null);
+    next_open.insert("status".into(), ledger_store::Value::Text("open".into()));
+    {
+        let mut tx = store.begin_write();
+        tx.put_row("time_entries", next_open).unwrap();
+        tx.commit().unwrap();
+    }
+}

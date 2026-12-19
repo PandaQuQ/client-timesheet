@@ -89,13 +89,16 @@ pub fn register_all_tables(store: &mut LedgerStore) -> Result<()> {
             .with_secondary_index("pm_user_idx", vec!["user_id".into()], None),
     )?;
 
-    // 8. time_entries (partial unique: at most one open entry per user)
+    // 8. time_entries (partial unique: at most one live open entry per user)
     store.register_table(
         TableSchema::new("time_entries", vec!["id".into()])
             .with_unique_index(
                 "time_entries_one_open",
                 vec!["user_id".into()],
-                Some(Predicate::IsNull("ended_at".into())),
+                Some(Predicate::And(vec![
+                    Predicate::IsNull("ended_at".into()),
+                    Predicate::IsNull("deleted_at".into()),
+                ])),
             )
             .with_secondary_index(
                 "time_entries_user_start",
