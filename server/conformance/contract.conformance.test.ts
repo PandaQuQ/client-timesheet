@@ -62,6 +62,10 @@ test("conformance: full black-box v1.15 HTTP contract across all domains", async
     const cfg = await anon.get("/api/config");
     assert.equal(cfg.status, 200);
     assert.equal(typeof cfg.body.appName, "string");
+    assert.ok(
+      cfg.body.appDownloadUrl === null ||
+        (typeof cfg.body.appDownloadUrl === "string" && cfg.body.appDownloadUrl.startsWith("https://")),
+    );
     assert.equal(cfg.headers.get("x-content-type-options"), "nosniff");
     assert.equal(cfg.headers.get("cache-control"), "no-store");
 

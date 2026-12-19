@@ -40,6 +40,7 @@ export function testConfig(over: Partial<AppConfig> = {}): AppConfig {
     csrfHmacKey: Buffer.alloc(32, 7),
     totpEncKey: Buffer.alloc(32, 9),
     turnstileSiteKey: "site-key-public",
+    appDownloadUrl: null,
     turnstileSecret: "turnstile-secret-test",
     webauthnRpId: "ts.example.test",
     webauthnOrigin: TEST_ORIGIN,

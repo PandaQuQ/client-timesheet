@@ -33,7 +33,11 @@ export function meRoutes(s: Services): Router {
 
   /** Public values only (contract 5.1). The Turnstile secret never leaves the server. */
   r.get("/config", (_req, res) => {
-    const out: PublicConfig = { turnstileSiteKey: s.config.turnstileSiteKey, appName: s.config.appName };
+    const out: PublicConfig = {
+      turnstileSiteKey: s.config.turnstileSiteKey,
+      appName: s.config.appName,
+      appDownloadUrl: s.config.appDownloadUrl,
+    };
     res.json(out);
   });
 

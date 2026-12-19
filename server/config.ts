@@ -20,6 +20,8 @@ export interface AppConfig {
   /** 32-byte AES-256-GCM key for TOTP secrets. */
   totpEncKey: Buffer;
   turnstileSiteKey: string;
+  /** Optional HTTPS URL for v2.0 native mobile app download; invalid/non-HTTPS values resolve to null. */
+  appDownloadUrl: string | null;
   /** Hostname of appOrigin (no port); Turnstile siteverify hostname must equal it. */
   appHost: string;
   /** Server only. Never logged, never returned. null = Turnstile always fails (fail closed). */
@@ -92,6 +94,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, warn: (msg: str
     csrfHmacKey: Buffer.from(csrf),
     totpEncKey: parseKey32("TOTP_ENC_KEY", need("TOTP_ENC_KEY", () => randomBytes(32).toString("hex"))),
     turnstileSiteKey: env.TURNSTILE_SITE_KEY?.trim() ?? "",
+    appDownloadUrl: parseAppDownloadUrl(env.APP_DOWNLOAD_URL),
     turnstileSecret: env.TURNSTILE_SECRET?.trim() || null,
     webauthnRpId,
     webauthnOrigin,
@@ -100,4 +103,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, warn: (msg: str
     trustedProxies: parseTrustedProxies(env.TRUSTED_PROXIES),
     argon2: DEFAULT_ARGON2,
   };
+}
+
+/** Allow only clean https:// URLs (no userinfo, whitespace, or control chars); anything else becomes null. */
+export function parseAppDownloadUrl(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\s\x00-\x1f\x7f]/.test(trimmed)) return null;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== "https:" || !u.hostname || u.username || u.password) return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
 }

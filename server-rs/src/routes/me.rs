@@ -20,6 +20,13 @@ pub fn get_config(state: &AppState) -> Response {
         &JsonValue::obj(vec![
             ("turnstileSiteKey", JsonValue::from(state.config.turnstile_site_key.clone())),
             ("appName", JsonValue::from(state.config.app_name.clone())),
+            (
+                "appDownloadUrl",
+                match &state.config.app_download_url {
+                    Some(u) => JsonValue::from(u.clone()),
+                    None => JsonValue::Null,
+                },
+            ),
         ]),
     )
 }
