@@ -1,4 +1,4 @@
-# client-timesheet 后端数据模型与 API 契约（v1.13）
+# client-timesheet 后端数据模型与 API 契约（v1.15）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
 状态：**v1.10**（v1.9 已随 #56 合入 main `7f55474`；v1.10 由 PM 2026-12-18 定，待 PM 审批。v1.9 起草时：待 PM 审批；在 v1.8 基础上为 M4 展示页只增不改补充审计 action、targetKind 和展示页规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
@@ -173,6 +173,59 @@
    - 公开展示页 `GET /api/share/:token` 的响应新增 `page.projects: {name}[]`（所选项目的名字，用于页头），每个 slice 新增 `projectName: string | null`。不返回项目 id。`projectIds` 不为空时，只有 `project_id` 在所选项目里的记录计入汇总、slice 和 `GET /api/share/:token/photos/:photoId` 的范围；`project_id` 为 `NULL` 的历史记录不计入。响应仍然没有任何金额、邮箱、真实用户 ID、备注。
 7. **审计**：新增 `project.created`（「新建项目」）、`project.updated`（「修改项目」）、`project.archived`（「归档项目」）、`project.restored`（「恢复项目」）、`project.members_updated`（「调整项目成员」），`target_kind` 为 `project`，`target_id` 为项目 id。`before`/`after`：创建为 `after {name, description, memberIds}`；修改为改动的 `name`/`description`；归档和恢复为 `{status}`；调整成员为 `{memberIds}`。`AUDIT_ACTIONS` 从 48 个增加到 53 个。审计日志的 `targetKind` 取值因此增加 `project`。
 8. **新错误码**：`403 project_not_assigned`、`409 project_archived`、`409 project_name_taken`。
+
+**v1.15 变更**（注册码 / 重置码的重新生成与删除，账号软删除，码与账号状态联动；PM 2026-12-19 定，来自 Panda 的要求：过期的码应该允许重新生成或删除，并联动账号管理，账号已停用或已删除时要有对应显示和对应操作按钮）：
+1. **数据库迁移 v7**（v1.13 的迁移是 v6）：
+   - `users.status` 的 CHECK 从 `IN ('active','disabled')` 扩为 `IN ('active','disabled','deleted')`；新增 `deleted_at TEXT NULL`，`status = 'deleted'` 时写入删除时间，其余为 `NULL`。
+   - 邮箱唯一：去掉 `email` 上的全表 UNIQUE，改为部分唯一索引 `CREATE UNIQUE INDEX users_email_live ON users(email COLLATE NOCASE) WHERE status <> 'deleted'`。已删除账号的邮箱仍保存在该行里，管理员记录可读；同一个邮箱可以重新注册，新账号是新的一行、新的 id。
+   - 显示名唯一：去掉 `display_name_norm` 上的全表 UNIQUE，改为 `CREATE UNIQUE INDEX users_display_name_norm_live ON users(display_name_norm) WHERE status <> 'deleted'`。已删除账号不再占用显示名；未删除的账号（含已停用）之间仍不能重名。`409 display_name_taken` 的判断，以及注册码 `presetDisplayName` 的重名判断，都只看未删除的账号。
+   - SQLite 不能直接去掉建表时的列级 UNIQUE，所以迁移 v7 按迁移 v5 重建 `time_entries` 的写法重建 `users`：建新表、复制全部行、删旧表、改名、重建索引 `(role,status)`、`(created_at, id)` 和上面两个部分唯一索引。其他表对 `users(id)` 的外键不变；迁移结束前必须通过 `PRAGMA foreign_key_check`。现有数据不变、不丢。
+   - 用户行不物理删除，其他表对用户的引用（工时、报销、展示页、注册码、审计）都保留。
+2. **删除账号（软删除）**：新增 `DELETE /api/users/:id`（仅 admin，员工调用返回 `404 not_found`）。路径风格与现有的 `PATCH /api/users/:id` 一致。成功返回 `204`，与现有的 `POST /api/users/:id/mfa/reset`、`POST /api/users/:id/sessions/revoke` 一致。
+   - 目标不存在：`404 not_found`。
+   - 目标是调用者自己：`409 cannot_delete_self`。管理员不能删除自己。
+   - 目标已是 `deleted`：`409 user_deleted`，不写审计。重复删除不作为幂等成功。
+   - 删除后会让 active 管理员数变成 0：`409 last_admin`。
+   - 判断顺序：会话与权限 → `404 not_found` → `409 cannot_delete_self` → `409 user_deleted` → `409 last_admin`。检查与写入在同一个 `BEGIN IMMEDIATE` 事务内。
+   - 副作用（同一事务）：`status = 'deleted'`，`deleted_at` 为当前时间，`updated_at` 同步更新；删除该用户的全部会话行（该用户之后的请求返回 `401 unauthenticated`）；撤销以该用户为目标、仍为 `active` 的重置码（`kind = 'password_reset'`），每撤销一个写一条 `regcode.revoked`（`details.kind = 'password_reset'`，带 `target_user_id`）。
+   - 该用户的工时、报销、展示页成员关系和审计日志不动，继续显示该用户的 `displayName`。进行中（open）的打卡、待处理的修改申请和报销与停用时一样保留，由管理员处理。项目派遣关系保留；已删除账号不能登录，所以不影响使用。
+   - 写审计 `user.deleted`，`target_kind` 为 `user`，`target_id` 为该用户 id，`before` 为 `{status}`（删除前的状态），`after` 为 `{status:'deleted', deletedAt}`。
+3. **已删除账号的限制**：
+   - 不能登录：登录和重置密码时按邮箱查找账号，只在 `status <> 'deleted'` 的行里找。已删除账号的邮箱和密码按账号不存在处理，返回与现有登录失败相同的 `401 invalid_credentials`，不透露账号已删除。
+   - 不能重新启用或修改：对已删除账号调用 `PATCH /api/users/:id`（包括 `status:'active'`、改角色、改显示名）返回 `409 user_deleted`，不修改任何字段，不写审计。`PATCH` 的 `status` 仍只接受 `'active'` 或 `'disabled'`，不能通过 `PATCH` 把账号设为 `deleted`。
+   - 不能签发重置码：对已删除账号调用 `POST /api/users/:id/password-reset-code` 返回 `409 user_deleted`。
+   - 对已删除账号调用 `POST /api/users/:id/mfa/reset` 或 `POST /api/users/:id/sessions/revoke` 返回 `409 user_deleted`。
+   - 已停用账号的重置码：现有规则不变，`POST /api/users/:id/password-reset-code` 对已停用成员返回 `422 validation_failed {field:'status'}`。因此已停用和已删除的账号都不能签发重置码（PM 2026-12-19 定）。
+   - CLI `reset-mfa --email <e>` 按邮箱只找 `status <> 'deleted'` 的账号。
+4. **成员列表筛选**：`GET /api/users` 的 `status` 新增取值 `deleted` 和 `all`。
+   - 不带 `status`：返回未删除的成员（`active` 和 `disabled`），与现有行为相同，已删除成员不出现在默认列表里。
+   - `status=active` 或 `status=disabled`：与现有行为相同。
+   - `status=deleted`：只返回已删除成员。
+   - `status=all`：返回全部成员，包括已删除成员。
+   - 其他值返回 `422 validation_failed {field:'status'}`。`role` 筛选可以和 `status` 同时使用。
+   - `UserSummary` 新增 `deletedAt`（UTC ISO-8601，已删除时为删除时间，否则 `null`）；`status` 可为 `'deleted'`。`GET /api/users` 的列表项和 `PATCH /api/users/:id` 的响应都带。`shared/contract.ts` 里 `deletedAt` 暂定为可选字段，v1.15 后端实现之前现有代码仍能通过类型检查。
+5. **删除过期或已撤销的码**：新增 `DELETE /api/registration-codes/:id`（仅 admin，员工调用返回 `404 not_found`），注册码和重置码共用，路径风格与撤销接口 `POST /api/registration-codes/:id/revoke` 一致。成功返回 `204`，与撤销接口一致。
+   - 只允许删除推导状态为 `expired` 或 `revoked` 的码。
+   - 状态为 `active`（要先撤销）或 `used`（保留注册和重置的来源记录）的码返回 `409 code_not_deletable`，不删除，不写审计。
+   - 码不存在或已被删除：`404 not_found`。
+   - 先写审计 `regcode.deleted`，再删除该行，两者在同一事务内。审计行永久保留。`target_kind` 为 `registration_code`，`target_id` 为码 id；`details.kind` 必填（`signup` / `password_reset`），重置码另写 `target_user_id`；`before` 为 `{kind, status, expiresAt}`，`after` 为 `null`。审计不含明文码和 `code_hash`。
+   - 删除只移除列表里的这一行，不影响任何账号。
+6. **重新生成**：不新增接口，复用现有的生成接口。
+   - 注册码：`POST /api/registration-codes`，前端带原码的 `presetRole`、`presetDisplayName` 和 `note`。
+   - 重置码：`POST /api/users/:id/password-reset-code`，`:id` 为原码的 `targetUserId`。
+   - 重新生成不会自动删除或撤销原码；原码如果是 `expired` 或 `revoked`，管理员可以另外删除。签发新的重置码时，仍按 v1.3 撤销该用户旧的有效重置码。
+   - 注册码的 `presetDisplayName` 如果已被未删除的账号使用，仍返回 `409 display_name_taken`。
+   - 重置码的目标账号已删除：`409 user_deleted`；已停用：`422 validation_failed {field:'status'}`（见第 3 项）。
+7. **码与账号状态联动**：`GET /api/registration-codes` 的列表项新增以下字段，由服务端联表 `users` 得出：
+   - `targetUserStatus: 'active' | 'disabled' | 'deleted' | null`：重置码目标账号（`targetUserId`）的当前状态；注册码为 `null`。
+   - `targetUserDisplayName: string | null`：重置码目标账号的当前显示名；注册码为 `null`。
+   - `usedByStatus: 'active' | 'disabled' | 'deleted' | null`：用掉这个码的账号（`usedBy`）的当前状态；未使用的码为 `null`。
+   - `usedByDisplayName: string | null`：用掉这个码的账号的当前显示名；未使用的码为 `null`。
+   - `usedBy` 本身就是使用者的用户 id，前端可以直接跳到成员页或启用该账号，不另加 `usedByUserId`。
+   - 这些字段在 `shared/contract.ts` 里暂定为可选字段，v1.15 后端实现之前现有代码仍能通过类型检查。现有的 `targetUserId`、`usedBy` 不变。
+   - 前端据此显示：关联账号 `disabled` 时标「账号已停用」，并给「去成员页」「启用账号」；关联账号 `deleted` 时标「账号已删除」。`used` 的注册码，即使关联账号已删除，也只给「重新生成」，不给「删除」（PM 2026-12-19 定）。重置码的关联账号已删除时不给「重新生成」。
+8. **审计**：新增 `user.deleted`（「删除账号」）和 `regcode.deleted`（「删除过期码」）。`AUDIT_ACTIONS` 从 53 个增加到 55 个。审计日志的 `targetKind` 取值不变。
+9. **新错误码**：`409 cannot_delete_self`、`409 user_deleted`、`409 code_not_deletable`。
 
 ## 0. 已定事项与约定
 
