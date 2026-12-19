@@ -1,5 +1,5 @@
 /**
- * Localized names for all 55 audit-log actions (zh-CN, zh-HK, en-GB, hi).
+ * Localized names for all 59 audit-log actions (zh-CN, zh-HK, en-GB, hi).
  * Typed by AuditAction so any new contract value without a translation fails typecheck.
  */
 import { AUDIT_ACTIONS, type AuditAction, type ResolvedLocale } from "@shared/contract";
@@ -61,6 +61,10 @@ const ZH_CN: Record<AuditAction, string> = {
   "share.revoked": "撤销展示页",
   "user.session_timeout_changed": "修改登录超时",
   "user.locale_changed": "切换界面语言",
+  "position.created": "新建职位",
+  "position.updated": "修改职位",
+  "position.archived": "归档职位",
+  "position.restored": "恢复职位",
 };
 
 const ZH_HK: Record<AuditAction, string> = {
@@ -119,6 +123,10 @@ const ZH_HK: Record<AuditAction, string> = {
   "share.revoked": "撤銷展示頁",
   "user.session_timeout_changed": "修改登入狀態逾時",
   "user.locale_changed": "切換介面語言",
+  "position.created": "新增職位",
+  "position.updated": "修改職位",
+  "position.archived": "封存職位",
+  "position.restored": "還原職位",
 };
 
 const EN_GB: Record<AuditAction, string> = {
@@ -177,6 +185,10 @@ const EN_GB: Record<AuditAction, string> = {
   "share.revoked": "Revoked share page",
   "user.session_timeout_changed": "Changed session timeout",
   "user.locale_changed": "Changed language",
+  "position.created": "Created position",
+  "position.updated": "Updated position",
+  "position.archived": "Archived position",
+  "position.restored": "Restored position",
 };
 
 const HI: Record<AuditAction, string> = {
@@ -235,6 +247,10 @@ const HI: Record<AuditAction, string> = {
   "share.revoked": "साझा पृष्ठ रद्द किया",
   "user.session_timeout_changed": "सत्र समय-सीमा बदली",
   "user.locale_changed": "भाषा बदली",
+  "position.created": "पद बनाया",
+  "position.updated": "पद बदला",
+  "position.archived": "पद संग्रहित किया",
+  "position.restored": "पद बहाल किया",
 };
 
 export const AUDIT_ACTION_LABELS_BY_LOCALE: Record<ResolvedLocale, Record<AuditAction, string>> = {

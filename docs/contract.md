@@ -1,4 +1,4 @@
-# client-timesheet 后端数据模型与 API 契约（v1.15）
+# client-timesheet 后端数据模型与 API 契约（v2.1）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
 状态：**v1.10**（v1.9 已随 #56 合入 main `7f55474`；v1.10 由 PM 2026-12-18 定，待 PM 审批。v1.9 起草时：待 PM 审批；在 v1.8 基础上为 M4 展示页只增不改补充审计 action、targetKind 和展示页规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
@@ -226,6 +226,43 @@
    - 前端据此显示：关联账号 `disabled` 时标「账号已停用」，并给「去成员页」「启用账号」；关联账号 `deleted` 时标「账号已删除」。`used` 的注册码，即使关联账号已删除，也只给「重新生成」，不给「删除」（PM 2026-12-19 定）。重置码的关联账号已删除时不给「重新生成」。
 8. **审计**：新增 `user.deleted`（「删除账号」）和 `regcode.deleted`（「删除过期码」）。`AUDIT_ACTIONS` 从 53 个增加到 55 个。审计日志的 `targetKind` 取值不变。
 9. **新错误码**：`409 cannot_delete_self`、`409 user_deleted`、`409 code_not_deletable`。
+
+**v2.1 变更**（自定义成员职位 + 充电 / 加油报销必传图片；只增不改，PM 2026-12-19 拍板）：
+1. **数据库与迁移 v8（`positions` 表与成员/注册码关联）**：
+   - 新增 `positions` 表：
+     - `id` TEXT PK（ULID，26 字符）
+     - `code` TEXT NULL UNIQUE（预置职位稳定标识，自定义职位为 `NULL`）
+     - `name` TEXT NOT NULL（1..60 字符，trim 后非空；兜底显示名）
+     - `name_norm` TEXT NOT NULL UNIQUE（应用计算 `NFKC(trim(name)).toLowerCase()`；重名返 `409 position_name_taken`）
+     - `name_i18n_json` TEXT NULL（JSON 对象 `Partial<Record<ResolvedLocale, string>>`，可选多语言覆盖，缺省回退 `name`）
+     - `allow_charging_fuel` INTEGER NOT NULL DEFAULT 0 CHECK (`allow_charging_fuel IN (0, 1)`)（`1` 表示特殊种类，解锁 `charging_fuel` 报销类别）
+     - `status` TEXT NOT NULL DEFAULT `'active'` CHECK (`status IN ('active', 'archived')`)
+     - `created_at`、`updated_at` TEXT NOT NULL（UTC ISO-8601）
+   - 启动/迁移幂等预置 3 条默认职位（按 `code` 判重，管理员编辑后不覆盖）：
+     - `driver_safety`（`allow_charging_fuel = 1`）：`zh-CN`「司机 / 安全员」、`zh-HK`「司機 / 安全員」、`en-GB`「Driver / Safety Officer」、`hi`「ड्राइवर / सुरक्षा अधिकारी」
+     - `test_engineer`（`allow_charging_fuel = 0`）：`zh-CN`「测试工程师」、`zh-HK`「測試工程師」、`en-GB`「Test Engineer」、`hi`「टेस्ट इंजीनियर」
+     - `field_app_engineer`（`allow_charging_fuel = 0`）：`zh-CN`「前方应用工程师」、`zh-HK`「前線應用工程師」、`en-GB`「Field Application Engineer」、`hi`「फील्ड एप्लिकेशन इंजीनियर」
+   - `users` 新增 `position_id TEXT NULL REFERENCES positions(id)`；现有老账号默认 `NULL`（未分配职位时不可报销 `charging_fuel`）。
+   - `registration_codes` 新增 `preset_position_id TEXT NULL REFERENCES positions(id)`；注册码兑换建号时自动写入 `users.position_id`。
+   - `reimbursements.category` 的 CHECK 约束扩充为 `IN ('transport','meals','lodging','supplies','other','charging_fuel')`（SQLite 需重建表或新库/迁移 v8 直接扩充，`ledger-store` 同步允许 `'charging_fuel'`）。
+2. **职位管理接口（仅管理员可用，员工调用返 `404`）**：
+   - `GET /api/admin/positions`（可选 `?status=active|archived|all`，默认 `all`）：返回 `200 {positions: Position[]}`，按 `status ASC, created_at ASC` 排序。
+   - `POST /api/admin/positions`：`{name, nameI18n?, allowChargingFuel?}` → `201 {position: Position}`；`name_norm` 冲突返 `409 position_name_taken`。写审计 `position.created`。
+   - `PATCH /api/admin/positions/:id`：`{name?, nameI18n?, allowChargingFuel?, status?: 'active' | 'archived'}` → `200 {position: Position}`；`name_norm` 冲突返 `409 position_name_taken`。归档不破坏已有成员引用，但不可再分配给新成员或新注册码。写审计 `position.updated` / `position.archived` / `position.restored`。
+   - `PATCH /api/users/:id` 新增可选 `positionId?: Id | null`：传不存在 id 返 `422 validation_failed {field:'positionId'}`；传已归档职位（且与该用户当前 `position_id` 不同）返 `409 position_archived`。写审计 `user.profile_updated`。
+   - `POST /api/registration-codes` 新增可选 `presetPositionId?: Id | null`（仅 `signup` 码）：已归档职位返 `409 position_archived`，不存在返 `422 validation_failed {field:'presetPositionId'}`。
+3. **用户信息与注册码响应联动**：
+   - `SessionUser`（`GET /api/me`、`POST /api/auth/register`）与 `UserSummary`（`GET /api/users`、`PATCH /api/users/:id`）新增可选字段 `positionId?: Id | null` 与 `position?: PositionBrief | null`（`{id, name, nameI18n, allowChargingFuel}`），前端无需再额外拉取职位接口即可判断报销权限。
+   - `RegistrationCodeItem` 新增可选字段 `presetPositionId?: Id | null`、`presetPositionName?: string | null`。
+4. **充电 / 加油报销（`charging_fuel`）服务端强校验**：
+   - `ReimbursementCategory` 新增 `'charging_fuel'`（`zh-CN`「充电 / 加油」、`zh-HK`「充電 / 入油」、`en-GB`「Charging / Fuel」、`hi`「चार्जिंग / ईंधन」）。
+   - 在 `POST /api/reimbursements`、`POST /api/change-requests`（`targetKind='reimbursement'`，`proposedDiff.category === 'charging_fuel'`）以及 `PATCH /api/admin/reimbursements/:id` 中，当目标类别为 `'charging_fuel'` 时服务端必须同时校验：
+     1. 报销所属成员当前的职位存在且 `allow_charging_fuel = 1`，否则返 `403 position_reimbursement_not_allowed`；
+     2. 必须附带 `receiptFileId`（不可为空或 `null`），且该文件经服务端魔数识别的 `mime` 必须为图片（`image/jpeg`、`image/png`、`image/webp`），缺图或传 PDF 均返 `422 validation_failed {field:'receiptFileId'}`。
+   - 公开展示页 `/s/<token>` 不变：仍零金额、零报销、零职位信息。
+5. **审计与新错误码**：
+   - 新增 4 个审计 action：`position.created`（「新建职位」）、`position.updated`（「修改职位」）、`position.archived`（「归档职位」）、`position.restored`（「恢复职位」），`target_kind` 为 `position`；`AUDIT_ACTIONS` 从 55 个增加到 59 个。
+   - 新增错误码：`409 position_name_taken`、`409 position_archived`、`403 position_reimbursement_not_allowed`。
 
 ## 0. 已定事项与约定
 
