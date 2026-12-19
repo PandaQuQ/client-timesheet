@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { TimeEntry, UserSummary } from "@shared/contract";
 import { ApiError } from "../../api/errors";
 import { APP_COPY, splitNote } from "../copy";
 import { serverToday, useEnv } from "../env";
 import { pageErrorText } from "../errors";
 import { entrySplit } from "../RecordsPage";
-import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, weekStart } from "../time";
+import { dayLabel, fmtMinutes, hm, localDate, rangeLabel } from "../time";
 import { Back, entryTag, LoadError, Loading, Notice, Tag } from "../ui";
+import { CustomRangeFields } from "../CustomRangeFields";
+import { presetRange, RANGE_COPY, validateRange, type DateRange, type HistoryRange } from "../historyRange";
 import { ADMIN_COPY } from "./copy";
 import { M3_COPY } from "./m3copy";
 import { Chips } from "./m3ui";
@@ -14,34 +16,37 @@ import { memberEntryHref } from "./ReviewPage";
 
 export const memberHref = (userId: string) => "#/members/" + encodeURIComponent(userId);
 
-type Range = "week" | "lastWeek" | "month";
-function rangeOf(r: Range, today: string): { from: string; to: string } {
-  if (r === "month") {
-    const from = today.slice(0, 8) + "01";
-    const next = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 1));
-    return { from, to: addDays(next.toISOString().slice(0, 10), -1) };
-  }
-  const ws = weekStart(today);
-  const from = r === "week" ? ws : addDays(ws, -7);
-  return { from, to: addDays(from, 6) };
-}
+type Range = Exclude<HistoryRange, "all">;
+const rangeOf = (r: Range, today: string): DateRange => presetRange(r, today) ?? presetRange("week", today)!;
+
+const byNewest = (a: TimeEntry, b: TimeEntry) => (a.startedAt < b.startedAt ? 1 : -1);
 
 /** 24a: one member's hours, every closed entry editable (25a). Void entries are hidden (contract v1.4 list default). */
 export function MemberHours({ userId }: { userId: string }) {
   const env = useEnv();
   const [range, setRange] = useState<Range>("week");
+  /** Applied range: preset of the selected chip, or the last valid custom range. */
+  const [applied, setApplied] = useState<DateRange>(() => rangeOf("week", serverToday(env)));
+  const [draft, setDraft] = useState<DateRange>(applied);
+  const [hint, setHint] = useState<string | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [moreBusy, setMoreBusy] = useState(false);
+  const [moreError, setMoreError] = useState<string | null>(null);
+  const seq = useRef(0);
   const [data, setData] = useState<{ user: UserSummary | null; entries: TimeEntry[]; total: number; from: string; to: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** 422 {field:'userIds'} on the totals call: "gone" (unknown id) or "generic" (empty value). Calm notice, never a toast. */
   const [totalsNotice, setTotalsNotice] = useState<"gone" | "generic" | null>(null);
 
   const load = useCallback(async () => {
+    const mine = ++seq.current;
     setError(null);
     setTotalsNotice(null);
-    const { from, to } = rangeOf(range, serverToday(env));
+    setMoreError(null);
+    const { from, to } = applied;
     try {
       const [users, list] = await Promise.all([env.admin.users(), env.admin.entries(userId, from, to)]);
-      const entries = list.items.filter((e) => e.status !== "void").sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
+      const entries = list.items.filter((e) => e.status !== "void").sort(byNewest);
       const user = users.items.find((u) => u.id === userId) ?? null;
       let total: number;
       try {
@@ -49,7 +54,7 @@ export function MemberHours({ userId }: { userId: string }) {
       } catch (e) {
         if (!(e instanceof ApiError && e.is("validation_failed") && e.details?.field === "userIds")) {
           const t = pageErrorText(e);
-          if (t) setError(t);
+          if (t && mine === seq.current) setError(t);
           return;
         }
         // The server does not tell empty apart from unknown, so decide from what this page sent and knows:
@@ -57,15 +62,57 @@ export function MemberHours({ userId }: { userId: string }) {
         setTotalsNotice(!userId || user ? "generic" : "gone");
         total = entries.reduce((n, x) => n + (x.durationMinutes ?? 0), 0);
       }
+      if (mine !== seq.current) return;
+      setNextCursor(list.nextCursor);
       setData({ user, entries, total, from, to });
     } catch (e) {
       const t = pageErrorText(e);
-      if (t) setError(t);
+      if (t && mine === seq.current) setError(t);
     }
-  }, [env, userId, range]);
+  }, [env, userId, applied]);
   useEffect(() => {
     void load();
   }, [load]);
+
+  const applyCustom = (r: DateRange) => {
+    const problem = validateRange(r.from, r.to);
+    setHint(problem);
+    if (!problem) setApplied((a) => (a.from === r.from && a.to === r.to ? a : r));
+  };
+  const pickRange = (r: Range) => {
+    setRange(r);
+    setHint(null);
+    if (r === "custom") {
+      // Pre-fill with the range currently shown.
+      setDraft(applied);
+      return;
+    }
+    setApplied(rangeOf(r, serverToday(env)));
+  };
+  const changeDraft = (patch: Partial<DateRange>) => {
+    const next = { ...draft, ...patch };
+    setDraft(next);
+    applyCustom(next);
+  };
+
+  const loadMore = async () => {
+    if (!nextCursor || moreBusy || !data) return;
+    const mine = seq.current;
+    setMoreBusy(true);
+    setMoreError(null);
+    try {
+      const list = await env.admin.entries(userId, data.from, data.to, nextCursor);
+      if (mine !== seq.current) return;
+      const seen = new Set(data.entries.map((e) => e.id));
+      const added = list.items.filter((e) => e.status !== "void" && !seen.has(e.id));
+      setData({ ...data, entries: [...data.entries, ...added].sort(byNewest) });
+      setNextCursor(list.nextCursor);
+    } catch (e) {
+      if (mine === seq.current && pageErrorText(e)) setMoreError(APP_COPY.generic);
+    } finally {
+      setMoreBusy(false);
+    }
+  };
 
   const name = data?.user?.displayName ?? "";
   const off = data?.user?.status === "disabled";
@@ -87,15 +134,27 @@ export function MemberHours({ userId }: { userId: string }) {
         </Notice>
       )}
       <Chips<Range>
-        label="时间范围"
+        label={RANGE_COPY.rangeLabel}
         value={range}
-        onChange={setRange}
+        onChange={pickRange}
         options={[
           ["week", ADMIN_COPY.thisWeek],
           ["lastWeek", ADMIN_COPY.lastWeek],
           ["month", ADMIN_COPY.thisMonth],
+          ["lastMonth", RANGE_COPY.lastMonth],
+          ["custom", RANGE_COPY.custom],
         ] as const}
       />
+      {range === "custom" && (
+        <CustomRangeFields
+          from={draft.from}
+          to={draft.to}
+          hint={hint}
+          onFrom={(v) => changeDraft({ from: v })}
+          onTo={(v) => changeDraft({ to: v })}
+          onApply={() => applyCustom(draft)}
+        />
+      )}
       {error ? (
         <LoadError text={error} onRetry={() => void load()} />
       ) : !data ? (
@@ -153,6 +212,18 @@ export function MemberHours({ userId }: { userId: string }) {
             </ul>
           )}
         </div>
+        {nextCursor && (
+          <div className="load-more">
+            <button type="button" className="btn ghost" disabled={moreBusy} aria-busy={moreBusy || undefined} onClick={() => void loadMore()}>
+              {RANGE_COPY.loadMore}
+            </button>
+          </div>
+        )}
+        {moreError && (
+          <Notice>
+            <span>{moreError}</span>
+          </Notice>
+        )}
         </>
       )}
     </main>

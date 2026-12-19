@@ -62,8 +62,8 @@ export function createAdminApi(api: ApiClient) {
     approve: async (id: Id, body: ReviewRequest = {}) => unwrapChangeRequest(await api.post<ChangeRequestResponse>("/api/change-requests/" + seg(id) + "/approve", body)),
     reject: async (id: Id, body: ReviewRequest) => unwrapChangeRequest(await api.post<ChangeRequestResponse>("/api/change-requests/" + seg(id) + "/reject", body)),
     /** v1.4: void entries are excluded unless status 'void' is passed (admin lists too). */
-    entries: (userId: Id, from: DateString, to: DateString) =>
-      api.get<Paged<TimeEntry>>("/api/time-entries", { query: { userId, from, to, limit: 200 } }),
+    entries: (userId: Id, from: DateString, to: DateString, cursor?: string) =>
+      api.get<Paged<TimeEntry>>("/api/time-entries", { query: { userId, from, to, limit: 200, cursor } }),
     patchEntry: (id: Id, body: AdminPatchTimeEntryRequest) => api.patch<TimeEntry>("/api/admin/time-entries/" + seg(id), body),
     auditLog: (q: AuditQuery) => api.get<Paged<AuditRow>>("/api/admin/audit-log", { query: { ...q } }),
     /** Never sends an empty \`?userIds=\`: no ids (null or []) means "all", so the param is omitted. Ids are de-duplicated and capped at 200. */

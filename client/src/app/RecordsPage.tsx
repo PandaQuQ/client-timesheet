@@ -1,5 +1,5 @@
 import { Chips } from "./admin/m3ui";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeRequest, TimeEntry, UserTotals } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { APP_COPY, selfVoidClosedBody, selfVoidDeadlineLine, splitDetail, splitNote, withdrawnLine } from "./copy";
@@ -8,6 +8,16 @@ import { serverNowMs, useEnv, useTick } from "./env";
 import { isRedirecting, pageErrorText } from "./errors";
 import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, splitByDay, stampLabel, weekStart } from "./time";
 import { Back, Diff, entryTag, LoadError, Loading, Notice, Sheet, SplitIcon, Tag, UndoIcon } from "./ui";
+import { CustomRangeFields } from "./CustomRangeFields";
+import { serverToday } from "./env";
+import {
+  clampTotalsWindow,
+  presetRange,
+  RANGE_COPY,
+  validateRange,
+  type DateRange,
+  type HistoryRange,
+} from "./historyRange";
 
 type Filter = "all" | "pending" | "rejected";
 
@@ -32,26 +42,128 @@ export function RecordsPage() {
   const [totals, setTotals] = useState<UserTotals | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
+  /** Date range filter: 全部 (default, no from/to, same as before) or a preset / custom range. */
+  const [range, setRange] = useState<HistoryRange>("all");
+  const [applied, setApplied] = useState<DateRange | null>(null);
+  const [draft, setDraft] = useState<DateRange>(() => presetRange("month", serverToday(env))!);
+  const [hint, setHint] = useState<string | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [moreBusy, setMoreBusy] = useState(false);
+  const [moreError, setMoreError] = useState<string | null>(null);
+  /** Totals window actually requested, so week totals outside it (全部 spanning > 366 days) are hidden, not shown as 0h. */
+  const [totalsWindow, setTotalsWindow] = useState<DateRange | null>(null);
+  const seq = useRef(0);
+
+  const scope = isAdmin ? { userId: env.me.user.id } : {};
+
+  const loadTotals = async (items: TimeEntry[], sel: DateRange | null): Promise<{ totals: UserTotals | null; window: DateRange | null }> => {
+    if (sel) return { totals: await env.ts.meTotals(sel.from, sel.to), window: sel };
+    if (!items.length) return { totals: null, window: null };
+    const from = weekStart(localDate(items[items.length - 1].startedAt, env.tz));
+    const to = addDays(weekStart(localDate(items[0].startedAt, env.tz)), 6);
+    const w = clampTotalsWindow(from, to);
+    return { totals: await env.ts.meTotals(w.from, w.to), window: w };
+  };
 
   const load = useCallback(async () => {
+    const mine = ++seq.current;
     setError(null);
+    setMoreError(null);
     try {
-      const page = await env.ts.listEntries({ limit: 200, ...(isAdmin ? { userId: env.me.user.id } : {}) });
+      const page = await env.ts.listEntries({ limit: 200, ...(applied ?? {}), ...(isAdmin ? { userId: env.me.user.id } : {}) });
       const items = page.items.filter(visible);
+      const t = await loadTotals(items, applied);
+      if (mine !== seq.current) return;
       setEntries(items);
-      if (items.length) {
-        const from = weekStart(localDate(items[items.length - 1].startedAt, env.tz));
-        const to = addDays(weekStart(localDate(items[0].startedAt, env.tz)), 6);
-        setTotals(await env.ts.meTotals(from, to));
-      }
+      setNextCursor(page.nextCursor);
+      if (t.totals || !applied) setTotals(t.totals ?? (items.length ? null : totals));
+      setTotalsWindow(t.window);
     } catch (e) {
       const t = pageErrorText(e);
-      if (t) setError(t);
+      if (t && mine === seq.current) setError(t);
     }
-  }, [env, isAdmin]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [env, isAdmin, applied]);
   useEffect(() => {
     void load();
   }, [load]);
+
+  const applyCustom = (r: DateRange) => {
+    const problem = validateRange(r.from, r.to);
+    setHint(problem);
+    if (!problem) setApplied((a) => (a && a.from === r.from && a.to === r.to ? a : r));
+  };
+  const pickRange = (r: HistoryRange) => {
+    setRange(r);
+    setHint(null);
+    if (r === "custom") {
+      // Pre-fill with the range currently shown (本月 when coming from 全部) and show it right away.
+      const d = applied ?? presetRange("month", serverToday(env))!;
+      setDraft(d);
+      applyCustom(d);
+      return;
+    }
+    setApplied(presetRange(r, serverToday(env)));
+  };
+  const changeDraft = (patch: Partial<DateRange>) => {
+    const next = { ...draft, ...patch };
+    setDraft(next);
+    applyCustom(next);
+  };
+
+  const loadMore = async () => {
+    if (!nextCursor || moreBusy || !entries) return;
+    const mine = seq.current;
+    setMoreBusy(true);
+    setMoreError(null);
+    try {
+      const page = await env.ts.listEntries({ limit: 200, cursor: nextCursor, ...(applied ?? {}), ...scope });
+      const seen = new Set(entries.map((e) => e.id));
+      const items = [...entries, ...page.items.filter((e) => visible(e) && !seen.has(e.id))];
+      const t = await loadTotals(items, applied);
+      if (mine !== seq.current) return;
+      setEntries(items);
+      setNextCursor(page.nextCursor);
+      if (t.totals) {
+        setTotals(t.totals);
+        setTotalsWindow(t.window);
+      }
+    } catch (e) {
+      if (mine === seq.current && pageErrorText(e)) setMoreError(APP_COPY.generic);
+    } finally {
+      setMoreBusy(false);
+    }
+  };
+
+  const rangePicker = (
+    <>
+      <div className="range-chips">
+      <Chips<HistoryRange>
+        label={RANGE_COPY.rangeLabel}
+        value={range}
+        onChange={pickRange}
+        options={[
+          ["all", RANGE_COPY.all],
+          ["week", RANGE_COPY.week],
+          ["lastWeek", RANGE_COPY.lastWeek],
+          ["month", RANGE_COPY.month],
+          ["lastMonth", RANGE_COPY.lastMonth],
+          ["custom", RANGE_COPY.custom],
+        ] as const}
+      />
+      </div>
+      {range === "custom" && (
+        <CustomRangeFields
+          from={draft.from}
+          to={draft.to}
+          hint={hint}
+          onFrom={(v) => changeDraft({ from: v })}
+          onTo={(v) => changeDraft({ to: v })}
+          onApply={() => applyCustom(draft)}
+        />
+      )}
+    </>
+  );
 
   const head = (
     <>
@@ -66,6 +178,7 @@ export function RecordsPage() {
     return (
       <main className="shell mid">
         {head}
+        {rangePicker}
         {error ? <LoadError text={error} onRetry={() => void load()} /> : <Loading />}
       </main>
     );
@@ -80,12 +193,17 @@ export function RecordsPage() {
     const ws = weekStart(localDate(e.startedAt, env.tz));
     weeks.set(ws, [...(weeks.get(ws) ?? []), e]);
   }
-  const weekTotal = (ws: string) =>
-    totals ? totals.days.filter((d) => d.date >= ws && d.date <= addDays(ws, 6)).reduce((s, d) => s + d.totalMinutes, 0) : null;
+  const weekTotal = (ws: string) => {
+    if (!totals) return null;
+    const we = addDays(ws, 6);
+    if (totalsWindow && (we < totalsWindow.from || ws > totalsWindow.to)) return null;
+    return totals.days.filter((d) => d.date >= ws && d.date <= we).reduce((s, d) => s + d.totalMinutes, 0);
+  };
 
   return (
     <main className="shell mid">
       {head}
+      {rangePicker}
       {!isAdmin && (
         <Chips<Filter>
           label="筛选"
@@ -98,7 +216,8 @@ export function RecordsPage() {
           ]}
         />
       )}
-      {weeks.size === 0 && (
+      {error && <LoadError text={error} onRetry={() => void load()} />}
+      {!error && weeks.size === 0 && (
         <div className="card">
           <p className="hintline">{APP_COPY.noRecords}</p>
         </div>
@@ -142,6 +261,18 @@ export function RecordsPage() {
           </div>
         );
       })}
+      {nextCursor && (
+        <div className="load-more">
+          <button type="button" className="btn ghost" disabled={moreBusy} aria-busy={moreBusy || undefined} onClick={() => void loadMore()}>
+            {RANGE_COPY.loadMore}
+          </button>
+        </div>
+      )}
+      {moreError && (
+        <Notice>
+          <span>{moreError}</span>
+        </Notice>
+      )}
     </main>
   );
 }
