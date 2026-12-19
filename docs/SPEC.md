@@ -2,7 +2,7 @@
 
 仓库：`PandaQuQ/client-timesheet`（private）。
 
-状态：本版同步到后端契约 v2.1（#107，契约文档 sha256 前 12 位 `658ee1ca223b`）；此前 v1.15：#84，已合入 main `f2911ac`，契约文档 sha256 前 12 位 `611e816b5e32`；此前 v1.13：#72，已合入 main `b905125`，契约文档 sha256 前 12 位 `42ade3988dc0`；此前 v1.12：#69，已合入 main `76f9a02`，契约文档 sha256 前 12 位 `72a3b7f5897f`；此前 v1.11：#68，已合入 main `6d9574b`，契约文档 sha256 前 12 位 `cc1707e47f07`；此前 v1.10：#61，已合入 main `888d1ec`，契约文档 sha256 前 12 位 `b7c587ebf9e9`；此前 v1.9：#56，已合入 main `7f55474`，契约文档 sha256 前 12 位 `d170ddf76136`；此前 v1.8：#47，已合入 main `400c9ca`，契约文档 sha256 前 12 位 `0b911956422d`；此前 v1.7：#40，已合入 main `7170267`，契约文档 sha256 前 12 位 `16b9ab147d0b`；此前 v1.6：#39，已合入 main `bc0e42e`，契约文档 sha256 前 12 位 `8266104edbc6`；此前 v1.5：#28，已合入 main `8c37d80`；#31，已合入 main `0a74689`；#37，已合入 main `47f537e`；契约文档 sha256 前 12 位 `1cb9ca05883c`，见 [docs/contract.md](contract.md)），此前同步到 v1.4（#23，已合入 main `506d307`，契约文档 sha256 前 12 位 `096b4e79a876`）以及 v1.2、v1.3；并合入 UI 线框（见 §12）。契约 §11 各项经 PM 审阅同意；原 3 个待定项按默认冻住；此前 SPEC 与契约的差异已由 PM 逐条定案。字段级细节以 `docs/contract.md` 为准。
+状态：本版同步到后端契约 v2.1（#107，契约文档 sha256 前 12 位 `c16a39a8c561`）；此前 v1.15：#84，已合入 main `f2911ac`，契约文档 sha256 前 12 位 `611e816b5e32`；此前 v1.13：#72，已合入 main `b905125`，契约文档 sha256 前 12 位 `42ade3988dc0`；此前 v1.12：#69，已合入 main `76f9a02`，契约文档 sha256 前 12 位 `72a3b7f5897f`；此前 v1.11：#68，已合入 main `6d9574b`，契约文档 sha256 前 12 位 `cc1707e47f07`；此前 v1.10：#61，已合入 main `888d1ec`，契约文档 sha256 前 12 位 `b7c587ebf9e9`；此前 v1.9：#56，已合入 main `7f55474`，契约文档 sha256 前 12 位 `d170ddf76136`；此前 v1.8：#47，已合入 main `400c9ca`，契约文档 sha256 前 12 位 `0b911956422d`；此前 v1.7：#40，已合入 main `7170267`，契约文档 sha256 前 12 位 `16b9ab147d0b`；此前 v1.6：#39，已合入 main `bc0e42e`，契约文档 sha256 前 12 位 `8266104edbc6`；此前 v1.5：#28，已合入 main `8c37d80`；#31，已合入 main `0a74689`；#37，已合入 main `47f537e`；契约文档 sha256 前 12 位 `1cb9ca05883c`，见 [docs/contract.md](contract.md)），此前同步到 v1.4（#23，已合入 main `506d307`，契约文档 sha256 前 12 位 `096b4e79a876`）以及 v1.2、v1.3；并合入 UI 线框（见 §12）。契约 §11 各项经 PM 审阅同意；原 3 个待定项按默认冻住；此前 SPEC 与契约的差异已由 PM 逐条定案。字段级细节以 `docs/contract.md` 为准。
 
 ## 1. 范围
 
@@ -725,3 +725,9 @@ v1.4 的范围（契约 §10）：
 - M2：契约 §5.3、§5.4、§5.5 全部（含批准和驳回）、§5.6 的工时和报销管理员接口、`GET /api/admin/audit-log`、§6.3 总计（`/api/me/totals`、`/api/admin/totals`）。
 - M3：账本时区设置（`GET/PATCH /api/admin/settings`）和成员管理的管理员界面（接口 §5.2 已在 M1 实现）。
 - M4：展示页；总计复用 M2 的 §6.3 函数。
+
+### 8.8 安装包下载地址
+
+- `GET /api/config` 的 `appDownloadUrl` 是签名 APK 的下载地址，供 Android 和 HarmonyOS 4 及更早版本使用。
+- `GET /api/config` 新增可选字段 `harmonyDownloadUrl`，由环境变量 `HARMONY_DOWNLOAD_URL` 提供，是 HarmonyOS NEXT（HarmonyOS 5 及以后）签名 HAP 的下载地址。只接受 `https://`，否则为 `null`。
+- HarmonyOS NEXT 的安装弹窗只读取 `harmonyDownloadUrl`。没有值时退回网页的「添加到桌面」，不提供 APK。
