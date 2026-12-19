@@ -22,6 +22,27 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      - name: Configure read-only SSH access to signal-dom
+        if: steps.node.outputs.present == 'true'
+        env:
+          SIGNAL_DOM_DEPLOY_KEY: ${{ secrets.SIGNAL_DOM_DEPLOY_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts
+          printf '%s\n' "$SIGNAL_DOM_DEPLOY_KEY" > ~/.ssh/signal_dom_ro
+          chmod 600 ~/.ssh/signal_dom_ro
+          cat <<'SSHCFG' >> ~/.ssh/config
+          Host github-signal-dom
+            HostName github.com
+            User git
+            IdentityFile ~/.ssh/signal_dom_ro
+            IdentitiesOnly yes
+          SSHCFG
+          chmod 600 ~/.ssh/config
+          git config --global url."ssh://git@github-signal-dom/PandaQuQ/signal-dom.git".insteadOf "https://github.com/PandaQuQ/signal-dom.git"
+          git config --global url."ssh://git@github-signal-dom/PandaQuQ/signal-dom.git".insteadOf "ssh://git@github.com/PandaQuQ/signal-dom.git"
+          git config --global url."ssh://git@github-signal-dom/PandaQuQ/signal-dom.git".insteadOf "git@github.com:PandaQuQ/signal-dom.git"
       - if: steps.node.outputs.present == 'true'
         run: npm ci
       - if: steps.node.outputs.present == 'true'
@@ -43,18 +64,40 @@ jobs:
         if: steps.rust.outputs.present == 'true'
         with:
           components: clippy
-      - name: Configure read-only SSH access to ledger-store
+      - uses: actions/setup-node@v4
+        if: steps.rust.outputs.present == 'true'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Configure read-only SSH access to private deps
         if: steps.rust.outputs.present == 'true'
         env:
           LEDGER_STORE_DEPLOY_KEY: ${{ secrets.LEDGER_STORE_DEPLOY_KEY }}
+          SIGNAL_DOM_DEPLOY_KEY: ${{ secrets.SIGNAL_DOM_DEPLOY_KEY }}
         run: |
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
           ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts
           printf '%s\n' "$LEDGER_STORE_DEPLOY_KEY" > ~/.ssh/ledger_store_ro
-          chmod 600 ~/.ssh/ledger_store_ro
-          git config --global core.sshCommand "ssh -i $HOME/.ssh/ledger_store_ro -o IdentitiesOnly=yes"
-          git config --global url."ssh://git@github.com/PandaQuQ/ledger-store.git".insteadOf "https://github.com/PandaQuQ/ledger-store.git"
+          printf '%s\n' "$SIGNAL_DOM_DEPLOY_KEY" > ~/.ssh/signal_dom_ro
+          chmod 600 ~/.ssh/ledger_store_ro ~/.ssh/signal_dom_ro
+          cat <<'SSHCFG' >> ~/.ssh/config
+          Host github-ledger-store
+            HostName github.com
+            User git
+            IdentityFile ~/.ssh/ledger_store_ro
+            IdentitiesOnly yes
+          Host github-signal-dom
+            HostName github.com
+            User git
+            IdentityFile ~/.ssh/signal_dom_ro
+            IdentitiesOnly yes
+          SSHCFG
+          chmod 600 ~/.ssh/config
+          git config --global url."ssh://git@github-ledger-store/PandaQuQ/ledger-store.git".insteadOf "https://github.com/PandaQuQ/ledger-store.git"
+          git config --global url."ssh://git@github-signal-dom/PandaQuQ/signal-dom.git".insteadOf "https://github.com/PandaQuQ/signal-dom.git"
+          git config --global url."ssh://git@github-signal-dom/PandaQuQ/signal-dom.git".insteadOf "ssh://git@github.com/PandaQuQ/signal-dom.git"
+          git config --global url."ssh://git@github-signal-dom/PandaQuQ/signal-dom.git".insteadOf "git@github.com:PandaQuQ/signal-dom.git"
       - name: Run server-rs cargo test
         if: steps.rust.outputs.present == 'true'
         working-directory: server-rs
@@ -67,6 +110,14 @@ jobs:
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
         run: cargo clippy --all-targets -- -D warnings
+      - name: Install Node test harness for conformance suite
+        if: steps.rust.outputs.present == 'true'
+        run: npm ci
+      - name: Run Phase 0 black-box conformance suite against server-rs
+        if: steps.rust.outputs.present == 'true'
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+        run: ./server-rs/scripts/run-conformance.sh
 
   docker:
     runs-on: ubuntu-latest
