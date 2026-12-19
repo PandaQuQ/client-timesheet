@@ -457,10 +457,15 @@ fn migrated_v1_cose_passkey_completes_two_step_verification() {
     let challenge = authenticate_options(addr, &sid, &csrf);
     let bad = assertion_body(&dir, "v1key", CRED_ID, &challenge, 1, 0x05, true);
     let bad_resp = post_verify(addr, &sid, &csrf, &bad);
-    assert_ne!(bad_resp.status, 200);
+    assert_eq!(
+        bad_resp.status,
+        401,
+        "failed passkey verification must be 401, not 500: {}",
+        String::from_utf8_lossy(&bad_resp.body)
+    );
     assert_eq!(
         bad_resp.json().get("error").and_then(|e| e.get("code")).and_then(JsonValue::as_str),
-        Some("mfa_invalid")
+        Some("invalid_mfa_code")
     );
 
     // Missing user verification is rejected.

@@ -257,28 +257,28 @@ pub fn post_register_verify(state: &AppState, req: &Request) -> Result<Response,
         parse_json(client_data_str).map_err(|_| ApiError::validation("clientDataJSON"))?;
 
     if client_data.get("type").and_then(JsonValue::as_str) != Some("webauthn.create") {
-        return Err(ApiError::new("mfa_invalid"));
+        return Err(ApiError::new("invalid_mfa_code"));
     }
     if client_data.get("origin").and_then(JsonValue::as_str) != Some(state.config.app_origin.as_str()) {
-        return Err(ApiError::new("mfa_invalid"));
+        return Err(ApiError::new("invalid_mfa_code"));
     }
     let challenge = client_data
         .get("challenge")
         .and_then(JsonValue::as_str)
-        .ok_or_else(|| ApiError::new("mfa_invalid"))?;
+        .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
 
     // The browser sends the credential public key inside the CBOR `attestationObject`.
     let attestation_object = inner
         .get("attestationObject")
         .and_then(JsonValue::as_str)
         .and_then(base64url_decode)
-        .ok_or_else(|| ApiError::new("mfa_invalid"))?;
+        .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
     let auth_data =
-        attestation_auth_data(&attestation_object).ok_or_else(|| ApiError::new("mfa_invalid"))?;
+        attestation_auth_data(&attestation_object).ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
     let attested = parse_attested_credential(&auth_data, &state.config.webauthn_rp_id)
-        .ok_or_else(|| ApiError::new("mfa_invalid"))?;
+        .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
     if !constant_time_eq(&attested.credential_id, &cred_id_bytes) {
-        return Err(ApiError::new("mfa_invalid"));
+        return Err(ApiError::new("invalid_mfa_code"));
     }
     let pub_key_bytes = attested.public_key;
     let initial_sign_count = attested.sign_count as i64;
@@ -412,7 +412,7 @@ pub fn post_authenticate_verify(state: &AppState, req: &Request) -> Result<Respo
         .and_then(JsonValue::as_str)
         .or_else(|| resp_obj.get("rawId").and_then(JsonValue::as_str))
         .ok_or_else(|| ApiError::validation("response.id"))?;
-    let cred_id_bytes = base64url_decode(cred_id_b64).ok_or_else(|| ApiError::new("mfa_invalid"))?;
+    let cred_id_bytes = base64url_decode(cred_id_b64).ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
 
     let inner = resp_obj
         .get("response")
@@ -421,34 +421,34 @@ pub fn post_authenticate_verify(state: &AppState, req: &Request) -> Result<Respo
         .get("clientDataJSON")
         .and_then(JsonValue::as_str)
         .and_then(base64url_decode)
-        .ok_or_else(|| ApiError::new("mfa_invalid"))?;
+        .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
     let auth_data = inner
         .get("authenticatorData")
         .and_then(JsonValue::as_str)
         .and_then(base64url_decode)
-        .ok_or_else(|| ApiError::new("mfa_invalid"))?;
+        .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
     let signature = inner
         .get("signature")
         .and_then(JsonValue::as_str)
         .and_then(base64url_decode)
-        .ok_or_else(|| ApiError::new("mfa_invalid"))?;
+        .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
 
     let client_data_str =
-        std::str::from_utf8(&client_data_bytes).map_err(|_| ApiError::new("mfa_invalid"))?;
-    let client_data = parse_json(client_data_str).map_err(|_| ApiError::new("mfa_invalid"))?;
+        std::str::from_utf8(&client_data_bytes).map_err(|_| ApiError::new("invalid_mfa_code"))?;
+    let client_data = parse_json(client_data_str).map_err(|_| ApiError::new("invalid_mfa_code"))?;
     if client_data.get("type").and_then(JsonValue::as_str) != Some("webauthn.get") {
-        return Err(ApiError::new("mfa_invalid"));
+        return Err(ApiError::new("invalid_mfa_code"));
     }
     if client_data.get("origin").and_then(JsonValue::as_str) != Some(state.config.app_origin.as_str()) {
-        return Err(ApiError::new("mfa_invalid"));
+        return Err(ApiError::new("invalid_mfa_code"));
     }
     let challenge = client_data
         .get("challenge")
         .and_then(JsonValue::as_str)
-        .ok_or_else(|| ApiError::new("mfa_invalid"))?;
+        .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
 
     let new_sign_count = check_authenticator_data(&auth_data, &state.config.webauthn_rp_id)
-        .ok_or_else(|| ApiError::new("mfa_invalid"))?;
+        .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
 
     let mut store = state.lock_store();
     consume_challenge(&mut store, uid, "webauthn_auth", challenge)?;
@@ -470,26 +470,26 @@ pub fn post_authenticate_verify(state: &AppState, req: &Request) -> Result<Respo
                     _ => false,
                 }
         })
-        .ok_or_else(|| ApiError::new("mfa_invalid"))?;
+        .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
 
     let old_sign_count = row_i64(&cred, "sign_count").unwrap_or(0);
     if new_sign_count > 0 && old_sign_count > 0 && (new_sign_count as i64) <= old_sign_count {
-        return Err(ApiError::new("mfa_invalid"));
+        return Err(ApiError::new("invalid_mfa_code"));
     }
 
     // Verify cryptographic signature over `authenticatorData || sha256(clientDataJSON)`
     let pub_key: Vec<u8> = match cred.get("public_key") {
         Some(Value::Blob(b)) if !b.is_empty() => b.clone(),
         Some(Value::Text(t)) if !t.is_empty() => {
-            base64url_decode(t).ok_or_else(|| ApiError::new("mfa_invalid"))?
+            base64url_decode(t).ok_or_else(|| ApiError::new("invalid_mfa_code"))?
         }
-        _ => return Err(ApiError::new("mfa_invalid")),
+        _ => return Err(ApiError::new("invalid_mfa_code")),
     };
     let mut signed_data = Vec::with_capacity(auth_data.len() + 32);
     signed_data.extend_from_slice(&auth_data);
     signed_data.extend_from_slice(&sha256(&client_data_bytes));
     if !verify_signature(&pub_key, &signed_data, &signature) {
-        return Err(ApiError::new("mfa_invalid"));
+        return Err(ApiError::new("invalid_mfa_code"));
     }
 
     cred.insert("sign_count".into(), Value::Int(new_sign_count as i64));
@@ -542,11 +542,11 @@ fn consume_challenge(
                 && constant_time_eq(row_str(r, "challenge").as_bytes(), challenge.as_bytes())
         })
     else {
-        return Err(ApiError::new("mfa_invalid"));
+        return Err(ApiError::new("invalid_mfa_code"));
     };
     let exp = parse_iso_unix(row_str(&row, "expires_at")).unwrap_or(0);
     if exp <= now {
-        return Err(ApiError::new("mfa_invalid"));
+        return Err(ApiError::new("invalid_mfa_code"));
     }
     row.insert("consumed_at".into(), Value::Text(now_iso()));
     let mut tx = store.begin_write();
