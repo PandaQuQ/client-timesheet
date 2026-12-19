@@ -1,0 +1,264 @@
+import { Show, h, signal, type ReadonlySignal } from "signal-dom";
+import { TIME_ENTRY_MAX_PHOTOS, type TimeEntryPhoto, type UploadedFile } from "@shared/contract";
+import { ApiError } from "../api/errors";
+import { PhotoLightbox, type LightboxItem } from "../components/PhotoLightbox";
+import { APP_COPY, photoCountLine } from "./copy";
+import { useLocale } from "../locale";
+import { isRedirecting } from "./errors";
+
+const PHOTO_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+
+export interface PendingPhoto {
+  key: string;
+  fileId?: string;
+  status: "uploading" | "ready" | "error";
+  error?: string;
+  file?: File;
+}
+
+export function entryPhotoUrl(id: string): string {
+  return "/api/files/" + encodeURIComponent(id);
+}
+
+function photoAlt(idx: number, locale: string, attached?: boolean) {
+  if (locale === "en-GB") return (attached ? "Attached photo " : "Photo ") + (idx + 1);
+  if (locale === "hi") return (attached ? "संलग्न फ़ोटो " : "फ़ोटो ") + (idx + 1);
+  return (attached ? "已附照片 " : "照片 ") + (idx + 1);
+}
+function removePhotoAria(idx: number, locale: string) {
+  if (locale === "en-GB") return "Remove photo " + (idx + 1);
+  if (locale === "hi") return "फ़ोटो " + (idx + 1) + " हटाएँ";
+  return "移除照片 " + (idx + 1);
+}
+
+function CameraIcon() {
+  return h(
+    "svg",
+    {
+      width: 16,
+      height: 16,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "1.8",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true",
+    },
+    h("path", { d: "M4 8h3l2-3h6l2 3h3v11H4z" }),
+    h("circle", { cx: "12", cy: "13.5", r: "3.2" }),
+  );
+}
+
+function mapUploadError(err: unknown): string {
+  if (err instanceof ApiError) {
+    if (err.is("unsupported_file_type")) return APP_COPY.photoBadType;
+    if (err.is("file_too_large")) return APP_COPY.photoTooLarge;
+  }
+  return APP_COPY.photoUploadFailed;
+}
+
+export function PhotoUploader({
+  photos,
+  onChange,
+  uploadFile,
+  existingPhotos = [],
+  disabled = false,
+  showHint = true,
+  inputId,
+}: {
+  photos: ReadonlySignal<PendingPhoto[]> | (() => PendingPhoto[]);
+  onChange: (updater: (prev: PendingPhoto[]) => PendingPhoto[]) => void;
+  uploadFile: (file: Blob, name: string) => Promise<UploadedFile>;
+  existingPhotos?: readonly TimeEntryPhoto[] | (() => readonly TimeEntryPhoto[]);
+  disabled?: boolean | (() => boolean);
+  showHint?: boolean;
+  inputId?: string;
+}) {
+  let inputEl: HTMLInputElement | null = null;
+  const inlineErr = signal<string | null>(null);
+  const getExisting = typeof existingPhotos === "function" ? existingPhotos : () => existingPhotos;
+  const isDisabled = typeof disabled === "function" ? disabled : () => Boolean(disabled);
+  const totalCount = () => getExisting().length + photos().length;
+  const remaining = () => Math.max(0, TIME_ENTRY_MAX_PHOTOS - totalCount());
+
+  const runUpload = async (key: string, file: File) => {
+    try {
+      const res = await uploadFile(file, file.name || "photo.jpg");
+      if (!PHOTO_MIMES.has(res.mime)) {
+        onChange((cur) => cur.map((p) => (p.key === key ? { ...p, status: "error", error: APP_COPY.photoBadType } : p)));
+        return;
+      }
+      onChange((cur) => cur.map((p) => (p.key === key ? { ...p, fileId: res.id, status: "ready", error: undefined } : p)));
+    } catch (err) {
+      if (isRedirecting(err)) return;
+      onChange((cur) => cur.map((p) => (p.key === key ? { ...p, status: "error", error: mapUploadError(err) } : p)));
+    }
+  };
+
+  const handleFiles = (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    inlineErr.set(null);
+    const chosen = Array.from(fileList);
+    const rem = remaining();
+    if (chosen.length > rem) inlineErr.set(APP_COPY.photoTooMany);
+    const accepted = chosen.slice(0, rem);
+    const toUpload: { key: string; file: File }[] = [];
+    for (const file of accepted) {
+      if (file.type && !PHOTO_MIMES.has(file.type)) {
+        inlineErr.set(APP_COPY.photoBadType);
+        continue;
+      }
+      if (file.size > MAX_PHOTO_BYTES) {
+        inlineErr.set(APP_COPY.photoTooLarge);
+        continue;
+      }
+      const key = "ph-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+      toUpload.push({ key, file });
+      onChange((cur) => [...cur, { key, status: "uploading", file }]);
+    }
+    for (const item of toUpload) {
+      void runUpload(item.key, item.file);
+    }
+    if (inputEl) inputEl.value = "";
+  };
+
+  const remove = (key: string) => {
+    inlineErr.set(null);
+    onChange((cur) => cur.filter((p) => p.key !== key));
+  };
+
+  const retry = (item: PendingPhoto) => {
+    if (!item.file) return;
+    inlineErr.set(null);
+    onChange((cur) => cur.map((p) => (p.key === item.key ? { ...p, status: "uploading", error: undefined } : p)));
+    void runUpload(item.key, item.file);
+  };
+
+  return h(
+    "div",
+    { class: "photo-block" },
+    h(
+      "div",
+      { class: "photo-head" },
+      h("span", { class: "lab" }, () => APP_COPY.photoProofTitle),
+      h("span", { class: "count" }, () => `${totalCount()} / ${TIME_ENTRY_MAX_PHOTOS}`),
+    ),
+    h(
+      "div",
+      { class: "photo-strip" },
+      () => {
+        const activeLocale = useLocale();
+        const ex = getExisting();
+        return [
+          ...ex.map((p, idx) =>
+            h("div", { class: "photo-tile" }, h("img", { src: entryPhotoUrl(p.id), alt: photoAlt(idx, activeLocale, true) })),
+          ),
+          ...photos().map((p, idx) =>
+            h(
+              "div",
+              { class: p.status === "error" ? "photo-tile photo-tile-err" : "photo-tile" },
+              p.status === "ready" && p.fileId
+                ? h("img", { src: entryPhotoUrl(p.fileId), alt: photoAlt(ex.length + idx, activeLocale) })
+                : h("span", { class: "photo-placeholder", "aria-hidden": "true" }),
+              p.status === "uploading" ? h("span", { class: "photo-badge" }, APP_COPY.photoUploading) : null,
+              p.status === "error"
+                ? h("button", { type: "button", class: "photo-retry", onClick: () => retry(p), disabled: isDisabled }, APP_COPY.retry)
+                : null,
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: "photo-rm",
+                  "aria-label": removePhotoAria(ex.length + idx, activeLocale),
+                  disabled: isDisabled,
+                  onClick: () => remove(p.key),
+                },
+                "×",
+              ),
+            ),
+          ),
+        ];
+      },
+      Show({
+        when: () => remaining() > 0,
+        children: () =>
+          h(
+            "button",
+            {
+              type: "button",
+              class: "photo-add",
+              disabled: isDisabled,
+              onClick: () => inputEl?.click(),
+            },
+            CameraIcon(),
+            () => APP_COPY.addPhoto,
+          ),
+      }),
+      h("input", {
+        ref: (el) => { inputEl = el as HTMLInputElement; },
+        id: inputId,
+        type: "file",
+        accept: "image/jpeg,image/png,image/webp",
+        multiple: true,
+        hidden: true,
+        disabled: isDisabled,
+        onChange: (e: Event) => handleFiles((e.target as HTMLInputElement).files),
+      }),
+    ),
+    Show({
+      when: () => inlineErr(),
+      children: (err) => h("p", { class: "photo-err", role: "alert" }, err),
+    }),
+    Show({
+      when: () => photos().find((p) => p.status === "error" && p.error)?.error,
+      children: (err) => h("p", { class: "photo-err", role: "alert" }, err),
+    }),
+    showHint ? h("p", { class: "photo-hint" }, () => APP_COPY.photoHint) : null,
+  );
+}
+
+/** Record detail / admin entry detail photo proof card with lightbox (v112-38c). */
+export function PhotoGalleryCard({ photos, showPrivacyHint = true }: { photos: readonly TimeEntryPhoto[]; showPrivacyHint?: boolean }) {
+  if (photos.length === 0) return null;
+  const openIndex = signal<number | null>(null);
+
+  const items = (): LightboxItem[] => {
+    const activeLocale = useLocale();
+    return photos.map((p, idx) => ({
+      id: p.id,
+      src: entryPhotoUrl(p.id),
+      label: photoAlt(idx, activeLocale),
+    }));
+  };
+
+  return h(
+    "section",
+    { class: "card" },
+    h("div", { class: "sec-head" }, h("h2", () => APP_COPY.photoSectionTitle), h("span", { class: "muted small" }, () => photoCountLine(photos.length))),
+    h(
+      "div",
+      { class: "photo-gallery" },
+      () =>
+        items().map((item, idx) =>
+          h(
+            "button",
+            { type: "button", class: "photo-card", onClick: () => openIndex.set(idx) },
+            h("span", { class: "frame" }, h("img", { src: item.src, alt: item.label, loading: "lazy" })),
+            h("span", { class: "cap" }, item.label),
+          ),
+        ),
+    ),
+    showPrivacyHint ? h("p", { class: "hintline" }, () => APP_COPY.photoPrivacyHint) : null,
+    Show({
+      when: () => openIndex() !== null,
+      children: () =>
+        PhotoLightbox({
+          items: items(),
+          initialIndex: openIndex() ?? 0,
+          onClose: () => openIndex.set(null),
+        }),
+    }),
+  );
+}

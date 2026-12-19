@@ -1,0 +1,379 @@
+import { Show, h, onCleanup, signal, type Child } from "signal-dom";
+import type { AuditRow, Project, TimeEntry, UserSummary } from "@shared/contract";
+import { ApiError } from "../../api/errors";
+import { useCountdown } from "../../auth/countdown";
+import { Fld } from "../ChangeRequestSheet";
+import { APP_COPY, overlapText } from "../copy";
+import { PhotoGalleryCard } from "../PhotoProofs";
+import { serverNowMs, useEnv } from "../env";
+import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "../errors";
+import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, stampLabel, toIsoMinute, zonedToUtcMs } from "../time";
+import { Back, Diff, LoadError, Loading, Notice } from "../ui";
+import { useLocale } from "../../locale";
+import {
+  ADMIN_COPY,
+  archivedSuffix,
+  auditActorCli,
+  auditActorSystem,
+  auditAdminSuffix,
+  auditNote,
+  auditSubmitted,
+  auditTzLine,
+  editEntryLede,
+  entryStatusLabel,
+} from "./copy";
+import { memberHref } from "./MemberHours";
+import { memberEntryHref, nameOf } from "./ReviewPage";
+import { auditActionLabel, isRecordTimelineAction } from "./auditActions";
+
+function getTimeKeys(): [keyof TimeEntry, string][] {
+  return [
+    ["startedAt", ADMIN_COPY.start],
+    ["endedAt", ADMIN_COPY.end],
+    ["note", ADMIN_COPY.note],
+    ["durationMinutes", ADMIN_COPY.duration],
+    ["status", ADMIN_COPY.status],
+  ];
+}
+
+function show(key: string, v: unknown, tz: string): string {
+  if (v == null || v === "") return "—";
+  if ((key === "startedAt" || key === "endedAt") && typeof v === "string") return hm(v, tz);
+  if (key === "durationMinutes" && typeof v === "number") return fmtMinutes(v);
+  if (key === "status" && typeof v === "string") return entryStatusLabel(v);
+  return String(v);
+}
+
+function AuditItem({ row, users, tz }: { row: AuditRow; users: Map<string, UserSummary>; tz: string }) {
+  const actor =
+    row.actorKind === "user"
+      ? nameOf(users, row.actorUserId) + (users.get(row.actorUserId ?? "")?.role === "admin" ? auditAdminSuffix(ADMIN_COPY.adminRole) : "")
+      : row.actorKind === "cli"
+        ? auditActorCli()
+        : auditActorSystem();
+  const before = row.before ?? {};
+  const after = row.after ?? {};
+  const label = auditActionLabel(row.action, row.meta);
+  const changes = row.before
+    ? getTimeKeys()
+        .filter(([k]) => k in after && before[k] !== after[k])
+        .map(([k, l]) => ({ k, l, from: show(k, before[k], tz), to: show(k, after[k], tz) }))
+    : [];
+  const created =
+    !row.before && typeof after.startedAt === "string"
+      ? rangeLabel(after.startedAt, typeof after.endedAt === "string" ? after.endedAt : null, tz)
+      : null;
+  const meta = row.meta ?? {};
+  const note = typeof meta.reason === "string" ? meta.reason : null;
+
+  return h(
+    "li",
+    h("div", { class: "when" }, h("span", stampLabel(row.at, tz)), h("span", actor)),
+    label ? h("div", { class: "ch act" }, h("span", label)) : null,
+    created ? h("div", { class: "ch" }, h("span", auditSubmitted(created))) : null,
+    changes.map((c) => h("div", { class: "ch" }, h("span", c.l), h("s", c.from), h("span", c.to))),
+    note ? h("div", { class: "nt" }, auditNote(note)) : null,
+  );
+}
+
+export function EditEntry({
+  userId,
+  entryId,
+  backHref,
+  backLabel,
+}: {
+  userId: string;
+  entryId: string;
+  backHref?: string;
+  backLabel?: string | (() => string);
+}) {
+  const env = useEnv();
+  const entry = signal<TimeEntry | null>(null);
+  const users = signal<Map<string, UserSummary>>(new Map());
+  const audit = signal<AuditRow[]>([]);
+  const loadError = signal<string | null>(null);
+  const projects = signal<Project[]>([]);
+  const start = signal("");
+  const end = signal("");
+  const projectId = signal("");
+  const reason = signal("");
+  const errors = signal<{ start?: Child; end?: Child; reason?: string }>({});
+  const notice = signal<{ tone: "warn" | "bad" | "info"; text: string; refresh?: boolean } | null>(null);
+  const voided = signal(false);
+  const busy = signal(false);
+  const countdown = useCountdown(env.now);
+
+  let disposed = false;
+  onCleanup(() => { disposed = true; });
+
+  const load = async () => {
+    loadError.set(null);
+    notice.set(null);
+    errors.set({});
+    try {
+      const tz = env.tz;
+      const [e, us, log, pr] = await Promise.all([
+        env.ts.getEntry(entryId),
+        env.admin.users(),
+        env.admin.auditLog({ targetKind: "time_entry", targetId: entryId, limit: 50 }),
+        env.admin.projects().catch(() => ({ projects: [] as Project[] })),
+      ]);
+      if (disposed) return;
+      entry.set(e);
+      projects.set(pr.projects);
+      voided.set(e.status === "void");
+      start.set(hm(e.startedAt, tz));
+      end.set(e.endedAt ? hm(e.endedAt, tz) : "");
+      projectId.set(e.projectId ?? "");
+      reason.set("");
+      users.set(new Map(us.items.map((u) => [u.id, u])));
+      audit.set(log.items.filter((r) => isRecordTimelineAction(r.action)));
+    } catch (err) {
+      if (disposed) return;
+      const t = pageErrorText(err);
+      if (t) loadError.set(t);
+    }
+  };
+  void load();
+
+  const returnHref = backHref ?? memberHref(userId);
+  const resolvedBackLabel = () => (typeof backLabel === "function" ? backLabel() : backLabel ?? ADMIN_COPY.backToHours);
+  const conflictHref = (id: string) => (backHref === "#/records" ? "#/records/" + encodeURIComponent(id) : memberEntryHref(userId, id));
+  const openConflict = (id: string) => env.navigate(conflictHref(id));
+
+  return h("main", { class: "shell" }, Back({ href: returnHref, children: resolvedBackLabel }), () => {
+    useLocale();
+    if (loadError()) return LoadError({ text: loadError()!, onRetry: () => void load() });
+    const e = entry();
+    if (!e) return Loading({});
+
+    const tz = env.tz;
+    const startDate = localDate(e.startedAt, tz);
+    const calc = () => {
+      const s = start();
+      const en = end();
+      const startMs = /^\d\d:\d\d$/.test(s) ? zonedToUtcMs(startDate, s, tz) : NaN;
+      const endSameDay = /^\d\d:\d\d$/.test(en) ? zonedToUtcMs(startDate, en, tz) : NaN;
+      const endMs = endSameDay > startMs ? endSameDay : /^\d\d:\d\d$/.test(en) ? zonedToUtcMs(addDays(startDate, 1), en, tz) : NaN;
+      const nextDay = Number.isFinite(endMs) && localDate(endMs, tz) !== startDate;
+      const diff: { startedAt?: string; endedAt?: string; projectId?: string | null } = {};
+      if (Number.isFinite(startMs) && toIsoMinute(startMs) !== e.startedAt) diff.startedAt = toIsoMinute(startMs);
+      if (Number.isFinite(endMs) && toIsoMinute(endMs) !== e.endedAt) diff.endedAt = toIsoMinute(endMs);
+      const nextProjectId = projectId() || null;
+      if (nextProjectId !== (e.projectId ?? null)) diff.projectId = nextProjectId;
+      const changed = Object.keys(diff).length > 0;
+      const afterMinutes = Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.round((endMs - startMs) / 60000) : null;
+      return { startMs, endMs, nextDay, diff, changed, afterMinutes };
+    };
+
+    const who = nameOf(users(), e.userId);
+
+    const save = async (ev: Event) => {
+      ev.preventDefault();
+      const { startMs, endMs, diff, changed } = calc();
+      const next: { start?: Child; end?: Child; reason?: string } = {};
+      const nowMinute = Math.floor(serverNowMs(env) / 60000) * 60000;
+      if (!reason.peek().trim()) next.reason = ADMIN_COPY.reasonRequired;
+      if (!Number.isFinite(startMs)) next.start = APP_COPY.fieldInvalid;
+      else if (startMs > nowMinute) next.start = APP_COPY.notInFuture;
+      if (!Number.isFinite(endMs)) next.end = APP_COPY.fieldInvalid;
+      else if (endMs > nowMinute) next.end = APP_COPY.notInFuture;
+      errors.set(next);
+      notice.set(null);
+      if (Object.keys(next).length || !changed) return;
+      busy.set(true);
+      try {
+        const updated = await env.admin.patchEntry(e.id, { ...diff, reason: reason.peek().trim(), expectedVersion: e.version });
+        entry.set(updated);
+        projectId.set(updated.projectId ?? "");
+        reason.set("");
+        const log = await env.admin.auditLog({ targetKind: "time_entry", targetId: e.id, limit: 50 });
+        audit.set(log.items.filter((r) => isRecordTimelineAction(r.action)));
+        notice.set({ tone: "info", text: ADMIN_COPY.saved });
+      } catch (err) {
+        if (isRedirecting(err)) return;
+        const conflict = overlapOf(err);
+        const field = failedField(err);
+        if (conflict) {
+          errors.set({
+            end: [
+              overlapText(conflict, tz),
+              h(
+                "a",
+                {
+                  href: conflictHref(conflict.id),
+                  onClick: (ev2: Event) => {
+                    ev2.preventDefault();
+                    openConflict(conflict.id);
+                  },
+                },
+                APP_COPY.viewConflict,
+              ),
+            ],
+          });
+        } else if (field === "status") {
+          voided.set(true);
+        } else if (field === "startedAt" || field === "endedAt") {
+          const text = timeErrorText(err);
+          errors.set(field === "startedAt" ? { start: text } : { end: text });
+        } else if (field === "reason") {
+          errors.set({ reason: ADMIN_COPY.reasonRequired });
+        } else if (field === "body") {
+          notice.set({ tone: "warn", text: ADMIN_COPY.noChange });
+        } else if (err instanceof ApiError && err.is("version_conflict")) {
+          notice.set({ tone: "warn", text: ADMIN_COPY.versionConflict, refresh: true });
+        } else if (err instanceof ApiError && err.is("too_many_attempts")) {
+          countdown.start(err.retryAfterSeconds);
+        } else {
+          notice.set({ tone: "bad", text: pageErrorText(err) ?? APP_COPY.generic });
+        }
+      } finally {
+        busy.set(false);
+      }
+    };
+
+    return [
+      h(
+        "div",
+        { class: "head" },
+        h("h1", dayLabel(startDate)),
+        h("p", { class: "lede" }, editEntryLede(who, rangeLabel(e.startedAt, e.endedAt, tz), e.durationMinutes != null ? fmtMinutes(e.durationMinutes) : null)),
+      ),
+      h(
+        "div",
+        { class: "cols" },
+        h(
+          "div",
+          { class: "card" },
+          h("h2", ADMIN_COPY.editTitle),
+          () => {
+            if (voided()) {
+              return Notice({
+                children: [h("b", ADMIN_COPY.voided), h("button", { type: "button", class: "link", onClick: () => void load() }, ADMIN_COPY.refresh)],
+              });
+            }
+            if (e.status === "open" && users().get(e.userId)?.status !== "disabled") {
+              return h("p", { class: "hintline" }, APP_COPY.openRecord);
+            }
+            return h(
+              "form",
+              { class: "sheet-form", onSubmit: (ev: Event) => void save(ev), novalidate: true },
+              h(
+                "div",
+                { class: "pair" },
+                Fld({
+                  label: () => ADMIN_COPY.start,
+                  error: () => errors().start,
+                  children: (id, d) =>
+                    h("input", {
+                      id,
+                      type: "time",
+                      value: start,
+                      onInput: (ev: Event) => start.set((ev.target as HTMLInputElement).value),
+                      onChange: (ev: Event) => start.set((ev.target as HTMLInputElement).value),
+                      "aria-describedby": d,
+                      "aria-invalid": () => (errors().start ? "true" : null),
+                    }),
+                }),
+                Fld({
+                  label: () => ADMIN_COPY.end,
+                  error: () => errors().end,
+                  hint: () => (calc().nextDay ? APP_COPY.nextDayHint : undefined),
+                  children: (id, d) =>
+                    h("input", {
+                      id,
+                      type: "time",
+                      value: end,
+                      onInput: (ev: Event) => end.set((ev.target as HTMLInputElement).value),
+                      onChange: (ev: Event) => end.set((ev.target as HTMLInputElement).value),
+                      "aria-describedby": d,
+                      "aria-invalid": () => (errors().end ? "true" : null),
+                    }),
+                }),
+              ),
+              Fld({
+                label: () => APP_COPY.projectRowLabel,
+                children: (id) =>
+                  h(
+                    "select",
+                    {
+                      id,
+                      value: projectId,
+                      onChange: (ev: Event) => projectId.set((ev.target as HTMLSelectElement).value),
+                    },
+                    h("option", { value: "", selected: projectId() === "" }, () => APP_COPY.noProjectRecord),
+                    () =>
+                      projects().map((p) =>
+                        h("option", { value: p.id, selected: p.id === projectId() }, p.name + (p.status === "archived" ? archivedSuffix() : "")),
+                      ),
+                  ),
+              }),
+              Fld({
+                label: () => ADMIN_COPY.reasonLabel,
+                error: () => errors().reason,
+                hint: () => ADMIN_COPY.reasonHint,
+                children: (id, d) =>
+                  h("textarea", {
+                    id,
+                    value: reason,
+                    maxlength: "500",
+                    onInput: (ev: Event) => reason.set((ev.target as HTMLTextAreaElement).value),
+                    onChange: (ev: Event) => reason.set((ev.target as HTMLTextAreaElement).value),
+                    "aria-describedby": d,
+                  }),
+              }),
+              () => {
+                const am = calc().afterMinutes;
+                return Diff({
+                  beforeLabel: APP_COPY.beforeDuration,
+                  before: fmtMinutes(e.durationMinutes ?? 0),
+                  afterLabel: APP_COPY.afterDuration,
+                  after: am !== null && am > 0 ? fmtMinutes(am) : "—",
+                });
+              },
+              Show({
+                when: () => notice(),
+                children: (n) =>
+                  Notice({
+                    tone: n.tone,
+                    children: [
+                      n.text,
+                      n.refresh ? h("button", { type: "button", class: "link", onClick: () => void load() }, ADMIN_COPY.refresh) : null,
+                    ],
+                  }),
+              }),
+              Show({
+                when: () => countdown.locked,
+                children: () =>
+                  Notice({ tone: "bad", children: [() => countdown.text, h("span", { class: "cd" }, () => countdown.remainingLabel)] }),
+              }),
+              h(
+                "div",
+                { class: "actions end" },
+                h("a", { class: "btn ghost", href: returnHref }, () => APP_COPY.cancel),
+                h("button", { type: "submit", class: "btn", disabled: () => busy() || !calc().changed || countdown.locked }, () => ADMIN_COPY.save),
+              ),
+            );
+          },
+        ),
+        h(
+          "div",
+          { class: "stack" },
+          e.photos && e.photos.length > 0 ? PhotoGalleryCard({ photos: e.photos, showPrivacyHint: false }) : null,
+          h(
+            "div",
+            { class: "card" },
+            h("div", { class: "sec-head" }, h("h2", () => ADMIN_COPY.auditTitle), h("span", { class: "muted small" }, () => ADMIN_COPY.auditAdminOnly)),
+            () => {
+              useLocale();
+              const list = audit();
+              if (list.length === 0) return h("p", { class: "hintline" }, ADMIN_COPY.auditEmpty);
+              return h("ol", { class: "audit" }, list.map((row) => AuditItem({ row, users: users(), tz })));
+            },
+            h("p", { class: "hintline" }, () => auditTzLine(tz)),
+          ),
+        ),
+      ),
+    ];
+  });
+}

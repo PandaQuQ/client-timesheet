@@ -1,8 +1,8 @@
 /**
  * v1.11 + v1.14 interface language (zh-CN, zh-HK, en-GB, hi).
- * Lightweight reactive locale store (zero runtime @shared/contract dependency so /s/ stays lean).
+ * Signal-backed reactive locale store (zero runtime @shared/contract dependency so /s/ stays lean).
  */
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { effect, signal, type ReadonlySignal } from "signal-dom";
 // Type-only import: the /s/ share bundle must not pull runtime values from the contract module (client/build.test.ts).
 import type { ResolvedLocale, UserLocale } from "@shared/contract";
 
@@ -100,13 +100,13 @@ export function writeLocalLocale(locale: UserLocale): void {
   }
 }
 
-// ---------- Reactive active locale store (v1.14) ----------
+// ---------- Reactive active locale store (signal-dom) ----------
 
-let activeLocale: ResolvedLocale = FALLBACK_LOCALE;
+const activeLocaleSig = signal<ResolvedLocale>(FALLBACK_LOCALE);
 const localeListeners = new Set<() => void>();
 
 export function getActiveLocale(): ResolvedLocale {
-  return activeLocale;
+  return activeLocaleSig.peek();
 }
 
 export function subscribeLocale(listener: () => void): () => void {
@@ -121,8 +121,8 @@ export function applyDocumentLang(locale: ResolvedLocale): void {
     document.documentElement.lang = locale;
     document.title = BRAND_TITLES[locale];
   }
-  if (activeLocale !== locale) {
-    activeLocale = locale;
+  if (activeLocaleSig.peek() !== locale) {
+    activeLocaleSig.set(locale);
     for (const cb of localeListeners) cb();
   }
 }
@@ -131,43 +131,42 @@ export function setActiveLocale(locale: ResolvedLocale): void {
   applyDocumentLang(locale);
 }
 
+/** Reactive read of the active locale. Inside a signal-dom effect or getter, tracks language changes automatically. */
 export function useLocale(): ResolvedLocale {
-  return useSyncExternalStore(subscribeLocale, getActiveLocale, getActiveLocale);
+  return activeLocaleSig();
 }
 
 /**
- * Live proxy over a 4-language dictionary: reading any key returns the string for the currently active locale.
- * Components also call useLocale() (or useAppCopy / useShareCopy / etc.) so React re-renders on language change.
+ * Live proxy over a 4-language dictionary: reading any key returns the string for the currently active locale
+ * and subscribes any active signal-dom computation/effect to locale changes.
  */
 export function createLocaleProxy<T extends Record<string, unknown>>(byLocale: Record<ResolvedLocale, T>): T {
   return new Proxy(byLocale["zh-CN"], {
     get(_target, prop, receiver) {
-      return Reflect.get(byLocale[activeLocale], prop, receiver);
+      return Reflect.get(byLocale[activeLocaleSig()], prop, receiver);
     },
     ownKeys() {
       return Reflect.ownKeys(byLocale["zh-CN"]);
     },
     getOwnPropertyDescriptor(_target, prop) {
-      return Reflect.getOwnPropertyDescriptor(byLocale[activeLocale], prop);
+      return Reflect.getOwnPropertyDescriptor(byLocale[activeLocaleSig()], prop);
     },
   });
 }
 
-/** Signed-out pages: the locally stored choice, applied immediately to <html lang> and reactive store. */
-export function useLocalLocale(): [UserLocale, (l: UserLocale) => void] {
-  const [locale, setLocale] = useState<UserLocale>(() => {
-    const initial = readLocalLocale();
-    applyDocumentLang(resolveLocale(initial));
-    return initial;
+/** Signed-out pages: the locally stored choice as a reactive signal, applied immediately to <html lang>. */
+export function useLocalLocale(): [ReadonlySignal<UserLocale>, (l: UserLocale) => void] {
+  const initial = readLocalLocale();
+  applyDocumentLang(resolveLocale(initial));
+  const locale = signal<UserLocale>(initial);
+  effect(() => {
+    applyDocumentLang(resolveLocale(locale()));
   });
-  useEffect(() => {
-    applyDocumentLang(resolveLocale(locale));
-  }, [locale]);
-  const choose = useCallback((l: UserLocale) => {
+  const choose = (l: UserLocale) => {
     writeLocalLocale(l);
     applyDocumentLang(resolveLocale(l));
-    setLocale(l);
-  }, []);
+    locale.set(l);
+  };
   return [locale, choose];
 }
 

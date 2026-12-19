@@ -1,5 +1,4 @@
 import { defineConfig, type Plugin } from "vite";
-import react from "@vitejs/plugin-react";
 import path from "node:path";
 
 /**
@@ -57,7 +56,7 @@ function devConfigMock(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), entryDevRewrite(), devConfigMock()],
+  plugins: [entryDevRewrite(), devConfigMock()],
   root: path.resolve(__dirname, "client"),
   appType: "mpa",
   resolve: { alias: { "@shared": path.resolve(__dirname, "shared") } },

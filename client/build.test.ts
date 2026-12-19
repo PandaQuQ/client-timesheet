@@ -81,7 +81,8 @@ const AUTH_MARKERS = /X-CSRF-Token|csrfToken|csrf_invalid|unauthenticated|mfa_re
 test("share entry bundle contains no auth/session/CSRF/Turnstile code", () => {
   const files = closure("s/index.html");
   const code = js(files);
-  assert.ok(code.length > 1000, "share bundle should contain React and the page");
+  assert.ok(code.length > 1000, "share bundle should contain signal-dom and the page");
+  assert.doesNotMatch(code, /@shared\/contract|react-dom|__REACT/i, "share bundle must not pull in @shared/contract or React");
   assert.doesNotMatch(code, AUTH_MARKERS);
   // the HTML only references files that are inside the closure (no stray preloads of other entries' chunks)
   const html = fs.readFileSync(path.join(out, "s/index.html"), "utf8");
@@ -107,8 +108,8 @@ test("no build artefact embeds a Turnstile site key or secret", () => {
   assert.doesNotMatch(all, /0x4[A-Za-z0-9_-]{20,}/); // Turnstile keys start with 0x4
 });
 
-test("the runtime config is read from /api/config by the Turnstile entries only; no build-time key or dev test key is bundled", () => {
-  for (const k of ["login/index.html", "register/index.html", "redeem/index.html"]) assert.match(js(closure(k)), /\/api\/config/, k);
+test("the runtime config is read from /api/config by app and Turnstile entries (never share); no build-time key or dev test key is bundled", () => {
+  for (const k of ["index.html", "login/index.html", "register/index.html", "redeem/index.html"]) assert.match(js(closure(k)), /\/api\/config/, k);
   assert.doesNotMatch(js(closure("s/index.html")), /\/api\/config/);
   const all = [...fs.readdirSync(path.join(out, "assets"))].map((f) => fs.readFileSync(path.join(out, "assets", f), "utf8")).join("\n");
   assert.doesNotMatch(all, /VITE_TURNSTILE_SITE_KEY/);
@@ -146,4 +147,12 @@ test("self-hosted Syne and Sora woff2 fonts ship in dist/client/assets with zero
     .map((f) => fs.readFileSync(path.join(out, "assets", f), "utf8"))
     .join("\n");
   assert.doesNotMatch(textAssets, /fonts\.googleapis\.com|fonts\.gstatic\.com|data:font\//i);
+});
+
+test("zero React or ReactDOM code ships in any built client asset", () => {
+  const jsFiles = fs.readdirSync(path.join(out, "assets")).filter((f) => f.endsWith(".js"));
+  for (const f of jsFiles) {
+    const code = fs.readFileSync(path.join(out, "assets", f), "utf8");
+    assert.doesNotMatch(code, /react-dom|react\.production|createElementNS.*react|__REACT_DEVTOOLS_GLOBAL_HOOK__/i, f);
+  }
 });

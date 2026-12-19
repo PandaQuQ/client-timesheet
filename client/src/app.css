@@ -1383,6 +1383,9 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
   .frow { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .flab { padding-top: 0; }
   .proj-v { font-size: 16px; }
+  /* Clocked-in current project: stack the lock hint under the name so it never collides at 390px. */
+  .proj-row.locked { grid-template-columns: minmax(0, 1fr); align-items: start; gap: 6px; }
+  .proj-row.locked .proj-lock { white-space: normal; }
 }
 
 /* ---------- v1.15: code cleanup & account soft-delete linkage ---------- */
@@ -1455,3 +1458,6 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
   .member-filters .utabs > button { padding: 0 10px; }
   .member-filters .utabs > :first-child { padding-left: 0; }
 }
+
+/* v2: duration units inside big display totals are smaller and regular weight, so "0 h" never reads as "oh". */
+.dur-u { font-size: 0.55em; font-weight: 400; letter-spacing: 0; }

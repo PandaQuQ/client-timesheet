@@ -11,7 +11,7 @@
     "build": "vite build",
     "start": "NODE_ENV=production tsx server/index.ts",
     "cli": "tsx server/cli.ts",
-    "test": "tsx --test \"shared/**/*.test.ts\" \"server/**/*.test.ts\" \"client/**/*.test.ts\" \"client/**/*.test.tsx\"",
+    "test": "tsx --test \"shared/**/*.test.ts\" \"server/**/*.test.ts\" \"client/**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit"
   },
   "dependencies": {
@@ -22,22 +22,17 @@
     "busboy": "^1.6.0",
     "express": "^4.21.2",
     "qrcode-generator": "^2.0.4",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
     "tsx": "^4.19.4"
   },
   "devDependencies": {
     "@testing-library/dom": "^10.4.2",
-    "@testing-library/react": "^16.3.3",
     "@types/busboy": "^1.5.5",
     "@types/express": "^4.17.21",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^22.15.3",
-    "@types/react": "^18.3.18",
-    "@types/react-dom": "^18.3.5",
-    "@vitejs/plugin-react": "^4.4.1",
     "concurrently": "^9.1.2",
     "jsdom": "^31.3.0",
+    "signal-dom": "git+https://github.com/PandaQuQ/signal-dom.git#4c1aa060898472483576164faac0fcb31114b9b7",
     "typescript": "^5.8.3",
     "vite": "^6.3.4"
   },
