@@ -598,6 +598,24 @@ fn newly_registered_passkey_stores_attestation_key_and_logs_in() {
         reg_body.as_bytes(),
     );
     assert_eq!(reg.status, 200, "register: {}", String::from_utf8_lossy(&reg.body));
+    let reg_json = reg.json();
+    if let JsonValue::Object(fields) = &reg_json {
+        let mut keys: Vec<&str> = fields.keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(keys, ["createdAt", "csrfToken", "id", "recoveryCodes"], "register/verify response must match the contract");
+    } else {
+        panic!("register/verify response is not an object");
+    }
+    assert!(!reg_json.get("id").and_then(JsonValue::as_str).unwrap_or("").is_empty());
+    assert!(!reg_json.get("createdAt").and_then(JsonValue::as_str).unwrap_or("").is_empty());
+    // The user already had a passkey, so this is not the first second factor.
+    assert!(matches!(reg_json.get("recoveryCodes"), Some(JsonValue::Null)));
+    // The session was already active, so its token and CSRF token stay the same.
+    assert_eq!(
+        reg_json.get("csrfToken").and_then(JsonValue::as_str),
+        Some(active_csrf.as_str())
+    );
+    assert!(reg.cookie("sid").is_none(), "an active session must not be rotated by adding a passkey");
 
     {
         let store = state.lock_store();
