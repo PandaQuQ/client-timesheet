@@ -945,6 +945,9 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
 .pwa-notice-txt span { font-size: 13px; color: var(--ink-2); }
 .pwa-notice-act { display: flex; gap: 8px; flex: none; }
 .pwa-notice-act .btn, .pwa-row-act .btn { text-decoration: none; }
+/* The download link is an <a class="btn">. Keep the filled button's own text colour instead of the notice link colour (.notice a). */
+.notice.pwa-notice a.btn:not(.ghost) { color: var(--on-navy); }
+.notice.pwa-notice a.btn:not(.ghost):active { color: var(--ink); }
 
 .dialog.pwa-guide { width: min(460px, calc(100% - 32px)); }
 .pwa-guide-head { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; }
