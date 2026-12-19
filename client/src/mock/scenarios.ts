@@ -194,6 +194,7 @@ export function scenario(id: string): Scenario {
       if (id.startsWith("m3-")) return m3Scenario(id, s, base);
       if (id.startsWith("m4-")) return m4Scenario(id, s, base);
       if (id.startsWith("v110-")) return v110Scenario(id, s, base);
+      if (id.startsWith("v111-")) return { ...base, meId: U_B, serverAt: "2026-12-13T09:12:00Z", hash: id === "v111-37d" ? "#/" : "#/account" };
       return base;
   }
 }

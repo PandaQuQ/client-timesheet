@@ -93,7 +93,8 @@ test("errors never show the server message or request id", async () => {
   render(<SharePage pathname={"/s/" + M4_TOKEN} f={backend.fetch} />);
   await screen.findByText("出了点问题，请稍后再试。");
   assert.doesNotMatch(text(), /mock|req-mock|internal/);
-  assert.equal(screen.queryByRole("button"), null);
+  // v1.11: the header language switcher is the only button on the page; the error itself offers no retry button.
+  assert.deepEqual(screen.queryAllByRole("button").map((b) => b.className), ["langbtn"]);
 });
 
 test("header timezone follows page.timezone: a ledger in Shanghai reads 按上海时间 and 19:00", async () => {

@@ -652,3 +652,64 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
     .layer.open .dialog { opacity: 1; }
   }
 }
+
+/* ---------- v1.11 personal account page and preferences (docs/wireframes/v111) ---------- */
+/* header: the display name is the entry to the personal account page; visible on phones too */
+.who a.nm {
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 2px;
+  border-bottom: var(--u-hair) solid var(--ink);
+  max-width: 40vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.who a.nm.on { border-bottom: var(--u-edge) solid var(--amber); }
+.who a.nm:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+@media (max-width: 719px) {
+  .who .nm { display: inline-flex; }
+  .account .stack + .stack { margin-top: 24px; }
+}
+.account .stack + .stack { margin-top: 28px; }
+
+.acct-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--muted); font-size: 14px; }
+
+/* preferences */
+.pref { display: grid; gap: 10px; padding-top: 14px; border-top: var(--u-hair) solid var(--line); }
+.card > h2 + .pref, .card > h2 + .setrow { padding-top: 0; border-top: 0; }
+.pref h3, .account .setrow h3 { font-size: 14px; font-weight: 600; }
+.pref .note, .setrow .txt .note { font-size: 13px; color: var(--muted); line-height: 1.55; }
+.setrow .txt .note.bad { color: var(--danger); }
+.opts { display: flex; flex-wrap: wrap; gap: 8px; }
+.opts > button {
+  min-height: 44px; padding: 6px 14px; border: var(--u-hair) solid var(--ink); border-radius: var(--u-radius);
+  background: transparent; color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; line-height: 1.5;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.opts > button:hover { background: var(--soft); }
+.opts > button[aria-pressed="true"], .opts > button[aria-checked="true"] { background: var(--navy); color: var(--on-navy); font-weight: 600; }
+.opts > button:disabled { cursor: default; }
+.opts > button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.setrow .val { font-weight: 600; font-variant-numeric: tabular-nums; }
+[lang="hi"] { font-family: "Noto Sans Devanagari", "Nirmala UI", "Kohinoor Devanagari", sans-serif; line-height: 1.6; }
+
+/* duration sheet */
+.dur-form { display: grid; gap: 16px; }
+.dur-group { display: grid; gap: 10px; }
+.dur-group > .lab { font-size: 13px; font-weight: 500; color: var(--ink-2); }
+.custom { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: stretch; }
+.custom input {
+  width: 100%; min-width: 0; min-height: 48px; border: var(--u-hair) solid var(--ink); border-radius: var(--u-radius);
+  padding: 0 12px; background: var(--field); color: var(--ink); font-size: 16px; font-variant-numeric: tabular-nums;
+}
+.custom input[aria-invalid="true"] { border-color: var(--danger); }
+.custom .seg { min-width: 132px; }
+.custom .seg > button { min-height: 46px; }
+.effect { font-size: 13px; color: var(--muted); line-height: 1.55; }
+.effect.err { color: var(--danger); }
+.dialog h2 { font-size: 22px; }

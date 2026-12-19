@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import type { MeResponse } from "@shared/contract";
+import type { MeResponse, SessionUser, UserPreferences } from "@shared/contract";
 import type { AdminApi } from "../api/admin";
 import type { createClockApi } from "../api/clock";
 import type { ServerClock } from "../api/server-clock";
@@ -26,6 +26,10 @@ export interface AppEnv {
   copyText(text: string): Promise<void>;
   /** Page origin, for invite links (https://host). */
   origin: string;
+  /** v1.11: preferences just saved by PATCH /api/me/preferences. */
+  setPreferences(p: UserPreferences): void;
+  /** Own profile just saved by PATCH /api/me. */
+  setUser(u: SessionUser): void;
 }
 
 const Ctx = createContext<AppEnv | null>(null);

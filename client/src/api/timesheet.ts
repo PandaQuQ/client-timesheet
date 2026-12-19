@@ -7,6 +7,11 @@ import type {
   DateString,
   Id,
   MeResponse,
+  ChangePasswordRequest,
+  PatchMePreferencesRequest,
+  PatchMePreferencesResponse,
+  PatchMeRequest,
+  SessionUser,
   Paged,
   Reimbursement,
   ReimbursementQuery,
@@ -40,6 +45,14 @@ const seg = (id: string) => encodeURIComponent(id);
 export function createTimesheetApi(api: ApiClient) {
   return {
     me: () => api.get<MeResponse>("/api/me"),
+    /** v1.11: PATCH /api/me/preferences (session timeout and/or locale). Returns the saved preferences. */
+    patchPreferences: (body: PatchMePreferencesRequest) => api.patch<PatchMePreferencesResponse>("/api/me/preferences", body),
+    /** PATCH /api/me: own display name. */
+    patchMe: (body: PatchMeRequest) => api.patch<SessionUser>("/api/me", body),
+    /** POST /api/auth/password: changes own password and revokes other sessions. */
+    changePassword: (body: ChangePasswordRequest) => api.post<void>("/api/auth/password", body),
+    /** POST /api/auth/logout or /logout-all. */
+    logout: (all = false) => api.post<void>(all ? "/api/auth/logout-all" : "/api/auth/logout", {}),
     meTotals: (from: DateString, to: DateString) => api.get<UserTotals>("/api/me/totals", { query: { from, to } }),
     listEntries: (q: TimeEntryQuery = {}) => api.get<Paged<TimeEntry>>("/api/time-entries", { query: { ...q } }),
     getEntry: (id: Id) => api.get<TimeEntry>("/api/time-entries/" + seg(id)),

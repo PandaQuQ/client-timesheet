@@ -1,14 +1,18 @@
 import { useId, type InputHTMLAttributes, type ReactNode } from "react";
 import { Icon } from "../components/Icon";
+import { LanguageSwitcher } from "../components/LanguageSwitcher";
+import { useLocalLocale } from "../locale";
 
 /** Header with the brand only (no navigation). When split is set (login), desktop renders the UKSEV 5/7 poster split. */
 export function AuthShell({ split, children }: { split?: boolean; children: ReactNode }) {
+  const [locale, chooseLocale] = useLocalLocale();
   return (
     <>
       <header className="top">
         <div className="brand">
           工时账本<small>团队版</small>
         </div>
+        <LanguageSwitcher locale={locale} onChoose={chooseLocale} />
       </header>
       {split ? (
         <main className="login">

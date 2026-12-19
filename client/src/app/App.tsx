@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { MeResponse } from "@shared/contract";
+import type { MeResponse, SessionUser, UserPreferences } from "@shared/contract";
 import type { ApiClient } from "../api/client";
 import { createAdminApi } from "../api/admin";
 import { createClockApi } from "../api/clock";
@@ -13,6 +13,7 @@ import { SettingsPage } from "./admin/Settings";
 import { SharePagesPage } from "./admin/SharePages";
 import { pendingCount, usePendingCount } from "./admin/pending";
 import { ReviewPage } from "./admin/ReviewPage";
+import { AccountPage } from "./AccountPage";
 import { ClockPage } from "./ClockPage";
 import { APP_COPY } from "./copy";
 import { EnvProvider, type AppEnv } from "./env";
@@ -21,6 +22,7 @@ import { RecordDetail, RecordsPage } from "./RecordsPage";
 import { ReimbursementDetail, ReimbursementNew, ReimbursementsPage } from "./Reimbursements";
 import { DEFAULT_LEDGER_TZ } from "./time";
 import { LoadError, Loading } from "./ui";
+import { applyDocumentLang, noteHash, resolveLocale } from "../locale";
 
 export type Route =
   | { name: "clock" }
@@ -36,7 +38,8 @@ export type Route =
   | { name: "memberManage"; userId: string }
   | { name: "codes"; kind: "signup" | "password_reset" }
   | { name: "settings" }
-  | { name: "sharePages" };
+  | { name: "sharePages" }
+  | { name: "account" };
 
 /**
  * Client routes live in the hash: the server only serves the app HTML at "/" (server/security-headers.ts
@@ -44,6 +47,7 @@ export type Route =
  */
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("?")[0].split("/").filter(Boolean).map(decodeURIComponent);
+  if (parts[0] === "account") return { name: "account" };
   if (parts[0] === "records") return parts[1] ? { name: "record", id: parts[1] } : { name: "records" };
   if (parts[0] === "reimbursements") {
     if (parts[1] === "new") return { name: "reimbursementNew" };
@@ -97,6 +101,7 @@ export function Shell({ env, route }: { env: AppEnv; route: Route }) {
   else if (isAdmin && route.name === "settings") page = <SettingsPage />;
   else if (isAdmin && route.name === "sharePages") page = <SharePagesPage />;
   else if (isAdmin && route.name === "memberEntry") page = <EditEntry userId={route.userId} entryId={route.entryId} />;
+  else if (route.name === "account") page = <AccountPage />;
   else if (route.name === "records") page = <RecordsPage />;
   else if (route.name === "record")
     page = isAdmin ? <EditEntry userId={env.me.user.id} entryId={route.id} backHref="#/records" backLabel={APP_COPY.myRecords} /> : <RecordDetail id={route.id} />;
@@ -124,7 +129,14 @@ export function Shell({ env, route }: { env: AppEnv; route: Route }) {
           </nav>
         )}
         <div className="who">
-          <span className="nm">{env.me.user.displayName}</span>
+          <a
+            className={route.name === "account" ? "nm on" : "nm"}
+            href="#/account"
+            aria-current={route.name === "account" ? "page" : undefined}
+            aria-label={"个人账号：" + env.me.user.displayName}
+          >
+            {env.me.user.displayName}
+          </a>
         </div>
       </header>
       {page}
@@ -151,6 +163,9 @@ export function App({ deps }: { deps: AppDeps }) {
   const [error, setError] = useState<string | null>(null);
   const [hash, setHash] = useState(deps.hash());
   useEffect(() => deps.onHashChange(() => setHash(deps.hash())), [deps]);
+  useEffect(() => {
+    noteHash(hash, parseRoute(hash).name === "account");
+  }, [hash]);
 
   const load = useCallback(() => {
     setError(null);
@@ -176,6 +191,8 @@ export function App({ deps }: { deps: AppDeps }) {
         tz: me.ledgerTimezone || DEFAULT_LEDGER_TZ,
         navigate: deps.navigate,
         setLedgerTimezone: (ledgerTimezone: string) => setMe((m) => (m ? { ...m, ledgerTimezone } : m)),
+        setPreferences: (preferences: UserPreferences) => setMe((m) => (m ? { ...m, preferences } : m)),
+        setUser: (user: SessionUser) => setMe((m) => (m ? { ...m, user: { ...m.user, ...user } } : m)),
         signedOut: () => (deps.assign ?? ((u: string) => window.location.assign(u)))("/login?reason=signed_out"),
         copyText: deps.copyText ?? ((t: string) => navigator.clipboard.writeText(t)),
         origin: deps.origin ?? window.location.origin,
@@ -184,6 +201,11 @@ export function App({ deps }: { deps: AppDeps }) {
   );
 
   const route = parseRoute(hash);
+  // Signed in: server locale wins; 'auto' (or a backend without v1.11 preferences) follows the browser.
+  const signedInLocale = me?.preferences?.locale;
+  useEffect(() => {
+    if (me) applyDocumentLang(resolveLocale(signedInLocale ?? "auto"));
+  }, [me, signedInLocale]);
   // form pages (15a, and the admin edit form 25a/25b) show no bottom nav
   const formPage = route.name === "reimbursementNew" || route.name === "memberEntry" || (me?.user.role === "admin" && route.name === "record") || route.name === "settings";
   const hasNav = !!me && !formPage;

@@ -3,16 +3,20 @@ import type { ShareResponse, ShareSlice, ShareUser } from "@shared/contract";
 import { dayLabel, fmtMinutes, mdLabel, rangeLabel, stampLabel } from "../app/time";
 import { tzDisplayName } from "../app/tz";
 import { useSlidingIndicator } from "../components/useSlidingIndicator";
+import { LanguageSwitcher } from "../components/LanguageSwitcher";
+import { useLocalLocale } from "../locale";
 import { fetchShare, tokenFromPath, type ShareResult } from "./api";
 import { generatedLine, rateLimitedMinutes, rangeLine, SHARE_COPY as C, tzLine } from "./copy";
 
 type View = { kind: "loading" } | ShareResult;
 
 function Frame({ children, narrow }: { children: React.ReactNode; narrow?: boolean }) {
+  const [locale, chooseLocale] = useLocalLocale();
   return (
     <>
       <header className="top">
         <div className="brand">{C.brand}</div>
+        <LanguageSwitcher locale={locale} onChoose={chooseLocale} />
       </header>
       <main className={narrow ? "shell narrow" : "shell share"}>{children}</main>
     </>

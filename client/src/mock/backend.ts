@@ -31,6 +31,8 @@ import type {
   UploadedFile,
   UserSummary,
   UserTotals,
+  UserLocale,
+  UserPreferences,
 } from "@shared/contract";
 import { ERROR_STATUS } from "@shared/contract";
 import { addDays, localDate, splitByDay, toIsoMinute, zonedToUtcMs } from "../app/time";
@@ -125,6 +127,8 @@ export function createMockBackend(opts: MockBackendOptions) {
   };
   /** M3: true after the signed-in admin ended their own sessions (v1.7 B7): every later request is 401. */
   let signedOut = false;
+  /** v1.11 preferences per user id. */
+  const prefs = new Map<Id, UserPreferences>();
   const faults = new Map<string, Fault[]>();
   const idempotency = new Map<string, { body: string; status: number; json: unknown }>();
   let seq = 0;
@@ -603,6 +607,37 @@ export function createMockBackend(opts: MockBackendOptions) {
     const m4 = handleM4(method, path, q, body);
     if (m4) return m4;
 
+    // v1.11: own preferences, profile, password and sign-out (contract v1.11 item 5, §5.1).
+    if (method === "PATCH" && path === "/api/me/preferences") {
+      const b = (body ?? {}) as { sessionTimeoutHours?: unknown; locale?: unknown };
+      const hasH = "sessionTimeoutHours" in b;
+      const hasL = "locale" in b;
+      if (!hasH && !hasL) throw new HttpError("validation_failed", { field: "body" });
+      const h = b.sessionTimeoutHours;
+      if (hasH && h !== null && !(typeof h === "number" && Number.isInteger(h) && h >= 1 && h <= 720)) throw new HttpError("validation_failed", { field: "sessionTimeoutHours" });
+      if (hasL && !(typeof b.locale === "string" && ["auto", "zh-CN", "zh-HK", "en-GB", "hi"].includes(b.locale))) throw new HttpError("validation_failed", { field: "locale" });
+      const cur = prefs.get(meId) ?? { sessionTimeoutHours: null, locale: "auto" as UserLocale };
+      const next: UserPreferences = { sessionTimeoutHours: hasH ? (h as number | null) : cur.sessionTimeoutHours, locale: hasL ? (b.locale as UserLocale) : cur.locale };
+      prefs.set(meId, next);
+      return [200, { preferences: next }];
+    }
+    if (method === "PATCH" && path === "/api/me") {
+      const b = (body ?? {}) as { displayName?: string };
+      const u = state.users.find((x) => x.id === meId)!;
+      if (typeof b.displayName === "string") {
+        const n = b.displayName.trim();
+        if (!n) throw new HttpError("validation_failed", { field: "displayName" });
+        if (state.users.some((x) => x.id !== meId && x.displayName.toLowerCase() === n.toLowerCase())) throw new HttpError("display_name_taken");
+        u.displayName = n;
+      }
+      return [200, { id: u.id, email: u.email, displayName: u.displayName, role: u.role, timezone: u.timezone }];
+    }
+    if (method === "POST" && path === "/api/auth/password") return [204, null];
+    if (method === "POST" && (path === "/api/auth/logout" || path === "/api/auth/logout-all")) {
+      signedOut = true;
+      return [204, null];
+    }
+
     if (method === "GET" && path === "/api/me") {
       const res: MeResponse = {
         user: { id: user.id, email: user.email, displayName: user.displayName, role: user.role, timezone: user.timezone },
@@ -610,6 +645,7 @@ export function createMockBackend(opts: MockBackendOptions) {
         mfa: { required: user.role === "admin", enrolled: user.role === "admin", methods: user.role === "admin" ? ["totp"] : [] },
         onboarding: { mfaDone: true, hasClockedIn: state.entries.some((e) => e.userId === user.id) },
         ledgerTimezone: tz,
+        preferences: prefs.get(user.id) ?? { sessionTimeoutHours: null, locale: "auto" },
       };
       return [200, res];
     }
@@ -958,6 +994,10 @@ export function createMockBackend(opts: MockBackendOptions) {
     },
     get signedOut() {
       return signedOut;
+    },
+    /** v1.11: seed preferences for screenshots. */
+    setPreferences(id: Id, p: UserPreferences) {
+      prefs.set(id, p);
     },
     /** Queue a canned answer for the next "METHOD /api/path" call (path without query). */
     failNext(route: string, fault: Fault) {
