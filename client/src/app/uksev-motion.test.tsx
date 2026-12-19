@@ -171,7 +171,7 @@ test("motion: reduced motion skips the Sheet exit ghost", async () => {
 
 test("motion: sheet enter/exit timings differ for the mobile drawer and the desktop dialog", () => {
   assert.match(appCss, /transition: transform 300ms var\(--ease-snap\);/);
-  assert.match(appCss, /\.layer\.closing \.dialog \{ transform: translateY\(100%\); transition: transform 200ms var\(--ease-exit\); \}/);
+  assert.match(appCss, /\.layer\.closing \.dialog \{ opacity: 1; transform: translateY\(100%\); transition: transform 200ms var\(--ease-exit\); \}/);
   assert.match(appCss, /transform 240ms var\(--ease-snap\)/);
   assert.match(appCss, /\.layer\.closing \.scrim \{ opacity: 0; transition: opacity 160ms var\(--ease-exit\); \}/);
 });
