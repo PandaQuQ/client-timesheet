@@ -1,9 +1,10 @@
 import type { ShareDay, ShareResponse, ShareSlice, ShareUser } from "../../shared/contract";
 import { all, type Db } from "../db";
 import { isoMinute } from "../lib/ledger-time";
+import { projectNamesById } from "../projects/projects";
 import { photosByEntry } from "../time/photos";
-import { closedDaySlices, computeTotals } from "../time/totals";
-import { shareUserIds, type SharePageRow } from "./share-pages";
+import { closedDaySlices, computeTotals, type TotalsProjectFilter } from "../time/totals";
+import { shareProjects, shareUserIds, type SharePageRow } from "./share-pages";
 
 /**
  * The anonymous share page body (contract 6.2, v1.12). Minutes only: people are page-local keys u1, u2, ... in sort order,
@@ -18,9 +19,12 @@ export function buildShareView(db: Db, page: SharePageRow, nowMs: number, tz: st
     all<{ id: string; display_name: string }>(db, "SELECT id, display_name FROM users WHERE id IN (" + ids.map(() => "?").join(",") + ")", ...ids).map((u) => [u.id, u.display_name]),
   );
 
+  const projs = shareProjects(db, page.id);
+  const projectFilter: TotalsProjectFilter | undefined = projs.length > 0 ? { kind: "ids", ids: projs.map((p) => p.id) } : undefined;
   const showPhotos = Boolean(page.show_photos);
-  const slices = closedDaySlices(db, ids, page.range_start, page.range_end, tz);
+  const slices = closedDaySlices(db, ids, page.range_start, page.range_end, tz, projectFilter);
   const photoMap = showPhotos ? photosByEntry(db, slices.map((s) => s.entryId)) : null;
+  const projNames = projectNamesById(db, slices.map((s) => s.projectId));
 
   const byUser = new Map<string, Map<string, ShareDay>>(ids.map((id) => [id, new Map()]));
   for (const s of slices) {
@@ -33,6 +37,7 @@ export function buildShareView(db: Db, page: SharePageRow, nowMs: number, tz: st
       minutes: s.minutes,
       continuesFromPrev: s.entryStartMs < s.startMs,
       continuesToNext: s.entryEndMs > s.endMs,
+      projectName: s.projectId ? (projNames.get(s.projectId) ?? null) : null,
       ...(photoMap ? { photos: (photoMap.get(s.entryId) ?? []).map((p) => ({ id: p.id, mime: p.mime })) } : {}),
     };
     day.slices.push(slice);
@@ -45,7 +50,7 @@ export function buildShareView(db: Db, page: SharePageRow, nowMs: number, tz: st
     return { key: keyOf.get(id)!, displayName: names.get(id) ?? "", totalMinutes: days.reduce((n, d) => n + d.minutes, 0), days };
   });
 
-  const t = computeTotals(db, ids, page.range_start, page.range_end, tz);
+  const t = computeTotals(db, ids, page.range_start, page.range_end, tz, projectFilter);
   return {
     page: {
       title: page.title,
@@ -54,6 +59,7 @@ export function buildShareView(db: Db, page: SharePageRow, nowMs: number, tz: st
       timezone: tz,
       generatedAt: isoMinute(nowMs) as ShareResponse["page"]["generatedAt"],
       showPhotos,
+      projects: projs.map((p) => ({ name: p.name })),
     },
     users,
     totals: {

@@ -2,15 +2,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { all, get, run } from "./db";
-import { PNG_BYTES, at, clockIn, clockOut, errCode, errField, pdfOfSize, upload, uploadPng, withM2 } from "./m2-test-helpers";
+import { PNG_BYTES, at, clockIn, clockOut, defaultProjectFor, errCode, errField, pdfOfSize, upload, uploadPng, withM2 } from "./m2-test-helpers";
 import { allKeys, createShare, rawFetch, shareGet, withShare } from "./m4-test-helpers";
 import type { Client } from "./test-support";
 
 const JPEG_BYTES = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("fake-jpeg")]);
 const WEBP_BYTES = Buffer.concat([Buffer.from("RIFF"), Buffer.from([0x10, 0x00, 0x00, 0x00]), Buffer.from("WEBP"), Buffer.from("VP8 ")]);
 
-const manual = (c: Client, b: Record<string, unknown>, key: string = randomUUID()) =>
-  c.post("/api/time-entries/manual", b, { headers: { "Idempotency-Key": key } });
+const manual = (c: Client, b: Record<string, unknown>, key: string = randomUUID()) => {
+  const def = defaultProjectFor(c);
+  const body = "projectId" in b || !def ? b : { projectId: def, ...b };
+  return c.post("/api/time-entries/manual", body, { headers: { "Idempotency-Key": key } });
+};
 
 const errReason = (r: { body?: any }) => r.body?.error?.details?.reason as string | undefined;
 

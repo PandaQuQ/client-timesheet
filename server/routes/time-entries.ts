@@ -32,7 +32,9 @@ import {
   writeEntry,
   type EntryStatus,
 } from "../time/entries";
+import { assertCanClockProject, findProject, isMemberAssigned } from "../projects/projects";
 import { attachEntryPhotos, parsePhotoIds } from "../time/photos";
+import type { EntryProjectFilter } from "../time/entries";
 import { ledgerTimezone } from "../users/onboarding";
 import { findUserById } from "../users/users";
 import { parseReason } from "./admin-shared";
@@ -52,11 +54,19 @@ export function timeEntryRoutes(s: Services): Router {
 
   r.get("/time-entries", session, h((req, res) => {
     const { user } = authed(res);
-    const q = parseQuery(req.query as Record<string, unknown>, ["userId", "from", "to", "status", "limit", "cursor"]);
+    const q = parseQuery(req.query as Record<string, unknown>, ["userId", "projectId", "from", "to", "status", "limit", "cursor"]);
     if (q.status !== undefined && !STATUSES.includes(q.status as EntryStatus)) throw validationFailed("status");
+    let projectFilter: EntryProjectFilter | undefined;
+    if (q.projectId !== undefined) {
+      if (q.projectId === "none") projectFilter = { kind: "none" };
+      else {
+        if (user.role !== "admin" && !isMemberAssigned(s.db, user.id, q.projectId)) throw new ApiError("project_not_assigned");
+        projectFilter = { kind: "id", id: q.projectId };
+      }
+    }
     const range = parseDateRange(q.from, q.to);
     const limit = parseLimit(q.limit);
-    const rows = listEntries(s.db, { userId: scopeUserId(user, q.userId), ...range, status: q.status as EntryStatus | undefined, limit, cursor: q.cursor, tz: ledgerTimezone(s.db) });
+    const rows = listEntries(s.db, { userId: scopeUserId(user, q.userId), projectFilter, ...range, status: q.status as EntryStatus | undefined, limit, cursor: q.cursor, tz: ledgerTimezone(s.db) });
     const p = page(rows, limit, (e) => [e.started_at, e.id]);
     res.json({ items: entriesJson(s.db, p.items), nextCursor: p.nextCursor });
   }));
@@ -65,19 +75,21 @@ export function timeEntryRoutes(s: Services): Router {
   r.post("/time-entries/manual", session, h((req, res) => {
     const { user } = authed(res);
     idempotent(s, req, res, user.id, "time-entries/manual", () => {
-      const b = body<{ startedAt: unknown; endedAt: unknown; note?: string; photoIds?: unknown }>(req, res, {
+      const b = body<{ projectId?: unknown; startedAt: unknown; endedAt: unknown; note?: string; photoIds?: unknown }>(req, res, {
+        projectId: { type: "json", optional: true },
         startedAt: { type: "json" },
         endedAt: { type: "json" },
         note: { type: "string", max: NOTE_MAX, optional: true, trim: true },
         photoIds: { type: "json", optional: true },
       });
-      const start = typeof b.startedAt === "string" ? parseUtcIsoToMinute(b.startedAt) : null;
-      if (!start) throw validationFailed("startedAt");
-      const end = typeof b.endedAt === "string" ? parseUtcIsoToMinute(b.endedAt) : null;
-      if (!end) throw validationFailed("endedAt");
-      const photoIds = parsePhotoIds(b.photoIds);
 
       return tx(s.db, () => {
+        const proj = assertCanClockProject(s.db, user.id, b.projectId);
+        const start = typeof b.startedAt === "string" ? parseUtcIsoToMinute(b.startedAt) : null;
+        if (!start) throw validationFailed("startedAt");
+        const end = typeof b.endedAt === "string" ? parseUtcIsoToMinute(b.endedAt) : null;
+        if (!end) throw validationFailed("endedAt");
+        const photoIds = parsePhotoIds(b.photoIds);
         const now = s.now();
         const nowMin = floorMinute(now);
         if (start.ms > nowMin) throw timeInvalid("startedAt", "after_now");
@@ -88,7 +100,7 @@ export function timeEntryRoutes(s: Services): Router {
         if (end.ms - start.ms > CUSTOM_MAX_DURATION_MS) throw timeInvalid("endedAt", "too_long");
         assertNoOverlap(s.db, user.id, start.iso, end.iso, null);
         const note = b.note === undefined || b.note === "" ? null : b.note;
-        const row = insertEntry(s.db, now, { userId: user.id, startedAt: start.iso, endedAt: end.iso, project: null, note, source: "manual" });
+        const row = insertEntry(s.db, now, { userId: user.id, startedAt: start.iso, endedAt: end.iso, project: null, projectId: proj.id, note, source: "manual" });
         attachEntryPhotos(s.db, now, row.id, user.id, photoIds);
         const meta: Record<string, unknown> = {
           customTime: true,
@@ -148,19 +160,25 @@ export function timeEntryRoutes(s: Services): Router {
       startedAt: { type: "json" },
       endedAt: { type: "json" },
       project: { type: "json", optional: true },
+      projectId: { type: "json", optional: true },
       note: { type: "json", optional: true },
       reason: { type: "json" },
     });
-    const { userId, reason: rawReason, ...fields } = raw;
+    const { userId, reason: rawReason, projectId: rawProjectId, ...fields } = raw;
     const reason = parseReason(rawReason);
     const diff = parseEntryDiff(fields);
     const out = tx(s.db, () => {
       if (!findUserById(s.db, String(userId))) throw validationFailed("userId");
+      let projectId: string | null = null;
+      if (rawProjectId !== undefined && rawProjectId !== null) {
+        if (typeof rawProjectId !== "string" || !findProject(s.db, rawProjectId)) throw validationFailed("projectId");
+        projectId = rawProjectId;
+      }
       const now = s.now();
       // Admin create and edit share the same time rules: applied as a diff onto an empty closed entry.
-      const v = applyEntryDiff({ startedAt: diff.startedAt!, endedAt: diff.endedAt!, project: null, note: null, status: "closed" }, diff, now);
+      const v = applyEntryDiff({ startedAt: diff.startedAt!, endedAt: diff.endedAt!, project: null, projectId, note: null, status: "closed" }, diff, now);
       assertNoOverlap(s.db, String(userId), v.startedAt, v.endedAt, null);
-      const row = insertEntry(s.db, now, { userId: String(userId), startedAt: v.startedAt, endedAt: v.endedAt, project: v.project, note: v.note, source: "admin" });
+      const row = insertEntry(s.db, now, { userId: String(userId), startedAt: v.startedAt, endedAt: v.endedAt, project: v.project, projectId, note: v.note, source: "admin" });
       audit(s, res, { action: "time_entry.admin_created", targetKind: "time_entry", targetId: row.id, before: null, after: entrySnapshot(row), meta: { reason } });
       return entryJson(s.db, row);
     });
@@ -172,29 +190,39 @@ export function timeEntryRoutes(s: Services): Router {
       startedAt: { type: "json", optional: true },
       endedAt: { type: "json", optional: true },
       project: { type: "json", optional: true },
+      projectId: { type: "json", optional: true },
       note: { type: "json", optional: true },
       reason: { type: "json" },
       expectedVersion: { type: "int", min: 1, max: Number.MAX_SAFE_INTEGER, optional: true },
     });
-    const { reason: rawReason, expectedVersion, ...fields } = raw;
+    const { reason: rawReason, expectedVersion, projectId: rawProjectId, ...fields } = raw;
     const reason = parseReason(rawReason);
     const diff = parseEntryDiff(fields);
-    if (!ENTRY_DIFF_KEYS.some((k) => k in diff)) throw validationFailed("body");
+    const hasProjectId = "projectId" in raw;
+    if (!ENTRY_DIFF_KEYS.some((k) => k in diff) && !hasProjectId) throw validationFailed("body");
     const out = tx(s.db, () => {
       const row = findEntry(s.db, String(req.params.id));
       if (!row) throw new ApiError("not_found");
       if (row.status === "void") throw validationFailed("status");
       if (expectedVersion !== undefined && expectedVersion !== row.version) throw new ApiError("version_conflict");
+      let nextProjectId: string | null | undefined;
+      if (hasProjectId) {
+        if (rawProjectId === null) nextProjectId = null;
+        else if (typeof rawProjectId === "string" && findProject(s.db, rawProjectId)) nextProjectId = rawProjectId;
+        else throw validationFailed("projectId");
+      }
       const now = s.now();
       // The submitted times are validated even when unchanged; then only the fields that really change are kept.
       applyEntryDiff(valuesOf(row), diff, now);
       const changed = changedEntryDiff(row, diff);
-      if (Object.keys(changed).length === 0) throw validationFailed("body");
+      const projectIdChanged = nextProjectId !== undefined && nextProjectId !== row.project_id;
+      if (Object.keys(changed).length === 0 && !projectIdChanged) throw validationFailed("body");
       const v = applyEntryDiff(valuesOf(row), changed, now);
+      if (projectIdChanged) v.projectId = nextProjectId;
       assertNoOverlap(s.db, row.user_id, v.startedAt, v.endedAt, row.id);
       const next = writeEntry(s.db, now, row, v);
-      const fields = Object.keys(changed);
-      audit(s, res, { action: "time_entry.admin_edited", targetKind: "time_entry", targetId: row.id, before: entryFieldAudit(row, fields, next), after: entryFieldAudit(next, fields, row), meta: { reason } });
+      const changedFields = [...Object.keys(changed), ...(projectIdChanged ? ["projectId"] : [])];
+      audit(s, res, { action: "time_entry.admin_edited", targetKind: "time_entry", targetId: row.id, before: entryFieldAudit(row, changedFields, next), after: entryFieldAudit(next, changedFields, row), meta: { reason } });
       return entryJson(s.db, next);
     });
     res.json(out);

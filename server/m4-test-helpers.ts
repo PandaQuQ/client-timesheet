@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { M2 } from "./m2-test-helpers";
+import { setDefaultProject, type M2 } from "./m2-test-helpers";
 import { TrustedProxies } from "./lib/trusted-proxies";
 import { bootstrapAdmin, inviteEmployee, startHarness, type Harness } from "./test-support";
 
@@ -12,7 +12,14 @@ export async function withShare(fn: (t: M2) => Promise<void>, o: { trustLoopback
     const admin = await bootstrapAdmin(h);
     const amy = await inviteEmployee(h, admin.client, "amy@example.test", "Amy");
     const ben = await inviteEmployee(h, admin.client, "ben@example.test", "Ben");
-    await fn({ h, admin: { client: admin.client, userId: admin.userId }, amy, ben });
+    const pr = await admin.client.post("/api/admin/projects", {
+      name: "Default Project",
+      memberIds: [admin.userId, amy.userId, ben.userId],
+    });
+    if (pr.status !== 201) throw new Error("default project " + pr.status + " " + JSON.stringify(pr.body));
+    const defaultProjectId = pr.body.project.id as string;
+    setDefaultProject([admin.client, amy.client, ben.client], defaultProjectId);
+    await fn({ h, admin: { client: admin.client, userId: admin.userId }, amy, ben, defaultProjectId });
   } finally {
     await h.close();
   }

@@ -10,6 +10,7 @@ import { DAY, MINUTE, isoSeconds } from "../lib/time";
 export const SHARE_TITLE_MAX = 80;
 /** The same cap as GET /api/admin/totals userIds (v1.5 item 11); the share contract names no cap of its own. */
 export const SHARE_USER_IDS_MAX = 200;
+export const SHARE_PROJECT_IDS_MAX = 200;
 export const SHARE_DEFAULT_EXPIRY_MS = 30 * DAY;
 /** access_count and last_accessed_at are written at most once a minute per page (contract 1.8). */
 export const ACCESS_WRITE_EVERY_MS = MINUTE;
@@ -69,6 +70,7 @@ export interface NewSharePage {
   title: string;
   /** Distinct, already checked to exist; the order is the page order (sort_order). */
   userIds: readonly string[];
+  projectIds?: readonly string[];
   from: string;
   to: string;
   /** ISO instant, or null for never. */
@@ -89,6 +91,7 @@ export function createSharePage(db: Db, nowMs: number, p: NewSharePage): { id: s
     id, hashShareToken(token), p.title, p.from, p.to, p.expiresAt, p.createdBy, isoSeconds(nowMs), p.showPhotos ? 1 : 0, tokenEnc,
   );
   p.userIds.forEach((userId, i) => run(db, "INSERT INTO share_page_users(share_page_id, user_id, sort_order) VALUES (?,?,?)", id, userId, i));
+  (p.projectIds ?? []).forEach((projectId, i) => run(db, "INSERT INTO share_page_projects(share_page_id, project_id, sort_order) VALUES (?,?,?)", id, projectId, i));
   return { id, token };
 }
 
@@ -98,6 +101,29 @@ export const findShareById = (db: Db, id: string) => get<SharePageRow>(db, "SELE
 /** The page's people in sort order. */
 export function shareUserIds(db: Db, shareId: string): string[] {
   return all<{ user_id: string }>(db, "SELECT user_id FROM share_page_users WHERE share_page_id = ? ORDER BY sort_order", shareId).map((r) => r.user_id);
+}
+
+/** The page's selected projects in sort order. Empty array means no project filter. */
+export function shareProjects(db: Db, shareId: string): { id: string; name: string }[] {
+  return all<{ id: string; name: string }>(
+    db,
+    "SELECT p.id, p.name FROM share_page_projects spp JOIN projects p ON p.id = spp.project_id WHERE spp.share_page_id = ? ORDER BY spp.sort_order",
+    shareId,
+  );
+}
+
+function projectsByPage(db: Db, ids: readonly string[]): Map<string, { id: string; name: string }[]> {
+  const out = new Map<string, { id: string; name: string }[]>(ids.map((id) => [id, []]));
+  if (ids.length === 0) return out;
+  const rows = all<{ share_page_id: string; id: string; name: string }>(
+    db,
+    "SELECT spp.share_page_id, p.id, p.name FROM share_page_projects spp JOIN projects p ON p.id = spp.project_id WHERE spp.share_page_id IN (" +
+      ids.map(() => "?").join(",") +
+      ") ORDER BY spp.share_page_id, spp.sort_order",
+    ...ids,
+  );
+  for (const r of rows) out.get(r.share_page_id)!.push({ id: r.id, name: r.name });
+  return out;
 }
 
 function userIdsByPage(db: Db, ids: readonly string[]): Map<string, string[]> {
@@ -118,12 +144,14 @@ export interface ShareUrlOpts {
 }
 
 /** sharePage JSON (contract 6.1 v1.2 + v1.12): includes decrypted shareUrl (or null for pre-v1.12 rows) and showPhotos. */
-export function toSharePageItem(row: SharePageRow, userIds: string[], nowMs: number, opts: ShareUrlOpts): SharePageItem {
+export function toSharePageItem(row: SharePageRow, userIds: string[], projects: { id: string; name: string }[], nowMs: number, opts: ShareUrlOpts): SharePageItem {
   const shareUrl = row.token_enc ? opts.appOrigin + "/s/" + decryptShareToken(opts.tokenKey, row.id, row.token_enc) : null;
   return {
     id: row.id,
     shareUrl,
     showPhotos: Boolean(row.show_photos),
+    projectIds: projects.map((p) => p.id),
+    projects,
     title: row.title,
     status: sharePageStatus(row, nowMs),
     userIds,
@@ -140,7 +168,7 @@ export function toSharePageItem(row: SharePageRow, userIds: string[], nowMs: num
 }
 
 export function sharePageItem(db: Db, row: SharePageRow, nowMs: number, opts: ShareUrlOpts): SharePageItem {
-  return toSharePageItem(row, shareUserIds(db, row.id), nowMs, opts);
+  return toSharePageItem(row, shareUserIds(db, row.id), shareProjects(db, row.id), nowMs, opts);
 }
 
 /** One page of the admin list, newest first; status is derived at query time. */
@@ -164,15 +192,21 @@ export function listSharePages(db: Db, nowMs: number, status: SharePageStatus | 
 }
 
 export function itemsFor(db: Db, rows: SharePageRow[], nowMs: number, opts: ShareUrlOpts): SharePageItem[] {
-  const users = userIdsByPage(db, rows.map((r) => r.id));
-  return rows.map((r) => toSharePageItem(r, users.get(r.id) ?? [], nowMs, opts));
+  const pageIds = rows.map((r) => r.id);
+  const users = userIdsByPage(db, pageIds);
+  const projs = projectsByPage(db, pageIds);
+  return rows.map((r) => toSharePageItem(r, users.get(r.id) ?? [], projs.get(r.id) ?? [], nowMs, opts));
 }
 
-/** Title, expires_at and show_photos can change after creation (contract 1.8, v1.12). */
-export function updateSharePage(db: Db, id: string, patch: { title?: string; expiresAt?: string | null; showPhotos?: boolean }): void {
+/** Title, expires_at, show_photos and projectIds can change after creation (contract 1.8, v1.12, v1.13). */
+export function updateSharePage(db: Db, id: string, patch: { title?: string; expiresAt?: string | null; showPhotos?: boolean; projectIds?: readonly string[] }): void {
   if (patch.title !== undefined) run(db, "UPDATE share_pages SET title = ? WHERE id = ?", patch.title, id);
   if (patch.expiresAt !== undefined) run(db, "UPDATE share_pages SET expires_at = ? WHERE id = ?", patch.expiresAt, id);
   if (patch.showPhotos !== undefined) run(db, "UPDATE share_pages SET show_photos = ? WHERE id = ?", patch.showPhotos ? 1 : 0, id);
+  if (patch.projectIds !== undefined) {
+    run(db, "DELETE FROM share_page_projects WHERE share_page_id = ?", id);
+    patch.projectIds.forEach((projectId, i) => run(db, "INSERT INTO share_page_projects(share_page_id, project_id, sort_order) VALUES (?,?,?)", id, projectId, i));
+  }
 }
 
 export function revokeSharePage(db: Db, nowMs: number, id: string, by: string): void {

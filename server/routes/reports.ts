@@ -2,7 +2,7 @@ import { Router } from "express";
 import type { AuditRow, UserTotals } from "../../shared/contract";
 import { all, type Db } from "../db";
 import { authed, h } from "../http/context";
-import { validationFailed } from "../http/errors";
+import { ApiError, validationFailed } from "../http/errors";
 import { requireAdmin, requireSession } from "../http/guards";
 import { decodeCursor, page, parseLimit } from "../http/pagination";
 import { parseDateRange } from "../http/ranges";
@@ -10,7 +10,8 @@ import { parseQuery } from "../http/validate";
 import { addDays, localMidnight } from "../lib/ledger-time";
 import { isoSeconds } from "../lib/time";
 import type { Services } from "../services";
-import { computeTotals } from "../time/totals";
+import { isMemberAssigned } from "../projects/projects";
+import { computeTotals, type TotalsProjectFilter } from "../time/totals";
 import { ledgerTimezone } from "../users/onboarding";
 import { findUserById } from "../users/users";
 
@@ -60,13 +61,21 @@ export function reportRoutes(s: Services): Router {
 
   r.get("/me/totals", session, h((req, res) => {
     const { user } = authed(res);
-    const q = parseQuery(req.query as Record<string, unknown>, ["from", "to"]);
+    const q = parseQuery(req.query as Record<string, unknown>, ["from", "to", "projectId"]);
     const { from, to } = parseDateRange(q.from, q.to, true);
-    res.json(computeTotals(s.db, [user.id], from!, to!, ledgerTimezone(s.db)) satisfies UserTotals);
+    let projectFilter: TotalsProjectFilter | undefined;
+    if (q.projectId !== undefined) {
+      if (q.projectId === "none") projectFilter = { kind: "none" };
+      else {
+        if (user.role !== "admin" && !isMemberAssigned(s.db, user.id, q.projectId)) throw new ApiError("project_not_assigned");
+        projectFilter = { kind: "ids", ids: [q.projectId] };
+      }
+    }
+    res.json(computeTotals(s.db, [user.id], from!, to!, ledgerTimezone(s.db), projectFilter) satisfies UserTotals);
   }));
 
   r.get("/admin/totals", ...admin, h((req, res) => {
-    const q = parseQuery(req.query as Record<string, unknown>, ["userIds", "from", "to"]);
+    const q = parseQuery(req.query as Record<string, unknown>, ["userIds", "projectId", "from", "to"]);
     const { from, to } = parseDateRange(q.from, q.to, true);
     let ids: string[];
     if (q.userIds === undefined) ids = allUserIds(s.db);
@@ -74,7 +83,11 @@ export function reportRoutes(s: Services): Router {
       ids = [...new Set(q.userIds.split(",").map((x) => x.trim()).filter(Boolean))];
       if (ids.length === 0 || ids.length > 200 || ids.some((id) => !findUserById(s.db, id))) throw validationFailed("userIds");
     }
-    res.json(computeTotals(s.db, ids, from!, to!, ledgerTimezone(s.db)) satisfies UserTotals);
+    let projectFilter: TotalsProjectFilter | undefined;
+    if (q.projectId !== undefined) {
+      projectFilter = q.projectId === "none" ? { kind: "none" } : { kind: "ids", ids: [q.projectId] };
+    }
+    res.json(computeTotals(s.db, ids, from!, to!, ledgerTimezone(s.db), projectFilter) satisfies UserTotals);
   }));
 
   r.get("/admin/audit-log", ...admin, h((req, res) => {

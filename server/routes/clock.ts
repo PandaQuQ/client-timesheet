@@ -9,6 +9,7 @@ import { floorMinute, isoMinute, parseUtcIsoToMinute } from "../lib/ledger-time"
 import { DAY, HOUR, isoSeconds } from "../lib/time";
 import type { Services } from "../services";
 import { NOTE_MAX, PROJECT_MAX, assertNoOverlap, entryJson, entrySnapshot, findOpenEntry, insertEntry, timeInvalid, valuesOf, writeEntry } from "../time/entries";
+import { assertCanClockProject } from "../projects/projects";
 import { attachEntryPhotos, parsePhotoIds } from "../time/photos";
 import { audit } from "./shared";
 
@@ -33,17 +34,19 @@ export function clockRoutes(s: Services): Router {
   r.post("/clock/in", session, h((req, res) => {
     const { user } = authed(res);
     idempotent(s, req, res, user.id, "clock/in", () => {
-      const b = body<{ project?: string; note?: string; at?: unknown; photoIds?: unknown }>(req, res, {
+      const b = body<{ projectId?: unknown; project?: string; note?: string; at?: unknown; photoIds?: unknown }>(req, res, {
+        projectId: { type: "json", optional: true },
         project: { type: "string", max: PROJECT_MAX, optional: true, trim: true },
         note: { type: "string", max: NOTE_MAX, optional: true, trim: true },
         at: { type: "json", optional: true },
         photoIds: { type: "json", optional: true },
       });
-      const parsedAt = b.at === undefined ? null : typeof b.at === "string" ? parseUtcIsoToMinute(b.at) : null;
-      if (b.at !== undefined && !parsedAt) throw validationFailed("at");
-      const photoIds = parsePhotoIds(b.photoIds);
 
       return tx(s.db, () => {
+        const proj = assertCanClockProject(s.db, user.id, b.projectId);
+        const parsedAt = b.at === undefined ? null : typeof b.at === "string" ? parseUtcIsoToMinute(b.at) : null;
+        if (b.at !== undefined && !parsedAt) throw validationFailed("at");
+        const photoIds = parsePhotoIds(b.photoIds);
         const now = s.now();
         let startedAt: string;
         if (parsedAt) {
@@ -57,7 +60,7 @@ export function clockRoutes(s: Services): Router {
         const open = findOpenEntry(s.db, user.id);
         if (open) throw new ApiError("already_clocked_in", { entryId: open.id, startedAt: open.started_at, serverNow: serverNow(now) });
         assertNoOverlap(s.db, user.id, startedAt, null, null);
-        const row = insertEntry(s.db, now, { userId: user.id, startedAt, endedAt: null, project: blankToNull(b.project), note: blankToNull(b.note), source: "clock" });
+        const row = insertEntry(s.db, now, { userId: user.id, startedAt, endedAt: null, project: blankToNull(b.project), projectId: proj.id, note: blankToNull(b.note), source: "clock" });
         attachEntryPhotos(s.db, now, row.id, user.id, photoIds);
         const meta: Record<string, unknown> = {};
         if (parsedAt) {

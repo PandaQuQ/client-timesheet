@@ -4,9 +4,12 @@ import { addDays, dateWindow, sliceByLocalDay } from "../lib/ledger-time";
 import { isoSeconds } from "../lib/time";
 
 /** A closed entry's piece inside one ledger-local day, clipped to the requested window. */
+export type TotalsProjectFilter = { kind: "none" } | { kind: "ids"; ids: readonly string[] };
+
 export interface UserDaySlice {
   entryId: string;
   userId: string;
+  projectId: string | null;
   date: string;
   startMs: number;
   endMs: number;
@@ -21,15 +24,24 @@ export interface UserDaySlice {
  * local midnights (contract 6.3 items 1 to 3). The single source of day slices for totals and the share page.
  * Ordered by user, then start.
  */
-export function closedDaySlices(db: Db, userIds: readonly string[], from: string, to: string, tz: string): UserDaySlice[] {
+export function closedDaySlices(db: Db, userIds: readonly string[], from: string, to: string, tz: string, projectFilter?: TotalsProjectFilter): UserDaySlice[] {
   if (userIds.length === 0) return [];
   const { start, end } = dateWindow(from, to, tz);
-  const rows = all<{ id: string; user_id: string; started_at: string; ended_at: string }>(
+  let projectClause = "";
+  const projectParams: string[] = [];
+  if (projectFilter?.kind === "none") {
+    projectClause = " AND project_id IS NULL";
+  } else if (projectFilter?.kind === "ids" && projectFilter.ids.length > 0) {
+    projectClause = " AND project_id IN (" + projectFilter.ids.map(() => "?").join(",") + ")";
+    projectParams.push(...projectFilter.ids);
+  }
+  const rows = all<{ id: string; user_id: string; project_id: string | null; started_at: string; ended_at: string }>(
     db,
-    "SELECT id, user_id, started_at, ended_at FROM time_entries WHERE status = 'closed' AND user_id IN (" +
+    "SELECT id, user_id, project_id, started_at, ended_at FROM time_entries WHERE status = 'closed' AND user_id IN (" +
       userIds.map(() => "?").join(",") +
-      ") AND started_at < ? AND ended_at > ? ORDER BY user_id, started_at",
+      ")" + projectClause + " AND started_at < ? AND ended_at > ? ORDER BY user_id, started_at",
     ...userIds,
+    ...projectParams,
     isoSeconds(end),
     isoSeconds(start),
   );
@@ -39,7 +51,7 @@ export function closedDaySlices(db: Db, userIds: readonly string[], from: string
     const entryEndMs = Date.parse(r.ended_at);
     const a = Math.max(entryStartMs, start);
     const b = Math.min(entryEndMs, end);
-    for (const slice of sliceByLocalDay(a, b, tz)) out.push({ entryId: r.id, userId: r.user_id, ...slice, entryStartMs, entryEndMs });
+    for (const slice of sliceByLocalDay(a, b, tz)) out.push({ entryId: r.id, userId: r.user_id, projectId: r.project_id, ...slice, entryStartMs, entryEndMs });
   }
   return out;
 }
@@ -49,12 +61,12 @@ export function closedDaySlices(db: Db, userIds: readonly string[], from: string
  * the ledger-local window [from 00:00, to+1 00:00), split at real local midnights (DST days have 23 or 25 hours).
  * Per-user totals, per-day totals and the grand total are all sums of the same day slices, so they always agree.
  */
-export function computeTotals(db: Db, userIds: readonly string[], from: string, to: string, tz: string): UserTotals {
+export function computeTotals(db: Db, userIds: readonly string[], from: string, to: string, tz: string, projectFilter?: TotalsProjectFilter): UserTotals {
   const dates: string[] = [];
   for (let d = from; d <= to; d = addDays(d, 1)) dates.push(d);
   const byDay = new Map<string, Map<string, number>>(dates.map((d) => [d, new Map(userIds.map((u) => [u, 0]))]));
 
-  for (const slice of closedDaySlices(db, userIds, from, to, tz)) {
+  for (const slice of closedDaySlices(db, userIds, from, to, tz, projectFilter)) {
     const day = byDay.get(slice.date);
     if (day) day.set(slice.userId, (day.get(slice.userId) ?? 0) + slice.minutes);
   }
