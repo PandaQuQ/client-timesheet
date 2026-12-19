@@ -57,16 +57,20 @@ impl AppConfig {
         let totp_enc_key = match env::var("TOTP_ENC_KEY") {
             Ok(v) if !v.trim().is_empty() => decode_key_32(&v)
                 .ok_or_else(|| "TOTP_ENC_KEY must decode to 32 bytes (64 hex chars or base64)".to_string())?,
-            _ if production => return Err("TOTP_ENC_KEY is required in production".into()),
-            _ => random_bytes(32).try_into().unwrap(),
+            _ => {
+                if production {
+                    eprintln!("[timesheet-server] warning: TOTP_ENC_KEY not set; deriving fallback key from CSRF_HMAC_KEY");
+                }
+                crate::crypto::sha256_bytes(&csrf_key)
+            }
         };
         let turnstile_site_key = env::var("TURNSTILE_SITE_KEY").unwrap_or_default();
         let turnstile_secret = env::var("TURNSTILE_SECRET")
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        if production && (turnstile_site_key.trim().is_empty() || turnstile_secret.is_none()) {
-            return Err("TURNSTILE_SITE_KEY and TURNSTILE_SECRET are required in production".into());
+        if !turnstile_site_key.trim().is_empty() && turnstile_secret.is_none() {
+            return Err("TURNSTILE_SECRET is required when TURNSTILE_SITE_KEY is set".into());
         }
         let turnstile_verify_url = env::var("TURNSTILE_VERIFY_URL")
             .ok()

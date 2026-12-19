@@ -214,7 +214,7 @@ fn aes256_encrypt_block(rk: &[[u8; 16]; 15], input: &[u8; 16]) -> [u8; 16] {
     for i in 0..16 {
         s[i] ^= rk[0][i];
     }
-    for round in 1..=14 {
+    for (round, rk_round) in rk.iter().enumerate().skip(1) {
         // SubBytes
         for b in &mut s {
             *b = SBOX[*b as usize];
@@ -253,7 +253,7 @@ fn aes256_encrypt_block(rk: &[[u8; 16]; 15], input: &[u8; 16]) -> [u8; 16] {
         }
         // AddRoundKey
         for i in 0..16 {
-            s[i] ^= rk[round][i];
+            s[i] ^= rk_round[i];
         }
     }
     s

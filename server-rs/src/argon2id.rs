@@ -235,8 +235,21 @@ pub fn argon2id_raw(
 
 fn bytes_to_block(bytes: &[u8]) -> [u64; BLOCK_U64S] {
     let mut out = [0u64; BLOCK_U64S];
-    for (i, chunk) in bytes.chunks_exact(8).take(BLOCK_U64S).enumerate() {
-        out[i] = u64::from_le_bytes(chunk.try_into().unwrap());
+    for (i, slot) in out.iter_mut().enumerate() {
+        let o = i * 8;
+        if o + 8 > bytes.len() {
+            break;
+        }
+        *slot = u64::from_le_bytes([
+            bytes[o],
+            bytes[o + 1],
+            bytes[o + 2],
+            bytes[o + 3],
+            bytes[o + 4],
+            bytes[o + 5],
+            bytes[o + 6],
+            bytes[o + 7],
+        ]);
     }
     out
 }
