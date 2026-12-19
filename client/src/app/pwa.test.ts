@@ -14,11 +14,14 @@ import {
   resetPwaForTests,
   setAppDownloadUrl,
   setHarmonyDownloadUrl,
+  setUbuntuDownloadUrl,
   PWA_CONFIG,
 } from "./pwaInstall";
 
 const UA = {
   android: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+  ubuntuTouch: "Mozilla/5.0 (Linux; Ubuntu 16.04 like Android 9) AppleWebKit/537.36 Chrome/87.0.4280.144 Mobile Safari/537.36",
+  ubuntuDesktop: "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0",
   harmonyOld: "Mozilla/5.0 (Linux; Android 12; HarmonyOS; NOH-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.5735.196 HuaweiBrowser/14.0.5.302 Mobile Safari/537.36",
   harmony: "Mozilla/5.0 (Phone; OpenHarmony 5.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36 ArkWeb/4.1.6.1 Mobile HuaweiBrowser/5.0",
   iphone: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
@@ -64,6 +67,8 @@ test("platform detection follows the wireframe rules", () => {
   assert.equal(detectPlatform({ userAgent: UA.android }), "android");
   assert.equal(detectPlatform({ userAgent: UA.harmony }), "harmony-next");
   assert.equal(detectPlatform({ userAgent: UA.harmonyOld }), "harmony");
+  assert.equal(detectPlatform({ userAgent: UA.ubuntuTouch }), "ubuntu-touch");
+  assert.equal(detectPlatform({ userAgent: UA.ubuntuDesktop }), "other");
   assert.equal(detectPlatform({ userAgent: UA.iphone }), "ios");
   assert.equal(detectPlatform({ userAgent: UA.macSafari, maxTouchPoints: 5 }), "ios");
   assert.equal(detectPlatform({ userAgent: UA.macSafari, maxTouchPoints: 0 }), "mac-safari");
@@ -243,6 +248,37 @@ test("HarmonyOS NEXT: HAP link comes from harmonyDownloadUrl, and an APK-only co
   assert.equal(document.querySelector('a[href="/download/uksev.apk"]'), null);
 });
 
+test("state machine: Ubuntu Touch offers only ubuntuDownloadUrl and never the APK or HAP", () => {
+  const base = { platform: "ubuntu-touch" as const, standalone: false, nativeDeclined: false, installed: false, dismissed: false };
+  assert.equal(bannerStage({ ...base, appDownloadUrl: "/download/app.apk", harmonyDownloadUrl: "/download/app.hap", ubuntuDownloadUrl: null }), "web");
+  assert.equal(bannerStage({ ...base, appDownloadUrl: null, ubuntuDownloadUrl: "/download/app.click" }), "native");
+  assert.equal(bannerStage({ ...base, appDownloadUrl: null, ubuntuDownloadUrl: "/download/app.click", nativeDeclined: true }), "web");
+});
+
+test("Ubuntu Touch: download link comes from ubuntuDownloadUrl, and an APK-only config falls back to the Web install banner", async () => {
+  resetPwaForTests();
+  setUA(UA.ubuntuTouch);
+  setAppDownloadUrl("/download/uksev.apk");
+  setUbuntuDownloadUrl("/download/uksev.click");
+  renderApp("10a");
+  await clockReady();
+  await waitFor(() => assert.ok(banner()));
+  assert.equal(banner()!.getAttribute("data-stage"), "native");
+  const link = screen.getByRole("link", { name: "下载应用" }) as HTMLAnchorElement;
+  assert.equal(link.getAttribute("href"), "/download/uksev.click");
+  cleanup();
+
+  resetPwaForTests();
+  setUA(UA.ubuntuTouch);
+  setAppDownloadUrl("/download/uksev.apk");
+  setHarmonyDownloadUrl("/download/uksev.hap");
+  renderApp("10a");
+  await clockReady();
+  await waitFor(() => assert.ok(banner()));
+  assert.equal(banner()!.getAttribute("data-stage"), "web");
+  assert.equal(screen.queryByRole("link", { name: "下载应用" }), null);
+});
+
 test("manifest, icons and the service worker ship; the worker never caches and never touches /api responses", () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
   const pub = path.join(root, "public");
@@ -299,6 +335,34 @@ test("App wires valid HTTPS appDownloadUrl from GET /api/config into setAppDownl
   await screen.findByRole("button", { name: "上班打卡" });
   await waitFor(() => assert.equal(PWA_CONFIG.appDownloadUrl, "https://downloads.uksev.co.uk/ledger.apk"));
   setAppDownloadUrl(null);
+});
+
+test("App wires valid HTTPS ubuntuDownloadUrl from GET /api/config and rejects non-HTTPS values", async () => {
+  const load = async (ubuntuDownloadUrl: unknown) => {
+    resetPwaForTests();
+    renderApp("10a", {
+      setup: (b) => {
+        const origFetch = b.fetch;
+        b.fetch = async (input, init) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+          if (url.endsWith("/api/config")) {
+            return new Response(JSON.stringify({ appName: "工时账本", turnstileSiteKey: "", ubuntuDownloadUrl }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          return origFetch(input, init);
+        };
+      },
+    });
+    await screen.findByRole("button", { name: "上班打卡" });
+  };
+  await load("https://downloads.uksev.co.uk/uksev.click");
+  await waitFor(() => assert.equal(PWA_CONFIG.ubuntuDownloadUrl, "https://downloads.uksev.co.uk/uksev.click"));
+  cleanup();
+  await load("javascript:alert(1)");
+  await waitFor(() => assert.ok(document.querySelector("main.shell h1")));
+  assert.equal(PWA_CONFIG.ubuntuDownloadUrl, null);
 });
 
 test("App wires valid HTTPS harmonyDownloadUrl from GET /api/config and rejects non-HTTPS values", async () => {

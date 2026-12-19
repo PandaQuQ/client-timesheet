@@ -171,6 +171,7 @@ function stageInput(s: PwaSnapshot) {
     standalone: s.standalone,
     appDownloadUrl: s.appDownloadUrl,
     harmonyDownloadUrl: s.harmonyDownloadUrl,
+    ubuntuDownloadUrl: s.ubuntuDownloadUrl,
     nativeDeclined: s.nativeDeclined,
     installed: s.installed,
   };

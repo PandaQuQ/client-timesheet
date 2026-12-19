@@ -26,7 +26,7 @@ import { ReimbursementDetail, ReimbursementNew, ReimbursementsPage } from "./Rei
 import { DEFAULT_LEDGER_TZ } from "./time";
 import { LoadError, Loading } from "./ui";
 import { InstallGuide } from "./PwaInstallUi";
-import { initPwa, setAppDownloadUrl, setHarmonyDownloadUrl } from "./pwaInstall";
+import { initPwa, setAppDownloadUrl, setHarmonyDownloadUrl, setUbuntuDownloadUrl } from "./pwaInstall";
 import { applyDocumentLang, noteHash, resolveLocale, useLocale } from "../locale";
 import { useGlobalMotion } from "./motion";
 import type { LiveText } from "./errors";
@@ -191,7 +191,7 @@ export interface AppDeps {
 export function App({ deps }: { deps: AppDeps }) {
   initPwa();
 
-  // Non-blocking: wire optional HTTPS appDownloadUrl (APK) and harmonyDownloadUrl (HarmonyOS NEXT HAP)
+  // Non-blocking: wire optional HTTPS appDownloadUrl (APK) and harmonyDownloadUrl (HarmonyOS NEXT HAP) and ubuntuDownloadUrl (Ubuntu Touch .click)
   // from GET /api/config into PWA_CONFIG.
   void deps.api
     .get<unknown>("/api/config")
@@ -201,6 +201,9 @@ export function App({ deps }: { deps: AppDeps }) {
       }
       if (raw && typeof raw === "object" && "harmonyDownloadUrl" in raw) {
         setHarmonyDownloadUrl(parseAppDownloadUrl((raw as { harmonyDownloadUrl?: unknown }).harmonyDownloadUrl));
+      }
+      if (raw && typeof raw === "object" && "ubuntuDownloadUrl" in raw) {
+        setUbuntuDownloadUrl(parseAppDownloadUrl((raw as { ubuntuDownloadUrl?: unknown }).ubuntuDownloadUrl));
       }
     })
     .catch(() => undefined);
