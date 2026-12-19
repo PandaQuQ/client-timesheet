@@ -11,13 +11,16 @@
 //! - `time_entries.status = 'void'` -> `deleted_at`
 //! - `settings` <-> `app_settings` sync
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::Read;
-use std::path::Path;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use ledger_store::{
-    decode_row, encode_row, sqlite_import, SqliteMigrationSummary, LedgerStore, Row, Value, VerifyReport,
+    decode_row, encode_row, sqlite_import, LedgerStore, Row, SqliteMigrationSummary, TableDigest,
+    Value, VerifyReport,
 };
 
 use crate::json::JsonValue;
@@ -159,6 +162,281 @@ pub fn verify_ledger_dir(dir: impl AsRef<Path>) -> Result<VerifyReport, String> 
         ));
     }
     LedgerStore::verify_dir(dir).map_err(|e| format!("ledger verify failed: {e}"))
+}
+
+
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const PY_EXPORT_SQLITE: &str = r#"
+import os, sqlite3, sys
+
+dst = sys.argv[1]
+parent = os.path.dirname(os.path.abspath(dst))
+if parent:
+    os.makedirs(parent, exist_ok=True)
+tmp = f"{dst}.tmp.{os.getpid()}"
+if os.path.exists(tmp):
+    os.remove(tmp)
+
+def decode_val(tok):
+    tag, rest = tok.split(":", 1)
+    if tag == "N":
+        return None
+    if tag == "I":
+        return int(rest)
+    if tag == "T":
+        return bytes.fromhex(rest).decode("utf-8")
+    if tag == "B":
+        return bytes.fromhex(rest)
+    raise ValueError(f"unknown tag: {tag}")
+
+conn = sqlite3.connect(tmp)
+try:
+    cur = conn.cursor()
+    cur.execute("PRAGMA journal_mode=DELETE")
+    cur.execute("PRAGMA synchronous=FULL")
+    current_table = None
+    current_cols = []
+    expected_counts = {}
+    for raw_line in sys.stdin:
+        line = raw_line.rstrip("\r\n")
+        if not line:
+            continue
+        parts = line.split("\t")
+        kind = parts[0]
+        if kind == "TABLE":
+            current_table = parts[1]
+            ddl = bytes.fromhex(parts[2]).decode("utf-8")
+            cols_str = parts[3] if len(parts) > 3 else ""
+            expected_counts[current_table] = int(parts[4]) if len(parts) > 4 else 0
+            current_cols = [c for c in cols_str.split(",") if c]
+            cur.execute(ddl)
+        elif kind == "ROW":
+            vals = [decode_val(tok) for tok in parts[1].split("|")] if len(parts) > 1 and parts[1] else []
+            qcols = ",".join('"' + c.replace('"', '""') + '"' for c in current_cols)
+            qmarks = ",".join("?" for _ in current_cols)
+            qtbl = '"' + current_table.replace('"', '""') + '"'
+            cur.execute(f"INSERT INTO {qtbl} ({qcols}) VALUES ({qmarks})", vals)
+    conn.commit()
+    for tbl, exp in expected_counts.items():
+        qtbl = '"' + tbl.replace('"', '""') + '"'
+        actual = cur.execute(f"SELECT COUNT(*) FROM {qtbl}").fetchone()[0]
+        if actual != exp:
+            raise RuntimeError(f"row count mismatch on {tbl}: expected {exp}, got {actual}")
+finally:
+    conn.close()
+
+os.replace(tmp, dst)
+"#;
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn encode_tagged_value(v: &Value) -> String {
+    match v {
+        Value::Null => "N:".into(),
+        Value::Int(i) => format!("I:{i}"),
+        Value::Text(s) => format!("T:{}", hex_encode(s.as_bytes())),
+        Value::Blob(b) => format!("B:{}", hex_encode(b)),
+    }
+}
+
+fn quote_sql_ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// Read-only `sqlite-export`: verifies `ledger_dir` without writing to it, stages a private
+/// read-only copy into a temp directory (so `:ro` mounts and live containers never fail on LOCK
+/// or WAL open), and exports every user table directly from `LedgerStore` without requiring
+/// `_ledger_sqlite_meta`.
+pub fn export_v2_sqlite(
+    ledger_dir: impl AsRef<Path>,
+    sqlite_path: impl AsRef<Path>,
+) -> Result<SqliteMigrationSummary, String> {
+    let ledger_dir = ledger_dir.as_ref();
+    let sqlite_path = sqlite_path.as_ref();
+
+    // 1. Read-only integrity check first.
+    verify_ledger_dir(ledger_dir)?;
+
+    // 2. Copy data files (excluding LOCK / *.tmp) into a private writable temp directory
+    //    so `ledger_dir` can be mounted read-only (`:ro`) and never contends with a live server.
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let stage_dir = std::env::temp_dir().join(format!(
+        "timesheet-sqlite-export-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&stage_dir)
+        .map_err(|e| format!("failed to create export staging dir: {e}"))?;
+    let _guard = TempDirGuard(stage_dir.clone());
+
+    let entries = fs::read_dir(ledger_dir)
+        .map_err(|e| format!("failed to read ledger dir {}: {e}", ledger_dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("failed to inspect ledger entry: {e}"))?;
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name == "LOCK" || name.ends_with(".lock") || name.ends_with(".tmp") {
+            continue;
+        }
+        let dst = stage_dir.join(name);
+        fs::copy(&path, &dst).map_err(|e| {
+            format!(
+                "failed to stage ledger file {} for read-only export: {e}",
+                path.display()
+            )
+        })?;
+        // Ensure staged copy is writable even if source file had 0444 permissions.
+        if let Ok(meta) = fs::metadata(&dst) {
+            let mut perms = meta.permissions();
+            if perms.readonly() {
+                perms.set_readonly(false);
+                let _ = fs::set_permissions(&dst, perms);
+            }
+        }
+    }
+
+    let store = LedgerStore::open(&stage_dir)
+        .map_err(|e| format!("failed to open staged ledger for export: {e}"))?;
+
+    let mut tables: Vec<String> = store
+        .table_names()
+        .into_iter()
+        .filter(|t| !t.starts_with("_ledger_"))
+        .collect();
+    tables.sort();
+
+    let mut payload = String::new();
+    let mut digests = Vec::with_capacity(tables.len());
+
+    for table in tables {
+        let raw_rows = store
+            .scan(&table)
+            .map_err(|e| format!("failed to scan table {table}: {e}"))?;
+        let (count, sha256) = store
+            .table_hash(&table)
+            .map_err(|e| format!("failed to hash table {table}: {e}"))?;
+
+        let mut decoded_rows = Vec::with_capacity(raw_rows.len());
+        let mut col_set: BTreeSet<String> = BTreeSet::new();
+        for (_k, v_bytes) in raw_rows {
+            let row = decode_row(&v_bytes)
+                .map_err(|e| format!("failed to decode row in table {table}: {e}"))?;
+            for k in row.keys() {
+                col_set.insert(k.clone());
+            }
+            decoded_rows.push(row);
+        }
+
+        let mut cols: Vec<String> = Vec::with_capacity(col_set.len().max(1));
+        if col_set.is_empty() {
+            cols.push("id".to_string());
+        } else {
+            for preferred in ["id", "key"] {
+                if col_set.remove(preferred) {
+                    cols.push(preferred.to_string());
+                }
+            }
+            cols.extend(col_set);
+        }
+
+        let mut col_defs = Vec::with_capacity(cols.len());
+        for col in &cols {
+            let mut saw_int = false;
+            let mut saw_blob = false;
+            let mut saw_text = false;
+            for row in &decoded_rows {
+                match row.get(col) {
+                    Some(Value::Int(_)) => saw_int = true,
+                    Some(Value::Blob(_)) => saw_blob = true,
+                    Some(Value::Text(_)) => saw_text = true,
+                    Some(Value::Null) | None => {}
+                }
+            }
+            let affinity = if saw_int && !saw_text && !saw_blob {
+                "INTEGER"
+            } else if saw_blob && !saw_text && !saw_int {
+                "BLOB"
+            } else {
+                "TEXT"
+            };
+            col_defs.push(format!("{} {affinity}", quote_sql_ident(col)));
+        }
+
+        let ddl = format!(
+            "CREATE TABLE {} ({})",
+            quote_sql_ident(&table),
+            col_defs.join(", ")
+        );
+        payload.push_str(&format!(
+            "TABLE\t{table}\t{}\t{}\t{count}\n",
+            hex_encode(ddl.as_bytes()),
+            cols.join(",")
+        ));
+
+        for row in &decoded_rows {
+            let encoded: Vec<String> = cols
+                .iter()
+                .map(|c| encode_tagged_value(row.get(c).unwrap_or(&Value::Null)))
+                .collect();
+            payload.push_str("ROW\t");
+            payload.push_str(&encoded.join("|"));
+            payload.push('\n');
+        }
+
+        digests.push(TableDigest {
+            table,
+            rows: count,
+            sha256,
+        });
+    }
+
+    let mut child = Command::new("python3")
+        .arg("-c")
+        .arg(PY_EXPORT_SQLITE)
+        .arg(sqlite_path)
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("failed to spawn python3 for sqlite-export: {e}"))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(payload.as_bytes())
+            .map_err(|e| format!("failed to pipe export payload to python3: {e}"))?;
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("failed to wait for python3 sqlite-export: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "sqlite3 export failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+
+    Ok(SqliteMigrationSummary { tables: digests })
 }
 
 fn transform_v1_rows(store: &mut LedgerStore) -> Result<(), String> {
