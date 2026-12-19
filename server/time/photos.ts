@@ -93,11 +93,17 @@ export function findSharePhoto(db: Db, sharePageId: string, photoId: string, fro
        AND te.status = 'closed'
        AND te.started_at < ?
        AND te.ended_at > ?
+       AND (
+         NOT EXISTS (SELECT 1 FROM share_page_projects spp WHERE spp.share_page_id = ?)
+         OR te.project_id IN (SELECT spp.project_id FROM share_page_projects spp WHERE spp.share_page_id = ?)
+       )
      LIMIT 1`,
     sharePageId,
     photoId,
     isoSeconds(end),
     isoSeconds(start),
+    sharePageId,
+    sharePageId,
   );
   if (!f || !isPhotoMime(f.mime)) return undefined;
   return f;

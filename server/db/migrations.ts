@@ -320,4 +320,39 @@ ALTER TABLE share_pages ADD COLUMN show_photos INTEGER NOT NULL DEFAULT 0 CHECK 
 ALTER TABLE share_pages ADD COLUMN token_enc TEXT NULL;
 `,
   },
+  {
+    version: 6,
+    name: "v113_projects",
+    sql: `
+CREATE TABLE projects (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  name_norm TEXT NOT NULL UNIQUE,
+  description TEXT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived')),
+  created_by TEXT NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE project_members (
+  project_id TEXT NOT NULL REFERENCES projects(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  assigned_by TEXT NOT NULL REFERENCES users(id),
+  assigned_at TEXT NOT NULL,
+  PRIMARY KEY (project_id, user_id)
+);
+CREATE INDEX project_members_user ON project_members(user_id, project_id);
+
+ALTER TABLE time_entries ADD COLUMN project_id TEXT NULL REFERENCES projects(id);
+CREATE INDEX time_entries_project_start ON time_entries(project_id, started_at);
+
+CREATE TABLE share_page_projects (
+  share_page_id TEXT NOT NULL REFERENCES share_pages(id),
+  project_id TEXT NOT NULL REFERENCES projects(id),
+  sort_order INTEGER NOT NULL,
+  PRIMARY KEY (share_page_id, project_id)
+);
+`,
+  },
 ];

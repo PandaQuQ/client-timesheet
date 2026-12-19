@@ -1,14 +1,29 @@
 import { randomUUID } from "node:crypto";
 import { Client, TEST_ORIGIN, bootstrapAdmin, inviteEmployee, startHarness, type Harness, type Res } from "./test-support";
 
-/** Shared setup for the M2 tests: one admin, two employees. */
+const defaultProjectByClient = new WeakMap<Client, string>();
+
+export const defaultProjectFor = (c: Client) => defaultProjectByClient.get(c);
+
+export function setDefaultProject(clients: readonly Client[], projectId: string): void {
+  for (const c of clients) defaultProjectByClient.set(c, projectId);
+}
+
+/** Shared setup for the M2 tests: one admin, two employees, and a default assigned project. */
 export async function withM2(fn: (t: M2) => Promise<void>): Promise<void> {
   const h = await startHarness();
   try {
     const admin = await bootstrapAdmin(h);
     const amy = await inviteEmployee(h, admin.client, "amy@example.test", "Amy");
     const ben = await inviteEmployee(h, admin.client, "ben@example.test", "Ben");
-    await fn({ h, admin: { client: admin.client, userId: admin.userId }, amy, ben });
+    const pr = await admin.client.post("/api/admin/projects", {
+      name: "Default Project",
+      memberIds: [admin.userId, amy.userId, ben.userId],
+    });
+    if (pr.status !== 201) throw new Error("default project " + pr.status + " " + JSON.stringify(pr.body));
+    const defaultProjectId = pr.body.project.id as string;
+    setDefaultProject([admin.client, amy.client, ben.client], defaultProjectId);
+    await fn({ h, admin: { client: admin.client, userId: admin.userId }, amy, ben, defaultProjectId });
   } finally {
     await h.close();
   }
@@ -19,6 +34,7 @@ export interface M2 {
   admin: { client: Client; userId: string };
   amy: { client: Client; userId: string };
   ben: { client: Client; userId: string };
+  defaultProjectId: string;
 }
 
 /** Moves the fake clock to an absolute UTC instant. */
@@ -26,7 +42,11 @@ export const at = (h: Harness, iso: string) => {
   h.clock.t = Date.parse(iso);
 };
 
-export const clockIn = (c: Client, b: Record<string, unknown> = {}, key: string = randomUUID()) => c.post("/api/clock/in", b, { headers: { "Idempotency-Key": key } });
+export const clockIn = (c: Client, b: Record<string, unknown> = {}, key: string = randomUUID()) => {
+  const def = defaultProjectByClient.get(c);
+  const body = "projectId" in b || !def ? b : { projectId: def, ...b };
+  return c.post("/api/clock/in", body, { headers: { "Idempotency-Key": key } });
+};
 export const clockOut = (c: Client, b: Record<string, unknown> = {}, key: string = randomUUID()) => c.post("/api/clock/out", b, { headers: { "Idempotency-Key": key } });
 
 /** Admin direct create (contract 5.6). */

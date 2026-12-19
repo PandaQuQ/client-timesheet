@@ -44,17 +44,17 @@ test("share page content: durations only, page-local keys, slices clipped at led
     const r = await shareGet(t.h, s.token);
     assert.equal(r.status, 200, r.text);
     assert.deepEqual(Object.keys(r.json).sort(), ["page", "totals", "users"]);
-    assert.deepEqual(r.json.page, { title: "12 月工时", from: "2026-12-08", to: "2026-12-13", timezone: "Europe/London", generatedAt: "2026-12-14T09:00:00Z", showPhotos: false });
+    assert.deepEqual(r.json.page, { title: "12 月工时", from: "2026-12-08", to: "2026-12-13", timezone: "Europe/London", generatedAt: "2026-12-14T09:00:00Z", showPhotos: false, projects: [] });
     const [u1, u2] = r.json.users;
     assert.deepEqual([u1.key, u1.displayName, u1.totalMinutes, u2.key, u2.displayName, u2.totalMinutes], ["u1", "Amy", 1020, "u2", "Ben", 90]);
     assert.deepEqual(u1.days.map((d: { date: string; minutes: number }) => [d.date, d.minutes]), [["2026-12-08", 660], ["2026-12-10", 120], ["2026-12-11", 120], ["2026-12-13", 120]]);
     assert.deepEqual(u1.days[0].slices, [
-      { startedAt: "2026-12-08T00:00:00Z", endedAt: "2026-12-08T03:00:00Z", minutes: 180, continuesFromPrev: true, continuesToNext: false },
-      { startedAt: "2026-12-08T09:00:00Z", endedAt: "2026-12-08T17:00:00Z", minutes: 480, continuesFromPrev: false, continuesToNext: false },
+      { startedAt: "2026-12-08T00:00:00Z", endedAt: "2026-12-08T03:00:00Z", minutes: 180, continuesFromPrev: true, continuesToNext: false, projectName: null },
+      { startedAt: "2026-12-08T09:00:00Z", endedAt: "2026-12-08T17:00:00Z", minutes: 480, continuesFromPrev: false, continuesToNext: false, projectName: null },
     ]);
-    assert.deepEqual(u1.days[1].slices, [{ startedAt: "2026-12-10T22:00:00Z", endedAt: "2026-12-11T00:00:00Z", minutes: 120, continuesFromPrev: false, continuesToNext: true }]);
-    assert.deepEqual(u1.days[2].slices, [{ startedAt: "2026-12-11T00:00:00Z", endedAt: "2026-12-11T02:00:00Z", minutes: 120, continuesFromPrev: true, continuesToNext: false }]);
-    assert.deepEqual(u1.days[3].slices, [{ startedAt: "2026-12-13T22:00:00Z", endedAt: "2026-12-14T00:00:00Z", minutes: 120, continuesFromPrev: false, continuesToNext: true }]);
+    assert.deepEqual(u1.days[1].slices, [{ startedAt: "2026-12-10T22:00:00Z", endedAt: "2026-12-11T00:00:00Z", minutes: 120, continuesFromPrev: false, continuesToNext: true, projectName: null }]);
+    assert.deepEqual(u1.days[2].slices, [{ startedAt: "2026-12-11T00:00:00Z", endedAt: "2026-12-11T02:00:00Z", minutes: 120, continuesFromPrev: true, continuesToNext: false, projectName: null }]);
+    assert.deepEqual(u1.days[3].slices, [{ startedAt: "2026-12-13T22:00:00Z", endedAt: "2026-12-14T00:00:00Z", minutes: 120, continuesFromPrev: false, continuesToNext: true, projectName: null }]);
     assert.deepEqual(u2.days.map((d: { date: string; minutes: number }) => [d.date, d.minutes]), [["2026-12-09", 90]]);
 
     const tot = r.json.totals;

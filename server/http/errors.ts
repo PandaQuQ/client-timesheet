@@ -37,6 +37,9 @@ const MESSAGES: Partial<Record<ServerErrorCode, string>> = {
   void_window_expired: "已超过 15 分钟，不能直接撤销",
   file_too_large: "文件超过 5 MiB",
   unsupported_file_type: "只支持 JPEG、PNG、WebP 和 PDF",
+  project_not_assigned: "你没有被派遣到该项目",
+  project_archived: "该项目已归档，无法打卡",
+  project_name_taken: "项目名已被使用，换一个吧",
 };
 
 

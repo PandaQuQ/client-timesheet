@@ -7,6 +7,7 @@ import { DEFAULT_LEDGER_TZ, addDays, isoMinute, localMidnight, parseIsoMinute } 
 import { ulid } from "../lib/ids";
 import { MINUTE, isoSeconds } from "../lib/time";
 import { charLength } from "../http/validate";
+import { projectNamesById } from "../projects/projects";
 import { photosByEntry } from "./photos";
 
 /** time_entries repository and rules (contract 1.4, 5.3, v1.4 G2/D1/D2). Callers own the transaction. */
@@ -19,6 +20,7 @@ export interface EntryRow {
   ended_at: string | null;
   duration_minutes: number | null;
   project: string | null;
+  project_id: string | null;
   note: string | null;
   status: EntryStatus;
   source: "clock" | "admin" | "manual";
@@ -31,7 +33,7 @@ export const PROJECT_MAX = 80;
 export const NOTE_MAX = 500;
 
 /** The entry fields without latestChangeRequest: what audit before/after and applied_before/after store. */
-export type EntrySnapshot = Omit<TimeEntry, "latestChangeRequest" | "photos">;
+export type EntrySnapshot = Omit<TimeEntry, "latestChangeRequest" | "photos" | "projectName">;
 
 export function entrySnapshot(r: EntryRow): EntrySnapshot {
   return {
@@ -41,6 +43,7 @@ export function entrySnapshot(r: EntryRow): EntrySnapshot {
     endedAt: r.ended_at,
     durationMinutes: r.duration_minutes,
     project: r.project,
+    projectId: r.project_id,
     note: r.note,
     status: r.status,
     source: r.source,
@@ -55,7 +58,13 @@ export function entriesJson(db: Db, rows: readonly EntryRow[]): TimeEntry[] {
   const ids = rows.map((r) => r.id);
   const latest = latestChangeRequests(db, "time_entry", ids);
   const photos = photosByEntry(db, ids);
-  return rows.map((r) => ({ ...entrySnapshot(r), photos: photos.get(r.id) ?? [], latestChangeRequest: latest.get(r.id) ?? null }));
+  const projNames = projectNamesById(db, rows.map((r) => r.project_id));
+  return rows.map((r) => ({
+    ...entrySnapshot(r),
+    projectName: r.project_id ? (projNames.get(r.project_id) ?? null) : null,
+    photos: photos.get(r.id) ?? [],
+    latestChangeRequest: latest.get(r.id) ?? null,
+  }));
 }
 
 export function entryJson(db: Db, row: EntryRow): TimeEntry {
@@ -102,19 +111,20 @@ export function durationMinutes(startedAt: string, endedAt: string | null): numb
 export function insertEntry(
   db: Db,
   nowMs: number,
-  e: { userId: string; startedAt: string; endedAt: string | null; project: string | null; note: string | null; source: "clock" | "admin" | "manual" },
+  e: { userId: string; startedAt: string; endedAt: string | null; project: string | null; projectId?: string | null; note: string | null; source: "clock" | "admin" | "manual" },
 ): EntryRow {
   const id = ulid(nowMs);
   const at = isoSeconds(nowMs);
   run(
     db,
-    "INSERT INTO time_entries(id, user_id, started_at, ended_at, duration_minutes, project, note, status, source, version, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,1,?,?)",
+    "INSERT INTO time_entries(id, user_id, started_at, ended_at, duration_minutes, project, project_id, note, status, source, version, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?)",
     id,
     e.userId,
     e.startedAt,
     e.endedAt,
     durationMinutes(e.startedAt, e.endedAt),
     e.project,
+    e.projectId ?? null,
     e.note,
     e.endedAt ? "closed" : "open",
     e.source,
@@ -128,6 +138,7 @@ export interface EntryValues {
   startedAt: string;
   endedAt: string | null;
   project: string | null;
+  projectId?: string | null;
   note: string | null;
   status: EntryStatus;
 }
@@ -136,11 +147,12 @@ export interface EntryValues {
 export function writeEntry(db: Db, nowMs: number, row: EntryRow, v: EntryValues): EntryRow {
   run(
     db,
-    "UPDATE time_entries SET started_at = ?, ended_at = ?, duration_minutes = ?, project = ?, note = ?, status = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ?",
+    "UPDATE time_entries SET started_at = ?, ended_at = ?, duration_minutes = ?, project = ?, project_id = ?, note = ?, status = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ?",
     v.startedAt,
     v.endedAt,
     durationMinutes(v.startedAt, v.endedAt),
     v.project,
+    v.projectId !== undefined ? v.projectId : row.project_id,
     v.note,
     v.status,
     isoSeconds(nowMs),
@@ -151,7 +163,7 @@ export function writeEntry(db: Db, nowMs: number, row: EntryRow, v: EntryValues)
 }
 
 export function valuesOf(row: EntryRow): EntryValues {
-  return { startedAt: row.started_at, endedAt: row.ended_at, project: row.project, note: row.note, status: row.status };
+  return { startedAt: row.started_at, endedAt: row.ended_at, project: row.project, projectId: row.project_id, note: row.note, status: row.status };
 }
 
 /** v1.5: 422 for a time rule carries details.reason so the client never has to guess from its own clock. */
@@ -215,6 +227,7 @@ export function applyEntryDiff(base: EntryValues, diff: EntryDiff, nowMs: number
     startedAt: diff.startedAt ?? base.startedAt,
     endedAt: diff.endedAt ?? base.endedAt,
     project: diff.project !== undefined ? diff.project : base.project,
+    projectId: base.projectId,
     note: diff.note !== undefined ? diff.note : base.note,
     status: base.status,
   };
@@ -255,8 +268,11 @@ export function entryDiffChanges(row: EntryRow, diff: EntryDiff): boolean {
   );
 }
 
+export type EntryProjectFilter = { kind: "none" } | { kind: "id"; id: string };
+
 export interface EntryListQuery {
   userId?: string;
+  projectFilter?: EntryProjectFilter;
   from?: string;
   to?: string;
   status?: EntryStatus;
@@ -276,6 +292,13 @@ export function listEntries(db: Db, q: EntryListQuery): EntryRow[] {
   if (q.userId !== undefined) {
     where.push("user_id = ?");
     params.push(q.userId);
+  }
+  if (q.projectFilter) {
+    if (q.projectFilter.kind === "none") where.push("project_id IS NULL");
+    else {
+      where.push("project_id = ?");
+      params.push(q.projectFilter.id);
+    }
   }
   if (q.status !== undefined) {
     where.push("status = ?");
