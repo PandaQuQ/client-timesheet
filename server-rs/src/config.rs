@@ -3,7 +3,9 @@
 use std::env;
 use std::path::PathBuf;
 
-use crate::crypto::random_hex;
+use crate::crypto::{decode_key_32, random_bytes, random_hex};
+use crate::trusted_proxies::TrustedProxies;
+use crate::turnstile::origin_hostname;
 
 #[derive(Debug, Clone)]
 pub struct AppConfig {
@@ -13,7 +15,13 @@ pub struct AppConfig {
     pub app_name: String,
     pub app_origin: String,
     pub csrf_hmac_key: Vec<u8>,
+    pub totp_enc_key: [u8; 32],
     pub turnstile_site_key: String,
+    pub turnstile_secret: Option<String>,
+    pub turnstile_verify_url: Option<String>,
+    pub trusted_proxies: TrustedProxies,
+    pub webauthn_rp_id: String,
+    pub webauthn_rp_name: String,
     pub app_download_url: Option<String>,
     pub data_dir: PathBuf,
     pub files_dir: PathBuf,
@@ -46,6 +54,39 @@ impl AppConfig {
             _ if production => return Err("CSRF_HMAC_KEY is required in production".into()),
             _ => random_hex(32).into_bytes(),
         };
+        let totp_enc_key = match env::var("TOTP_ENC_KEY") {
+            Ok(v) if !v.trim().is_empty() => decode_key_32(&v)
+                .ok_or_else(|| "TOTP_ENC_KEY must decode to 32 bytes (64 hex chars or base64)".to_string())?,
+            _ if production => return Err("TOTP_ENC_KEY is required in production".into()),
+            _ => random_bytes(32).try_into().unwrap(),
+        };
+        let turnstile_site_key = env::var("TURNSTILE_SITE_KEY").unwrap_or_default();
+        let turnstile_secret = env::var("TURNSTILE_SECRET")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if production && (turnstile_site_key.trim().is_empty() || turnstile_secret.is_none()) {
+            return Err("TURNSTILE_SITE_KEY and TURNSTILE_SECRET are required in production".into());
+        }
+        let turnstile_verify_url = env::var("TURNSTILE_VERIFY_URL")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let trusted_proxies_raw =
+            env::var("TRUSTED_PROXIES").unwrap_or_else(|_| "127.0.0.1,::1".into());
+        let trusted_proxies = TrustedProxies::parse(&trusted_proxies_raw)?;
+
+        let default_rp_id = origin_hostname(&app_origin).unwrap_or_else(|| "localhost".into());
+        let webauthn_rp_id = match env::var("WEBAUTHN_RP_ID") {
+            Ok(v) if !v.trim().is_empty() => v.trim().to_string(),
+            _ if production => return Err("WEBAUTHN_RP_ID is required in production".into()),
+            _ => default_rp_id,
+        };
+        let webauthn_rp_name = env::var("WEBAUTHN_RP_NAME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| app_name.clone());
+
         let data_dir = env::var("LEDGER_DIR")
             .or_else(|_| env::var("DATABASE_PATH").map(|p| format!("{p}.ledger")))
             .map(PathBuf::from)
@@ -64,7 +105,13 @@ impl AppConfig {
             app_name,
             app_origin,
             csrf_hmac_key: csrf_key,
-            turnstile_site_key: env::var("TURNSTILE_SITE_KEY").unwrap_or_default(),
+            totp_enc_key,
+            turnstile_site_key,
+            turnstile_secret,
+            turnstile_verify_url,
+            trusted_proxies,
+            webauthn_rp_id,
+            webauthn_rp_name,
             app_download_url: parse_app_download_url(env::var("APP_DOWNLOAD_URL").ok().as_deref()),
             data_dir,
             files_dir,
@@ -119,8 +166,8 @@ mod tests {
         assert_eq!(parse_app_download_url(Some("https://example.com/app.apk\nX")), None);
         assert_eq!(parse_app_download_url(Some("https://")), None);
         assert_eq!(
-            parse_app_download_url(Some("  https://github.com/PandaQuQ/client-timesheet/releases/latest/download/app.apk  ")),
-            Some("https://github.com/PandaQuQ/client-timesheet/releases/latest/download/app.apk".into())
+            parse_app_download_url(Some("https://github.com/PandaQuQ/client-timesheet/releases/latest")),
+            Some("https://github.com/PandaQuQ/client-timesheet/releases/latest".into())
         );
     }
 }

@@ -53,6 +53,12 @@ impl AppState {
             .unwrap_or(0)
     }
 
+    pub fn client_ip(&self, req: &Request) -> String {
+        self.config
+            .trusted_proxies
+            .resolve_client_ip(&req.peer_ip, req.header("cf-connecting-ip"))
+    }
+
     pub fn lock_store(&self) -> MutexGuard<'_, LedgerStore> {
         let mut guard = self.store.lock().unwrap();
         let disk = Self::disk_wal_len(&self.config.data_dir);
@@ -383,10 +389,25 @@ pub fn user_mfa_methods(store: &LedgerStore, user_id: &str) -> (bool, Vec<JsonVa
         .get_row("user_totp", &[Value::Text(user_id.to_string())])
         .ok()
         .flatten()
-        .is_some_and(|r| !row_str(&r, "confirmed_at").is_empty());
+        .is_some_and(|r| {
+            (!row_str(&r, "confirmed_at").is_empty() || !row_str(&r, "verified_at").is_empty())
+                && row_str(&r, "disabled_at").is_empty()
+        });
+    let has_webauthn = store
+        .query_index_eq(
+            "webauthn_credentials",
+            "webauthn_user_idx",
+            &[Value::Text(user_id.to_string())],
+        )
+        .unwrap_or_default()
+        .into_iter()
+        .any(|r| row_str(&r, "revoked_at").is_empty());
     let mut methods = Vec::new();
     if has_totp {
         methods.push(JsonValue::from("totp"));
     }
-    (has_totp, methods)
+    if has_webauthn {
+        methods.push(JsonValue::from("webauthn"));
+    }
+    (!methods.is_empty(), methods)
 }

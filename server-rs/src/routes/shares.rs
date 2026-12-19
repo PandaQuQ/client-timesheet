@@ -104,7 +104,11 @@ pub fn get_public_share(state: &AppState, token: &str) -> Response {
     let Some(page) = pages.into_iter().next() else {
         return uniform_share_not_found();
     };
-    if !row_str(&page, "revoked_at").is_empty() {
+    let now = now_iso();
+    let expires_at = row_str(&page, "expires_at");
+    if !row_str(&page, "revoked_at").is_empty()
+        || (!expires_at.is_empty() && expires_at <= now.as_str())
+    {
         return uniform_share_not_found();
     }
 
@@ -146,11 +150,12 @@ pub fn get_public_share(state: &AppState, token: &str) -> Response {
     // Group visible entries by user -> date -> slices (ZERO internal IDs or emails leaked).
     let mut grouped: BTreeMap<String, BTreeMap<String, Vec<JsonValue>>> = BTreeMap::new();
     for e in store.scan_rows("time_entries").unwrap_or_default() {
-        if !row_str(&e, "deleted_at").is_empty() {
+        if !row_str(&e, "deleted_at").is_empty() || row_str(&e, "status") == "void" {
             continue;
         }
         let uid = row_str(&e, "user_id");
-        if !allowed_users.is_empty() && !allowed_users.contains(uid) {
+        // Fail-closed: an empty or missing allowlist MUST show zero entries, never all users.
+        if !allowed_users.contains(uid) {
             continue;
         }
         let pid = row_str(&e, "project_id");
@@ -245,6 +250,14 @@ pub fn get_public_share(state: &AppState, token: &str) -> Response {
 }
 
 pub fn get_public_share_photo(state: &AppState, token: &str, photo_id: &str) -> Response {
+    if photo_id.is_empty()
+        || photo_id.len() > 64
+        || !photo_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return uniform_share_not_found();
+    }
     let token_hash = sha256_hex(token.as_bytes());
     let store = state.lock_store();
     let Ok(pages) = store.query_index_eq(
@@ -257,17 +270,48 @@ pub fn get_public_share_photo(state: &AppState, token: &str, photo_id: &str) -> 
     let Some(page) = pages.into_iter().next() else {
         return uniform_share_not_found();
     };
-    if !row_str(&page, "revoked_at").is_empty() || row_i64(&page, "show_photos").unwrap_or(0) == 0 {
+    let now = now_iso();
+    let expires_at = row_str(&page, "expires_at");
+    if !row_str(&page, "revoked_at").is_empty()
+        || (!expires_at.is_empty() && expires_at <= now.as_str())
+        || row_i64(&page, "show_photos").unwrap_or(0) == 0
+    {
         return uniform_share_not_found();
     }
 
-    // Verify the requested photo is attached to an entry visible on this share page.
-    let linked = store
+    let from_date = row_str(&page, "from_date");
+    let to_date = row_str(&page, "to_date");
+    let allowed_users = parse_id_set(row_str(&page, "user_ids_json"));
+    let allowed_projects = parse_id_set(row_str(&page, "project_ids_json"));
+
+    // Verify the requested photo is attached to an entry actually visible on THIS share page.
+    let linked_entry_ids: Vec<String> = store
         .scan_rows("time_entry_photos")
         .unwrap_or_default()
         .into_iter()
-        .any(|p| row_str(&p, "file_id") == photo_id);
-    if !linked {
+        .filter(|p| row_str(p, "file_id") == photo_id)
+        .map(|p| row_str(&p, "time_entry_id").to_string())
+        .collect();
+    let visible = linked_entry_ids.into_iter().any(|eid| {
+        let Ok(Some(entry)) = store.get_row("time_entries", &[Value::Text(eid)]) else {
+            return false;
+        };
+        if !row_str(&entry, "deleted_at").is_empty() || row_str(&entry, "status") == "void" {
+            return false;
+        }
+        let uid = row_str(&entry, "user_id");
+        if !allowed_users.contains(uid) {
+            return false;
+        }
+        let pid = row_str(&entry, "project_id");
+        if !allowed_projects.is_empty() && !allowed_projects.contains(pid) {
+            return false;
+        }
+        let started = row_str(&entry, "started_at");
+        let date = started.get(..10).unwrap_or("");
+        date >= from_date && date <= to_date
+    });
+    if !visible {
         return uniform_share_not_found();
     }
 
@@ -277,7 +321,15 @@ pub fn get_public_share_photo(state: &AppState, token: &str, photo_id: &str) -> 
     let Ok(bytes) = fs::read(state.config.files_dir.join(photo_id)) else {
         return uniform_share_not_found();
     };
-    Response::bytes(200, row_str(&file_row, "mime_type"), bytes)
+    let mime = {
+        let mt = row_str(&file_row, "mime_type");
+        if mt.is_empty() {
+            row_str(&file_row, "mime")
+        } else {
+            mt
+        }
+    };
+    Response::bytes(200, mime, bytes)
 }
 
 /// Uniform share-page 404 WITHOUT `requestId` to prevent token/resource existence oracle leaks.

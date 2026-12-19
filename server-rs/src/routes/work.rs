@@ -493,3 +493,118 @@ fn change_request_json(row: &Row) -> JsonValue {
         ("status", JsonValue::from(row_str(row, "status"))),
     ])
 }
+
+/// Admin edit of a time entry (`PATCH /api/time-entries/:id`).
+/// Accepts full UTC ISO `startedAt`/`endedAt` across overnight or multi-day ranges with no same-day limit.
+pub fn patch_time_entry(
+    state: &AppState,
+    req: &Request,
+    entry_id: &str,
+) -> Result<Response, ApiError> {
+    let authed = state.require_admin(req)?;
+    let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
+    let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
+
+    let mut store = state.lock_store();
+    let Some(mut entry) = store
+        .get_row("time_entries", &[Value::Text(entry_id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?
+    else {
+        return Err(ApiError::new("not_found"));
+    };
+    if !row_str(&entry, "deleted_at").is_empty() || row_str(&entry, "status") == "void" {
+        return Err(ApiError::new("not_found"));
+    }
+
+    let next_started = json
+        .get("startedAt")
+        .and_then(JsonValue::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| row_str(&entry, "started_at").to_string());
+    let next_ended = json
+        .get("endedAt")
+        .and_then(JsonValue::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| row_str(&entry, "ended_at").to_string());
+
+    let start_s = parse_iso_unix(&next_started).ok_or_else(|| ApiError::validation("startedAt"))?;
+    let end_s = if next_ended.is_empty() {
+        None
+    } else {
+        Some(parse_iso_unix(&next_ended).ok_or_else(|| ApiError::validation("endedAt"))?)
+    };
+    let now_s = crate::time::now_unix_secs();
+    if start_s > now_s + 60 {
+        return Err(ApiError::validation("startedAt"));
+    }
+    if let Some(es) = end_s {
+        if es > now_s + 60 || es <= start_s {
+            return Err(ApiError::validation("endedAt"));
+        }
+    }
+
+    let uid = row_str(&entry, "user_id").to_string();
+    let existing = store
+        .scan_index_range(
+            "time_entries",
+            "time_entries_user_start",
+            &[Value::Text(uid.clone()), Value::Text(String::new())],
+            &[Value::Text(uid.clone()), Value::Text("\u{10ffff}".into())],
+        )
+        .unwrap_or_default();
+    let new_end_cmp = end_s.unwrap_or(i64::MAX);
+    for other in existing {
+        if row_str(&other, "id") == entry_id
+            || !row_str(&other, "deleted_at").is_empty()
+            || row_str(&other, "status") == "void"
+        {
+            continue;
+        }
+        let Some(os) = parse_iso_unix(row_str(&other, "started_at")) else {
+            continue;
+        };
+        let oe = parse_iso_unix(row_str(&other, "ended_at")).unwrap_or(i64::MAX);
+        if start_s < oe && os < new_end_cmp {
+            return Err(ApiError::new("entry_overlap"));
+        }
+    }
+
+    entry.insert("started_at".into(), Value::Text(next_started.clone()));
+    if let Some(es) = end_s {
+        entry.insert("ended_at".into(), Value::Text(next_ended.clone()));
+        entry.insert("duration_minutes".into(), Value::Int((es - start_s) / 60));
+        if row_str(&entry, "status") == "open" {
+            entry.insert("status".into(), Value::Text("closed".into()));
+        }
+    }
+    if let Some(pid) = json.get("projectId").and_then(JsonValue::as_str) {
+        entry.insert("project_id".into(), Value::Text(pid.into()));
+    }
+    if let Some(note) = json.get("note").and_then(JsonValue::as_str) {
+        entry.insert("note".into(), Value::Text(note.into()));
+    }
+    entry.insert("updated_at".into(), Value::Text(now_iso()));
+
+    {
+        let mut tx = store.begin_write();
+        tx.put_row("time_entries", entry.clone())
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+    state.append_audit(
+        &mut store,
+        Some(row_str(&authed.user, "id")),
+        "time_entry.updated",
+        "time_entry",
+        entry_id,
+        JsonValue::obj(vec![
+            ("startedAt", JsonValue::from(next_started)),
+            ("endedAt", JsonValue::from(next_ended)),
+        ]),
+    );
+    Ok(Response::json(
+        200,
+        &JsonValue::obj(vec![("entry", entry_json(&entry, &[]))]),
+    ))
+}

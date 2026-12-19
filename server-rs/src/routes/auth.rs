@@ -2,9 +2,12 @@
 
 use ledger_store::{Row, Value};
 
+use crate::aes_gcm::{decrypt_totp_secret, encrypt_totp_secret};
+use crate::turnstile::{origin_hostname, verify_turnstile};
 use crate::crypto::{
+    base32_decode, totp_step_matches,
     base32_encode, csrf_token_for, generate_recovery_codes, hash_password, new_id, normalize_code,
-    random_bytes, sha256_hex, verify_password, verify_totp,
+    random_bytes, sha256_hex, verify_password,
 };
 use crate::error::ApiError;
 use crate::http::{Request, Response};
@@ -35,9 +38,45 @@ pub fn get_session(state: &AppState, req: &Request) -> Result<Response, ApiError
     ))
 }
 
+
+fn require_turnstile(state: &AppState, req: &Request, json: &JsonValue) -> Result<(), ApiError> {
+    let Some(secret) = state.config.turnstile_secret.as_deref() else {
+        return Ok(());
+    };
+    let token = json
+        .get("turnstileToken")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("");
+    let expected_host = origin_hostname(&state.config.app_origin).unwrap_or_default();
+    let remote_ip = state.client_ip(req);
+    if !verify_turnstile(
+        secret,
+        &expected_host,
+        token,
+        &remote_ip,
+        state.config.turnstile_verify_url.as_deref(),
+    ) {
+        return Err(ApiError::new("turnstile_failed"));
+    }
+    Ok(())
+}
+
+fn decrypt_user_totp_secret(state: &AppState, uid: &str, totp_row: &Row) -> Option<Vec<u8>> {
+    let secret_enc = row_str(totp_row, "secret_enc");
+    if !secret_enc.is_empty() {
+        return decrypt_totp_secret(&state.config.totp_enc_key, secret_enc, uid.as_bytes());
+    }
+    let secret_b32 = row_str(totp_row, "secret_b32");
+    if !secret_b32.is_empty() {
+        return base32_decode(secret_b32);
+    }
+    None
+}
+
 pub fn post_register(state: &AppState, req: &Request) -> Result<Response, ApiError> {
     let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
     let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
+    require_turnstile(state, req, &json)?;
 
     let raw_code = json
         .get("code")
@@ -165,6 +204,7 @@ pub fn post_register(state: &AppState, req: &Request) -> Result<Response, ApiErr
 pub fn post_login(state: &AppState, req: &Request) -> Result<Response, ApiError> {
     let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
     let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
+    require_turnstile(state, req, &json)?;
     let email = json
         .get("email")
         .and_then(JsonValue::as_str)
@@ -234,12 +274,17 @@ pub fn post_totp_enroll(state: &AppState, req: &Request) -> Result<Response, Api
     let authed = state.require_session(req, &["enroll_required", "active"])?;
     let uid = row_str(&authed.user, "id").to_string();
     let email = row_str(&authed.user, "email").to_string();
-    let secret = base32_encode(&random_bytes(20));
+    let secret_raw = random_bytes(20);
+    let secret = base32_encode(&secret_raw);
+    let secret_enc = encrypt_totp_secret(&state.config.totp_enc_key, &secret_raw, uid.as_bytes());
 
     let mut row = Row::new();
     row.insert("user_id".into(), Value::Text(uid));
-    row.insert("secret_b32".into(), Value::Text(secret.clone()));
+    row.insert("secret_enc".into(), Value::Text(secret_enc));
     row.insert("confirmed_at".into(), Value::Null);
+    row.insert("verified_at".into(), Value::Null);
+    row.insert("disabled_at".into(), Value::Null);
+    row.insert("last_used_step".into(), Value::Null);
     row.insert("created_at".into(), Value::Text(now_iso()));
 
     let mut store = state.lock_store();
@@ -280,11 +325,18 @@ pub fn post_totp_confirm(state: &AppState, req: &Request) -> Result<Response, Ap
         .get_row("user_totp", &[Value::Text(uid.clone())])
         .map_err(|_| ApiError::new("internal_error"))?
         .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
-    if !verify_totp(row_str(&totp_row, "secret_b32"), code, now_secs) {
+    let Some(secret_raw) = decrypt_user_totp_secret(state, &uid, &totp_row) else {
         return Err(ApiError::new("invalid_mfa_code"));
-    }
+    };
+    let last_step = row_i64(&totp_row, "last_used_step");
+    let Some(matched_step) = totp_step_matches(&secret_raw, code, now_secs, last_step) else {
+        return Err(ApiError::new("invalid_mfa_code"));
+    };
 
     totp_row.insert("confirmed_at".into(), Value::Text(now.clone()));
+    totp_row.insert("verified_at".into(), Value::Text(now.clone()));
+    totp_row.insert("disabled_at".into(), Value::Null);
+    totp_row.insert("last_used_step".into(), Value::Int(matched_step));
     let recovery_codes = generate_recovery_codes();
     {
         let mut tx = store.begin_write();
@@ -337,20 +389,29 @@ pub fn post_totp_verify(state: &AppState, req: &Request) -> Result<Response, Api
     let now_secs = crate::time::now_unix_secs() as u64;
 
     let mut store = state.lock_store();
-    let totp_row = store
-        .get_row("user_totp", &[Value::Text(uid)])
+    let mut totp_row = store
+        .get_row("user_totp", &[Value::Text(uid.clone())])
         .map_err(|_| ApiError::new("internal_error"))?
         .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
-    if row_str(&totp_row, "confirmed_at").is_empty()
-        || !verify_totp(row_str(&totp_row, "secret_b32"), code, now_secs)
-    {
+    let is_confirmed = (!row_str(&totp_row, "confirmed_at").is_empty()
+        || !row_str(&totp_row, "verified_at").is_empty())
+        && row_str(&totp_row, "disabled_at").is_empty();
+    let Some(secret_raw) = decrypt_user_totp_secret(state, &uid, &totp_row) else {
+        return Err(ApiError::new("invalid_mfa_code"));
+    };
+    let last_step = row_i64(&totp_row, "last_used_step");
+    let matched_step = totp_step_matches(&secret_raw, code, now_secs, last_step);
+    if !is_confirmed || matched_step.is_none() {
         return Err(ApiError::new("invalid_mfa_code"));
     }
+    totp_row.insert("last_used_step".into(), Value::Int(matched_step.unwrap()));
 
     {
         let mut tx = store.begin_write();
+        let _ = tx.put_row("user_totp", totp_row);
         let _ = tx.delete_row("sessions", &[Value::Text(authed.session_id_hash)]);
         let _ = tx.commit();
+        state.sync_wal_len();
     }
     let (_raw, new_hash, cookie) = state.create_session(&mut store, &authed.user, "active")?;
     let csrf = csrf_token_for(&state.config.csrf_hmac_key, &new_hash);
@@ -403,4 +464,53 @@ pub fn post_recovery_verify(state: &AppState, req: &Request) -> Result<Response,
         ]),
     )
     .with_cookie(cookie))
+}
+
+pub fn delete_totp(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let authed = state.require_session(req, &["active"])?;
+    let uid = row_str(&authed.user, "id");
+    let role = row_str(&authed.user, "role");
+    let mut store = state.lock_store();
+
+    let Some(mut totp_row) = store
+        .get_row("user_totp", &[Value::Text(uid.into())])
+        .ok()
+        .flatten()
+    else {
+        return Err(ApiError::new("not_found"));
+    };
+    if !row_str(&totp_row, "disabled_at").is_empty() {
+        return Err(ApiError::new("not_found"));
+    }
+    if role == "admin" {
+        let has_passkey = store
+            .query_index_eq(
+                "webauthn_credentials",
+                "webauthn_user_idx",
+                &[Value::Text(uid.into())],
+            )
+            .unwrap_or_default()
+            .into_iter()
+            .any(|r| row_str(&r, "revoked_at").is_empty());
+        if !has_passkey {
+            return Err(ApiError::new("mfa_last_method"));
+        }
+    }
+    totp_row.insert("disabled_at".into(), Value::Text(now_iso()));
+    {
+        let mut tx = store.begin_write();
+        tx.put_row("user_totp", totp_row)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+    state.append_audit(
+        &mut store,
+        Some(uid),
+        "mfa.totp_disabled",
+        "user",
+        uid,
+        JsonValue::obj(vec![]),
+    );
+    Ok(Response::json(200, &JsonValue::obj(vec![("ok", JsonValue::Bool(true))])))
 }
