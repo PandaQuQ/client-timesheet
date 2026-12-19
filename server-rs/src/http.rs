@@ -129,7 +129,7 @@ where
     if reader.read_line(&mut request_line)? == 0 {
         return Ok(());
     }
-    let parts: Vec<&str> = request_line.trim_end().split_whitespace().collect();
+    let parts: Vec<&str> = request_line.split_whitespace().collect();
     if parts.len() < 2 {
         return Ok(());
     }
