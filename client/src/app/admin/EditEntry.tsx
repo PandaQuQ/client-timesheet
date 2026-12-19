@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import type { AuditRow, TimeEntry, UserSummary } from "@shared/contract";
+import type { AuditRow, Project, TimeEntry, UserSummary } from "@shared/contract";
 import { ApiError } from "../../api/errors";
 import { useCountdown } from "../../auth/countdown";
 import { Fld } from "../ChangeRequestSheet";
@@ -85,8 +85,10 @@ export function EditEntry({ userId, entryId, backHref, backLabel }: { userId: st
   const [users, setUsers] = useState<Map<string, UserSummary>>(new Map());
   const [audit, setAudit] = useState<AuditRow[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
+  const [projectId, setProjectId] = useState<string>("");
   const [reason, setReason] = useState("");
   const [errors, setErrors] = useState<{ start?: React.ReactNode; end?: React.ReactNode; reason?: string }>({});
   const [notice, setNotice] = useState<{ tone: "warn" | "bad" | "info"; text: string; refresh?: boolean } | null>(null);
@@ -99,11 +101,18 @@ export function EditEntry({ userId, entryId, backHref, backLabel }: { userId: st
     setNotice(null);
     setErrors({});
     try {
-      const [e, us, log] = await Promise.all([env.ts.getEntry(entryId), env.admin.users(), env.admin.auditLog({ targetKind: "time_entry", targetId: entryId, limit: 50 })]);
+      const [e, us, log, pr] = await Promise.all([
+        env.ts.getEntry(entryId),
+        env.admin.users(),
+        env.admin.auditLog({ targetKind: "time_entry", targetId: entryId, limit: 50 }),
+        env.admin.projects().catch(() => ({ projects: [] as Project[] })),
+      ]);
       setEntry(e);
+      setProjects(pr.projects);
       setVoided(e.status === "void");
       setStart(hm(e.startedAt, tz));
       setEnd(e.endedAt ? hm(e.endedAt, tz) : "");
+      setProjectId(e.projectId ?? "");
       setReason("");
       setUsers(new Map(us.items.map((u) => [u.id, u])));
       setAudit(log.items.filter((r) => isRecordTimelineAction(r.action)));
@@ -138,9 +147,11 @@ export function EditEntry({ userId, entryId, backHref, backLabel }: { userId: st
   const endSameDay = /^\d\d:\d\d$/.test(end) ? zonedToUtcMs(startDate, end, tz) : NaN;
   const endMs = endSameDay > startMs ? endSameDay : /^\d\d:\d\d$/.test(end) ? zonedToUtcMs(addDays(startDate, 1), end, tz) : NaN;
   const nextDay = Number.isFinite(endMs) && localDate(endMs, tz) !== startDate;
-  const diff: { startedAt?: string; endedAt?: string } = {};
+  const diff: { startedAt?: string; endedAt?: string; projectId?: string | null } = {};
   if (Number.isFinite(startMs) && toIsoMinute(startMs) !== entry.startedAt) diff.startedAt = toIsoMinute(startMs);
   if (Number.isFinite(endMs) && toIsoMinute(endMs) !== entry.endedAt) diff.endedAt = toIsoMinute(endMs);
+  const nextProjectId = projectId || null;
+  if (nextProjectId !== (entry.projectId ?? null)) diff.projectId = nextProjectId;
   const changed = Object.keys(diff).length > 0;
   const afterMinutes = Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.round((endMs - startMs) / 60000) : null;
   const who = nameOf(users, entry.userId);
@@ -163,6 +174,7 @@ export function EditEntry({ userId, entryId, backHref, backLabel }: { userId: st
     try {
       const updated = await env.admin.patchEntry(entry.id, { ...diff, reason: reason.trim(), expectedVersion: entry.version });
       setEntry(updated);
+      setProjectId(updated.projectId ?? "");
       setReason("");
       const log = await env.admin.auditLog({ targetKind: "time_entry", targetId: entry.id, limit: 50 });
       setAudit(log.items.filter((r) => isRecordTimelineAction(r.action)));
@@ -241,6 +253,18 @@ export function EditEntry({ userId, entryId, backHref, backLabel }: { userId: st
                   {(id, d) => <input id={id} type="time" value={end} onChange={(e) => setEnd(e.target.value)} aria-describedby={d} aria-invalid={errors.end ? true : undefined} />}
                 </Fld>
               </div>
+              <Fld label={APP_COPY.projectRowLabel}>
+                {(id) => (
+                  <select id={id} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+                    <option value="">{APP_COPY.noProjectRecord}</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}{p.status === "archived" ? "（已归档）" : ""}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </Fld>
               <Fld label={ADMIN_COPY.reasonLabel} error={errors.reason} hint={ADMIN_COPY.reasonHint}>
                 {(id, d) => <textarea id={id} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} aria-describedby={d} />}
               </Fld>

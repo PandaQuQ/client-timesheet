@@ -1,6 +1,6 @@
 import { Chips } from "./admin/m3ui";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChangeRequest, TimeEntry, UserTotals } from "@shared/contract";
+import type { ChangeRequest, MyProjectsResponse, TimeEntry, UserTotals } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { APP_COPY, selfVoidClosedBody, selfVoidDeadlineLine, splitDetail, splitNote, submittedAtLine, withdrawnLine } from "./copy";
 import { PhotoGalleryCard } from "./PhotoProofs";
@@ -43,6 +43,8 @@ export function RecordsPage() {
   const [totals, setTotals] = useState<UserTotals | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
+  const [projects, setProjects] = useState<MyProjectsResponse["projects"]>([]);
+  const [projectFilter, setProjectFilter] = useState<string>("");
   /** Date range filter: 全部 (default, no from/to, same as before) or a preset / custom range. */
   const [range, setRange] = useState<HistoryRange>("all");
   const [applied, setApplied] = useState<DateRange | null>(null);
@@ -57,13 +59,27 @@ export function RecordsPage() {
 
   const scope = isAdmin ? { userId: env.me.user.id } : {};
 
-  const loadTotals = async (items: TimeEntry[], sel: DateRange | null): Promise<{ totals: UserTotals | null; window: DateRange | null }> => {
-    if (sel) return { totals: await env.ts.meTotals(sel.from, sel.to), window: sel };
+  useEffect(() => {
+    let alive = true;
+    env.ts
+      .myProjects({ includeArchived: true })
+      .then((res) => {
+        if (alive) setProjects(res.projects);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [env]);
+
+  const projectParam = projectFilter || undefined;
+  const loadTotals = async (items: TimeEntry[], sel: DateRange | null, pid?: string): Promise<{ totals: UserTotals | null; window: DateRange | null }> => {
+    if (sel) return { totals: await env.ts.meTotals(sel.from, sel.to, pid), window: sel };
     if (!items.length) return { totals: null, window: null };
     const from = weekStart(localDate(items[items.length - 1].startedAt, env.tz));
     const to = addDays(weekStart(localDate(items[0].startedAt, env.tz)), 6);
     const w = clampTotalsWindow(from, to);
-    return { totals: await env.ts.meTotals(w.from, w.to), window: w };
+    return { totals: await env.ts.meTotals(w.from, w.to, pid), window: w };
   };
 
   const load = useCallback(async () => {
@@ -71,9 +87,14 @@ export function RecordsPage() {
     setError(null);
     setMoreError(null);
     try {
-      const page = await env.ts.listEntries({ limit: 200, ...(applied ?? {}), ...(isAdmin ? { userId: env.me.user.id } : {}) });
+      const page = await env.ts.listEntries({
+        limit: 200,
+        ...(applied ?? {}),
+        ...(projectParam ? { projectId: projectParam } : {}),
+        ...(isAdmin ? { userId: env.me.user.id } : {}),
+      });
       const items = page.items.filter(visible);
-      const t = await loadTotals(items, applied);
+      const t = await loadTotals(items, applied, projectParam);
       if (mine !== seq.current) return;
       setEntries(items);
       setNextCursor(page.nextCursor);
@@ -84,7 +105,7 @@ export function RecordsPage() {
       if (t && mine === seq.current) setError(t);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [env, isAdmin, applied]);
+  }, [env, isAdmin, applied, projectParam]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -118,10 +139,16 @@ export function RecordsPage() {
     setMoreBusy(true);
     setMoreError(null);
     try {
-      const page = await env.ts.listEntries({ limit: 200, cursor: nextCursor, ...(applied ?? {}), ...scope });
+      const page = await env.ts.listEntries({
+        limit: 200,
+        cursor: nextCursor,
+        ...(applied ?? {}),
+        ...(projectParam ? { projectId: projectParam } : {}),
+        ...scope,
+      });
       const seen = new Set(entries.map((e) => e.id));
       const items = [...entries, ...page.items.filter((e) => visible(e) && !seen.has(e.id))];
-      const t = await loadTotals(items, applied);
+      const t = await loadTotals(items, applied, projectParam);
       if (mine !== seq.current) return;
       setEntries(items);
       setNextCursor(page.nextCursor);
@@ -163,6 +190,43 @@ export function RecordsPage() {
           onApply={() => applyCustom(draft)}
         />
       )}
+      <div className="filters">
+        <div className="frow">
+          <span className="flab" id="fl-proj">{APP_COPY.projectFilterLabel}</span>
+          <div className="fchips" role="group" aria-labelledby="fl-proj">
+            <button
+              type="button"
+              className={projectFilter === "" ? "fchip on" : "fchip"}
+              aria-pressed={projectFilter === ""}
+              onClick={() => setProjectFilter("")}
+            >
+              {APP_COPY.allProjects}
+            </button>
+            {projects.map((p) => {
+              const on = projectFilter === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={on ? "fchip on" : "fchip"}
+                  aria-pressed={on}
+                  onClick={() => setProjectFilter(p.id)}
+                >
+                  {p.name}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              className={projectFilter === "none" ? "fchip on" : "fchip"}
+              aria-pressed={projectFilter === "none"}
+              onClick={() => setProjectFilter("none")}
+            >
+              {APP_COPY.noProjectRecord}
+            </button>
+          </div>
+        </div>
+      </div>
     </>
   );
 
@@ -243,6 +307,9 @@ export function RecordsPage() {
                       <div className="main">
                         <span className="t">{dayLabel(localDate(e.startedAt, env.tz))}</span>
                         <span className="s">{rangeLabel(e.startedAt, e.endedAt, env.tz)}</span>
+                        <span className="proj-badges">
+                          <span className={e.projectName ? "ptag" : "ptag none"}>{e.projectName ?? APP_COPY.noProjectRecord}</span>
+                        </span>
                       </div>
                       <div className="end">
                         <span className="hours">{e.durationMinutes !== null ? fmtMinutes(e.durationMinutes) : "进行中"}</span>
@@ -274,6 +341,7 @@ export function RecordsPage() {
           <span>{moreError}</span>
         </Notice>
       )}
+      {!error && <p className="hintline">{APP_COPY.recordsProjectHint}</p>}
     </main>
   );
 }
@@ -418,6 +486,9 @@ export function RecordDetail({ id }: { id: string }) {
             {rangeLabel(entry.startedAt, entry.endedAt, tz)}
             {entry.durationMinutes !== null && "，共 " + fmtMinutes(entry.durationMinutes)}
           </p>
+          <div className="proj-badges">
+            <span className={entry.projectName ? "ptag" : "ptag none"}>{entry.projectName ?? APP_COPY.noProjectRecord}</span>
+          </div>
           {(entry.source === "manual" || (entry.source === "clock" && Date.parse(entry.createdAt) - Date.parse(entry.startedAt) > 120_000)) && (
             <p className="entry-meta">
               <span>{APP_COPY.manualSourceMeta}</span>

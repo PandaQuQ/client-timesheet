@@ -138,6 +138,21 @@ export const APP_COPY = {
   entryTooLong: "单段工时不能超过 24 小时，请拆分记录。",
   beforeLookback: "仅支持补记近 30 天内的工时，更早记录请联系管理员修改。",
   entryOverlap: "该时段与已有工时记录重叠，请检查起止时间。",
+  // v1.13 projects
+  currentProject: "当前项目",
+  autoSelectedProject: "已自动选中上次使用的项目",
+  switchProject: "切换项目",
+  noAssignedProjects: "暂无已分配项目，请联系管理员指派。",
+  projectArchivedError: "这个项目已归档，请重新选择项目。",
+  projectNameTaken: "已有同名项目，请换一个名称。",
+  projectNameInvalid: "请填写项目名称，最多 80 个字符。",
+  allProjects: "全部项目",
+  noProjectRecord: "无项目记录",
+  recordsProjectHint: "不筛选项目时，显示自己的全部历史记录，包括没有项目的记录。",
+  dateFilterLabel: "日期",
+  projectFilterLabel: "项目",
+  projectRowLabel: "项目",
+  projectLockedHint: "下班打卡沿用上班项目",
 } as const;
 
 /** "你在 12-12 18:40 撤回了这条记录的修改申请，记录保持原样。" (13f) */

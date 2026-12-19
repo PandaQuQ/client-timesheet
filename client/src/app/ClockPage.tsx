@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type Ref } from "react";
-import type { TimeEntry, UserTotals } from "@shared/contract";
+import type { MyProjectsResponse, TimeEntry, UserTotals } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
 import { Toast, type ToastState } from "../components/Toast";
@@ -15,10 +15,21 @@ import { entryTag, LoadError, Loading, Notice, Sheet, Tag } from "./ui";
 import { InstallBanner } from "./PwaInstall";
 import { useChangePulse } from "./motion";
 
-type Data = { open: TimeEntry | null; today: TimeEntry[]; week: UserTotals | null; date: string };
+type Data = { open: TimeEntry | null; today: TimeEntry[]; week: UserTotals | null; date: string; projects: MyProjectsResponse };
 
 export function tzLabel(tz: string): string {
   return tzTimeLabel(tz);
+}
+
+function SwitchIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M7 4L3 8l4 4" />
+      <path d="M3 8h14" />
+      <path d="M17 12l4 4-4 4" />
+      <path d="M21 16H7" />
+    </svg>
+  );
 }
 
 function ClockIcon() {
@@ -115,6 +126,9 @@ export function ClockPage() {
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
   const [voidSheet, setVoidSheet] = useState(false);
   const [entrySheet, setEntrySheet] = useState<EntrySheetMode | null>(null);
+  const [projectSheet, setProjectSheet] = useState(false);
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [manualPicked, setManualPicked] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const countdown = useCountdown(env.now);
   const closeToast = useCallback(() => setToast(null), []);
@@ -125,14 +139,20 @@ export function ClockPage() {
       const status = await env.clock.status();
       const date = serverToday(env);
       const ws = weekStart(date);
-      const [today, week] = await Promise.all([
+      const [today, week, projects] = await Promise.all([
         env.ts.listEntries({ from: date, to: date, ...(isAdmin ? { userId: env.me.user.id } : {}) }),
         env.ts.meTotals(ws, addDays(ws, 6)),
+        env.ts.myProjects(),
       ]);
       const entries = today.items.filter((e) => e.status !== "void");
       if (status.open && !entries.some((e) => e.id === status.open!.id)) entries.push(status.open);
       entries.sort((a, b) => (a.startedAt < b.startedAt ? -1 : 1));
-      setData({ open: status.open, today: entries, week, date });
+      setData({ open: status.open, today: entries, week, date, projects });
+      setSelectedProjectId((cur) => {
+        if (cur && projects.projects.some((p) => p.id === cur)) return cur;
+        setManualPicked(false);
+        return projects.defaultProjectId ?? projects.projects[0]?.id ?? null;
+      });
     } catch (e) {
       const text = pageErrorText(e);
       if (text) setLoadError(text);
@@ -151,13 +171,26 @@ export function ClockPage() {
       .filter((p): p is PendingPhoto & { fileId: string } => p.status === "ready" && typeof p.fileId === "string")
       .map((p) => p.fileId);
     const trimmed = note.trim();
-    const payload = {
+    const activeList = data?.projects.projects ?? [];
+    const effectivePid =
+      (selectedProjectId && activeList.some((p) => p.id === selectedProjectId) ? selectedProjectId : null) ??
+      data?.projects.defaultProjectId ??
+      activeList[0]?.id ??
+      null;
+    const basePayload = {
       ...(trimmed ? { note: trimmed } : {}),
       ...(readyIds.length > 0 ? { photoIds: readyIds } : {}),
     };
     try {
-      if (kind === "in") await env.clock.clockIn(payload);
-      else await env.clock.clockOut(payload);
+      if (kind === "in") {
+        if (!effectivePid) {
+          setNotice(APP_COPY.noAssignedProjects);
+          return;
+        }
+        await env.clock.clockIn({ ...basePayload, projectId: effectivePid });
+      } else {
+        await env.clock.clockOut(basePayload);
+      }
       setNote("");
       setPhotos([]);
       await load();
@@ -169,7 +202,7 @@ export function ClockPage() {
         countdown.start(e.retryAfterSeconds);
       } else {
         setNotice(pageErrorText(e));
-        if (e instanceof ApiError && (e.is("already_clocked_in") || e.is("not_clocked_in"))) await load();
+        if (e instanceof ApiError && (e.is("already_clocked_in") || e.is("not_clocked_in") || e.is("project_not_assigned") || e.is("project_archived"))) await load();
       }
     } finally {
       setBusy(false);
@@ -234,6 +267,15 @@ export function ClockPage() {
   const elapsed = open ? env.serverClock.elapsedSeconds(open.startedAt, env.now()) : 0;
   const locked = countdown.locked;
   const phase = open ? "open" : last ? "done" : "idle";
+  const activeProjects = data.projects.projects;
+  const effectiveProjectId =
+    (selectedProjectId && activeProjects.some((p) => p.id === selectedProjectId) ? selectedProjectId : null) ??
+    data.projects.defaultProjectId ??
+    activeProjects[0]?.id ??
+    null;
+  const selectedProject = activeProjects.find((p) => p.id === effectiveProjectId) ?? null;
+  const noProjects = !open && activeProjects.length === 0;
+  const showAutoHint = !open && !manualPicked && Boolean(selectedProject) && effectiveProjectId === data.projects.defaultProjectId;
 
   return (
     <main className="shell fade-in">
@@ -285,6 +327,36 @@ export function ClockPage() {
               </div>
               <div className="clock-actions">
                 {open ? (
+                  <div className="proj-row" aria-label={APP_COPY.currentProject}>
+                    <div className="proj-main">
+                      <span className="proj-k">{APP_COPY.currentProject}</span>
+                      <span className="proj-v">{open.projectName ?? APP_COPY.noProjectRecord}</span>
+                    </div>
+                    <span className="proj-lock">{APP_COPY.projectLockedHint}</span>
+                  </div>
+                ) : noProjects ? (
+                  <div className="proj-row blocked" aria-label={APP_COPY.currentProject}>
+                    <div className="proj-main">
+                      <span className="proj-k">{APP_COPY.currentProject}</span>
+                      <span className="proj-v">{APP_COPY.noAssignedProjects}</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="proj-row" aria-label={APP_COPY.currentProject}>
+                    <div className="proj-main">
+                      <span className="proj-k">{APP_COPY.currentProject}</span>
+                      <span className="proj-v">{selectedProject?.name}</span>
+                      {showAutoHint && <span className="proj-auto">{APP_COPY.autoSelectedProject}</span>}
+                    </div>
+                    {activeProjects.length > 1 && (
+                      <button type="button" className="proj-switch" disabled={busy || locked} onClick={() => setProjectSheet(true)}>
+                        <SwitchIcon />
+                        {APP_COPY.switchProject}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {open ? (
                   <>
                     <button type="button" className="btn big" disabled={busy || locked} aria-busy={busy || undefined} onClick={() => void act("out")}>
                       {APP_COPY.clockOut}
@@ -299,7 +371,7 @@ export function ClockPage() {
                   <button
                     type="button"
                     className={last ? "btn big ghost" : "btn big"}
-                    disabled={busy || locked}
+                    disabled={busy || locked || noProjects}
                     aria-busy={busy || undefined}
                     onClick={() => void act("in")}
                   >
@@ -307,11 +379,11 @@ export function ClockPage() {
                   </button>
                 )}
                 <div className="clock-sub-actions">
-                  <button type="button" className="clock-sub-btn" disabled={busy || locked} onClick={() => setEntrySheet("manual")}>
+                  <button type="button" className="clock-sub-btn" disabled={busy || locked || (!open && noProjects)} onClick={() => setEntrySheet("manual")}>
                     <ClockIcon />
                     {APP_COPY.manualEntryBtn}
                   </button>
-                  <button type="button" className="clock-sub-btn" disabled={busy || locked} onClick={() => setEntrySheet("customClock")}>
+                  <button type="button" className="clock-sub-btn" disabled={busy || locked || (!open && noProjects)} onClick={() => setEntrySheet("customClock")}>
                     {APP_COPY.customTimeBtn}
                   </button>
                 </div>
@@ -405,6 +477,8 @@ export function ClockPage() {
         <ManualEntrySheet
           initialMode={entrySheet}
           openEntry={open}
+          projects={activeProjects}
+          selectedProjectId={effectiveProjectId}
           onClose={() => setEntrySheet(null)}
           onSaved={() => {
             setEntrySheet(null);
@@ -412,6 +486,48 @@ export function ClockPage() {
             void load();
           }}
         />
+      )}
+      {projectSheet && (
+        <Sheet label={APP_COPY.switchProject} onClose={() => setProjectSheet(false)}>
+          <div className="sheet-title">
+            <h2>{APP_COPY.switchProject}</h2>
+          </div>
+          <div className="sbody">
+            <div className="chklist" role="radiogroup" aria-label={APP_COPY.switchProject}>
+              {activeProjects.map((p) => {
+                const on = p.id === effectiveProjectId;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    className={on ? "chk on" : "chk"}
+                    onClick={() => {
+                      setSelectedProjectId(p.id);
+                      setManualPicked(true);
+                      setProjectSheet(false);
+                    }}
+                  >
+                    <span className="box" aria-hidden="true">
+                      {on && (
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M5 12.5l4.5 4.5L19 7.5" />
+                        </svg>
+                      )}
+                    </span>
+                    <span>{p.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="actions end">
+            <button type="button" className="btn ghost" onClick={() => setProjectSheet(false)}>
+              {APP_COPY.cancel}
+            </button>
+          </div>
+        </Sheet>
       )}
       {voidSheet && open && (
         <Sheet

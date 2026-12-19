@@ -120,6 +120,16 @@ function Header({ data }: { data: ShareResponse }) {
         <span>{tzLine(city)}</span>
         <span>{generatedLine(stampLabel(data.page.generatedAt, tz))}</span>
       </p>
+      {data.page.projects && data.page.projects.length > 0 && (
+        <p className="share-projects">
+          <span className="sp-k">{C.projectTagLabel}</span>
+          {data.page.projects.map((p, i) => (
+            <span key={i} className="ptag">
+              {p.name}
+            </span>
+          ))}
+        </p>
+      )}
     </div>
   );
 }
@@ -149,16 +159,22 @@ function Totals({
   const showPhotos = Boolean(data.page.showPhotos);
 
   const photosByDate = new Map<string, PublicPhoto[]>();
-  if (showPhotos) {
-    for (const d of totals.days) {
-      const slices: ShareSlice[] = [];
-      for (const u of users) {
-        const ud = u.days.find((x) => x.date === d.date);
-        if (ud) slices.push(...ud.slices);
-      }
+  const projectsByDate = new Map<string, string[]>();
+  for (const d of totals.days) {
+    const slices: ShareSlice[] = [];
+    for (const u of users) {
+      const ud = u.days.find((x) => x.date === d.date);
+      if (ud) slices.push(...ud.slices);
+    }
+    if (showPhotos) {
       const list = collectPhotos(slices);
       if (list.length > 0) photosByDate.set(d.date, list);
     }
+    const projNames: string[] = [];
+    for (const s of slices) {
+      if (s.projectName && !projNames.includes(s.projectName)) projNames.push(s.projectName);
+    }
+    if (projNames.length > 0) projectsByDate.set(d.date, projNames);
   }
 
   return (
@@ -207,7 +223,8 @@ function Totals({
           <ul className="dayrows">
             {totals.days.map((d) => {
               const dayPhotos = showPhotos ? photosByDate.get(d.date) ?? [] : [];
-              if (dayPhotos.length > 0) {
+              const dayProjects = projectsByDate.get(d.date) ?? [];
+              if (dayPhotos.length > 0 || dayProjects.length > 0) {
                 return (
                   <li key={d.date} className="day-block">
                     <div className={d.totalMinutes === 0 ? "dayrow zero" : "dayrow"}>
@@ -224,7 +241,16 @@ function Totals({
                       </span>
                       <span className="dt">{fmtMinutes(d.totalMinutes)}</span>
                     </div>
-                    <SharePhotoStrip photos={dayPhotos} token={token} onOpen={onOpenPhotos} />
+                    {dayProjects.length > 0 && (
+                      <div className="day-proj">
+                        {dayProjects.map((nm) => (
+                          <span key={nm} className="ptag">
+                            {nm}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {dayPhotos.length > 0 && <SharePhotoStrip photos={dayPhotos} token={token} onOpen={onOpenPhotos} />}
                   </li>
                 );
               }
@@ -295,6 +321,7 @@ function UserTab({
         {user.days.map((d) => {
           const isLead = max > 0 && d.minutes === max;
           const dayPhotos = showPhotos ? collectPhotos(d.slices) : [];
+          const dayProjects = [...new Set(d.slices.map((s) => s.projectName).filter((x): x is string => Boolean(x)))];
           return (
             <li key={d.date}>
               <div className="main">
@@ -304,6 +331,15 @@ function UserTab({
                     <span key={i}>{sliceText(s, tz)}</span>
                   ))}
                 </span>
+                {dayProjects.length > 0 && (
+                  <span className="proj-badges">
+                    {dayProjects.map((nm) => (
+                      <span key={nm} className="ptag">
+                        {nm}
+                      </span>
+                    ))}
+                  </span>
+                )}
                 {dayPhotos.length > 0 && <SharePhotoStrip photos={dayPhotos} token={token} onOpen={onOpenPhotos} />}
               </div>
               <div className="end">

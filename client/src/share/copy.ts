@@ -78,6 +78,11 @@ export const SHARE_COPY = {
   revokeLine1: "撤销后这个链接马上打不开，已经发出去的也一样。",
   revokeLine2: "撤销不能恢复。要再给甲方看，就新建一个。",
   revokedNotice: "已撤销。这个链接现在打不开了。",
+  // v1.13 projects
+  projectsFilterLabel: "按项目筛选（可选）",
+  projectsFilterHint: "不选表示包含全部项目",
+  projectPrefix: "项目：",
+  projectTagLabel: "项目",
 } as const;
 
 export const tzLine = (city: string) => "按" + city + "时间";

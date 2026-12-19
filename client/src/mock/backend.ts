@@ -23,7 +23,10 @@ import type {
   Id,
   LatestChangeRequest,
   MeResponse,
+  MyProjectsResponse,
   Paged,
+  Project,
+  ProjectStatus,
   RegistrationCodeItem,
   Reimbursement,
   SessionUser,
@@ -74,6 +77,8 @@ export interface MockState {
   codes: MockCode[];
   /** M4 (contract §6.1): share pages; the plaintext token is kept only for the mock. */
   shares: MockShare[];
+  /** v1.13: projects & member assignments. */
+  projects?: Project[];
 }
 
 export interface Fault {
@@ -117,7 +122,7 @@ class HttpError extends Error {
 
 export function createMockBackend(opts: MockBackendOptions) {
   let tz = opts.ledgerTimezone ?? "Europe/London";
-  const state: MockState = {
+  const state: MockState & { projects: Project[] } = {
     users: opts.state?.users ?? [],
     entries: opts.state?.entries ?? [],
     reimbursements: opts.state?.reimbursements ?? [],
@@ -126,6 +131,21 @@ export function createMockBackend(opts: MockBackendOptions) {
     audit: opts.state?.audit ?? [],
     codes: opts.state?.codes ?? [],
     shares: opts.state?.shares ?? [],
+    projects:
+      opts.state?.projects !== undefined
+        ? opts.state.projects
+        : [
+            {
+              id: "01JMOCKPROJECT000000000001",
+              name: "默认项目",
+              description: null,
+              status: "active",
+              memberIds: (opts.state?.users ?? []).map((u) => u.id),
+              createdBy: opts.meId,
+              createdAt: "2026-12-01T00:00:00Z",
+              updatedAt: "2026-12-01T00:00:00Z",
+            },
+          ],
   };
   /** M3: true after the signed-in admin ended their own sessions (v1.7 B7): every later request is 401. */
   let signedOut = false;
@@ -155,7 +175,14 @@ export function createMockBackend(opts: MockBackendOptions) {
     if (!c) return null;
     return { id: c.id, status: c.status, updatedAt: (c.decidedAt ?? c.createdAt).slice(0, 17) + "00Z" };
   }
-  const entryOut = (e: TimeEntry): TimeEntry => ({ ...e, latestChangeRequest: latest("time_entry", e.id) });
+  const projectNameOf = (pid: Id | null | undefined): string | null =>
+    pid ? (state.projects.find((p) => p.id === pid)?.name ?? null) : null;
+  const entryOut = (e: TimeEntry): TimeEntry => ({
+    ...e,
+    projectId: e.projectId ?? null,
+    projectName: e.projectId ? (projectNameOf(e.projectId) ?? e.projectName ?? null) : null,
+    latestChangeRequest: latest("time_entry", e.id),
+  });
   /** v1.5 receipt meta follows receiptFileId (seeded rows may carry their own meta for files not in state.files). */
   const receiptOf = (r: MockReimbursement) => {
     if (!r.receiptFileId) return null;
@@ -218,11 +245,20 @@ export function createMockBackend(opts: MockBackendOptions) {
     return { items: slice, nextCursor: offset + limit < items.length ? String(offset + limit) : null };
   }
 
-  function totals(userIds: Id[], from: string, to: string): UserTotals {
+  function matchesProjectFilter(e: TimeEntry, projectId?: string | null, projectIds?: Id[]): boolean {
+    if (projectIds && projectIds.length > 0) {
+      return Boolean(e.projectId && projectIds.includes(e.projectId));
+    }
+    if (!projectId) return true;
+    if (projectId === "none") return !e.projectId;
+    return e.projectId === projectId;
+  }
+  function totals(userIds: Id[], from: string, to: string, projectId?: string | null, projectIds?: Id[]): UserTotals {
     const days: UserTotals["days"] = [];
     for (let d = from; d <= to; d = addDays(d, 1)) days.push({ date: d, byUser: Object.fromEntries(userIds.map((u) => [u, 0])), totalMinutes: 0 });
     for (const e of state.entries) {
       if (e.status !== "closed" || !e.endedAt || !userIds.includes(e.userId)) continue;
+      if (!matchesProjectFilter(e, projectId, projectIds)) continue;
       for (const part of splitByDay(e.startedAt, e.endedAt, tz)) {
         const day = days.find((x) => x.date === part.date);
         if (!day) continue;
@@ -491,8 +527,15 @@ export function createMockBackend(opts: MockBackendOptions) {
   const shareStatus = (p: MockShare): SharePageStatus => (p.revokedAt ? "revoked" : p.expiresAt !== null && Date.parse(p.expiresAt) <= opts.now() ? "expired" : "active");
   const shareItem = (p: MockShare): SharePageItem => {
     const { token, legacyNoUrl, ...rest } = p;
+    const pids = p.projectIds ?? [];
+    const projs = pids
+      .map((id) => state.projects.find((x) => x.id === id))
+      .filter((x): x is Project => Boolean(x))
+      .map((x) => ({ id: x.id, name: x.name }));
     return {
       ...rest,
+      projectIds: pids,
+      projects: projs,
       shareUrl: legacyNoUrl ? null : MOCK_APP_ORIGIN + "/s/" + token,
       showPhotos: Boolean(p.showPhotos),
       status: shareStatus(p),
@@ -505,10 +548,11 @@ export function createMockBackend(opts: MockBackendOptions) {
     const p = state.shares.find((x) => x.token === token);
     if (!p || shareStatus(p) !== "active") throw new HttpError("not_found");
     const keyOf = new Map(p.userIds.map((id, i) => [id, "u" + (i + 1)]));
-    const t = totals(p.userIds, p.from, p.to);
+    const filterPids = p.projectIds && p.projectIds.length > 0 ? p.projectIds : undefined;
+    const t = totals(p.userIds, p.from, p.to, undefined, filterPids);
     const users: ShareUser[] = p.userIds.map((id) => {
       const days = new Map<string, ShareDay>();
-      for (const e of state.entries.filter((x) => x.userId === id && x.status === "closed" && x.endedAt)) {
+      for (const e of state.entries.filter((x) => x.userId === id && x.status === "closed" && x.endedAt && matchesProjectFilter(x, undefined, filterPids))) {
         const startMs = Date.parse(e.startedAt);
         const endMs = Date.parse(e.endedAt as string);
         for (const part of splitByDay(e.startedAt, e.endedAt as string, tz)) {
@@ -525,6 +569,7 @@ export function createMockBackend(opts: MockBackendOptions) {
             continuesFromPrev: startMs < sMs,
             continuesToNext: endMs > eMs,
             ...(p.showPhotos ? { photos: (e.photos ?? []).map((ph) => ({ id: ph.id, mime: ph.mime })) } : {}),
+            projectName: e.projectId ? (projectNameOf(e.projectId) ?? e.projectName ?? null) : null,
           });
           day.minutes += part.minutes;
           days.set(part.date, day);
@@ -537,7 +582,18 @@ export function createMockBackend(opts: MockBackendOptions) {
     p.accessCount += 1;
     p.lastAccessedAt = nowStamp();
     return {
-      page: { title: p.title, from: p.from, to: p.to, timezone: tz, generatedAt: nowMinute(), showPhotos: Boolean(p.showPhotos) },
+      page: {
+        title: p.title,
+        from: p.from,
+        to: p.to,
+        timezone: tz,
+        generatedAt: nowMinute(),
+        showPhotos: Boolean(p.showPhotos),
+        projects: (p.projectIds ?? [])
+          .map((id) => state.projects.find((x) => x.id === id))
+          .filter((x): x is Project => Boolean(x))
+          .map((x) => ({ name: x.name })),
+      },
       users,
       totals: {
         perUser: t.perUser.map((x) => ({ key: keyOf.get(x.userId) as string, totalMinutes: x.totalMinutes })),
@@ -557,7 +613,7 @@ export function createMockBackend(opts: MockBackendOptions) {
       return p;
     };
     if (method === "POST" && path === "/api/share-pages") {
-      const b = (body ?? {}) as { title?: unknown; userIds?: unknown; from?: unknown; to?: unknown; expiresAt?: unknown; showPhotos?: unknown };
+      const b = (body ?? {}) as { title?: unknown; userIds?: unknown; from?: unknown; to?: unknown; expiresAt?: unknown; showPhotos?: unknown; projectIds?: unknown };
       const title = typeof b.title === "string" ? b.title.trim() : "";
       if ([...title].length < 1 || [...title].length > 80) throw new HttpError("validation_failed", { field: "title" });
       const ids = Array.isArray(b.userIds) && b.userIds.every((x) => typeof x === "string" && x) ? [...new Set(b.userIds as string[])] : null;
@@ -574,7 +630,9 @@ export function createMockBackend(opts: MockBackendOptions) {
       const id = newId();
       const token = "mock" + id.slice(-6) + "TokenQ7mK2xV9dL4rTn8YbH3uZc0WfA6sPjE1oGi";
       const showPhotos = b.showPhotos === undefined ? false : Boolean(b.showPhotos);
-      state.shares.unshift({ id, token, title, userIds: ids, from: b.from, to: b.to, expiresAt, showPhotos, revokedAt: null, revokedBy: null, createdBy: meId, createdAt: nowStamp(), lastAccessedAt: null, accessCount: 0 });
+      const projectIds = Array.isArray(b.projectIds) ? [...new Set(b.projectIds.filter((x): x is string => typeof x === "string" && x.length > 0))] : [];
+      if (projectIds.some((pid) => !state.projects.some((pr) => pr.id === pid))) throw new HttpError("validation_failed", { field: "projectIds" });
+      state.shares.unshift({ id, token, title, userIds: ids, from: b.from, to: b.to, expiresAt, showPhotos, projectIds, revokedAt: null, revokedBy: null, createdBy: meId, createdAt: nowStamp(), lastAccessedAt: null, accessCount: 0 });
       audit("share.created" satisfies AuditAction, "share_page", id, null, { title, userIds: ids, from: b.from, to: b.to, expiresAt });
       return [201, { id, token, url: MOCK_APP_ORIGIN + "/s/" + token, expiresAt } satisfies CreateSharePageResponse];
     }
@@ -584,8 +642,8 @@ export function createMockBackend(opts: MockBackendOptions) {
     }
     if (method === "PATCH" && (m = /^\/api\/share-pages\/([^/]+)$/.exec(path))) {
       const p = find(m[1]);
-      const b = (body ?? {}) as { title?: unknown; expiresAt?: unknown; showPhotos?: unknown };
-      if (b.title === undefined && b.expiresAt === undefined && b.showPhotos === undefined) throw new HttpError("validation_failed", { field: "body" });
+      const b = (body ?? {}) as { title?: unknown; expiresAt?: unknown; showPhotos?: unknown; projectIds?: unknown };
+      if (b.title === undefined && b.expiresAt === undefined && b.showPhotos === undefined && b.projectIds === undefined) throw new HttpError("validation_failed", { field: "body" });
       if (b.title !== undefined) {
         const t = typeof b.title === "string" ? b.title.trim() : "";
         if ([...t].length < 1 || [...t].length > 80) throw new HttpError("validation_failed", { field: "title" });
@@ -598,6 +656,12 @@ export function createMockBackend(opts: MockBackendOptions) {
       if (b.showPhotos !== undefined) {
         if (typeof b.showPhotos !== "boolean") throw new HttpError("validation_failed", { field: "showPhotos" });
         p.showPhotos = b.showPhotos;
+      }
+      if (b.projectIds !== undefined) {
+        if (!Array.isArray(b.projectIds)) throw new HttpError("validation_failed", { field: "projectIds" });
+        const pids = [...new Set(b.projectIds.filter((x): x is string => typeof x === "string" && x.length > 0))];
+        if (pids.some((pid) => !state.projects.some((pr) => pr.id === pid))) throw new HttpError("validation_failed", { field: "projectIds" });
+        p.projectIds = pids;
       }
       audit("share.updated" satisfies AuditAction, "share_page", p.id, null, { title: p.title, expiresAt: p.expiresAt, showPhotos: p.showPhotos });
       return [200, shareItem(p)];
@@ -614,6 +678,133 @@ export function createMockBackend(opts: MockBackendOptions) {
     throw new HttpError("not_found");
   }
 
+
+  const normProjectName = (s: string) => s.normalize("NFKC").trim().toLowerCase();
+  const sortMemberIds = (ids: Id[]) =>
+    [...new Set(ids)].sort((a, b) => {
+      const na = state.users.find((u) => u.id === a)?.displayName ?? "";
+      const nb = state.users.find((u) => u.id === b)?.displayName ?? "";
+      return na.localeCompare(nb);
+    });
+  const projectOut = (p: Project): Project => ({ ...p, memberIds: sortMemberIds(p.memberIds) });
+
+  function validateClockProject(projectId: unknown): Project {
+    if (typeof projectId !== "string" || !projectId) throw new HttpError("validation_failed", { field: "projectId" });
+    const p = state.projects.find((x) => x.id === projectId);
+    if (!p) throw new HttpError("validation_failed", { field: "projectId" });
+    if (!p.memberIds.includes(meId)) throw new HttpError("project_not_assigned");
+    if (p.status === "archived") throw new HttpError("project_archived");
+    return p;
+  }
+
+  function handleProjects(method: string, path: string, q: URLSearchParams, body: unknown): [number, unknown] | null {
+    let m: RegExpExecArray | null;
+    if (method === "GET" && path === "/api/projects") {
+      const includeArchived = q.get("includeArchived") === "1";
+      const assigned = state.projects.filter((p) => p.memberIds.includes(meId));
+      const activeAssigned = assigned.filter((p) => p.status === "active");
+      const list = includeArchived
+        ? assigned.map((p) => ({ id: p.id, name: p.name, status: p.status }))
+        : activeAssigned.map((p) => ({ id: p.id, name: p.name }));
+      // defaultProjectId: last non-void entry's project if still assigned & active, else first active assigned, else null
+      const recent = state.entries
+        .filter((e) => e.userId === meId && e.status !== "void" && e.projectId)
+        .sort((a, b) => (a.startedAt === b.startedAt ? (a.id < b.id ? 1 : -1) : a.startedAt < b.startedAt ? 1 : -1))[0];
+      let defaultProjectId: Id | null = null;
+      if (recent?.projectId && activeAssigned.some((p) => p.id === recent.projectId)) {
+        defaultProjectId = recent.projectId;
+      } else if (activeAssigned.length > 0) {
+        defaultProjectId = activeAssigned[0].id;
+      }
+      return [200, { projects: list, defaultProjectId } satisfies MyProjectsResponse];
+    }
+    if (!/^\/api\/admin\/projects(\/|$)/.test(path)) return null;
+    if (!isAdmin()) throw new HttpError("not_found");
+    if (method === "GET" && path === "/api/admin/projects") {
+      const status = q.get("status") as ProjectStatus | null;
+      if (status !== null && status !== "active" && status !== "archived") throw new HttpError("validation_failed", { field: "status" });
+      return [200, { projects: state.projects.filter((p) => !status || p.status === status).map(projectOut) }];
+    }
+    if (method === "POST" && path === "/api/admin/projects") {
+      const b = (body ?? {}) as { name?: unknown; description?: unknown; memberIds?: unknown };
+      const name = typeof b.name === "string" ? b.name.trim() : "";
+      if ([...name].length < 1 || [...name].length > 80) throw new HttpError("validation_failed", { field: "name" });
+      if (state.projects.some((p) => normProjectName(p.name) === normProjectName(name))) throw new HttpError("project_name_taken");
+      let description: string | null = null;
+      if (b.description !== undefined && b.description !== null) {
+        if (typeof b.description !== "string" || [...b.description.trim()].length > 300) throw new HttpError("validation_failed", { field: "description" });
+        description = b.description.trim() || null;
+      }
+      const memberIds = Array.isArray(b.memberIds) ? [...new Set(b.memberIds.filter((x): x is string => typeof x === "string" && x.length > 0))] : [];
+      if (memberIds.some((uid) => !state.users.some((u) => u.id === uid))) throw new HttpError("validation_failed", { field: "memberIds" });
+      const now = nowStamp();
+      const proj: Project = { id: newId(), name, description, status: "active", memberIds: sortMemberIds(memberIds), createdBy: meId, createdAt: now, updatedAt: now };
+      state.projects.push(proj);
+      audit("project.created", "project", proj.id, null, { name: proj.name, description: proj.description, memberIds: proj.memberIds });
+      return [201, { project: projectOut(proj) }];
+    }
+    if (method === "PATCH" && (m = /^\/api\/admin\/projects\/([^/]+)$/.exec(path))) {
+      const proj = state.projects.find((p) => p.id === decodeURIComponent(m![1]));
+      if (!proj) throw new HttpError("not_found");
+      const b = (body ?? {}) as { name?: unknown; description?: unknown; status?: unknown };
+      if (b.name === undefined && b.description === undefined && b.status === undefined) throw new HttpError("validation_failed", { field: "body" });
+      const before = { name: proj.name, description: proj.description, status: proj.status };
+      let changedMeta = false;
+      let statusChanged: "archived" | "active" | null = null;
+      if (b.name !== undefined) {
+        const name = typeof b.name === "string" ? b.name.trim() : "";
+        if ([...name].length < 1 || [...name].length > 80) throw new HttpError("validation_failed", { field: "name" });
+        if (state.projects.some((p) => p.id !== proj.id && normProjectName(p.name) === normProjectName(name))) throw new HttpError("project_name_taken");
+        if (name !== proj.name) {
+          proj.name = name;
+          changedMeta = true;
+        }
+      }
+      if (b.description !== undefined) {
+        let desc: string | null = null;
+        if (b.description !== null) {
+          if (typeof b.description !== "string" || [...b.description.trim()].length > 300) throw new HttpError("validation_failed", { field: "description" });
+          desc = b.description.trim() || null;
+        }
+        if (desc !== proj.description) {
+          proj.description = desc;
+          changedMeta = true;
+        }
+      }
+      if (b.status !== undefined) {
+        if (b.status !== "active" && b.status !== "archived") throw new HttpError("validation_failed", { field: "status" });
+        if (b.status !== proj.status) {
+          proj.status = b.status;
+          statusChanged = b.status;
+        }
+      }
+      if (changedMeta || statusChanged) {
+        proj.updatedAt = nowStamp();
+        const after = { name: proj.name, description: proj.description, status: proj.status };
+        if (statusChanged === "archived") audit("project.archived", "project", proj.id, before, after);
+        else if (statusChanged === "active") audit("project.restored", "project", proj.id, before, after);
+        if (changedMeta) audit("project.updated", "project", proj.id, before, after);
+      }
+      return [200, { project: projectOut(proj) }];
+    }
+    if (method === "PUT" && (m = /^\/api\/admin\/projects\/([^/]+)\/members$/.exec(path))) {
+      const proj = state.projects.find((p) => p.id === decodeURIComponent(m![1]));
+      if (!proj) throw new HttpError("not_found");
+      const b = (body ?? {}) as { userIds?: unknown };
+      if (!Array.isArray(b.userIds)) throw new HttpError("validation_failed", { field: "userIds" });
+      const userIds = sortMemberIds(b.userIds.filter((x): x is string => typeof x === "string" && x.length > 0));
+      if (userIds.some((uid) => !state.users.some((u) => u.id === uid))) throw new HttpError("validation_failed", { field: "userIds" });
+      const prev = [...proj.memberIds];
+      if (prev.join(",") !== userIds.join(",")) {
+        proj.memberIds = userIds;
+        proj.updatedAt = nowStamp();
+        audit("project.members_updated", "project", proj.id, { memberIds: prev }, { memberIds: userIds });
+      }
+      return [200, { project: projectOut(proj) }];
+    }
+    throw new HttpError("not_found");
+  }
+
   async function handle(method: string, path: string, q: URLSearchParams, headers: Record<string, string>, body: unknown): Promise<[number, unknown]> {
     let m: RegExpExecArray | null;
     let sm: RegExpExecArray | null;
@@ -624,6 +815,8 @@ export function createMockBackend(opts: MockBackendOptions) {
     if (m3) return m3;
     const m4 = handleM4(method, path, q, body);
     if (m4) return m4;
+    const pr = handleProjects(method, path, q, body);
+    if (pr) return pr;
 
     // v1.11: own preferences, profile, password and sign-out (contract v1.11 item 5, §5.1).
     if (method === "PATCH" && path === "/api/me/preferences") {
@@ -702,8 +895,9 @@ export function createMockBackend(opts: MockBackendOptions) {
       const maxDurMs = 24 * 3_600_000;
       let result: [number, ClockResponse];
       if (path === "/api/clock/in") {
+        const b = (body ?? {}) as { project?: string; projectId?: unknown; note?: string; at?: string; photoIds?: unknown };
+        const proj = validateClockProject(b.projectId);
         if (open) throw new HttpError("already_clocked_in", { entryId: open.id, startedAt: open.startedAt, serverNow: serverNowIso() });
-        const b = (body ?? {}) as { project?: string; note?: string; at?: string; photoIds?: unknown };
         const t = b.at ?? nowMinute();
         const tMs = Date.parse(t);
         if (b.at !== undefined) {
@@ -724,6 +918,8 @@ export function createMockBackend(opts: MockBackendOptions) {
           endedAt: null,
           durationMinutes: null,
           project: b.project ?? null,
+          projectId: proj.id,
+          projectName: proj.name,
           note: b.note ?? null,
           status: "open",
           source: "clock",
@@ -736,8 +932,9 @@ export function createMockBackend(opts: MockBackendOptions) {
         state.entries.push(e);
         result = [201, { entry: entryOut(e), serverNow: serverNowIso() }];
       } else if (path === "/api/clock/out") {
+        const b = (body ?? {}) as { note?: string; at?: string; photoIds?: unknown; projectId?: unknown };
+        if ("projectId" in b) throw new HttpError("validation_failed", { field: "projectId" });
         if (!open) throw new HttpError("not_clocked_in", { serverNow: serverNowIso() });
-        const b = (body ?? {}) as { note?: string; at?: string; photoIds?: unknown };
         const end = b.at ?? nowMinute();
         const endMs = Date.parse(end);
         if (b.at !== undefined) {
@@ -760,7 +957,8 @@ export function createMockBackend(opts: MockBackendOptions) {
         open.updatedAt = nowMinute();
         result = [200, { entry: entryOut(open), serverNow: serverNowIso() }];
       } else {
-        const b = (body ?? {}) as { startedAt?: string; endedAt?: string; note?: string; photoIds?: unknown };
+        const b = (body ?? {}) as { startedAt?: string; endedAt?: string; note?: string; photoIds?: unknown; projectId?: unknown };
+        const proj = validateClockProject(b.projectId);
         const sMs = typeof b.startedAt === "string" ? Date.parse(b.startedAt) : NaN;
         const eMs = typeof b.endedAt === "string" ? Date.parse(b.endedAt) : NaN;
         if (!Number.isFinite(sMs)) throw new HttpError("validation_failed", { field: "startedAt" });
@@ -784,6 +982,8 @@ export function createMockBackend(opts: MockBackendOptions) {
           endedAt: b.endedAt!,
           durationMinutes: Math.round((eMs - sMs) / 60000),
           project: null,
+          projectId: proj.id,
+          projectName: proj.name,
           note: b.note ?? null,
           status: "closed",
           source: "manual",
@@ -803,8 +1003,10 @@ export function createMockBackend(opts: MockBackendOptions) {
     if (method === "GET" && path === "/api/time-entries") {
       const userId = isAdmin() ? q.get("userId") ?? undefined : meId;
       const status = q.get("status");
+      const projectId = q.get("projectId");
       const items = state.entries
         .filter((e) => (!userId || e.userId === userId) && (status ? e.status === status : e.status !== "void"))
+        .filter((e) => matchesProjectFilter(e, projectId))
         .filter((e) => inRange(e, q.get("from") ?? undefined, q.get("to") ?? undefined))
         .sort((a, b) => (a.startedAt === b.startedAt ? (a.id < b.id ? 1 : -1) : a.startedAt < b.startedAt ? 1 : -1))
         .map(entryOut);
@@ -838,7 +1040,7 @@ export function createMockBackend(opts: MockBackendOptions) {
       const from = q.get("from") ?? localDate(opts.now(), tz);
       const to = q.get("to") ?? from;
       if (from > to) throw new HttpError("range_invalid");
-      return [200, totals([meId], from, to)];
+      return [200, totals([meId], from, to, q.get("projectId"))];
     }
 
     if (method === "GET" && path === "/api/reimbursements") {
@@ -994,7 +1196,7 @@ export function createMockBackend(opts: MockBackendOptions) {
       if (!e) throw new HttpError("not_found");
       const b = (body ?? {}) as Record<string, unknown>;
       if (typeof b.reason !== "string" || !b.reason.trim()) throw new HttpError("validation_failed", { field: "reason" });
-      for (const k of Object.keys(b)) if (![...ENTRY_DIFF, "reason", "expectedVersion"].includes(k)) throw new HttpError("validation_failed", { field: k });
+      for (const k of Object.keys(b)) if (![...ENTRY_DIFF, "projectId", "reason", "expectedVersion"].includes(k)) throw new HttpError("validation_failed", { field: k });
       if (e.status === "void") throw new HttpError("validation_failed", { field: "status" });
       if (typeof b.expectedVersion === "number" && b.expectedVersion !== e.version) throw new HttpError("version_conflict");
       const startedAt = (b.startedAt as string | undefined) ?? e.startedAt;
@@ -1003,7 +1205,8 @@ export function createMockBackend(opts: MockBackendOptions) {
       const c = findOverlap(e.userId, startedAt, endedAt, e.id);
       if (c) throw overlapError(c);
       // v1.5: nothing that actually changes -> 422 {field:'body'}, no audit row
-      const changedKeys = ENTRY_DIFF.filter((k) => b[k] !== undefined && b[k] !== (e as unknown as Record<string, unknown>)[k]);
+      if (b.projectId !== undefined && b.projectId !== null && !state.projects.some((p) => p.id === b.projectId)) throw new HttpError("validation_failed", { field: "projectId" });
+      const changedKeys = [...ENTRY_DIFF, "projectId"].filter((k) => b[k] !== undefined && b[k] !== ((e as unknown as Record<string, unknown>)[k] ?? null));
       if (changedKeys.length === 0) throw new HttpError("validation_failed", { field: "body" });
       const prev = { ...e } as unknown as Record<string, unknown>;
       for (const k of changedKeys) (e as unknown as Record<string, unknown>)[k] = b[k];
@@ -1041,7 +1244,7 @@ export function createMockBackend(opts: MockBackendOptions) {
       if (!isAdmin()) throw new HttpError("not_found");
       const ids = (q.get("userIds") ?? "").split(",").filter(Boolean);
       const from = q.get("from") ?? localDate(opts.now(), tz);
-      return [200, totals(ids.length ? ids : state.users.map((u) => u.id), from, q.get("to") ?? from)];
+      return [200, totals(ids.length ? ids : state.users.map((u) => u.id), from, q.get("to") ?? from, q.get("projectId"))];
     }
     throw new HttpError("not_found");
   }
