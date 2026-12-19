@@ -32,7 +32,7 @@
     "@types/node": "^22.15.3",
     "concurrently": "^9.1.2",
     "jsdom": "^31.3.0",
-    "signal-dom": "git+https://github.com/PandaQuQ/signal-dom.git#4c1aa060898472483576164faac0fcb31114b9b7",
+    "signal-dom": "git+https://github.com/PandaQuQ/signal-dom.git#7f5c45f461e2a1885e32bc909fe775dce9f6699a",
     "typescript": "^5.8.3",
     "vite": "^6.3.4"
   },
