@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Scaled 512x512 icon.svg foreground into Android adaptive icon 66dp safe zone inside 108dp canvas. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:translateX="21"
+        android:translateY="21"
+        android:scaleX="0.12890625"
+        android:scaleY="0.12890625">
+        <path
+            android:pathData="M84,84 H428 V428 H84 Z"
+            android:strokeColor="#F4F4F2"
+            android:strokeWidth="24" />
+        <path
+            android:pathData="M256,96 V128 M256,384 V416 M96,256 H128 M384,256 H416"
+            android:strokeColor="#F4F4F2"
+            android:strokeWidth="16" />
+        <path
+            android:pathData="M256,256 V160 M256,256 H336"
+            android:strokeColor="#E8913C"
+            android:strokeWidth="32" />
+        <path
+            android:fillColor="#F4F4F2"
+            android:pathData="M238,238 h36 v36 h-36 z" />
+    </group>
+</vector>

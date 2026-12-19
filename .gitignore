@@ -5,3 +5,20 @@ dist
 !.env.example
 *.log
 data/
+
+# Mobile native shells: build artifacts & signing materials (NEVER commit keys)
+*.jks
+*.keystore
+*.p12
+*.p7b
+*.cer
+*.csr
+signing.properties
+local.properties
+mobile/android/.gradle/
+mobile/android/build/
+mobile/android/app/build/
+mobile/harmony/build/
+mobile/harmony/entry/build/
+mobile/harmony/hvigor/
+mobile/harmony/.hvigor/
