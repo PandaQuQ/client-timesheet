@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=工时账本
+Comment=UKSEV Timesheet
+Exec=webapp-container --store-session-cookies --enable-media-hub-audio --webappUrlPatterns=https://log.uksev.co.uk/* https://log.uksev.co.uk
+Icon=icon.png
+Terminal=false
+Type=Application
+X-Ubuntu-Touch=true
+X-Ubuntu-Default-Department-ID=productivity
