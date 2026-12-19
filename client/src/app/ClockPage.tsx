@@ -8,6 +8,8 @@ import { APP_COPY, selfVoidOpenBody } from "./copy";
 import { tzTimeLabel } from "./tz";
 import { serverNowMs, serverToday, useEnv, useTick } from "./env";
 import { isRedirecting, pageErrorText } from "./errors";
+import { ManualEntrySheet, type EntrySheetMode } from "./ManualEntrySheet";
+import { PhotoUploader, type PendingPhoto } from "./PhotoProofs";
 import { addDays, fmtHoursShort, fmtMinutes, hm, longDayLabel, rangeLabel, WEEK_CHARS, weekStart, zonedToUtcMs } from "./time";
 import { entryTag, LoadError, Loading, Notice, Sheet, Tag } from "./ui";
 import { InstallBanner } from "./PwaInstall";
@@ -17,6 +19,15 @@ type Data = { open: TimeEntry | null; today: TimeEntry[]; week: UserTotals | nul
 
 export function tzLabel(tz: string): string {
   return tzTimeLabel(tz);
+}
+
+function ClockIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  );
 }
 
 /** Today's segments on a 0-24 h axis (ledger timezone). The running one ends at server now and is amber. */
@@ -89,7 +100,7 @@ function Week({ totals, today, totalRef }: { totals: UserTotals | null; today: s
 
 /**
  * 10a idle, 10b running, 10c done (can clock another segment), 10d under a minute (toast, shift keeps running),
- * 10e the admin's own punch page. UKSEV inverted charcoal clock hero + 3px amber structural bar.
+ * 10e the admin's own punch page, plus v1.12 optional photo proofs & custom-time/manual-entry sheet (38a/38b).
  */
 export function ClockPage() {
   const env = useEnv();
@@ -99,9 +110,11 @@ export function ClockPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
+  const [photos, setPhotos] = useState<PendingPhoto[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
-  const [voidNotice, setVoidNotice] = useState<string | null>(null);
+  const [infoNotice, setInfoNotice] = useState<string | null>(null);
   const [voidSheet, setVoidSheet] = useState(false);
+  const [entrySheet, setEntrySheet] = useState<EntrySheetMode | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const countdown = useCountdown(env.now);
   const closeToast = useCallback(() => setToast(null), []);
@@ -133,11 +146,20 @@ export function ClockPage() {
   const act = async (kind: "in" | "out") => {
     setBusy(true);
     setNotice(null);
-    setVoidNotice(null);
+    setInfoNotice(null);
+    const readyIds = photos
+      .filter((p): p is PendingPhoto & { fileId: string } => p.status === "ready" && typeof p.fileId === "string")
+      .map((p) => p.fileId);
+    const trimmed = note.trim();
+    const payload = {
+      ...(trimmed ? { note: trimmed } : {}),
+      ...(readyIds.length > 0 ? { photoIds: readyIds } : {}),
+    };
     try {
-      if (kind === "in") await env.clock.clockIn({});
-      else await env.clock.clockOut(note.trim() ? { note: note.trim() } : {});
-      if (kind === "out") setNote("");
+      if (kind === "in") await env.clock.clockIn(payload);
+      else await env.clock.clockOut(payload);
+      setNote("");
+      setPhotos([]);
       await load();
     } catch (e) {
       if (isRedirecting(e)) return;
@@ -158,12 +180,13 @@ export function ClockPage() {
     if (!data?.open) return;
     setBusy(true);
     setNotice(null);
-    setVoidNotice(null);
+    setInfoNotice(null);
     try {
       await env.ts.selfVoidEntry(data.open.id, data.open.version);
       setVoidSheet(false);
       setNote("");
-      setVoidNotice(APP_COPY.selfVoidDone);
+      setPhotos([]);
+      setInfoNotice(APP_COPY.selfVoidDone);
       await load();
     } catch (e) {
       if (isRedirecting(e)) return;
@@ -181,12 +204,12 @@ export function ClockPage() {
     }
   };
 
-  // Mechanical punch feedback: when the clock state (or the undo notice) changes, the hero plays the amber sweep.
+  // Mechanical punch feedback: when the clock state (or the info notice) changes, the hero plays the amber sweep.
   const heroRef = useRef<HTMLElement | null>(null);
   const stampRef = useRef<HTMLDivElement | null>(null);
   const weekTotalRef = useRef<HTMLSpanElement | null>(null);
   const motionPhase = data ? (data.open ? "open" : data.today.some((e) => e.status === "closed") ? "done" : "idle") : "loading";
-  const punchKey = motionPhase + "|" + (data?.open?.id ?? "") + "|" + (voidNotice ?? "");
+  const punchKey = motionPhase + "|" + (data?.open?.id ?? "") + "|" + (infoNotice ?? "");
   useChangePulse(heroRef, punchKey, "is-punch", 480);
   useChangePulse(stampRef, punchKey, "is-stamp", 260);
   useChangePulse(weekTotalRef, data?.week?.grandTotalMinutes ?? null, "is-roll", 220);
@@ -214,9 +237,9 @@ export function ClockPage() {
 
   return (
     <main className="shell fade-in">
-      {voidNotice && (
+      {infoNotice && (
         <Notice tone="info">
-          <span>{voidNotice}</span>
+          <span>{infoNotice}</span>
         </Notice>
       )}
       <div className="head">
@@ -283,6 +306,15 @@ export function ClockPage() {
                     {last ? APP_COPY.clockAgain : APP_COPY.clockIn}
                   </button>
                 )}
+                <div className="clock-sub-actions">
+                  <button type="button" className="clock-sub-btn" disabled={busy || locked} onClick={() => setEntrySheet("manual")}>
+                    <ClockIcon />
+                    {APP_COPY.manualEntryBtn}
+                  </button>
+                  <button type="button" className="clock-sub-btn" disabled={busy || locked} onClick={() => setEntrySheet("customClock")}>
+                    {APP_COPY.customTimeBtn}
+                  </button>
+                </div>
               </div>
               {locked && (
                 <Notice tone="bad">
@@ -292,12 +324,18 @@ export function ClockPage() {
               )}
               {notice && <Notice tone="bad">{notice}</Notice>}
             </div>
-            {open && (
-              <div className="note">
-                <label htmlFor="clock-note">备注（可选）</label>
-                <input id="clock-note" type="text" value={note} maxLength={500} placeholder={APP_COPY.notePlaceholder} onChange={(e) => setNote(e.target.value)} />
-              </div>
-            )}
+            <div className="note">
+              <label htmlFor="clock-note">备注（可选）</label>
+              <input id="clock-note" type="text" value={note} maxLength={500} placeholder={APP_COPY.notePlaceholder} onChange={(e) => setNote(e.target.value)} />
+            </div>
+            <PhotoUploader
+              photos={photos}
+              onChange={setPhotos}
+              uploadFile={env.ts.uploadFile}
+              existingPhotos={open?.photos ?? []}
+              disabled={busy || locked}
+              inputId="clock-photo-input"
+            />
           </section>
           <section className="card">
             <h2 className="sub">今天的时段</h2>
@@ -363,6 +401,18 @@ export function ClockPage() {
           <Week totals={data.week} today={today} totalRef={weekTotalRef} />
         </div>
       </div>
+      {entrySheet && (
+        <ManualEntrySheet
+          initialMode={entrySheet}
+          openEntry={open}
+          onClose={() => setEntrySheet(null)}
+          onSaved={() => {
+            setEntrySheet(null);
+            setInfoNotice(APP_COPY.recordSaved);
+            void load();
+          }}
+        />
+      )}
       {voidSheet && open && (
         <Sheet
           label={APP_COPY.selfVoidOpenTitle}

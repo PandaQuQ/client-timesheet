@@ -1,11 +1,10 @@
-import type { ClockInRequest, ClockOutRequest, ClockResponse, ClockStatusResponse } from "@shared/contract";
+import type { ClockInRequest, ClockOutRequest, ClockResponse, ClockStatusResponse, ManualTimeEntryRequest } from "@shared/contract";
 import type { ApiClient } from "./client";
 import { IdempotencyKeys, isDefiniteOutcome } from "./idempotency";
 
-/** Clock endpoints with Idempotency-Key handling (contract 5.3). Business 409s are not cached by the server. */
+/** Clock and manual entry endpoints with Idempotency-Key handling (contract 5.3 + v1.12). Business 409s are not cached by the server. */
 export function createClockApi(api: ApiClient, keys: IdempotencyKeys = new IdempotencyKeys()) {
-  async function run(endpoint: "in" | "out", body: ClockInRequest | ClockOutRequest): Promise<ClockResponse> {
-    const path = "/api/clock/" + endpoint;
+  async function run(path: string, body: ClockInRequest | ClockOutRequest | ManualTimeEntryRequest): Promise<ClockResponse> {
     const key = keys.acquire(path, body);
     try {
       const res = await api.post<ClockResponse>(path, body, { headers: { "Idempotency-Key": key } });
@@ -18,7 +17,8 @@ export function createClockApi(api: ApiClient, keys: IdempotencyKeys = new Idemp
   }
   return {
     status: () => api.get<ClockStatusResponse>("/api/clock/status"),
-    clockIn: (body: ClockInRequest = {}) => run("in", body),
-    clockOut: (body: ClockOutRequest = {}) => run("out", body),
+    clockIn: (body: ClockInRequest = {}) => run("/api/clock/in", body),
+    clockOut: (body: ClockOutRequest = {}) => run("/api/clock/out", body),
+    manualEntry: (body: ManualTimeEntryRequest) => run("/api/time-entries/manual", body),
   };
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CreateSharePageRequest, CreateSharePageResponse, IsoMinute, SharePageItem, SharePageStatus, UserSummary } from "@shared/contract";
+import type { CreateSharePageRequest, CreateSharePageResponse, IsoMinute, PatchSharePageRequest, SharePageItem, SharePageStatus, UserSummary } from "@shared/contract";
 import { ApiError } from "../../api/errors";
 import { serverNowMs, useEnv } from "../env";
 import { failedField, pageErrorText } from "../errors";
@@ -31,7 +31,26 @@ type SheetState =
   | { kind: "revoke"; page: SharePageItem }
   | null;
 
-/** 26a / 26b / 28b: share page list with filters, create, edit and revoke. */
+function CopyIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="9" y="9" width="11" height="11" />
+      <path d="M5 15H4V4h11v1" />
+    </svg>
+  );
+}
+
+function ExtIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M14 5h5v5" />
+      <path d="M10 14L19 5" />
+      <path d="M19 13v6H5V5h6" />
+    </svg>
+  );
+}
+
+/** 26a / 26b / 28b + v112-39a / 39b: share page list with permanent links, showPhotos toggle, create, edit and revoke. */
 export function SharePagesPage() {
   const env = useEnv();
   const [filter, setFilter] = useState<Filter>("all");
@@ -114,16 +133,16 @@ export function SharePagesPage() {
         <h1>{C.listTitle}</h1>
         {/* Empty list (26b): the only 「新建展示页」 is inside the empty card (PM 2026-12-18). */}
         {!listEmpty && (
-        <button
-          type="button"
-          className="btn sm"
-          onClick={() => {
-            setNotice(null);
-            setSheet({ kind: "create" });
-          }}
-        >
-          {C.create}
-        </button>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => {
+              setNotice(null);
+              setSheet({ kind: "create" });
+            }}
+          >
+            {C.create}
+          </button>
         )}
       </div>
       <p className="lede">{C.listLine}</p>
@@ -156,12 +175,17 @@ export function SharePagesPage() {
           <ul className="list">
             {items.map((p) => {
               const tag = STATUS_TAG[p.status];
+              const hasLink = p.status === "active" && typeof p.shareUrl === "string" && p.shareUrl.length > 0;
+              const isLegacy = p.status === "active" && !hasLink;
               return (
                 <li key={p.id} className={p.status === "revoked" ? "stack-m faded" : "stack-m"}>
                   <div className="main">
                     <span className="t">
                       {p.title}
-                      <Tag tone={tag.tone}>{tag.text}</Tag>
+                      <span className="tag-row">
+                        <Tag tone={tag.tone}>{tag.text}</Tag>
+                        {p.showPhotos && <Tag tone="mute">{C.withPhotosTag}</Tag>}
+                      </span>
                     </span>
                     <span className="s meta">
                       <span>{p.userIds.map((id) => names.get(id) ?? C.dash).join("、")}</span>
@@ -171,10 +195,20 @@ export function SharePagesPage() {
                       <span>{expiryText(p)}</span>
                       <span>{openedText(p)}</span>
                     </span>
+                    {isLegacy && <p className="legacy-note">{C.legacyLinkNote}</p>}
                   </div>
                   {/* A revoked page cannot be brought back (v1.9: PATCH leaves it revoked), so it has no actions. */}
                   {p.status !== "revoked" && (
                     <div className="row-act">
+                      {hasLink && (
+                        <>
+                          <ShareCopyButton text={p.shareUrl!} variant="ghost sm" />
+                          <a className="btn ghost sm" href={p.shareUrl!} target="_blank" rel="noopener noreferrer">
+                            <ExtIcon />
+                            {C.openPreview}
+                          </a>
+                        </>
+                      )}
                       <button type="button" className="btn ghost sm" onClick={() => setSheet({ kind: "edit", page: p })}>
                         {C.edit}
                       </button>
@@ -268,7 +302,7 @@ const EXPIRY: readonly (readonly [ExpiryChoice, string])[] = [
 /** Shown link: the contract's url (built by the server from its app origin); otherwise this app's origin + /s/<token>. */
 export const shareLink = (made: CreateSharePageResponse, origin: string) => made.url || origin + "/s/" + encodeURIComponent(made.token);
 
-/** 27a-27e: create a share page, then show the link once. */
+/** 27a-27e + v1.12: create a share page (with optional showPhotos toggle), then show the permanent link. */
 function CreateShareSheet({ users, onClose }: { users: UserSummary[]; onClose(): void }) {
   const env = useEnv();
   const [title, setTitle] = useState("");
@@ -276,6 +310,7 @@ function CreateShareSheet({ users, onClose }: { users: UserSummary[]; onClose():
   const [from, setFrom] = useState(() => localDate(serverNowMs(env), env.tz));
   const [to, setTo] = useState(() => localDate(serverNowMs(env), env.tz));
   const [expiry, setExpiry] = useState<ExpiryChoice>(SHARE_DEFAULT_EXPIRY_DAYS as ExpiryChoice);
+  const [showPhotos, setShowPhotos] = useState(false);
   const [errs, setErrs] = useState<{ title?: string; members?: string; range?: string; expiry?: string }>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -295,7 +330,7 @@ function CreateShareSheet({ users, onClose }: { users: UserSummary[]; onClose():
     setError(null);
     setBusy(true);
     try {
-      const body: CreateSharePageRequest = { title: title.trim(), userIds: ids, from, to };
+      const body: CreateSharePageRequest = { title: title.trim(), userIds: ids, from, to, showPhotos };
       // 30 days is the server default: omit it. 7 and 90 days are sent as whole-minute instants.
       if (expiry === "never") body.expiresAt = null;
       else if (expiry !== SHARE_DEFAULT_EXPIRY_DAYS) body.expiresAt = expiryAfterDays(serverNowMs(env), expiry);
@@ -317,8 +352,8 @@ function CreateShareSheet({ users, onClose }: { users: UserSummary[]; onClose():
     return (
       <PanelSheet title={C.create} onClose={onClose}>
         <Notice icon="info">
-          <b>{C.onlyOnce}</b>
-          <span>{C.linkShownBody}</span>
+          <b>{C.createdTitle}</b>
+          <span>{C.createdBody}</span>
         </Notice>
         <div className="codebox">
           <span className="small muted">{C.linkKind}</span>
@@ -327,6 +362,10 @@ function CreateShareSheet({ users, onClose }: { users: UserSummary[]; onClose():
         </div>
         <div className="actions end">
           <ShareCopyButton text={link} />
+          <a className="btn ghost" href={link} target="_blank" rel="noopener noreferrer">
+            <ExtIcon />
+            {C.openPreview}
+          </a>
           <button type="button" className="btn ghost" onClick={onClose}>
             {C.done}
           </button>
@@ -349,51 +388,58 @@ function CreateShareSheet({ users, onClose }: { users: UserSummary[]; onClose():
         }}
       >
         <div className="share-form-body">
-        <div className={errs.title ? "fld err" : "fld"}>
-          <label htmlFor="sp-title">{C.title}</label>
-          <input id="sp-title" value={title} onChange={(e) => setTitle(e.target.value)} aria-invalid={errs.title ? true : undefined} aria-describedby="sp-title-note" />
-          {errs.title ? <FieldMessage id="sp-title-note">{errs.title}</FieldMessage> : <div className="hint" id="sp-title-note">{C.titleHint}</div>}
-        </div>
-        <div className={errs.members ? "fld err" : "fld"}>
-          <span className="lab">{C.members}</span>
-          <div className="chklist" role="group" aria-label={C.members}>
-            {users.map((u) => (
-              <Check key={u.id} on={picked.includes(u.id)} onToggle={() => setPicked((p) => (p.includes(u.id) ? p.filter((x) => x !== u.id) : [...p, u.id]))}>
-                <span>{u.displayName}</span>
-                {u.status === "disabled" && <Tag tone="warn">{C.disabled}</Tag>}
-              </Check>
-            ))}
+          <div className={errs.title ? "fld err" : "fld"}>
+            <label htmlFor="sp-title">{C.title}</label>
+            <input id="sp-title" value={title} onChange={(e) => setTitle(e.target.value)} aria-invalid={errs.title ? true : undefined} aria-describedby="sp-title-note" />
+            {errs.title ? <FieldMessage id="sp-title-note">{errs.title}</FieldMessage> : <div className="hint" id="sp-title-note">{C.titleHint}</div>}
           </div>
-          {errs.members ? <FieldMessage id="sp-members-note">{errs.members}</FieldMessage> : <div className="hint">{C.membersHint}</div>}
-        </div>
-        <div className="pair">
-          <div className="fld">
-            <label htmlFor="sp-from">{C.from}</label>
-            <input id="sp-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+          <div className={errs.members ? "fld err" : "fld"}>
+            <span className="lab">{C.members}</span>
+            <div className="chklist" role="group" aria-label={C.members}>
+              {users.map((u) => (
+                <Check key={u.id} on={picked.includes(u.id)} onToggle={() => setPicked((p) => (p.includes(u.id) ? p.filter((x) => x !== u.id) : [...p, u.id]))}>
+                  <span>{u.displayName}</span>
+                  {u.status === "disabled" && <Tag tone="warn">{C.disabled}</Tag>}
+                </Check>
+              ))}
+            </div>
+            {errs.members ? <FieldMessage id="sp-members-note">{errs.members}</FieldMessage> : <div className="hint">{C.membersHint}</div>}
           </div>
-          <div className={errs.range ? "fld err" : "fld"}>
-            <label htmlFor="sp-to">{C.to}</label>
-            <input id="sp-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-invalid={errs.range ? true : undefined} />
-            {errs.range && <FieldMessage id="sp-range-note">{errs.range}</FieldMessage>}
+          <div className="pair">
+            <div className="fld">
+              <label htmlFor="sp-from">{C.from}</label>
+              <input id="sp-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+            </div>
+            <div className={errs.range ? "fld err" : "fld"}>
+              <label htmlFor="sp-to">{C.to}</label>
+              <input id="sp-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-invalid={errs.range ? true : undefined} />
+              {errs.range && <FieldMessage id="sp-range-note">{errs.range}</FieldMessage>}
+            </div>
           </div>
-        </div>
-        <div className="hint">{rangeHintText(env.tz)}</div>
-        <div className={errs.expiry ? "fld err" : "fld"}>
-          <span className="lab">{C.expiry}</span>
-          <Seg<ExpiryChoice> label={C.expiry} value={expiry} options={EXPIRY} onChange={setExpiry} />
-          {errs.expiry ? (
-            <FieldMessage id="sp-exp-note">{errs.expiry}</FieldMessage>
-          ) : (
-            expiry !== "never" && (
-              <div className="hint">{validUntilLine(stampLabel(expiryAfterDays(serverNowMs(env), expiry), env.tz), tzTimeLabel(env.tz))}。</div>
-            )
+          <div className="hint">{rangeHintText(env.tz)}</div>
+          <div className={errs.expiry ? "fld err" : "fld"}>
+            <span className="lab">{C.expiry}</span>
+            <Seg<ExpiryChoice> label={C.expiry} value={expiry} options={EXPIRY} onChange={setExpiry} />
+            {errs.expiry ? (
+              <FieldMessage id="sp-exp-note">{errs.expiry}</FieldMessage>
+            ) : (
+              expiry !== "never" && (
+                <div className="hint">{validUntilLine(stampLabel(expiryAfterDays(serverNowMs(env), expiry), env.tz), tzTimeLabel(env.tz))}。</div>
+              )
+            )}
+          </div>
+          <div className="fld chk-desc">
+            <span className="lab">{C.photoSectionLabel}</span>
+            <Check on={showPhotos} onToggle={() => setShowPhotos((v) => !v)}>
+              <span>{C.showPhotosToggle}</span>
+            </Check>
+            <div className="hint">{C.showPhotosHint}</div>
+          </div>
+          {error && (
+            <Notice tone="bad">
+              <b>{error}</b>
+            </Notice>
           )}
-        </div>
-        {error && (
-          <Notice tone="bad">
-            <b>{error}</b>
-          </Notice>
-        )}
         </div>
         <div className="actions end">
           <button type="button" className="btn ghost" onClick={onClose}>
@@ -411,30 +457,31 @@ function CreateShareSheet({ users, onClose }: { users: UserSummary[]; onClose():
 const rangeHintText = (tz: string) => "含首尾两天，按" + tzDisplayName(tz).city + "时间分天，最长 366 天。";
 
 /** Copy link button: tick + 「已复制」 for 2 s; the hidden sibling announces it, the button has no role. */
-function ShareCopyButton({ text }: { text: string }) {
+function ShareCopyButton({ text, variant }: { text: string; variant?: string }) {
   const env = useEnv();
   const [state, setState] = useState<"idle" | "done" | "failed">("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current);
   }, []);
+  const cls = ["btn", variant, state === "done" ? "is-copied" : ""].filter(Boolean).join(" ");
   return (
     <span className="copywrap">
       <button
         type="button"
-        className={state === "done" ? "btn is-copied" : "btn"}
+        className={cls}
         onClick={() => {
           void env.copyText(text).then(
             () => {
               setState("done");
               if (timer.current) clearTimeout(timer.current);
-              timer.current = setTimeout(() => setState("idle"), 1500);
+              timer.current = setTimeout(() => setState("idle"), 2000);
             },
             () => setState("failed"),
           );
         }}
       >
-        {state === "done" && <Svg d="M5 12.5l4.5 4.5L19 7.5" />}
+        {state === "done" ? <Svg d="M5 12.5l4.5 4.5L19 7.5" size={14} /> : <CopyIcon />}
         {state === "done" ? C.copied : C.copyLink}
       </button>
       <span className="sr-only" role="status">
@@ -449,11 +496,12 @@ function ShareCopyButton({ text }: { text: string }) {
   );
 }
 
-/** 27f: edit title and expiry only. */
+/** 27f + v112-39b: edit title, expiry and showPhotos, with permanent shareUrl panel. */
 function EditShareSheet({ page, onClose }: { page: SharePageItem; onClose(): void }) {
   const env = useEnv();
   const [title, setTitle] = useState(page.title);
   const [never, setNever] = useState(page.expiresAt === null);
+  const [showPhotos, setShowPhotos] = useState(Boolean(page.showPhotos));
   const base = page.expiresAt ?? expiryAfterDays(serverNowMs(env), SHARE_DEFAULT_EXPIRY_DAYS);
   const [date, setDate] = useState(() => localDate(base, env.tz));
   const [time, setTime] = useState(() => hm(base, env.tz));
@@ -477,10 +525,13 @@ function EditShareSheet({ page, onClose }: { page: SharePageItem; onClose(): voi
     setError(null);
     setBusy(true);
     try {
-      const body: { title?: string; expiresAt?: IsoMinute | null } = {};
+      const body: PatchSharePageRequest = {};
       if (title.trim() !== page.title) body.title = title.trim();
       if (!unchangedExpiry) body.expiresAt = expiresAt;
-      if (body.title !== undefined || body.expiresAt !== undefined) await env.admin.patchSharePage(page.id, body);
+      if (showPhotos !== Boolean(page.showPhotos)) body.showPhotos = showPhotos;
+      if (body.title !== undefined || body.expiresAt !== undefined || body.showPhotos !== undefined) {
+        await env.admin.patchSharePage(page.id, body);
+      }
       onClose();
     } catch (e) {
       const field = failedField(e);
@@ -493,7 +544,12 @@ function EditShareSheet({ page, onClose }: { page: SharePageItem; onClose(): voi
   };
 
   const current =
-    page.expiresAt === null ? C.never : (page.status === "expired" ? expiredLine : validUntilLine)(stampLabel(page.expiresAt, env.tz), tzTimeLabel(env.tz));
+    page.expiresAt === null
+      ? C.never
+      : page.status === "expired"
+        ? expiredLine(stampLabel(page.expiresAt, env.tz), tzTimeLabel(env.tz))
+        : validUntilLine(stampLabel(page.expiresAt, env.tz), tzTimeLabel(env.tz));
+
   return (
     <Sheet label={C.editTitle} onClose={onClose}>
       <div className="sheet-title">
@@ -508,29 +564,49 @@ function EditShareSheet({ page, onClose }: { page: SharePageItem; onClose(): voi
         }}
       >
         <div className="share-form-body">
-        <div className={errs.title ? "fld err" : "fld"}>
-          <label htmlFor="se-title">{C.title}</label>
-          <input id="se-title" value={title} onChange={(e) => setTitle(e.target.value)} aria-invalid={errs.title ? true : undefined} />
-          {errs.title && <FieldMessage id="se-title-note">{errs.title}</FieldMessage>}
-        </div>
-        <div className={errs.expiry ? "fld err" : "fld"}>
-          <span className="lab">{C.until}</span>
-          <div className="pair">
-            <input id="se-date" type="date" aria-label={C.until} value={date} disabled={never} onChange={(e) => setDate(e.target.value)} />
-            <input id="se-time" type="time" step={60} aria-label={C.until} value={time} disabled={never} onChange={(e) => setTime(e.target.value)} />
+          {page.shareUrl ? (
+            <div className="fld">
+              <span className="lab">{C.shareLinkLabel}</span>
+              <div className="url-panel">
+                <span className="url-text" aria-label="完整链接">
+                  {page.shareUrl}
+                </span>
+                <ShareCopyButton text={page.shareUrl} variant="sm" />
+              </div>
+            </div>
+          ) : page.status === "active" ? (
+            <p className="legacy-note">{C.legacyLinkNote}</p>
+          ) : null}
+          <div className={errs.title ? "fld err" : "fld"}>
+            <label htmlFor="se-title">{C.title}</label>
+            <input id="se-title" value={title} onChange={(e) => setTitle(e.target.value)} aria-invalid={errs.title ? true : undefined} />
+            {errs.title && <FieldMessage id="se-title-note">{errs.title}</FieldMessage>}
           </div>
-          <div className="hint">{"现在是 " + current + "。"}</div>
-          {errs.expiry && <FieldMessage id="se-exp-note">{errs.expiry}</FieldMessage>}
-          <Check on={never} onToggle={() => setNever((n) => !n)}>
-            <span>{C.never}</span>
-          </Check>
-        </div>
-        <p className="muted">{C.editHint}</p>
-        {error && (
-          <Notice tone="bad">
-            <b>{error}</b>
-          </Notice>
-        )}
+          <div className={errs.expiry ? "fld err" : "fld"}>
+            <span className="lab">{C.until}</span>
+            <div className="pair">
+              <input id="se-date" type="date" aria-label={C.until} value={date} disabled={never} onChange={(e) => setDate(e.target.value)} />
+              <input id="se-time" type="time" step={60} aria-label={C.until} value={time} disabled={never} onChange={(e) => setTime(e.target.value)} />
+            </div>
+            <div className="hint">{"现在是 " + current + "。"}</div>
+            {errs.expiry && <FieldMessage id="se-exp-note">{errs.expiry}</FieldMessage>}
+            <Check on={never} onToggle={() => setNever((n) => !n)}>
+              <span>{C.never}</span>
+            </Check>
+          </div>
+          <div className="fld chk-desc">
+            <span className="lab">{C.photoSectionLabel}</span>
+            <Check on={showPhotos} onToggle={() => setShowPhotos((v) => !v)}>
+              <span>{C.showPhotosToggle}</span>
+            </Check>
+            <div className="hint">{C.showPhotosHint}</div>
+          </div>
+          <p className="muted">{C.editHint}</p>
+          {error && (
+            <Notice tone="bad">
+              <b>{error}</b>
+            </Notice>
+          )}
         </div>
         <div className="actions end">
           <button type="button" className="btn ghost" onClick={onClose}>

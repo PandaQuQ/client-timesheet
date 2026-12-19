@@ -27,6 +27,8 @@ export function pageErrorText(err: unknown): string | null {
       return APP_COPY.notClockedIn;
     case "entry_too_short":
       return APP_COPY.tooShort;
+    case "entry_overlap":
+      return APP_COPY.entryOverlap;
     case "change_request_pending":
       return APP_COPY.inReview;
     case "change_request_not_pending":
@@ -65,10 +67,22 @@ export function overlapOf(err: unknown): { id: string; startedAt: string; endedA
   return { id: c.id, startedAt: c.startedAt, endedAt: typeof c.endedAt === "string" ? c.endedAt : null };
 }
 
-/** v1.5: copy for a 422 on startedAt / endedAt chosen from details.reason, never from guessing the server clock. */
+/** v1.5 + v1.12: copy for a 422 on startedAt / endedAt / at chosen from details.reason. */
 export function timeErrorText(err: unknown): string {
   const reason = err instanceof ApiError && err.is("validation_failed") ? err.details?.reason : undefined;
   if (reason === "after_now") return APP_COPY.notInFuture;
   if (reason === "before_start") return APP_COPY.endBeforeStart;
+  if (reason === "before_lookback") return APP_COPY.beforeLookback;
+  if (reason === "too_long") return APP_COPY.entryTooLong;
+  return APP_COPY.fieldInvalid;
+}
+
+/** v1.12: exact wireframe copy for custom clock time & manual entry 422 validation reasons. */
+export function v112TimeErrorText(err: unknown): string {
+  const reason = err instanceof ApiError && err.is("validation_failed") ? err.details?.reason : undefined;
+  if (reason === "after_now") return APP_COPY.futureTime;
+  if (reason === "before_start") return APP_COPY.endBeforeStartV112;
+  if (reason === "before_lookback") return APP_COPY.beforeLookback;
+  if (reason === "too_long") return APP_COPY.entryTooLong;
   return APP_COPY.fieldInvalid;
 }

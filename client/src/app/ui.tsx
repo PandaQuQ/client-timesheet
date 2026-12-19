@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { LatestChangeRequest } from "@shared/contract";
 import { Icon } from "../components/Icon";
 import { Notice } from "../auth/ui";
@@ -260,7 +261,9 @@ export function Sheet({ label, onClose, children, dialogClassName }: { label: st
     }
   };
 
-  return (
+  // Render into <body>: the route entrance animation (uksev-route-in, fill both) leaves a transform on <main>,
+  // which would make it the containing block for the fixed layer, so the sheet would follow page scroll and be clipped.
+  return createPortal(
     <div ref={layerRef} className={open ? "layer open" : "layer"}>
       <div ref={scrimRef} className="scrim" onClick={onClose} />
       <div ref={dialogRef} className={dialogClassName ? "dialog " + dialogClassName : "dialog"} role="dialog" aria-modal="true" aria-label={label}>
@@ -274,7 +277,8 @@ export function Sheet({ label, onClose, children, dialogClassName }: { label: st
         />
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

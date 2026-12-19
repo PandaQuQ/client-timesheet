@@ -2,7 +2,8 @@ import { Chips } from "./admin/m3ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeRequest, TimeEntry, UserTotals } from "@shared/contract";
 import { ApiError } from "../api/errors";
-import { APP_COPY, selfVoidClosedBody, selfVoidDeadlineLine, splitDetail, splitNote, withdrawnLine } from "./copy";
+import { APP_COPY, selfVoidClosedBody, selfVoidDeadlineLine, splitDetail, splitNote, submittedAtLine, withdrawnLine } from "./copy";
+import { PhotoGalleryCard } from "./PhotoProofs";
 import { EntryChangeSheet } from "./ChangeRequestSheet";
 import { serverNowMs, useEnv, useTick } from "./env";
 import { isRedirecting, pageErrorText } from "./errors";
@@ -417,9 +418,22 @@ export function RecordDetail({ id }: { id: string }) {
             {rangeLabel(entry.startedAt, entry.endedAt, tz)}
             {entry.durationMinutes !== null && "，共 " + fmtMinutes(entry.durationMinutes)}
           </p>
+          {(entry.source === "manual" || (entry.source === "clock" && Date.parse(entry.createdAt) - Date.parse(entry.startedAt) > 120_000)) && (
+            <p className="entry-meta">
+              <span>{APP_COPY.manualSourceMeta}</span>
+              <span>{submittedAtLine(stampLabel(entry.createdAt, tz))}</span>
+            </p>
+          )}
         </div>
         {tag && <Tag tone={tag.tone}>{tag.text}</Tag>}
       </div>
+      {entry.note && (
+        <section className="card">
+          <h2>{APP_COPY.noteSectionTitle}</h2>
+          <p>{entry.note}</p>
+        </section>
+      )}
+      {entry.photos && entry.photos.length > 0 && <PhotoGalleryCard photos={entry.photos} />}
       {split && (
         <div className="card">
           <h2>{APP_COPY.splitTitle}</h2>
