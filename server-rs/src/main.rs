@@ -1,7 +1,9 @@
 use std::env;
+use std::path::PathBuf;
 use std::process;
 use std::sync::Arc;
 
+use ledger_store::{sqlite_export, sqlite_import, LedgerStore};
 use timesheet_server::config::AppConfig;
 use timesheet_server::http::serve_blocking;
 use timesheet_server::routes::dispatch;
@@ -10,6 +12,73 @@ use timesheet_server::state::AppState;
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).unwrap_or("serve");
+
+    // Offline migration & verification subcommands do not require HTTP server config.
+    match cmd {
+        "sqlite-import" => {
+            if args.len() < 3 {
+                eprintln!("usage: timesheet-server sqlite-import <sqlite-path> <ledger-dir>");
+                process::exit(2);
+            }
+            match sqlite_import(&args[1], &args[2]) {
+                Ok(summary) => {
+                    println!("sqlite-import ok ({} tables):", summary.tables.len());
+                    for t in &summary.tables {
+                        println!("  {}\trows={}\tsha256={}", t.table, t.rows, t.sha256);
+                    }
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("sqlite-import failed: {e}");
+                    process::exit(1);
+                }
+            }
+        }
+        "sqlite-export" => {
+            if args.len() < 3 {
+                eprintln!("usage: timesheet-server sqlite-export <ledger-dir> <sqlite-path>");
+                process::exit(2);
+            }
+            match sqlite_export(&args[1], &args[2]) {
+                Ok(summary) => {
+                    println!("sqlite-export ok ({} tables):", summary.tables.len());
+                    for t in &summary.tables {
+                        println!("  {}\trows={}\tsha256={}", t.table, t.rows, t.sha256);
+                    }
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("sqlite-export failed: {e}");
+                    process::exit(1);
+                }
+            }
+        }
+        "verify" => {
+            let dir = args
+                .get(1)
+                .map(PathBuf::from)
+                .or_else(|| env::var("LEDGER_DIR").ok().map(PathBuf::from))
+                .unwrap_or_else(|| PathBuf::from("data/ledger"));
+            match LedgerStore::verify_dir(&dir) {
+                Ok(report) => {
+                    println!(
+                        "verify ok: dir={} snapshot_pages={} wal_frames={} last_lsn={}",
+                        dir.display(),
+                        report.snapshot_pages,
+                        report.wal_committed_frames,
+                        report.last_lsn
+                    );
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("verify failed: {e}");
+                    process::exit(1);
+                }
+            }
+        }
+        _ => {}
+    }
+
     let config = match AppConfig::from_env() {
         Ok(c) => c,
         Err(e) => {
@@ -30,7 +99,10 @@ fn main() {
             let bind = format!("{}:{}", state.config.host, state.config.port);
             eprintln!("timesheet-server listening on http://{bind}");
             let st = Arc::clone(&state);
-            if let Err(e) = serve_blocking(&bind, Arc::new(move |req: &timesheet_server::http::Request| dispatch(&st, req))) {
+            if let Err(e) = serve_blocking(
+                &bind,
+                Arc::new(move |req: &timesheet_server::http::Request| dispatch(&st, req)),
+            ) {
                 eprintln!("server error: {e}");
                 process::exit(1);
             }
