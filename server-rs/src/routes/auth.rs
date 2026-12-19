@@ -523,3 +523,370 @@ pub fn delete_totp(state: &AppState, req: &Request) -> Result<Response, ApiError
     );
     Ok(Response::json(200, &JsonValue::obj(vec![("ok", JsonValue::Bool(true))])))
 }
+
+pub fn post_register_check(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
+    let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
+    let raw_code = json
+        .get("code")
+        .and_then(JsonValue::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 100)
+        .ok_or_else(|| ApiError::validation("code"))?;
+    require_turnstile(state, req, &json)?;
+
+    let code_hash = sha256_hex(normalize_code(raw_code).as_bytes());
+    let now = now_iso();
+    let store = state.lock_store();
+    let row = store
+        .query_index_eq(
+            "registration_codes",
+            "codes_hash_uniq",
+            &[Value::Text(code_hash)],
+        )
+        .map_err(|_| ApiError::new("internal_error"))?
+        .into_iter()
+        .next()
+        .ok_or_else(|| ApiError::new("invalid_code"))?;
+
+    if !row_str(&row, "used_at").is_empty()
+        || !row_str(&row, "revoked_at").is_empty()
+        || row_str(&row, "expires_at") <= now.as_str()
+    {
+        return Err(ApiError::new("invalid_code"));
+    }
+
+    let kind = row_str(&row, "kind");
+    if kind == "password_reset" {
+        Ok(Response::json(
+            200,
+            &JsonValue::obj(vec![("kind", JsonValue::from("password_reset"))]),
+        ))
+    } else {
+        let preset_role = {
+            let r = row_str(&row, "preset_role");
+            if !r.is_empty() {
+                r
+            } else {
+                let r2 = row_str(&row, "role");
+                if r2.is_empty() { "employee" } else { r2 }
+            }
+        };
+        let preset_name = row_str(&row, "preset_display_name");
+        Ok(Response::json(
+            200,
+            &JsonValue::obj(vec![
+                ("kind", JsonValue::from("signup")),
+                ("presetRole", JsonValue::from(preset_role)),
+                (
+                    "presetDisplayName",
+                    if preset_name.is_empty() {
+                        JsonValue::Null
+                    } else {
+                        JsonValue::from(preset_name)
+                    },
+                ),
+            ]),
+        ))
+    }
+}
+
+pub fn post_password_reset(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
+    let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
+    let raw_code = json
+        .get("code")
+        .and_then(JsonValue::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 100)
+        .ok_or_else(|| ApiError::validation("code"))?;
+    let new_password = json
+        .get("newPassword")
+        .and_then(JsonValue::as_str)
+        .filter(|s| s.len() <= 1024)
+        .ok_or_else(|| ApiError::validation("newPassword"))?;
+    require_turnstile(state, req, &json)?;
+
+    let code_hash = sha256_hex(normalize_code(raw_code).as_bytes());
+    let now = now_iso();
+    let mut store = state.lock_store();
+
+    let mut code_row = store
+        .query_index_eq(
+            "registration_codes",
+            "codes_hash_uniq",
+            &[Value::Text(code_hash)],
+        )
+        .map_err(|_| ApiError::new("internal_error"))?
+        .into_iter()
+        .next()
+        .ok_or_else(|| ApiError::new("invalid_code"))?;
+
+    let target_uid = row_str(&code_row, "target_user_id").to_string();
+    if row_str(&code_row, "kind") != "password_reset"
+        || target_uid.is_empty()
+        || !row_str(&code_row, "used_at").is_empty()
+        || !row_str(&code_row, "revoked_at").is_empty()
+        || row_str(&code_row, "expires_at") <= now.as_str()
+    {
+        return Err(ApiError::new("invalid_code"));
+    }
+
+    let mut target = store
+        .get_row("users", &[Value::Text(target_uid.clone())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("invalid_code"))?;
+
+    let target_email = row_str(&target, "email");
+    if new_password.chars().count() < 12
+        || new_password.chars().count() > 128
+        || new_password.eq_ignore_ascii_case(target_email)
+    {
+        return Err(ApiError::new("weak_password"));
+    }
+
+    let pw_hash = hash_password(new_password);
+    let code_id = row_str(&code_row, "id").to_string();
+    code_row.insert("used_at".into(), Value::Text(now.clone()));
+    code_row.insert("used_by".into(), Value::Text(target_uid.clone()));
+    target.insert("password_hash".into(), Value::Text(pw_hash));
+    target.insert("updated_at".into(), Value::Text(now));
+
+    let sessions = store
+        .query_index_eq(
+            "sessions",
+            "sessions_user_idx",
+            &[Value::Text(target_uid.clone())],
+        )
+        .unwrap_or_default();
+    let revoked_count = sessions.len() as i64;
+
+    {
+        let mut tx = store.begin_write();
+        tx.put_row("registration_codes", code_row)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.put_row("users", target)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        for s in sessions {
+            let _ = tx.delete_row("sessions", &[Value::Text(row_str(&s, "id_hash").into())]);
+        }
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+
+    state.append_audit(
+        &mut store,
+        None,
+        "regcode.redeemed",
+        "registration_code",
+        &code_id,
+        JsonValue::obj(vec![
+            ("kind", JsonValue::from("password_reset")),
+            ("target_user_id", JsonValue::from(target_uid.as_str())),
+        ]),
+    );
+    state.append_audit(
+        &mut store,
+        None,
+        "user.password_reset",
+        "user",
+        &target_uid,
+        JsonValue::obj(vec![("codeId", JsonValue::from(code_id.as_str()))]),
+    );
+    state.append_audit(
+        &mut store,
+        None,
+        "user.sessions_revoked",
+        "user",
+        &target_uid,
+        JsonValue::obj(vec![
+            ("count", JsonValue::Int(revoked_count)),
+            ("reason", JsonValue::from("password_reset")),
+        ]),
+    );
+
+    Ok(Response::no_content())
+}
+
+pub fn post_logout_all(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let authed = state.require_session(req, &["active"])?;
+    let uid = row_str(&authed.user, "id").to_string();
+    let mut store = state.lock_store();
+    let sessions = store
+        .query_index_eq("sessions", "sessions_user_idx", &[Value::Text(uid.clone())])
+        .unwrap_or_default();
+    let count = sessions.len() as i64;
+    {
+        let mut tx = store.begin_write();
+        for s in sessions {
+            let _ = tx.delete_row("sessions", &[Value::Text(row_str(&s, "id_hash").into())]);
+        }
+        let _ = tx.commit();
+        state.sync_wal_len();
+    }
+    state.append_audit(
+        &mut store,
+        Some(&uid),
+        "auth.logout_all",
+        "user",
+        &uid,
+        JsonValue::obj(vec![("count", JsonValue::Int(count))]),
+    );
+    Ok(Response::no_content().with_cookie(state.clear_session_cookie()))
+}
+
+pub fn post_password(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let authed = state.require_session(req, &["active"])?;
+    let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
+    let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
+    let current = json
+        .get("currentPassword")
+        .and_then(JsonValue::as_str)
+        .filter(|s| s.len() <= 1024)
+        .ok_or_else(|| ApiError::validation("currentPassword"))?;
+    let next_pw = json
+        .get("newPassword")
+        .and_then(JsonValue::as_str)
+        .filter(|s| s.len() <= 1024)
+        .ok_or_else(|| ApiError::validation("newPassword"))?;
+
+    if !verify_password(current, row_str(&authed.user, "password_hash")) {
+        return Err(ApiError::new("invalid_credentials"));
+    }
+    let email = row_str(&authed.user, "email");
+    if next_pw.chars().count() < 12
+        || next_pw.chars().count() > 128
+        || next_pw.eq_ignore_ascii_case(email)
+    {
+        return Err(ApiError::new("weak_password"));
+    }
+
+    let uid = row_str(&authed.user, "id").to_string();
+    let pw_hash = hash_password(next_pw);
+    let mut updated = authed.user.clone();
+    updated.insert("password_hash".into(), Value::Text(pw_hash));
+    updated.insert("updated_at".into(), Value::Text(now_iso()));
+
+    let mut store = state.lock_store();
+    let sessions = store
+        .query_index_eq("sessions", "sessions_user_idx", &[Value::Text(uid.clone())])
+        .unwrap_or_default();
+    let mut revoked_others = 0i64;
+    {
+        let mut tx = store.begin_write();
+        tx.put_row("users", updated)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        for s in sessions {
+            let h = row_str(&s, "id_hash");
+            if h != authed.session_id_hash {
+                let _ = tx.delete_row("sessions", &[Value::Text(h.into())]);
+                revoked_others += 1;
+            }
+        }
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+
+    state.append_audit(
+        &mut store,
+        Some(&uid),
+        "auth.password_changed",
+        "user",
+        &uid,
+        JsonValue::obj(vec![(
+            "otherSessionsRevoked",
+            JsonValue::Int(revoked_others),
+        )]),
+    );
+    Ok(Response::no_content())
+}
+
+pub fn post_recovery_codes_regenerate(
+    state: &AppState,
+    req: &Request,
+) -> Result<Response, ApiError> {
+    let authed = state.require_session(req, &["active"])?;
+    let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
+    let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
+    let totp_code = json.get("totpCode").and_then(JsonValue::as_str);
+    let webauthn_resp = json.get("webauthnResponse");
+    if totp_code.is_none() && webauthn_resp.is_none() {
+        return Err(ApiError::validation("body"));
+    }
+
+    let uid = row_str(&authed.user, "id").to_string();
+    let mut store = state.lock_store();
+
+    if let Some(code) = totp_code {
+        let now_secs = crate::time::now_unix_secs() as u64;
+        let mut totp_row = store
+            .get_row("user_totp", &[Value::Text(uid.clone())])
+            .map_err(|_| ApiError::new("internal_error"))?
+            .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
+        let is_confirmed = (!row_str(&totp_row, "confirmed_at").is_empty()
+            || !row_str(&totp_row, "verified_at").is_empty())
+            && row_str(&totp_row, "disabled_at").is_empty();
+        let Some(secret_raw) = decrypt_user_totp_secret(state, &uid, &totp_row) else {
+            return Err(ApiError::new("invalid_mfa_code"));
+        };
+        let last_step = row_i64(&totp_row, "last_used_step");
+        let Some(step) = totp_step_matches(&secret_raw, code.trim(), now_secs, last_step) else {
+            return Err(ApiError::new("invalid_mfa_code"));
+        };
+        if !is_confirmed {
+            return Err(ApiError::new("invalid_mfa_code"));
+        }
+        totp_row.insert("last_used_step".into(), Value::Int(step));
+        let mut tx = store.begin_write();
+        let _ = tx.put_row("user_totp", totp_row);
+        let _ = tx.commit();
+        state.sync_wal_len();
+    } else if let Some(resp) = webauthn_resp {
+        crate::routes::webauthn::verify_user_assertion(state, &mut store, &uid, resp)?;
+    }
+
+    let old_codes: Vec<Row> = store
+        .scan_rows("recovery_codes")
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| row_str(r, "user_id") == uid)
+        .collect();
+    let new_codes = generate_recovery_codes();
+    let now = now_iso();
+    {
+        let mut tx = store.begin_write();
+        for old in old_codes {
+            let _ = tx.delete_row("recovery_codes", &[Value::Text(row_str(&old, "id").into())]);
+        }
+        for c in &new_codes {
+            let mut r = Row::new();
+            r.insert("id".into(), Value::Text(new_id()));
+            r.insert("user_id".into(), Value::Text(uid.clone()));
+            r.insert(
+                "code_hash".into(),
+                Value::Text(sha256_hex(normalize_code(c).as_bytes())),
+            );
+            r.insert("used_at".into(), Value::Null);
+            r.insert("created_at".into(), Value::Text(now.clone()));
+            tx.put_row("recovery_codes", r)
+                .map_err(|_| ApiError::new("internal_error"))?;
+        }
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+
+    state.append_audit(
+        &mut store,
+        Some(&uid),
+        "mfa.recovery.regenerated",
+        "user",
+        &uid,
+        JsonValue::obj(vec![]),
+    );
+
+    Ok(Response::json(
+        200,
+        &JsonValue::obj(vec![(
+            "recoveryCodes",
+            JsonValue::Array(new_codes.into_iter().map(JsonValue::from).collect()),
+        )]),
+    ))
+}

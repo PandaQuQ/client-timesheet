@@ -636,3 +636,106 @@ fn credential_id_b64(row: &Row) -> Option<String> {
         _ => None,
     }
 }
+
+/// Verify a WebAuthn assertion for an already-authenticated active user (e.g., recovery-code regeneration).
+pub fn verify_user_assertion(
+    state: &AppState,
+    store: &mut ledger_store::LedgerStore,
+    uid: &str,
+    resp_obj: &JsonValue,
+) -> Result<(), ApiError> {
+    let cred_id_b64 = resp_obj
+        .get("id")
+        .and_then(JsonValue::as_str)
+        .or_else(|| resp_obj.get("rawId").and_then(JsonValue::as_str))
+        .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
+    let cred_id_bytes =
+        base64url_decode(cred_id_b64).ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
+    let inner = resp_obj
+        .get("response")
+        .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
+    let client_data_bytes = inner
+        .get("clientDataJSON")
+        .and_then(JsonValue::as_str)
+        .and_then(base64url_decode)
+        .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
+    let auth_data = inner
+        .get("authenticatorData")
+        .and_then(JsonValue::as_str)
+        .and_then(base64url_decode)
+        .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
+    let signature = inner
+        .get("signature")
+        .and_then(JsonValue::as_str)
+        .and_then(base64url_decode)
+        .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
+
+    let client_data_str =
+        std::str::from_utf8(&client_data_bytes).map_err(|_| ApiError::new("invalid_mfa_code"))?;
+    let client_data = parse_json(client_data_str).map_err(|_| ApiError::new("invalid_mfa_code"))?;
+    if client_data.get("type").and_then(JsonValue::as_str) != Some("webauthn.get") {
+        return Err(ApiError::new("invalid_mfa_code"));
+    }
+    if client_data.get("origin").and_then(JsonValue::as_str)
+        != Some(state.config.app_origin.as_str())
+    {
+        return Err(ApiError::new("invalid_mfa_code"));
+    }
+    let challenge = client_data
+        .get("challenge")
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
+
+    let new_sign_count = check_authenticator_data(&auth_data, &state.config.webauthn_rp_id)
+        .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
+
+    consume_challenge(store, uid, "webauthn_auth", challenge)?;
+
+    let mut cred = store
+        .query_index_eq(
+            "webauthn_credentials",
+            "webauthn_user_idx",
+            &[Value::Text(uid.into())],
+        )
+        .unwrap_or_default()
+        .into_iter()
+        .find(|r| {
+            row_str(r, "revoked_at").is_empty()
+                && match r.get("credential_id") {
+                    Some(Value::Blob(b)) => constant_time_eq(b, &cred_id_bytes),
+                    Some(Value::Text(t)) => {
+                        base64url_decode(t).is_some_and(|b| constant_time_eq(&b, &cred_id_bytes))
+                    }
+                    _ => false,
+                }
+        })
+        .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
+
+    let old_sign_count = row_i64(&cred, "sign_count").unwrap_or(0);
+    if new_sign_count > 0 && old_sign_count > 0 && (new_sign_count as i64) <= old_sign_count {
+        return Err(ApiError::new("invalid_mfa_code"));
+    }
+
+    let pub_key: Vec<u8> = match cred.get("public_key") {
+        Some(Value::Blob(b)) if !b.is_empty() => b.clone(),
+        Some(Value::Text(t)) if !t.is_empty() => {
+            base64url_decode(t).ok_or_else(|| ApiError::new("invalid_mfa_code"))?
+        }
+        _ => return Err(ApiError::new("invalid_mfa_code")),
+    };
+
+    let mut signed_data = Vec::with_capacity(auth_data.len() + 32);
+    signed_data.extend_from_slice(&auth_data);
+    signed_data.extend_from_slice(&crate::crypto::sha256_bytes(&client_data_bytes));
+    if !verify_signature(&pub_key, &signed_data, &signature) {
+        return Err(ApiError::new("invalid_mfa_code"));
+    }
+
+    cred.insert("sign_count".into(), Value::Int(new_sign_count as i64));
+    cred.insert("last_used_at".into(), Value::Text(now_iso()));
+    let mut tx = store.begin_write();
+    let _ = tx.put_row("webauthn_credentials", cred);
+    let _ = tx.commit();
+    state.sync_wal_len();
+    Ok(())
+}
