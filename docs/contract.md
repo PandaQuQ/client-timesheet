@@ -1,4 +1,4 @@
-# client-timesheet 后端数据模型与 API 契约（v1.11）
+# client-timesheet 后端数据模型与 API 契约（v1.12）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
 状态：**v1.10**（v1.9 已随 #56 合入 main `7f55474`；v1.10 由 PM 2026-12-18 定，待 PM 审批。v1.9 起草时：待 PM 审批；在 v1.8 基础上为 M4 展示页只增不改补充审计 action、targetKind 和展示页规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
@@ -111,6 +111,34 @@
    - 新增 `PATCH /api/me/preferences`：员工和管理员的 active 会话都能调，需要 CSRF。请求体 `{sessionTimeoutHours?: number | null, locale?}`，两个字段都可选，但至少要有一个；请求体为 `{}` 或没有任何已知字段时返回 `422 validation_failed {field:'body'}`。`sessionTimeoutHours` 不是 `null` 也不是 `1..720` 的整数时返回 `422 validation_failed {field:'sessionTimeoutHours'}`；`locale` 不在上面五个值里时返回 `422 validation_failed {field:'locale'}`。提交的值与当前保存的值全部相同时返回 `200`，不写审计。成功返回 `200 {preferences}`，`preferences` 是保存后的值（见 §5.1）。
 6. **审计**：新增 `user.session_timeout_changed` 和 `user.locale_changed`，`targetKind` 为 `user`，`targetId` 为调用者自己的 id。`user.session_timeout_changed` 的 `before`/`after` 为 `{sessionTimeoutHours}` 的旧值和新值；`user.locale_changed` 的 `before`/`after` 为 `{locale}` 的旧值和新值。同一次 `PATCH /api/me/preferences` 同时改了超时和语言时，两条审计各写一条。两个 action 加入 `AUDIT_ACTIONS`，共 47 个。审计日志里的中文名：`user.session_timeout_changed` 为「修改登录超时」，`user.locale_changed` 为「切换界面语言」（UI 定）（见 §1.10、§5.6）。
 
+**v1.12 变更**（只增不改；打卡升级：自选打卡时间、手动补录、可选照片凭证；展示页链接随时可查、可选展示打卡照片；PM 2026-12-18 定，来自 Panda 的要求：允许用户自由选择打卡时间、打卡时可选上传照片凭证、管理员生成的展示页可选是否展示打卡凭证、生成的页面链接随时都能查看）：
+1. **自选打卡时间**：默认的一键上班、下班打卡不变，按服务器当前时间记录。`POST /api/clock/in` 和 `POST /api/clock/out` 的请求体新增可选字段 `at`（UTC ISO-8601，秒截断到分钟后落库），传了 `at` 就按 `at` 记录这次上班或下班的时刻，不传时与现在相同。员工和管理员都能对自己使用（见 §5.3）。
+2. **手动补录一段过去的工时**：新增 `POST /api/time-entries/manual`，请求体 `{startedAt, endedAt, note?, photoIds?}`，直接写入一条已提交（`closed`）的记录，不需要审批。字段名沿用 entry 的 `startedAt`/`endedAt`。需要 `Idempotency-Key`，规则同打卡。成功返回 `201 {entry, serverNow}`（见 §5.3）。
+3. **自选时间和手动补录的校验**（按顺序判断，字段都按截断到分钟后的值比较）：
+   - 格式：`at`、`startedAt`、`endedAt` 必须是合法的 UTC ISO-8601 时间，否则 `422 validation_failed`，`details.field` 为对应字段。手动补录缺少 `startedAt` 或 `endedAt` 同样 `422`。
+   - 不能是未来时间：晚于服务器当前分钟时返回 `422 validation_failed`，`details.field` 为对应字段，`details.reason = 'after_now'`（沿用 v1.5）。
+   - 只能回溯 30 天：早于服务器当前时刻减 30 天（正好 30 天算在内）时返回 `422 validation_failed`，`details.field` 为对应字段，`details.reason = 'before_lookback'`（v1.12 新增的 `reason` 取值）。更早的记录由管理员修改。
+   - 下班（或结束）必须晚于上班（或开始）：截断到分钟后不晚于开始时间时，下班打卡沿用 `409 entry_too_short`，手动补录返回 `422 validation_failed {field:'endedAt', reason:'before_start'}`。
+   - 单段不超过 24 小时：`endedAt - startedAt` 超过 1440 分钟时返回 `422 validation_failed {field:'endedAt', reason:'too_long'}`（v1.12 新增的 `reason` 取值）。正好 24 小时允许。允许跨天（例如夜班）。
+   - 不与本人已有的有效记录重叠：与本人任何非 `void` 的记录（open 或 closed）重叠时返回 `409 entry_overlap`，`details.conflicting` 同 v1.1/v1.4，重叠按半开区间判断。自选时间上班后形成的进行中记录按 `[startedAt, +∞)` 判断。
+   - 状态：自选时间上班时已有进行中的记录，返回 `409 already_clocked_in`；下班时没有进行中的记录，返回 `409 not_clocked_in`。手动补录不受是否有进行中的记录影响，只要不重叠。
+   - 不传 `at` 的一键打卡规则全部不变，不检查 30 天回溯和 24 小时上限。
+4. **来源与审计**：`time_entries.source` 新增取值 `'manual'`，手动补录的记录 `source = 'manual'`；自选时间的上班、下班仍是 `source = 'clock'`。新增审计 action `time_entry.manual_created`（「手动补录工时」），`target_kind` 为 `time_entry`，`after` 为新记录快照。自选时间的上班、下班仍写现有的 `time_entry.clock_in` / `time_entry.clock_out`。这三种审计行在请求带了自选时间或是手动补录时，`meta` 记录 `customTime: true`、所选时间（`startedAt`/`endedAt`）和实际提交时刻 `submittedAt`（审计行的 `at` 即实际提交时刻）。带照片时 `meta.photoIds` 记录附上的照片 id。`AUDIT_ACTIONS` 共 48 个（见 §1.4、§1.10）。
+5. **可选照片凭证**：上班打卡、下班打卡和手动补录都可以选传照片，不传也不影响一键打卡。每条记录最多 3 张照片。
+   - 上传复用 `POST /api/files`（同一个 `FILES_DIR`、按魔数判断类型、单个 ≤ 5 MiB）。照片只接受 `image/jpeg`、`image/png`、`image/webp`；上传的是 PDF 时上传本身仍成功（接口不变），但附到工时记录时返回 `422 validation_failed {field:'photoIds'}`。
+   - 三个接口的请求体都新增可选字段 `photoIds: string[]`，是 `POST /api/files` 返回的文件 id，按数组顺序显示。每个 id 必须是调用者本人上传、类型为上述三种图片、没有附在其他工时记录或报销上的文件；加上这条记录已有的照片后不能超过 3 张；重复的 id 返回 `422`。不满足时返回 `422 validation_failed {field:'photoIds'}`。
+   - 下班打卡时传的 `photoIds` 追加到当前进行中的记录上，加上上班时已附的照片后仍不能超过 3 张。记录提交后，不能再通过这些接口增删照片。
+   - entry JSON 新增 `photos: {id, mime, sizeBytes}[]`，按附上的顺序；没有照片时为 `[]`。所有返回 entry 的地方都带。`shared/contract.ts` 里暂定为可选字段，后端实现 v1.12 之前现有代码仍能通过类型检查。
+   - 查看照片用现有的 `GET /api/files/:id`：只有上传者本人（即记录本人）和管理员能看，其他人返回 `404 not_found`。响应头与现在相同。
+   - 数据库迁移 v5 新增表 `time_entry_photos`（见 §1.4）。
+6. **展示页链接随时可查**：`share_pages` 保留 `token_hash` 用于查找和鉴权，迁移 v5 新增 `token_enc TEXT NULL`，用 AES-256-GCM 加密保存 token，密钥由现有的 `TOTP_ENC_KEY` 经 HKDF-SHA256 派生（info 为 `share-token-enc-v1`），不新增环境变量，库里不存明文 token。v1.12 之后新建的展示页都写入 `token_enc`；之前建的展示页 `token_enc` 为 `NULL`。
+   - 管理端 sharePage JSON（列表项、`PATCH` 响应）新增 `shareUrl: string | null`：解密 `token_enc` 得到 token 后拼成 `<APP_ORIGIN>/s/<token>`，与创建响应的 `url` 相同；`token_enc` 为 `NULL` 时为 `null`，前端提示「历史链接未留存原文，如需查看可新建」。已撤销、已过期的展示页也照常返回 `shareUrl`，能否打开仍由链接状态决定。
+   - 创建响应 `{id, token, url, expiresAt}` 不变。读取列表不写审计。
+7. **展示页可选展示打卡照片**：迁移 v5 在 `share_pages` 新增 `show_photos INTEGER NOT NULL DEFAULT 0 CHECK (show_photos IN (0, 1))`。`POST /api/share-pages` 和 `PATCH /api/share-pages/:id` 接受可选的 `showPhotos: boolean`，创建时不传默认为 `false`；不是布尔值时返回 `422 validation_failed {field:'showPhotos'}`。管理端 sharePage JSON 新增 `showPhotos: boolean`。`PATCH` 可以改 `showPhotos`，审计 `share.updated` 的 `before`/`after` 包含改动的 `showPhotos`；`share.created` 的 `after` 包含 `showPhotos`。
+   - `GET /api/share/:token` 的响应新增 `page.showPhotos: boolean`。`showPhotos` 为 `true` 时，每个 slice 新增 `photos: {id, mime}[]`，为该 slice 所属记录的照片；为 `false` 时不返回 `photos`。照片仍只来自 closed 记录。响应仍然没有任何金额、邮箱、真实用户 ID、备注。
+   - 新增 `GET /api/share/:token/photos/:photoId`（匿名，凭展示页 token 访问；路径沿用现有的 `/api/share/:token`，展示页地址仍是 `/s/<token>`）。服务端检查：token 对应的展示页存在、未撤销、未过期，且 `show_photos = 1`；`photoId` 属于该展示页选定成员的一条 `closed` 记录，且该记录按账本时区分天后与展示页的日期区间有交集。全部满足时返回图片内容，响应头 `Content-Type` 为图片类型、`Content-Disposition: inline`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Robots-Tag: noindex, nofollow`。任何一项不满足都返回与展示页相同的 `404 not_found`，响应体和响应头相同；撤销或过期后照片立即打不开。这个接口不暴露内部的 `/api/files/:id`。连续 404 计入展示页现有的按 IP 限频。
+8. **迁移编号**：v1.11 的迁移是 v4（`users` 加列），v1.12 的迁移是 v5：新增 `time_entry_photos`，`share_pages` 加 `show_photos` 和 `token_enc`，`time_entries.source` 的 CHECK 加上 `'manual'`（SQLite 需要重建该表，数据原样保留）。
+
 ## 0. 已定事项与约定
 
 | 项 | 定案 |
@@ -199,11 +227,13 @@
 | project | TEXT | 可空，≤80 字 |
 | note | TEXT | 可空，≤500 字；**不上展示页** |
 | status | TEXT | CHECK IN ('open','closed','void')；closed 即「已提交」，员工不可改 |
-| source | TEXT | CHECK IN ('clock','admin')：员工打卡 / 管理员代建 |
+| source | TEXT | CHECK IN ('clock','admin')：员工打卡 / 管理员代建 | **v1.12**：增加 'manual'，员工或管理员手动补录的一段过去的工时（见 v1.12 第 2、4 项） |
 | version | INTEGER | NOT NULL 默认 1，每次改动 +1（修改申请据此判过期） |
 | created_at, updated_at | TEXT | NOT NULL |
 索引：**UNIQUE(user_id) WHERE status='open'**（同一人最多一条进行中）；(user_id, started_at)；(started_at)。同一用户的 open/closed 记录不得时间重叠，由事务内检查保证 → `entry_overlap`。**v1.4**：只有 open 和 closed 参与，void 不参与；重叠规则见 §5.3。
 为什么截到分钟：时长是整数分钟，各天拆分后的分钟数之和恒等于总分钟数。
+
+**v1.12 新增** `time_entry_photos`（迁移 v5）：`time_entry_id` TEXT NOT NULL FK time_entries.id；`file_id` TEXT NOT NULL UNIQUE FK files.id（一个文件最多附在一条记录上）；`sort_order` INTEGER NOT NULL（附上的顺序）；`created_at` TEXT NOT NULL；PK(`time_entry_id, file_id`)。每条记录最多 3 张，由应用保证。照片文件存在 `files` 表，规则同收据。
 
 ### 1.5 `reimbursements`
 | 列 | 类型 | 约束/说明 |
@@ -256,13 +286,15 @@
 | 列（share_pages） | 类型 | 约束/说明 |
 |---|---|---|
 | id | TEXT | PK |
-| token_hash | TEXT | NOT NULL UNIQUE，SHA-256(token)；token = 32 字节随机 base64url（256 位），**明文只在创建响应里出现一次** |
+| token_hash | TEXT | NOT NULL UNIQUE，SHA-256(token)；token = 32 字节随机 base64url（256 位），**明文只在创建响应里出现一次** | **v1.12**：v1.12 之后新建的展示页另存加密的 token，管理员之后可以随时查看链接（见下一行 `token_enc`） |
 | title | TEXT | NOT NULL，≤80 字 |
 | range_start, range_end | TEXT | NOT NULL，账本时区的本地日期，**含首尾**；CHECK start<=end，跨度 ≤366 天 |
 | expires_at | TEXT | 可空；默认创建后 30 天，管理员可显式选「永不过期」 |
 | revoked_at, revoked_by | TEXT | 可空 |
 | created_by, created_at | TEXT | NOT NULL |
 | last_accessed_at, access_count | TEXT / INTEGER | 命中次数（限频写，每分钟最多一次），管理员看甲方有没有打开过 |
+| show_photos | INTEGER | **v1.12 新增**（迁移 v5）。NOT NULL，默认 0，CHECK IN (0, 1)。是否在展示页上展示打卡照片，默认不展示 |
+| token_enc | TEXT | **v1.12 新增**（迁移 v5）。可空；用 AES-256-GCM 加密的 token，密钥由 `TOTP_ENC_KEY` 经 HKDF-SHA256 派生。v1.12 之前建的展示页为 NULL |
 `share_page_users`：(share_page_id FK, user_id FK, sort_order INTEGER)，PK(share_page_id,user_id)。展示页创建后**选人和区间不可改**（要改就新建 + 撤销旧的）；只允许改 title、expires_at。
 
 ### 1.9 认证相关表
@@ -302,6 +334,7 @@
 | 展示链接 | `share.created`、`share.revoked`、`share.updated` |
 | 设置 | `settings.ledger_timezone_changed` |
 | 个人偏好（**v1.11**） | `user.session_timeout_changed`、`user.locale_changed`（`target_kind` 为 `user`，`target_id` 为调用者自己的 id） |
+| 工时（**v1.12**） | `time_entry.manual_created`（手动补录一段过去的工时，`after` 为新记录快照） |
 
 **v1.6**：`settings.ledger_timezone_changed` 的 `before`/`after` 为 `{ledgerTimezone}` 的旧值和新值（规范化后的名字）；新值和当前值相同时不写。该 action 加入 v1.5 第 12 项的 `action` 枚举和 `AUDIT_ACTIONS`。**v1.7（B1）**：这一形状不变。**v1.7（B2）**：`POST /api/users/:id/mfa/reset` 的目标本来没有任何二步时，不写 `mfa.reset_by_admin`（见 §5.2）。**v1.8**：`settings.ledger_timezone_changed` 的 `target_kind` 为 `settings`，`target_id` 为 `ledger_timezone`；审计日志的 `targetKind` 取值因此包括 `settings`。命令行 `reset-mfa`（`actor_kind = cli`）的审计规则与 HTTP 的 B2 相同：目标本来没有任何二步时不写 `mfa.reset_by_admin`；`user.sessions_revoked` 只在实际撤销了至少一个会话时写，一个会话都没有撤销时不写。**v1.9**：`share.created`、`share.updated`、`share.revoked` 加入 v1.5 第 12 项的 `action` 枚举和 `AUDIT_ACTIONS`，共 44 个；它们的 `target_kind` 为 `share_page`，`target_id` 为展示页 id。审计行不包含 token。
 
@@ -466,12 +499,13 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 ### 5.3 打卡（M2）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
-| POST /api/clock/in | 会话 | Header `Idempotency-Key`（必填）；`{project?, note?}` | `201 {entry, serverNow}`；`409 already_clocked_in`（`details:{entryId, startedAt}`） |
-| POST /api/clock/out | 会话 | Header `Idempotency-Key`；`{note?}`（仅当 note 为空时写入） | `200 {entry, serverNow}`（已 closed，含 duration_minutes；**v1.4**：下班使该记录 `version+1`，所以在 open 记录上发起、下班前未处理的修改申请，批准时会得到 `409 target_changed`）；`409 not_clocked_in`；**`409 entry_too_short`**：截断到分钟后 `ended_at <= started_at`（不满 1 分钟），open 记录保留不动，`details:{entryId, startedAt}`，前端提示「不到 1 分钟，没有记录」 |
+| POST /api/clock/in | 会话 | Header `Idempotency-Key`（必填）；`{project?, note?}`（**v1.12**：另可带 `at?`、`photoIds?`） | `201 {entry, serverNow}`；`409 already_clocked_in`（`details:{entryId, startedAt}`） |
+| POST /api/clock/out | 会话 | Header `Idempotency-Key`；`{note?}`（仅当 note 为空时写入）（**v1.12**：另可带 `at?`、`photoIds?`） | `200 {entry, serverNow}`（已 closed，含 duration_minutes；**v1.4**：下班使该记录 `version+1`，所以在 open 记录上发起、下班前未处理的修改申请，批准时会得到 `409 target_changed`）；`409 not_clocked_in`；**`409 entry_too_short`**：截断到分钟后 `ended_at <= started_at`（不满 1 分钟），open 记录保留不动，`details:{entryId, startedAt}`，前端提示「不到 1 分钟，没有记录」 |
 | GET /api/clock/status | 会话 | — | `{open: entry|null, serverNow}` |
 | GET /api/time-entries | 会话 | `?userId=(仅admin)&from=&to=&status=&limit=&cursor=` | `{items:[entry], nextCursor}`；日期区间见 `7。**v1.5**：管理员不带 `userId` 时返回全部用户的记录；员工不带 `userId` 时只返回自己的记录，带自己的 `userId` 可以，带别人的 `userId` 返回 `404 not_found` |
 | GET /api/time-entries/:id | 会话 | — | entry（别人的 → `404`） |
 | POST /api/time-entries/:id/self-void（**v1.10**） | 会话（员工或管理员，只能撤销自己的） | `{expectedVersion}` | `200` entry（`status` 为 `void`，`version+1`）；错误见下面 v1.10 第 2 项 |
+| POST /api/time-entries/manual（**v1.12**） | 会话（员工或管理员，只给自己补录） | Header `Idempotency-Key`（必填）；`{startedAt, endedAt, note?, photoIds?}` | `201 {entry, serverNow}`（`closed`，`source` 为 `manual`）；错误见 v1.12 第 3、5 项 |
 时间一律用**服务器时间**，客户端不能传打卡时刻；秒截断到分钟。`serverNow` 是服务器当前 UTC 时间（ISO 8601，精确到毫秒，不截断），只用于前端算手机时钟偏差、显示进行中的计时，不参与计费或落库。`409` 的打卡错误体里 `details` 也带 `serverNow`。截断后不满 1 分钟的下班返回 `409 entry_too_short`，不写库，绝不让 `CHECK ended_at > started_at` 冒成 500。管理员直接新建或修改、修改申请的 `proposedDiff` 里给出的 `endedAt <= startedAt`，一律在校验层返回 `422 validation_failed`（`field: endedAt`），批准时再校验一次。
 
 测试（M2 必须有）：
@@ -482,6 +516,8 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 **忘记下班**：员工先 clock-out（时间不对）再发修改申请；open 记录也可以被申请修改（diff 里给 `endedAt`）；服务端**不会自动关闭** open 记录。
 
 `entry` JSON：`{id, userId, startedAt, endedAt, durationMinutes, project, note, status, source, version, createdAt, updatedAt}`。
+
+**v1.12 新增**：entry 增加 `photos: {id, mime, sizeBytes}[]`，见 v1.12 第 5 项。
 
 **v1.1 新增**：entry 增加 `latestChangeRequest: {id, status, updatedAt} | null`，即针对这条记录（`target_kind='time_entry'`）的最近一条修改申请，任何状态（`pending` / `approved` / `rejected` / `withdrawn`）都算；没有则为 `null`。`updatedAt` = 该申请的 `decided_at`，尚未处理（pending）时为 `created_at`；「最近」按申请的 `created_at` 取，相同则按 `id` 取大者。列表（`GET /api/time-entries`）、详情（`GET /api/time-entries/:id`），以及所有返回 entry 的地方（clock in/out、`clock/status` 的 `open`、管理员新建和修改）都带。
 
@@ -656,9 +692,9 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 ### 6.1 创建与管理（M4）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
-| POST /api/share-pages | admin | `{title, userIds:[...], from, to, expiresAt?(默认+30天; null=永不)}` | `201 {id, token, url, expiresAt}`；**token 与 url 仅此一次**；`400 range_invalid`、`404`（有不存在的 userId） |
+| POST /api/share-pages | admin | `{title, userIds:[...], from, to, expiresAt?(默认+30天; null=永不)}`（**v1.12**：另可带 `showPhotos?`，默认 `false`） | `201 {id, token, url, expiresAt}`；**token 与 url 仅此一次**（**v1.12**：之后管理员仍可从列表的 `shareUrl` 查看，见 v1.12 第 6 项）；`400 range_invalid`、`404`（有不存在的 userId） |
 | GET /api/share-pages | admin | `?status=active|expired|revoked&limit&cursor` | 元数据 + `accessCount` + `lastAccessedAt`；**不含 token**。**v1.2**：`{items:[sharePage], nextCursor}`，列表项见下 |
-| PATCH /api/share-pages/:id | admin | `{title?, expiresAt?}` | 更新后的元数据 |
+| PATCH /api/share-pages/:id | admin | `{title?, expiresAt?}`（**v1.12**：另可带 `showPhotos?`） | 更新后的元数据 |
 | POST /api/share-pages/:id/revoke | admin | — | `204`，立即生效 |
 
 **v1.9 新增（M4，PM 2026-12-13 定）**：
@@ -671,7 +707,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 
 **v1.2 新增** sharePage JSON（列表项）：`{id, title, status, userIds, from, to, expiresAt, revokedAt, revokedBy, createdBy, createdAt, lastAccessedAt, accessCount}`。
 - `status`：由列推导，`'active' | 'expired' | 'revoked'`；`userIds` 按 `share_page_users.sort_order` 排序；`from`/`to` 即 `range_start`/`range_end`。
-- **不含** token、`token_hash` 和 url；明文 token 和链接只在创建响应里出现一次（见上）。
+- **不含** token、`token_hash` 和 url；明文 token 和链接只在创建响应里出现一次（见上）。**v1.12**：列表项和 `PATCH` 响应增加 `shareUrl: string | null` 和 `showPhotos: boolean`，见 v1.12 第 6、7 项。
 - `PATCH /api/share-pages/:id` 返回更新后的同一个 sharePage。
 
 ### 6.2 `GET /api/share/:token`（匿名、只读）
@@ -708,6 +744,8 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 - 只统计 `status='closed'` 的记录；open 和 void 不计入、不出现。
 - 契约测试：展示页响应的所有键名不得匹配 `/amount|rate|currency|pay|cost|price|money|email|reimb/i`。**v1.9**：正则不放宽，字段不改名。唯一的例外键是 `page.generatedAt`，因为它包含 “rate”；测试断言命中正则的键只有 `generatedAt` 这一个。
 - **v1.9**：每次成功访问都会记录 `access_count` 和 `lastAccessedAt`，但每个展示页每分钟最多写一次：距上次写入不足 1 分钟的访问不再写入。因此 `accessCount` 会少计短时间内的多次访问。
+
+**v1.12 新增**：响应增加 `page.showPhotos`；为 `true` 时每个 slice 增加 `photos: {id, mime}[]`。新增 `GET /api/share/:token/photos/:photoId`，凭展示页 token 读取照片，规则见 v1.12 第 7 项。
 
 ### 6.3 总计的计算（服务端，`GET /api/admin/totals` 与展示页共用同一函数；**v1.4**：函数和 `/api/me/totals`、`/api/admin/totals` 在 M2 实现，展示页在 M4）
 1. 区间 [from, to] 为账本时区的本地日期，含首尾，转成 UTC 窗口 `[from 00:00 local, (to+1天) 00:00 local)`。

@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v1.11 (docs/contract.md, sha256 prefix cc1707e47f07).
+ * TypeScript types for the backend contract v1.12 (docs/contract.md, sha256 prefix 72a3b7f5897f).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -79,7 +79,13 @@ export interface TimeEntryRange {
 }
 
 /** v1.5: why a startedAt / endedAt time check failed with 422 validation_failed. */
-export type TimeValidationReason = "before_start" | "after_now";
+export type TimeValidationReason =
+  | "before_start"
+  | "after_now"
+  /** v1.12: custom clock time or manual entry earlier than server now minus 30 days. */
+  | "before_lookback"
+  /** v1.12: manual entry longer than 24 hours (1440 minutes). */
+  | "too_long";
 
 export interface ErrorDetailsMap {
   /** v1.1: integer seconds >= 1, rounded up, longest remaining lock. Also sent as the Retry-After header. */
@@ -124,6 +130,24 @@ export interface SessionUser {
 }
 
 /** v1.1/v1.2: the newest change request (any status) for an entry or reimbursement. updatedAt = decided_at, or created_at while pending. */
+/** v1.12: a photo attached to a time entry. The image is read with GET /api/files/:id (owner or admin). */
+export interface TimeEntryPhoto {
+  id: Id;
+  mime: "image/jpeg" | "image/png" | "image/webp";
+  sizeBytes: number;
+}
+
+/** v1.12: POST /api/time-entries/manual. Header Idempotency-Key required. Returns 201 {entry, serverNow}. */
+export interface ManualTimeEntryRequest {
+  startedAt: IsoMinute;
+  endedAt: IsoMinute;
+  note?: string;
+  photoIds?: Id[];
+}
+export const TIME_ENTRY_MAX_PHOTOS = 3;
+export const MANUAL_ENTRY_LOOKBACK_DAYS = 30;
+export const MANUAL_ENTRY_MAX_MINUTES = 1440;
+
 export interface LatestChangeRequest {
   id: Id;
   status: "pending" | "approved" | "rejected" | "withdrawn";
@@ -139,8 +163,11 @@ export interface TimeEntry {
   project: string | null;
   note: string | null;
   status: "open" | "closed" | "void";
-  source: "clock" | "admin";
+  /** v1.12: 'manual' = a past segment entered by hand (POST /api/time-entries/manual). */
+  source: "clock" | "admin" | "manual";
   version: number;
+  /** v1.12: clock-in photos, in the order attached (at most 3). Always present once the backend implements v1.12. */
+  photos?: TimeEntryPhoto[];
   /** v1.1: present on every endpoint that returns an entry (lists, detail, clock in/out, clock/status open, admin create/patch). */
   latestChangeRequest: LatestChangeRequest | null;
   createdAt: IsoMinute;
@@ -462,10 +489,18 @@ export interface RegistrationCodeItem {
 export interface ClockInRequest {
   project?: string;
   note?: string;
+  /** v1.12: optional custom clock-in time (UTC ISO-8601, truncated to the minute). Omitted = server now. */
+  at?: IsoMinute;
+  /** v1.12: optional photos uploaded with POST /api/files; at most 3 per entry. */
+  photoIds?: Id[];
 }
 export interface ClockOutRequest {
   /** Written only when the entry's note is empty. */
   note?: string;
+  /** v1.12: optional custom clock-out time (UTC ISO-8601, truncated to the minute). Omitted = server now. */
+  at?: IsoMinute;
+  /** v1.12: optional photos appended to the open entry; at most 3 per entry in total. */
+  photoIds?: Id[];
 }
 /** 201 for clock/in, 200 for clock/out. */
 export interface ClockResponse {
@@ -607,6 +642,8 @@ export interface CreateSharePageRequest {
   to: DateString;
   /** Default now+30d; null = never expires. */
   expiresAt?: IsoMinute | null;
+  /** v1.12: show clock-in photos on the share page. Default false. */
+  showPhotos?: boolean;
 }
 /** `token` and `url` appear only in this response. */
 export interface CreateSharePageResponse {
@@ -619,6 +656,10 @@ export type SharePageStatus = "active" | "expired" | "revoked";
 /** v1.2: list item of GET /api/share-pages ({items, nextCursor}); PATCH returns the same shape. Never carries the token or url. */
 export interface SharePageItem {
   id: Id;
+  /** v1.12: full link <APP_ORIGIN>/s/<token>; null for pages created before v1.12 (token not kept). */
+  shareUrl?: string | null;
+  /** v1.12 */
+  showPhotos?: boolean;
   title: string;
   /** Derived from expiresAt / revokedAt. */
   status: SharePageStatus;
@@ -637,6 +678,8 @@ export interface SharePageItem {
 export interface PatchSharePageRequest {
   title?: string;
   expiresAt?: IsoMinute | null;
+  /** v1.12 */
+  showPhotos?: boolean;
 }
 
 export interface ShareSlice {
@@ -645,6 +688,8 @@ export interface ShareSlice {
   minutes: number;
   continuesFromPrev: boolean;
   continuesToNext: boolean;
+  /** v1.12: photos of the entry this slice belongs to; present only when page.showPhotos is true. */
+  photos?: { id: Id; mime: "image/jpeg" | "image/png" | "image/webp" }[];
 }
 export interface ShareDay {
   date: DateString;
@@ -667,7 +712,15 @@ export interface ShareTotals {
 }
 /** GET /api/share/:token. Minutes only: no money, email, ids, notes, projects or reimbursements. */
 export interface ShareResponse {
-  page: { title: string; from: DateString; to: DateString; timezone: string; generatedAt: IsoMinute };
+  page: {
+    title: string;
+    from: DateString;
+    to: DateString;
+    timezone: string;
+    generatedAt: IsoMinute;
+    /** v1.12 */
+    showPhotos?: boolean;
+  };
   users: ShareUser[];
   totals: ShareTotals;
 }
@@ -764,5 +817,7 @@ export const AUDIT_ACTIONS = [
   // user preferences (v1.11): targetKind user, targetId = caller id; before/after {sessionTimeoutHours} / {locale}
   "user.session_timeout_changed",
   "user.locale_changed",
+  // time entries (v1.12): manual entry of a past segment; targetKind time_entry
+  "time_entry.manual_created",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
