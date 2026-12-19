@@ -11,7 +11,7 @@ const PDF_MIN = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%E
 
 async function uploadReceipt(base: string, client: Client, bytes: Buffer, filename: string, contentType: string): Promise<string> {
   const form = new FormData();
-  form.append("file", new Blob([bytes], { type: contentType }), filename);
+  form.append("file", new Blob([new Uint8Array(bytes)], { type: contentType }), filename);
   const res = await fetch(`${base}/api/files`, {
     method: "POST",
     headers: {
