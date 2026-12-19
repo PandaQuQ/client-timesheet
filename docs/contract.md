@@ -1,4 +1,4 @@
-# client-timesheet 后端数据模型与 API 契约（v1.12）
+# client-timesheet 后端数据模型与 API 契约（v1.13）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
 状态：**v1.10**（v1.9 已随 #56 合入 main `7f55474`；v1.10 由 PM 2026-12-18 定，待 PM 审批。v1.9 起草时：待 PM 审批；在 v1.8 基础上为 M4 展示页只增不改补充审计 action、targetKind 和展示页规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
@@ -139,6 +139,41 @@
    - 新增 `GET /api/share/:token/photos/:photoId`（匿名，凭展示页 token 访问；路径沿用现有的 `/api/share/:token`，展示页地址仍是 `/s/<token>`）。服务端检查：token 对应的展示页存在、未撤销、未过期，且 `show_photos = 1`；`photoId` 属于该展示页选定成员的一条 `closed` 记录，且该记录按账本时区分天后与展示页的日期区间有交集。全部满足时返回图片内容，响应头 `Content-Type` 为图片类型、`Content-Disposition: inline`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`、`Referrer-Policy: no-referrer`、`X-Robots-Tag: noindex, nofollow`。任何一项不满足都返回与展示页相同的 `404 not_found`，响应体和响应头相同；撤销或过期后照片立即打不开。这个接口不暴露内部的 `/api/files/:id`。连续 404 计入展示页现有的按 IP 限频。
 8. **迁移编号**：v1.11 的迁移是 v4（`users` 加列），v1.12 的迁移是 v5：新增 `time_entry_photos`，`share_pages` 加 `show_photos` 和 `token_enc`，`time_entries.source` 的 CHECK 加上 `'manual'`（SQLite 需要重建该表，数据原样保留）。
 
+**v1.13 变更**（只增不改；分项目：项目管理、项目派遣、按项目打卡和查看工时、展示页按项目筛选；PM 2026-12-18 定，来自 Panda 的要求：打卡要像 worklog 一样选择项目，默认自动选择上次的项目，管理员可以生成、管理、派遣项目给成员，成员只能看到和选择被分配的项目，工时查看页面也是这样，管理员生成的展示页面也要选择项目）：
+1. **数据库迁移 v6**（v1.12 的迁移是 v5）：
+   - 新表 `projects`：`id TEXT PRIMARY KEY`（ULID）；`name TEXT NOT NULL`（去掉首尾空白后 1–80 个字符，按 Unicode 码点计）；`name_norm TEXT NOT NULL`（由应用计算 `NFKC(trim(name)).toLowerCase()`，规则同 `users.display_name_norm`）；`description TEXT NULL`（最多 300 个字符）；`status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived'))`；`created_by TEXT NOT NULL REFERENCES users(id)`；`created_at TEXT NOT NULL`；`updated_at TEXT NOT NULL`。项目名在**全部**项目里唯一，已归档的也算，按 `name_norm` 比较；重名返回 `409 project_name_taken`。项目不物理删除，只归档。
+   - 新表 `project_members`：`project_id TEXT NOT NULL REFERENCES projects(id)`；`user_id TEXT NOT NULL REFERENCES users(id)`；`assigned_by TEXT NOT NULL REFERENCES users(id)`；`assigned_at TEXT NOT NULL`；`PRIMARY KEY (project_id, user_id)`；索引 `(user_id, project_id)`。项目和用户都不物理删除，所以不加 `ON DELETE CASCADE`，与其他表一致。
+   - `time_entries` 新增 `project_id TEXT NULL REFERENCES projects(id)`，索引 `(project_id, started_at)`。v1.13 之前的记录 `project_id` 为 `NULL`，数据不变、不丢。现有的文本列 `project` 保留不动，不参与 v1.13 的项目筛选。
+   - 新表 `share_page_projects`，与现有的 `share_page_users` 同样的关联表写法：`share_page_id TEXT NOT NULL REFERENCES share_pages(id)`；`project_id TEXT NOT NULL REFERENCES projects(id)`；`sort_order INTEGER NOT NULL`；`PRIMARY KEY (share_page_id, project_id)`。没有行表示不按项目筛选。
+2. **管理员项目管理接口**（仅 admin，员工调用返回 `404 not_found`）：
+   - `GET /api/admin/projects`：可选 `?status=active|archived|all`，默认 `all`；非法值返回 `422 validation_failed {field:'status'}`。返回 `200 {projects: Project[]}`，先按状态（active 在前）、再按 `name_norm`、再按 `id` 排序。
+   - `POST /api/admin/projects`：请求 `{name, description?, memberIds?}`，返回 `201 {project}`。`memberIds` 是创建时同时派遣的成员。
+   - `PATCH /api/admin/projects/:id`：请求 `{name?, description?, status?}`，`status` 为 `'active' | 'archived'`，用于归档和恢复；请求体没有任何字段时返回 `422 validation_failed {field:'body'}`；提交的值与当前值全部相同时返回 `200`，不写审计。返回 `200 {project}`。项目不存在返回 `404 not_found`。
+   - `PUT /api/admin/projects/:id/members`：请求 `{userIds: string[]}`，用整个列表替换该项目的成员，重复调用结果相同。返回 `200 {project}`。列表与当前成员相同时返回 `200`，不写审计。可以派遣已停用的成员，停用的成员恢复后仍保留派遣。
+   - `Project` JSON：`{id, name, description, status, memberIds, createdBy, createdAt, updatedAt}`，`memberIds` 按成员显示名排序。
+   - 校验：`name` 去掉首尾空白后不在 1–80 个字符内，或 `description` 超过 300 个字符，或 `memberIds`/`userIds` 不是字符串数组、含不存在的用户 id，返回 `422 validation_failed`，`details.field` 为对应字段。
+3. **成员可见的项目和默认项目**：新增 `GET /api/projects`（员工和管理员的 active 会话都能调），返回 `200 {projects: {id, name}[], defaultProjectId: string | null}`。
+   - `projects` 是调用者被派遣的、状态为 `active` 的项目，按 `name_norm`、`id` 排序。可选 `?includeArchived=1`：另外返回调用者被派遣过的已归档项目，每项多一个 `status`，供记录页按项目筛选历史记录；默认项目仍只从 active 项目里选。
+   - `defaultProjectId`：调用者最近一条非 `void` 记录（按 `started_at`，相同则按 `id`）的 `project_id`，前提是该项目仍为 `active` 且仍派遣给调用者；否则取调用者第一个被派遣的 active 项目的 `id`；调用者没有被派遣任何 active 项目时为 `null`。
+   - 管理员打卡时与员工规则相同：只能选派遣给自己的 active 项目；管理员可以把任何项目（包括给自己）派遣给成员。管理员的项目管理、成员工时和展示页接口可以看到全部项目。
+4. **打卡和手动补录**：`POST /api/clock/in` 和 `POST /api/time-entries/manual` 的请求体新增 `projectId`。v1.13 起这两个接口必须带 `projectId`；`shared/contract.ts` 里暂定为可选字段，v1.13 实现之前现有代码仍能通过类型检查。
+   - 缺少 `projectId` 或不是字符串：`422 validation_failed {field:'projectId'}`。
+   - 调用者没有被派遣任何 active 项目，或 `projectId` 对应的项目没有派遣给调用者（包括项目不存在）：`403 project_not_assigned`。
+   - 项目已归档：`409 project_archived`。
+   - 判断顺序：先按现有规则判断会话、CSRF，再校验 `projectId`，然后是现有的打卡状态和时间校验。
+   - `POST /api/clock/out` 不接受 `projectId`，记录保留上班时选的项目。
+   - entry JSON 新增 `projectId: string | null` 和 `projectName: string | null`（项目当前的名字，项目改名后跟着变）；所有返回 entry 的地方都带，历史记录两者都为 `null`。`shared/contract.ts` 里暂定为可选字段。
+   - 管理员代建和修改工时（`POST /api/admin/time-entries`、`PATCH /api/admin/time-entries/:id`）新增可选 `projectId: string | null`，可以选任何项目，不受派遣限制；`null` 表示不归属任何项目。项目不存在返回 `422 validation_failed {field:'projectId'}`。修改申请的 `proposedDiff` 不增加 `projectId`，员工要改项目由管理员修改。
+5. **查看工时和按项目筛选**：
+   - `GET /api/time-entries` 和 `GET /api/me/totals` 新增可选 `?projectId=`。员工只能按派遣给自己的项目（包括已归档的）筛选，否则返回 `403 project_not_assigned`。不带 `projectId` 时返回自己的全部记录，包括 `project_id` 为 `NULL` 的历史记录，以及后来被取消派遣的项目的记录，历史工时不会看不到。`projectId=none` 只返回 `project_id` 为 `NULL` 的记录。
+   - 管理员用 `GET /api/time-entries`（带或不带 `userId`）、`GET /api/admin/totals` 时，`projectId` 可以是任何项目，也可以是 `none`。
+6. **展示页按项目筛选**：
+   - `POST /api/share-pages` 和 `PATCH /api/share-pages/:id` 新增可选 `projectIds: string[]`，去重后最多 200 个，保留第一次出现的顺序；含不存在的项目 id 时返回 `422 validation_failed {field:'projectIds'}`。不传或 `[]` 表示不按项目筛选（与现有展示页相同，包含全部项目和 `project_id` 为 `NULL` 的历史记录）。`PATCH` 传 `projectIds` 会替换原来的项目筛选，传 `[]` 取消筛选；与成员和区间不同，项目筛选创建后可以改。
+   - 管理端 sharePage JSON 新增 `projectIds: string[]` 和 `projects: {id, name}[]`，按 `sort_order` 排序；不筛选时都为 `[]`。`share.created` 的 `after` 和 `share.updated` 的 `before`/`after` 包含 `projectIds`。
+   - 公开展示页 `GET /api/share/:token` 的响应新增 `page.projects: {name}[]`（所选项目的名字，用于页头），每个 slice 新增 `projectName: string | null`。不返回项目 id。`projectIds` 不为空时，只有 `project_id` 在所选项目里的记录计入汇总、slice 和 `GET /api/share/:token/photos/:photoId` 的范围；`project_id` 为 `NULL` 的历史记录不计入。响应仍然没有任何金额、邮箱、真实用户 ID、备注。
+7. **审计**：新增 `project.created`（「新建项目」）、`project.updated`（「修改项目」）、`project.archived`（「归档项目」）、`project.restored`（「恢复项目」）、`project.members_updated`（「调整项目成员」），`target_kind` 为 `project`，`target_id` 为项目 id。`before`/`after`：创建为 `after {name, description, memberIds}`；修改为改动的 `name`/`description`；归档和恢复为 `{status}`；调整成员为 `{memberIds}`。`AUDIT_ACTIONS` 从 48 个增加到 53 个。审计日志的 `targetKind` 取值因此增加 `project`。
+8. **新错误码**：`403 project_not_assigned`、`409 project_archived`、`409 project_name_taken`。
+
 ## 0. 已定事项与约定
 
 | 项 | 定案 |
@@ -225,6 +260,7 @@
 | ended_at | TEXT | 可空（open 时为空），UTC，精确到分钟；CHECK (ended_at IS NULL OR ended_at > started_at) |
 | duration_minutes | INTEGER | closed 时 = (ended-started) 分钟；open 为 NULL；CHECK >0 |
 | project | TEXT | 可空，≤80 字 |
+| project_id | TEXT | **v1.13 新增**（迁移 v6）。可空，FK projects.id；v1.13 之前的记录为 NULL。索引 (project_id, started_at) |
 | note | TEXT | 可空，≤500 字；**不上展示页** |
 | status | TEXT | CHECK IN ('open','closed','void')；closed 即「已提交」，员工不可改 |
 | source | TEXT | CHECK IN ('clock','admin')：员工打卡 / 管理员代建 | **v1.12**：增加 'manual'，员工或管理员手动补录的一段过去的工时（见 v1.12 第 2、4 项） |
@@ -297,6 +333,8 @@
 | token_enc | TEXT | **v1.12 新增**（迁移 v5）。可空；用 AES-256-GCM 加密的 token，密钥由 `TOTP_ENC_KEY` 经 HKDF-SHA256 派生。v1.12 之前建的展示页为 NULL |
 `share_page_users`：(share_page_id FK, user_id FK, sort_order INTEGER)，PK(share_page_id,user_id)。展示页创建后**选人和区间不可改**（要改就新建 + 撤销旧的）；只允许改 title、expires_at。
 
+**v1.13 新增** `projects`、`project_members`、`share_page_projects`（迁移 v6），列定义见 v1.13 第 1 项。
+
 ### 1.9 认证相关表
 **`user_totp`**：user_id PK/FK；secret_enc（AES-256-GCM 加密，密钥 `TOTP_ENC_KEY`）；confirmed_at（空=尚在绑定中）；last_used_step INTEGER（防同一码重放）。
 **`webauthn_credentials`**：id PK；user_id FK；credential_id BLOB UNIQUE；public_key BLOB；sign_count INTEGER；transports TEXT；name TEXT（用户起的名字）；created_at；last_used_at；revoked_at。
@@ -335,6 +373,7 @@
 | 设置 | `settings.ledger_timezone_changed` |
 | 个人偏好（**v1.11**） | `user.session_timeout_changed`、`user.locale_changed`（`target_kind` 为 `user`，`target_id` 为调用者自己的 id） |
 | 工时（**v1.12**） | `time_entry.manual_created`（手动补录一段过去的工时，`after` 为新记录快照） |
+| 项目（**v1.13**） | `project.created`、`project.updated`、`project.archived`、`project.restored`、`project.members_updated`（`target_kind` 为 `project`，`target_id` 为项目 id） |
 
 **v1.6**：`settings.ledger_timezone_changed` 的 `before`/`after` 为 `{ledgerTimezone}` 的旧值和新值（规范化后的名字）；新值和当前值相同时不写。该 action 加入 v1.5 第 12 项的 `action` 枚举和 `AUDIT_ACTIONS`。**v1.7（B1）**：这一形状不变。**v1.7（B2）**：`POST /api/users/:id/mfa/reset` 的目标本来没有任何二步时，不写 `mfa.reset_by_admin`（见 §5.2）。**v1.8**：`settings.ledger_timezone_changed` 的 `target_kind` 为 `settings`，`target_id` 为 `ledger_timezone`；审计日志的 `targetKind` 取值因此包括 `settings`。命令行 `reset-mfa`（`actor_kind = cli`）的审计规则与 HTTP 的 B2 相同：目标本来没有任何二步时不写 `mfa.reset_by_admin`；`user.sessions_revoked` 只在实际撤销了至少一个会话时写，一个会话都没有撤销时不写。**v1.9**：`share.created`、`share.updated`、`share.revoked` 加入 v1.5 第 12 项的 `action` 枚举和 `AUDIT_ACTIONS`，共 44 个；它们的 `target_kind` 为 `share_page`，`target_id` 为展示页 id。审计行不包含 token。
 
@@ -499,13 +538,13 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 ### 5.3 打卡（M2）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
-| POST /api/clock/in | 会话 | Header `Idempotency-Key`（必填）；`{project?, note?}`（**v1.12**：另可带 `at?`、`photoIds?`） | `201 {entry, serverNow}`；`409 already_clocked_in`（`details:{entryId, startedAt}`） |
+| POST /api/clock/in | 会话 | Header `Idempotency-Key`（必填）；`{project?, note?}`（**v1.12**：另可带 `at?`、`photoIds?`；**v1.13**：另带 `projectId`） | `201 {entry, serverNow}`；`409 already_clocked_in`（`details:{entryId, startedAt}`） |
 | POST /api/clock/out | 会话 | Header `Idempotency-Key`；`{note?}`（仅当 note 为空时写入）（**v1.12**：另可带 `at?`、`photoIds?`） | `200 {entry, serverNow}`（已 closed，含 duration_minutes；**v1.4**：下班使该记录 `version+1`，所以在 open 记录上发起、下班前未处理的修改申请，批准时会得到 `409 target_changed`）；`409 not_clocked_in`；**`409 entry_too_short`**：截断到分钟后 `ended_at <= started_at`（不满 1 分钟），open 记录保留不动，`details:{entryId, startedAt}`，前端提示「不到 1 分钟，没有记录」 |
 | GET /api/clock/status | 会话 | — | `{open: entry|null, serverNow}` |
-| GET /api/time-entries | 会话 | `?userId=(仅admin)&from=&to=&status=&limit=&cursor=` | `{items:[entry], nextCursor}`；日期区间见 `7。**v1.5**：管理员不带 `userId` 时返回全部用户的记录；员工不带 `userId` 时只返回自己的记录，带自己的 `userId` 可以，带别人的 `userId` 返回 `404 not_found` |
+| GET /api/time-entries | 会话 | `?userId=(仅admin)&from=&to=&status=&limit=&cursor=`（**v1.13**：另可带 `projectId`） | `{items:[entry], nextCursor}`；日期区间见 `7。**v1.5**：管理员不带 `userId` 时返回全部用户的记录；员工不带 `userId` 时只返回自己的记录，带自己的 `userId` 可以，带别人的 `userId` 返回 `404 not_found` |
 | GET /api/time-entries/:id | 会话 | — | entry（别人的 → `404`） |
 | POST /api/time-entries/:id/self-void（**v1.10**） | 会话（员工或管理员，只能撤销自己的） | `{expectedVersion}` | `200` entry（`status` 为 `void`，`version+1`）；错误见下面 v1.10 第 2 项 |
-| POST /api/time-entries/manual（**v1.12**） | 会话（员工或管理员，只给自己补录） | Header `Idempotency-Key`（必填）；`{startedAt, endedAt, note?, photoIds?}` | `201 {entry, serverNow}`（`closed`，`source` 为 `manual`）；错误见 v1.12 第 3、5 项 |
+| POST /api/time-entries/manual（**v1.12**） | 会话（员工或管理员，只给自己补录） | Header `Idempotency-Key`（必填）；`{startedAt, endedAt, note?, photoIds?}`（**v1.13**：另带 `projectId`） | `201 {entry, serverNow}`（`closed`，`source` 为 `manual`）；错误见 v1.12 第 3、5 项 |
 时间一律用**服务器时间**，客户端不能传打卡时刻；秒截断到分钟。`serverNow` 是服务器当前 UTC 时间（ISO 8601，精确到毫秒，不截断），只用于前端算手机时钟偏差、显示进行中的计时，不参与计费或落库。`409` 的打卡错误体里 `details` 也带 `serverNow`。截断后不满 1 分钟的下班返回 `409 entry_too_short`，不写库，绝不让 `CHECK ended_at > started_at` 冒成 500。管理员直接新建或修改、修改申请的 `proposedDiff` 里给出的 `endedAt <= startedAt`，一律在校验层返回 `422 validation_failed`（`field: endedAt`），批准时再校验一次。
 
 测试（M2 必须有）：
@@ -609,9 +648,14 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 | PATCH /api/admin/reimbursements/:id | admin | 同 `5.5 白名单 + `reason`（**v1.5**：白名单含 `category`，可以修改） | `200`，写审计 |
 | POST /api/admin/reimbursements/:id/decision | admin | `{decision:'approved'|'rejected', note?}` | `200`；**v1.5**：批准或驳回自己的报销 → `403 self_approval_forbidden` |
 | GET /api/admin/audit-log | admin | `?actorUserId=&action=&targetKind=&targetId=&from=&to=&limit=&cursor=` | `{items:[auditRow], nextCursor}`，按时间倒序 |
-| GET /api/admin/totals | admin | `?userIds=a,b&from=&to=` | `totals` 结构（`6`），含真实 userId |
+| GET /api/admin/totals | admin | `?userIds=a,b&from=&to=`（**v1.13**：另可带 `projectId`） | `totals` 结构（`6`），含真实 userId |
 | GET /api/admin/settings、PATCH | admin | `{ledgerTimezone}` | IANA 校验，写审计（**v1.4**：M3） |
-| GET /api/me/totals | 会话 | `?from=&to=` | 只含自己的 `totals` |
+| GET /api/me/totals | 会话 | `?from=&to=`（**v1.13**：另可带 `projectId`） | 只含自己的 `totals` |
+| GET /api/admin/projects（**v1.13**） | admin | `?status=active|archived|all`（默认 all） | `200 {projects}` |
+| POST /api/admin/projects（**v1.13**） | admin | `{name, description?, memberIds?}` | `201 {project}`；`409 project_name_taken` |
+| PATCH /api/admin/projects/:id（**v1.13**） | admin | `{name?, description?, status?}` | `200 {project}`；`404`、`409 project_name_taken` |
+| PUT /api/admin/projects/:id/members（**v1.13**） | admin | `{userIds}` | `200 {project}`；`404` |
+| GET /api/projects（**v1.13**） | 会话 | `?includeArchived=1`（可选） | `200 {projects, defaultProjectId}` |
 
 **v1.6 新增（M3 账本时区设置）**：
 - `GET /api/admin/settings` 返回 `200 {ledgerTimezone}`。`PATCH /api/admin/settings` 请求 `{ledgerTimezone}`，成功返回 `200 {ledgerTimezone}`，值是规范化后的名字。两个接口都只允许 admin，员工调用返回 `404 not_found`。
@@ -692,9 +736,9 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 ### 6.1 创建与管理（M4）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
-| POST /api/share-pages | admin | `{title, userIds:[...], from, to, expiresAt?(默认+30天; null=永不)}`（**v1.12**：另可带 `showPhotos?`，默认 `false`） | `201 {id, token, url, expiresAt}`；**token 与 url 仅此一次**（**v1.12**：之后管理员仍可从列表的 `shareUrl` 查看，见 v1.12 第 6 项）；`400 range_invalid`、`404`（有不存在的 userId） |
+| POST /api/share-pages | admin | `{title, userIds:[...], from, to, expiresAt?(默认+30天; null=永不)}`（**v1.12**：另可带 `showPhotos?`，默认 `false`；**v1.13**：另可带 `projectIds?`） | `201 {id, token, url, expiresAt}`；**token 与 url 仅此一次**（**v1.12**：之后管理员仍可从列表的 `shareUrl` 查看，见 v1.12 第 6 项）；`400 range_invalid`、`404`（有不存在的 userId） |
 | GET /api/share-pages | admin | `?status=active|expired|revoked&limit&cursor` | 元数据 + `accessCount` + `lastAccessedAt`；**不含 token**。**v1.2**：`{items:[sharePage], nextCursor}`，列表项见下 |
-| PATCH /api/share-pages/:id | admin | `{title?, expiresAt?}`（**v1.12**：另可带 `showPhotos?`） | 更新后的元数据 |
+| PATCH /api/share-pages/:id | admin | `{title?, expiresAt?}`（**v1.12**：另可带 `showPhotos?`；**v1.13**：另可带 `projectIds?`） | 更新后的元数据 |
 | POST /api/share-pages/:id/revoke | admin | — | `204`，立即生效 |
 
 **v1.9 新增（M4，PM 2026-12-13 定）**：

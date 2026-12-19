@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v1.12 (docs/contract.md, sha256 prefix 72a3b7f5897f).
+ * TypeScript types for the backend contract v1.13 (docs/contract.md, sha256 prefix 42ade3988dc0).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -51,6 +51,12 @@ export const ERROR_STATUS = {
   code_not_active: 409,
   email_taken: 409,
   display_name_taken: 409,
+  /** v1.13: clock-in or manual entry projectId missing assignment (or caller has no assigned active project). */
+  project_not_assigned: 403,
+  /** v1.13: clock-in or manual entry on an archived project. */
+  project_archived: 409,
+  /** v1.13: project name already used (including archived projects). */
+  project_name_taken: 409,
   file_too_large: 413,
   unsupported_file_type: 415,
   weak_password: 422,
@@ -143,6 +149,8 @@ export interface ManualTimeEntryRequest {
   endedAt: IsoMinute;
   note?: string;
   photoIds?: Id[];
+  /** v1.13: required once the backend implements v1.13; optional here so current code still typechecks. */
+  projectId?: Id;
 }
 export const TIME_ENTRY_MAX_PHOTOS = 3;
 export const MANUAL_ENTRY_LOOKBACK_DAYS = 30;
@@ -168,6 +176,10 @@ export interface TimeEntry {
   version: number;
   /** v1.12: clock-in photos, in the order attached (at most 3). Always present once the backend implements v1.12. */
   photos?: TimeEntryPhoto[];
+  /** v1.13: project of the entry; null for entries created before v1.13. */
+  projectId?: Id | null;
+  /** v1.13: current name of the project; null when projectId is null. */
+  projectName?: string | null;
   /** v1.1: present on every endpoint that returns an entry (lists, detail, clock in/out, clock/status open, admin create/patch). */
   latestChangeRequest: LatestChangeRequest | null;
   createdAt: IsoMinute;
@@ -493,6 +505,8 @@ export interface ClockInRequest {
   at?: IsoMinute;
   /** v1.12: optional photos uploaded with POST /api/files; at most 3 per entry. */
   photoIds?: Id[];
+  /** v1.13: required once the backend implements v1.13; optional here so current code still typechecks. */
+  projectId?: Id;
 }
 export interface ClockOutRequest {
   /** Written only when the entry's note is empty. */
@@ -619,10 +633,14 @@ export interface AdminCreateTimeEntryRequest {
   project?: string;
   note?: string;
   reason: string;
+  /** v1.13: any project; not limited by assignment. */
+  projectId?: Id | null;
 }
 export interface AdminPatchTimeEntryRequest extends TimeEntryDiff {
   reason: string;
   expectedVersion?: number;
+  /** v1.13: any project, or null to clear. Not part of change-request diffs. */
+  projectId?: Id | null;
 }
 /** v1.6 (M3): GET and PATCH /api/admin/settings. ledgerTimezone is the canonical name stored by the server. */
 export interface AdminSettings {
@@ -644,6 +662,8 @@ export interface CreateSharePageRequest {
   expiresAt?: IsoMinute | null;
   /** v1.12: show clock-in photos on the share page. Default false. */
   showPhotos?: boolean;
+  /** v1.13: project filter; omitted or [] = all projects (including entries without a project). */
+  projectIds?: Id[];
 }
 /** `token` and `url` appear only in this response. */
 export interface CreateSharePageResponse {
@@ -660,6 +680,10 @@ export interface SharePageItem {
   shareUrl?: string | null;
   /** v1.12 */
   showPhotos?: boolean;
+  /** v1.13: selected projects, by sort_order; [] = no project filter. */
+  projectIds?: Id[];
+  /** v1.13 */
+  projects?: { id: Id; name: string }[];
   title: string;
   /** Derived from expiresAt / revokedAt. */
   status: SharePageStatus;
@@ -680,6 +704,8 @@ export interface PatchSharePageRequest {
   expiresAt?: IsoMinute | null;
   /** v1.12 */
   showPhotos?: boolean;
+  /** v1.13: replaces the project filter; [] clears it. */
+  projectIds?: Id[];
 }
 
 export interface ShareSlice {
@@ -690,6 +716,8 @@ export interface ShareSlice {
   continuesToNext: boolean;
   /** v1.12: photos of the entry this slice belongs to; present only when page.showPhotos is true. */
   photos?: { id: Id; mime: "image/jpeg" | "image/png" | "image/webp" }[];
+  /** v1.13: project name of the entry; null when it has no project. No project id is exposed. */
+  projectName?: string | null;
 }
 export interface ShareDay {
   date: DateString;
@@ -720,6 +748,8 @@ export interface ShareResponse {
     generatedAt: IsoMinute;
     /** v1.12 */
     showPhotos?: boolean;
+    /** v1.13: selected project names for the header; [] = no project filter. */
+    projects?: { name: string }[];
   };
   users: ShareUser[];
   totals: ShareTotals;
@@ -819,5 +849,54 @@ export const AUDIT_ACTIONS = [
   "user.locale_changed",
   // time entries (v1.12): manual entry of a past segment; targetKind time_entry
   "time_entry.manual_created",
+  // projects (v1.13): targetKind project, targetId = project id
+  "project.created",
+  "project.updated",
+  "project.archived",
+  "project.restored",
+  "project.members_updated",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
+
+// ---------- v1.13 projects ----------
+export type ProjectStatus = "active" | "archived";
+export const PROJECT_NAME_MAX = 80;
+export const PROJECT_DESCRIPTION_MAX = 300;
+
+/** v1.13: admin project JSON (GET/POST/PATCH /api/admin/projects, PUT .../members). */
+export interface Project {
+  id: Id;
+  name: string;
+  description: string | null;
+  status: ProjectStatus;
+  /** Ordered by member display name. */
+  memberIds: Id[];
+  createdBy: Id;
+  createdAt: IsoTimestamp;
+  updatedAt: IsoTimestamp;
+}
+export interface AdminProjectsResponse {
+  projects: Project[];
+}
+export interface ProjectResponse {
+  project: Project;
+}
+export interface CreateProjectRequest {
+  name: string;
+  description?: string | null;
+  memberIds?: Id[];
+}
+export interface PatchProjectRequest {
+  name?: string;
+  description?: string | null;
+  status?: ProjectStatus;
+}
+/** v1.13: PUT /api/admin/projects/:id/members; full-set replacement. */
+export interface PutProjectMembersRequest {
+  userIds: Id[];
+}
+/** v1.13: GET /api/projects. status is present only with ?includeArchived=1. */
+export interface MyProjectsResponse {
+  projects: { id: Id; name: string; status?: ProjectStatus }[];
+  defaultProjectId: Id | null;
+}
