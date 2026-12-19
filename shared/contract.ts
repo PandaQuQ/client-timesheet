@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v2.1 (docs/contract.md, sha256 prefix 658ee1ca223b).
+ * TypeScript types for the backend contract v2.1 (docs/contract.md, sha256 prefix d53de8163ac2).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -247,6 +247,18 @@ export interface PublicConfig {
   appName: string;
   /** Optional HTTPS URL for native mobile app download (v2.0); null falls back to PWA install. */
   appDownloadUrl?: string | null;
+  /**
+   * Optional HTTPS URL for the signed HarmonyOS NEXT HAP download (v2.1), from HARMONY_DOWNLOAD_URL.
+   * Only https:// is accepted; otherwise null. The HarmonyOS NEXT install prompt reads only this field;
+   * null falls back to the web "add to home screen" flow and never offers the APK.
+   */
+  harmonyDownloadUrl?: string | null;
+  /**
+   * Optional HTTPS URL for the Ubuntu Touch (Ubuntu Phone) .click package download (v2.1), from UBUNTU_DOWNLOAD_URL.
+   * Only https:// is accepted; otherwise null. The Ubuntu Phone install prompt reads only this field;
+   * null falls back to the web "add to home screen" flow and never offers the APK or HAP.
+   */
+  ubuntuDownloadUrl?: string | null;
 }
 
 export interface RegisterCheckRequest {
