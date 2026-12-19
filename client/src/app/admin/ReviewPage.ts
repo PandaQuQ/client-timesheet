@@ -21,6 +21,7 @@ import {
   reviewFallbackTitle,
 } from "./copy";
 import { pendingCount } from "./pending";
+import type { LiveText } from "../errors";
 
 type Target = { kind: "time_entry"; entry: TimeEntry } | { kind: "reimbursement"; reimbursement: Reimbursement } | null;
 interface Item {
@@ -78,7 +79,7 @@ type CardNotice =
   | { kind: "overlap"; conflicting: { id: string; startedAt: string; endedAt: string | null } }
   | { kind: "voided" }
   | { kind: "notPending" }
-  | { kind: "text"; text: string };
+  | { kind: "text"; text: LiveText };
 
 function RequestCard({ item, users, onDone, onRefresh }: { item: Item; users: Map<string, UserSummary>; onDone(id: string): void; onRefresh(): void }) {
   const env = useEnv();
@@ -87,7 +88,7 @@ function RequestCard({ item, users, onDone, onRefresh }: { item: Item; users: Ma
   const who = () => nameOf(users, cr.requesterId) + (self ? ADMIN_COPY.you : "");
   const rejecting = signal(false);
   const note = signal("");
-  const noteError = signal<string | undefined>(undefined);
+  const noteError = signal<LiveText | undefined>(undefined);
   const notice = signal<CardNotice | null>(null);
   const busy = signal(false);
   const selfRefused = signal(false);
@@ -103,8 +104,8 @@ function RequestCard({ item, users, onDone, onRefresh }: { item: Item; users: Ma
     else if (e instanceof ApiError && e.is("change_request_not_pending")) notice.set({ kind: "notPending" });
     else if (e instanceof ApiError && e.is("self_approval_forbidden")) selfRefused.set(true);
     else if (e instanceof ApiError && e.is("too_many_attempts")) countdown.start(e.retryAfterSeconds);
-    else if (field === "startedAt" || field === "endedAt") notice.set({ kind: "text", text: notApprovedReason(timeErrorText(e)) });
-    else notice.set({ kind: "text", text: pageErrorText(e) ?? APP_COPY.generic });
+    else if (field === "startedAt" || field === "endedAt") notice.set({ kind: "text", text: () => notApprovedReason(timeErrorText(e), useLocale()) });
+    else notice.set({ kind: "text", text: () => pageErrorText(e) ?? APP_COPY.generic });
   };
 
   const approve = async () => {
@@ -123,7 +124,7 @@ function RequestCard({ item, users, onDone, onRefresh }: { item: Item; users: Ma
   const reject = async (ev: Event) => {
     ev.preventDefault();
     if (!note.peek().trim()) {
-      noteError.set(ADMIN_COPY.rejectNoteRequired);
+      noteError.set(() => ADMIN_COPY.rejectNoteRequired);
       return;
     }
     noteError.set(undefined);
@@ -133,7 +134,7 @@ function RequestCard({ item, users, onDone, onRefresh }: { item: Item; users: Ma
       await env.admin.reject(cr.id, { note: note.peek().trim() });
       onDone(cr.id);
     } catch (e) {
-      if (failedField(e) === "note") noteError.set(ADMIN_COPY.rejectNoteRequired);
+      if (failedField(e) === "note") noteError.set(() => ADMIN_COPY.rejectNoteRequired);
       else fail(e);
     } finally {
       busy.set(false);
@@ -253,7 +254,7 @@ export function ReviewPage() {
   const env = useEnv();
   const items = signal<Item[] | null>(null);
   const users = signal<Map<string, UserSummary>>(new Map());
-  const error = signal<string | null>(null);
+  const error = signal<LiveText | null>(null);
 
   let disposed = false;
   onCleanup(() => { disposed = true; });
@@ -281,7 +282,7 @@ export function ReviewPage() {
     } catch (e) {
       if (disposed) return;
       const t = pageErrorText(e);
-      if (t) error.set(t);
+      if (t) error.set(() => pageErrorText(e) ?? "");
     }
   };
   void load();

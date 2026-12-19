@@ -17,7 +17,8 @@ export function RecoveryCodes({
   env: Pick<AuthEnv, "copyText" | "downloadText">;
   onSaved(): void;
 }) {
-  const status = signal("");
+  // Stores which status to show, not the translated text, so it follows a later language switch.
+  const status = signal<"copied" | "copyFailed" | null>(null);
 
   const warn = (e: BeforeUnloadEvent) => e.preventDefault();
   window.addEventListener("beforeunload", warn);
@@ -47,8 +48,8 @@ export function RecoveryCodes({
             class: "btn ghost",
             onClick: () => {
               env.copyText(codes.join("\n")).then(
-                () => status.set(COPY.copied),
-                () => status.set(COPY.copyFailed),
+                () => status.set("copied"),
+                () => status.set("copyFailed"),
               );
             },
           },
@@ -65,7 +66,10 @@ export function RecoveryCodes({
           () => COPY.downloadTxtBtn,
         ),
       ),
-      h("div", { class: "status-line", role: "status" }, () => status()),
+      h("div", { class: "status-line", role: "status" }, () => {
+        const s = status();
+        return s ? COPY[s] : "";
+      }),
       h("button", { type: "button", class: "btn block", onClick: onSaved }, () => COPY.savedBtn),
     ),
   ];

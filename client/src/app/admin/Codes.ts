@@ -24,6 +24,7 @@ import {
   validUntil,
 } from "./m3copy";
 import { Chips, CopyButton, OnceCode, PanelSheet, Seg } from "./m3ui";
+import type { LiveText } from "../errors";
 
 type Kind = RegistrationCodeItem["kind"];
 export const codesHref = (kind: Kind) => "#/codes?kind=" + kind;
@@ -60,8 +61,8 @@ export function CodesPage(props: { kind: Kind }): Node {
   const status = signal<StatusFilter>("all");
   const items = signal<RegistrationCodeItem[] | null>(null);
   const users = signal<Map<string, UserSummary>>(new Map());
-  const error = signal<string | null>(null);
-  const rowNotice = signal<{ id: string; text: string } | null>(null);
+  const error = signal<LiveText | null>(null);
+  const rowNotice = signal<{ id: string; text: LiveText } | null>(null);
   const confirmDeleteId = signal<string | null>(null);
   const busyId = signal<string | null>(null);
   const creating = signal(false);
@@ -82,7 +83,7 @@ export function CodesPage(props: { kind: Kind }): Node {
     } catch (e) {
       if (seq !== loadSeq) return;
       const t = pageErrorText(e);
-      if (t) error.set(t);
+      if (t) error.set(() => pageErrorText(e) ?? "");
     }
   };
 
@@ -101,10 +102,10 @@ export function CodesPage(props: { kind: Kind }): Node {
       await env.admin.revokeCode(c.id);
       await load();
     } catch (e) {
-      if (e instanceof ApiError && e.code === "code_not_active") rowNotice.set({ id: c.id, text: M3_COPY.codeNotActive });
+      if (e instanceof ApiError && e.code === "code_not_active") rowNotice.set({ id: c.id, text: () => M3_COPY.codeNotActive });
       else {
         const t = pageErrorText(e);
-        if (t) rowNotice.set({ id: c.id, text: t });
+        if (t) rowNotice.set({ id: c.id, text: () => pageErrorText(e) ?? "" });
       }
     } finally {
       busyId.set(null);
@@ -121,13 +122,13 @@ export function CodesPage(props: { kind: Kind }): Node {
     } catch (e) {
       confirmDeleteId.set(null);
       if (e instanceof ApiError && e.code === "code_not_deletable") {
-        rowNotice.set({ id: c.id, text: M3_COPY.codeNotDeletableNotice });
+        rowNotice.set({ id: c.id, text: () => M3_COPY.codeNotDeletableNotice });
         await load();
       } else if (e instanceof ApiError && e.code === "not_found") {
         await load();
       } else {
         const t = pageErrorText(e);
-        if (t) rowNotice.set({ id: c.id, text: t });
+        if (t) rowNotice.set({ id: c.id, text: () => pageErrorText(e) ?? "" });
       }
     } finally {
       busyId.set(null);
@@ -153,16 +154,16 @@ export function CodesPage(props: { kind: Kind }): Node {
       }
     } catch (e) {
       if (e instanceof ApiError && e.code === "user_deleted") {
-        rowNotice.set({ id: c.id, text: M3_COPY.userDeletedNotice });
+        rowNotice.set({ id: c.id, text: () => M3_COPY.userDeletedNotice });
         await load();
       } else if (e instanceof ApiError && e.code === "display_name_taken") {
-        rowNotice.set({ id: c.id, text: M3_COPY.nameTaken });
+        rowNotice.set({ id: c.id, text: () => M3_COPY.nameTaken });
       } else if (failedField(e) === "status") {
-        rowNotice.set({ id: c.id, text: M3_COPY.resetDisabledNotice });
+        rowNotice.set({ id: c.id, text: () => M3_COPY.resetDisabledNotice });
         await load();
       } else {
         const t = pageErrorText(e);
-        if (t) rowNotice.set({ id: c.id, text: t });
+        if (t) rowNotice.set({ id: c.id, text: () => pageErrorText(e) ?? "" });
       }
     } finally {
       busyId.set(null);
@@ -177,11 +178,11 @@ export function CodesPage(props: { kind: Kind }): Node {
       await load();
     } catch (e) {
       if (e instanceof ApiError && e.code === "user_deleted") {
-        rowNotice.set({ id: codeId, text: M3_COPY.userDeletedNotice });
+        rowNotice.set({ id: codeId, text: () => M3_COPY.userDeletedNotice });
         await load();
       } else {
         const t = pageErrorText(e);
-        if (t) rowNotice.set({ id: codeId, text: t });
+        if (t) rowNotice.set({ id: codeId, text: () => pageErrorText(e) ?? "" });
       }
     } finally {
       busyId.set(null);
@@ -515,8 +516,8 @@ export function CreateCodeSheet(props: { onClose(): void }): Node {
   const hours = signal<number>(72);
   const note = signal("");
   const busy = signal(false);
-  const nameError = signal<string | null>(null);
-  const error = signal<string | null>(null);
+  const nameError = signal<LiveText | null>(null);
+  const error = signal<LiveText | null>(null);
   const made = signal<(CreateRegistrationCodeResponse & { role: Role }) | null>(null);
 
   const submit = async () => {
@@ -532,9 +533,9 @@ export function CreateCodeSheet(props: { onClose(): void }): Node {
       });
       made.set({ ...res, role: role() });
     } catch (e) {
-      if (e instanceof ApiError && e.code === "display_name_taken") nameError.set(M3_COPY.nameTaken);
-      else if (failedField(e) === "presetDisplayName") nameError.set(M3_COPY.nameInvalid);
-      else error.set(pageErrorText(e));
+      if (e instanceof ApiError && e.code === "display_name_taken") nameError.set(() => M3_COPY.nameTaken);
+      else if (failedField(e) === "presetDisplayName") nameError.set(() => M3_COPY.nameInvalid);
+      else error.set(() => pageErrorText(e) ?? "");
     } finally {
       busy.set(false);
     }

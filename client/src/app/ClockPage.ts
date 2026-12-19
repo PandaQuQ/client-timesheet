@@ -15,6 +15,7 @@ import { addDays, durationDisplay, fmtHoursShort, fmtMinutes, hm, longDayLabel, 
 import { entryTag, LoadError, Loading, Notice, Sheet, Tag } from "./ui";
 import { InstallBanner } from "./PwaInstallUi";
 import { useChangePulse } from "./motion";
+import type { LiveText } from "./errors";
 
 type Data = { open: TimeEntry | null; today: TimeEntry[]; week: UserTotals | null; date: string; projects: MyProjectsResponse };
 
@@ -131,12 +132,12 @@ export function ClockPage() {
   const tick = useTick(1000);
   const isAdmin = env.me.user.role === "admin";
   const data = signal<Data | null>(null);
-  const loadError = signal<string | null>(null);
+  const loadError = signal<LiveText | null>(null);
   const busy = signal(false);
   const note = signal("");
   const photos = signal<PendingPhoto[]>([]);
-  const notice = signal<string | null>(null);
-  const infoNotice = signal<string | null>(null);
+  const notice = signal<LiveText | null>(null);
+  const infoNotice = signal<LiveText | null>(null);
   const voidSheet = signal(false);
   const entrySheet = signal<EntrySheetMode | null>(null);
   const projectSheet = signal(false);
@@ -173,7 +174,7 @@ export function ClockPage() {
     } catch (e) {
       if (disposed) return;
       const text = pageErrorText(e);
-      if (text) loadError.set(text);
+      if (text) loadError.set(() => pageErrorText(e) ?? "");
     }
   };
 
@@ -203,7 +204,7 @@ export function ClockPage() {
     try {
       if (kind === "in") {
         if (!effectivePid) {
-          notice.set(APP_COPY.noAssignedProjects);
+          notice.set(() => APP_COPY.noAssignedProjects);
           return;
         }
         await env.clock.clockIn({ ...basePayload, projectId: effectivePid });
@@ -216,11 +217,11 @@ export function ClockPage() {
     } catch (e) {
       if (isRedirecting(e)) return;
       if (e instanceof ApiError && e.is("entry_too_short")) {
-        toast.set({ id: Date.now(), text: APP_COPY.tooShort });
+        toast.set({ id: Date.now(), text: () => APP_COPY.tooShort });
       } else if (e instanceof ApiError && e.is("too_many_attempts")) {
         countdown.start(e.retryAfterSeconds);
       } else {
-        notice.set(pageErrorText(e));
+        notice.set(() => pageErrorText(e) ?? "");
         if (
           e instanceof ApiError &&
           (e.is("already_clocked_in") || e.is("not_clocked_in") || e.is("project_not_assigned") || e.is("project_archived"))
@@ -244,7 +245,7 @@ export function ClockPage() {
       voidSheet.set(false);
       note.set("");
       photos.set([]);
-      infoNotice.set(APP_COPY.selfVoidDone);
+      infoNotice.set(() => APP_COPY.selfVoidDone);
       await load();
     } catch (e) {
       if (isRedirecting(e)) return;
@@ -252,7 +253,7 @@ export function ClockPage() {
       if (e instanceof ApiError && e.is("too_many_attempts")) {
         countdown.start(e.retryAfterSeconds);
       } else {
-        notice.set(pageErrorText(e));
+        notice.set(() => pageErrorText(e) ?? "");
         if (
           e instanceof ApiError &&
           (e.is("version_conflict") || e.is("change_request_pending") || e.is("not_found") || e.is("validation_failed"))
@@ -632,7 +633,7 @@ export function ClockPage() {
               onClose: () => entrySheet.set(null),
               onSaved: () => {
                 entrySheet.set(null);
-                infoNotice.set(APP_COPY.recordSaved);
+                infoNotice.set(() => APP_COPY.recordSaved);
                 void load();
               },
             }),

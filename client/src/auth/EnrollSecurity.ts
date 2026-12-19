@@ -10,6 +10,7 @@ import { QrCode } from "./qr";
 import { RecoveryCodes } from "./RecoveryCodes";
 import { Head, Notice, OtpField, Steps } from "./ui";
 import { PasskeyCancelled } from "./webauthn";
+import { authErrorText, type AuthErrorKey } from "./errors";
 
 type View = "choose" | "totp" | "codes";
 
@@ -30,7 +31,7 @@ export function EnrollSecurity({
   const view = signal<View>("choose");
   const codes = signal<string[] | null>(null);
   const busy = signal(false);
-  const error = signal<string | null>(null);
+  const error = signal<AuthErrorKey | null>(null);
   const countdown = useCountdown(env.now);
   const passkeyOk = env.webauthn.supported();
 
@@ -48,7 +49,7 @@ export function EnrollSecurity({
       countdown.start(err.retryAfterSeconds);
       return;
     }
-    error.set(passkey && !isServerTrouble(err) ? COPY.passkeyAddFailed : COPY.generic);
+    error.set(passkey && !isServerTrouble(err) ? "passkeyAddFailed" : "generic");
   };
 
   const addPasskey = async () => {
@@ -110,7 +111,7 @@ export function EnrollSecurity({
         !stepper ? Notice({ icon: "info", children: h("b", () => COPY.enrollRequired) }) : null,
         Show({
           when: () => error(),
-          children: (err) => Notice({ tone: "bad", children: h("b", err) }),
+          children: (err) => Notice({ tone: "bad", children: h("b", () => authErrorText(err)) }),
         }),
         Show({
           when: () => countdown.locked,
@@ -181,7 +182,7 @@ function TotpSetup({
   const loadFailed = signal(false);
   const code = signal("");
   const busy = signal(false);
-  const error = signal<string | null>(null);
+  const error = signal<AuthErrorKey | null>(null);
   const countdown = useCountdown(env.now);
 
   let disposed = false;
@@ -203,10 +204,10 @@ function TotpSetup({
       const res = await env.auth.totpConfirm(code());
       onConfirmed(res.recoveryCodes);
     } catch (e) {
-      if (e instanceof ApiError && e.code === "invalid_mfa_code") error.set(COPY.invalidMfaCode);
+      if (e instanceof ApiError && e.code === "invalid_mfa_code") error.set("invalidMfaCode");
       else if (e instanceof ApiError && e.code === "too_many_attempts") countdown.start(e.retryAfterSeconds);
       else if (e instanceof ApiError && (e.code === "unauthenticated" || e.code === "mfa_required")) return;
-      else error.set(COPY.generic);
+      else error.set("generic");
       code.set("");
     } finally {
       busy.set(false);
@@ -258,7 +259,7 @@ function TotpSetup({
         }),
         Show({
           when: () => error(),
-          children: (err) => Notice({ tone: "bad", children: h("b", err) }),
+          children: (err) => Notice({ tone: "bad", children: h("b", () => authErrorText(err)) }),
         }),
         Show({
           when: () => countdown.locked,

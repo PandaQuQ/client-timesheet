@@ -9,6 +9,7 @@ import { Arrow, Back, FieldMessage, LoadError, Loading, Notice, Sheet, Tag } fro
 import { auditTzLine } from "./copy";
 import { confirmTzTitle, M3_COPY, splitByLabel, tzNowLine, tzSaved, whatIfShift } from "./m3copy";
 import { Check, ChevD, ConfirmSheet, Lines, SearchIcon, TzLines } from "./m3ui";
+import type { LiveText } from "../errors";
 
 export const SETTINGS_AUDIT = { targetKind: "settings", targetId: "ledger_timezone" } as const;
 
@@ -44,9 +45,9 @@ export function SettingsPage() {
   const picked = signal<string | null>(null);
   const audit = signal<AuditRow[]>([]);
   const users = signal<Map<string, UserSummary>>(new Map());
-  const error = signal<string | null>(null);
+  const error = signal<LiveText | null>(null);
   const fieldError = signal(false);
-  const notice = signal<string | null>(null);
+  const notice = signal<LiveText | null>(null);
   const saved = signal<string | null>(null);
   const picking = signal(false);
   const confirming = signal(false);
@@ -73,7 +74,7 @@ export function SettingsPage() {
     } catch (e) {
       if (disposed) return;
       const t = pageErrorText(e);
-      if (t) error.set(t);
+      if (t) error.set(() => pageErrorText(e) ?? "");
     }
   };
   void load();
@@ -97,7 +98,7 @@ export function SettingsPage() {
       if (failedField(e) === "ledgerTimezone") fieldError.set(true);
       else {
         const t = pageErrorText(e);
-        if (t) notice.set(t);
+        if (t) notice.set(() => pageErrorText(e) ?? "");
       }
     } finally {
       busy.set(false);

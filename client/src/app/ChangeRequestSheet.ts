@@ -9,6 +9,7 @@ import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } f
 import { dayLabel, fmtMinutes, hm, localDate, rangeLabel, toIsoMinute } from "./time";
 import { DateTimeRangeFields, dateTimeToUtcMs } from "./DateTimeRangeFields";
 import { Diff, entryTag, FieldMessage, money, Notice, Sheet, Tag } from "./ui";
+import type { LiveText } from "./errors";
 
 let fldSeq = 0;
 
@@ -81,7 +82,7 @@ export function EntryChangeSheet({
   const endDate = signal(localDate(entry.endedAt ?? entry.startedAt, tz));
   const end = signal(entry.endedAt ? hm(entry.endedAt, tz) : "");
   const reason = signal("");
-  const errors = signal<{ start?: Child; end?: Child; reason?: string; form?: string }>({});
+  const errors = signal<{ start?: Child; end?: Child; reason?: LiveText; form?: LiveText }>({});
   const busy = signal(false);
   const countdown = useCountdown(env.now);
 
@@ -104,18 +105,18 @@ export function EntryChangeSheet({
   const submit = async (ev: Event) => {
     ev.preventDefault();
     const { startMs, endMs, rangeInvalid } = calc();
-    const next: { start?: Child; end?: Child; reason?: string; form?: string } = {};
+    const next: { start?: Child; end?: Child; reason?: LiveText; form?: LiveText } = {};
     const nowMinute = Math.floor(serverNowMs(env) / 60000) * 60000;
-    if (!reason.peek().trim()) next.reason = APP_COPY.reasonRequired;
-    if (!Number.isFinite(startMs)) next.start = APP_COPY.fieldInvalid;
-    else if (startMs > nowMinute) next.start = APP_COPY.notInFuture;
-    if (!Number.isFinite(endMs)) next.end = APP_COPY.fieldInvalid;
-    else if (rangeInvalid) next.end = APP_COPY.endBeforeStart;
-    else if (endMs > nowMinute) next.end = APP_COPY.notInFuture;
+    if (!reason.peek().trim()) next.reason = () => APP_COPY.reasonRequired;
+    if (!Number.isFinite(startMs)) next.start = () => APP_COPY.fieldInvalid;
+    else if (startMs > nowMinute) next.start = () => APP_COPY.notInFuture;
+    if (!Number.isFinite(endMs)) next.end = () => APP_COPY.fieldInvalid;
+    else if (rangeInvalid) next.end = () => APP_COPY.endBeforeStart;
+    else if (endMs > nowMinute) next.end = () => APP_COPY.notInFuture;
     const diff: { startedAt?: string; endedAt?: string } = {};
     if (Number.isFinite(startMs) && toIsoMinute(startMs) !== entry.startedAt) diff.startedAt = toIsoMinute(startMs);
     if (Number.isFinite(endMs) && toIsoMinute(endMs) !== entry.endedAt) diff.endedAt = toIsoMinute(endMs);
-    if (!next.start && !next.end && Object.keys(diff).length === 0) next.form = APP_COPY.noChange;
+    if (!next.start && !next.end && Object.keys(diff).length === 0) next.form = () => APP_COPY.noChange;
     errors.set(next);
     if (Object.keys(next).length) return;
     busy.set(true);
@@ -134,19 +135,18 @@ export function EntryChangeSheet({
       const field = failedField(e);
       if (conflict) {
         errors.set({
-          end: [overlapText(conflict, tz), ConflictLink({ id: conflict.id, onOpen: openConflict })],
+          end: [() => overlapText(conflict, tz, useLocale()), ConflictLink({ id: conflict.id, onOpen: openConflict })],
         });
       } else if (field === "startedAt" || field === "endedAt") {
-        const text = timeErrorText(e);
-        errors.set(field === "startedAt" ? { start: text } : { end: text });
+        errors.set(field === "startedAt" ? { start: () => timeErrorText(e) } : { end: () => timeErrorText(e) });
       } else if (field === "reason") {
-        errors.set({ reason: APP_COPY.reasonRequired });
+        errors.set({ reason: () => APP_COPY.reasonRequired });
       } else if (e instanceof ApiError && e.is("change_request_pending")) {
         onSubmitted(null);
       } else if (e instanceof ApiError && e.is("too_many_attempts")) {
         countdown.start(e.retryAfterSeconds);
       } else {
-        errors.set({ form: pageErrorText(e) ?? APP_COPY.generic });
+        errors.set({ form: () => pageErrorText(e) ?? APP_COPY.generic });
       }
     } finally {
       busy.set(false);
@@ -241,25 +241,25 @@ export function ReimbursementChangeSheet({
   const text = signal(item.description);
   const category = signal<ReimbursementCategory>(item.category);
   const reason = signal("");
-  const errors = signal<{ amount?: string; date?: string; text?: string; category?: string; reason?: string; form?: string }>({});
+  const errors = signal<{ amount?: LiveText; date?: LiveText; text?: LiveText; category?: LiveText; reason?: LiveText; form?: LiveText }>({});
   const busy = signal(false);
   const countdown = useCountdown(env.now);
 
   const submit = async (ev: Event) => {
     ev.preventDefault();
     const minor = parseAmount(amount.peek());
-    const next: { amount?: string; date?: string; text?: string; category?: string; reason?: string; form?: string } = {};
-    if (minor === null) next.amount = APP_COPY.amountInvalid;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date.peek())) next.date = APP_COPY.dateRequired;
-    if (!reason.peek().trim()) next.reason = APP_COPY.reasonRequired;
+    const next: { amount?: LiveText; date?: LiveText; text?: LiveText; category?: LiveText; reason?: LiveText; form?: LiveText } = {};
+    if (minor === null) next.amount = () => APP_COPY.amountInvalid;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date.peek())) next.date = () => APP_COPY.dateRequired;
+    if (!reason.peek().trim()) next.reason = () => APP_COPY.reasonRequired;
     const diff: { amountMinor?: number; expenseDate?: string; description?: string; category?: ReimbursementCategory } = {};
     if (category.peek() !== item.category) diff.category = category.peek();
     if (minor !== null && minor !== item.amountMinor) diff.amountMinor = minor;
     if (date.peek() !== item.expenseDate) diff.expenseDate = date.peek();
     const description = text.peek().trim();
     if (description !== item.description) diff.description = description;
-    if (!description) next.text = APP_COPY.descriptionRequired;
-    if (!next.amount && !next.date && Object.keys(diff).length === 0) next.form = APP_COPY.noChange;
+    if (!description) next.text = () => APP_COPY.descriptionRequired;
+    if (!next.amount && !next.date && Object.keys(diff).length === 0) next.form = () => APP_COPY.noChange;
     errors.set(next);
     if (Object.keys(next).length) return;
     busy.set(true);
@@ -275,14 +275,14 @@ export function ReimbursementChangeSheet({
     } catch (e) {
       if (isRedirecting(e)) return;
       const field = failedField(e);
-      if (field === "amountMinor") errors.set({ amount: APP_COPY.amountInvalid });
-      else if (field === "expenseDate") errors.set({ date: APP_COPY.fieldInvalid });
-      else if (field === "description") errors.set({ text: APP_COPY.fieldInvalid });
-      else if (field === "category") errors.set({ category: APP_COPY.categoryRequired });
-      else if (field === "reason") errors.set({ reason: APP_COPY.reasonRequired });
+      if (field === "amountMinor") errors.set({ amount: () => APP_COPY.amountInvalid });
+      else if (field === "expenseDate") errors.set({ date: () => APP_COPY.fieldInvalid });
+      else if (field === "description") errors.set({ text: () => APP_COPY.fieldInvalid });
+      else if (field === "category") errors.set({ category: () => APP_COPY.categoryRequired });
+      else if (field === "reason") errors.set({ reason: () => APP_COPY.reasonRequired });
       else if (e instanceof ApiError && e.is("change_request_pending")) onSubmitted(null);
       else if (e instanceof ApiError && e.is("too_many_attempts")) countdown.start(e.retryAfterSeconds);
-      else errors.set({ form: pageErrorText(e) ?? APP_COPY.generic });
+      else errors.set({ form: () => pageErrorText(e) ?? APP_COPY.generic });
     } finally {
       busy.set(false);
     }

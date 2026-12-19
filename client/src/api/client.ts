@@ -1,5 +1,5 @@
 import type { ErrorCode } from "@shared/contract";
-import { ApiError, isErrorCode } from "./errors";
+import { ApiError, isErrorCode, isUnlistedServerErrorCode, type UnlistedServerErrorCode } from "./errors";
 import { EXPIRED_PATH, isAtRoute, routeForMfaState, withNext, type MfaState } from "./routes";
 
 export interface ApiClientDeps {
@@ -137,7 +137,8 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
     }
 
     const raw = isRecord(data) && isRecord(data.error) ? data.error : undefined;
-    const code: ErrorCode | "http_error" = raw && isErrorCode(raw.code) ? raw.code : "http_error";
+    const code: ErrorCode | UnlistedServerErrorCode | "http_error" =
+      raw && (isErrorCode(raw.code) || isUnlistedServerErrorCode(raw.code)) ? raw.code : "http_error";
     const details = raw && isRecord(raw.details) ? raw.details : undefined;
     observeServerNow(details, receivedAt);
     const retryAfterSeconds =
