@@ -1,0 +1,147 @@
+//! Registers all 14 `client-timesheet` v1.15 tables, constraints, and B-Tree indexes on `LedgerStore`.
+
+use ledger_store::{LedgerStore, Predicate, Result, TableSchema, Value};
+
+pub fn register_all_tables(store: &mut LedgerStore) -> Result<()> {
+    // 1. users (partial unique on live email so soft-deleted emails can be reused)
+    store.register_table(
+        TableSchema::new("users", vec!["id".into()])
+            .with_unique_index(
+                "users_email_live",
+                vec!["email".into()],
+                Some(Predicate::Ne("status".into(), Value::Text("deleted".into()))),
+            )
+            .with_check(
+                "users_role_chk",
+                Predicate::In(
+                    "role".into(),
+                    vec![Value::Text("admin".into()), Value::Text("employee".into())],
+                ),
+            )
+            .with_check(
+                "users_status_chk",
+                Predicate::In(
+                    "status".into(),
+                    vec![
+                        Value::Text("active".into()),
+                        Value::Text("disabled".into()),
+                        Value::Text("deleted".into()),
+                    ],
+                ),
+            ),
+    )?;
+
+    // 2. sessions
+    store.register_table(
+        TableSchema::new("sessions", vec!["id_hash".into()])
+            .with_secondary_index("sessions_user_idx", vec!["user_id".into()], None)
+            .with_foreign_key(
+                "fk_sessions_user",
+                vec!["user_id".into()],
+                "users",
+                vec!["id".into()],
+                true,
+            ),
+    )?;
+
+    // 3. registration_codes (bootstrap / invite / password_reset)
+    store.register_table(
+        TableSchema::new("registration_codes", vec!["id".into()])
+            .with_unique_index("codes_hash_uniq", vec!["code_hash".into()], None),
+    )?;
+
+    // 4. user_totp
+    store.register_table(
+        TableSchema::new("user_totp", vec!["user_id".into()]).with_foreign_key(
+            "fk_totp_user",
+            vec!["user_id".into()],
+            "users",
+            vec!["id".into()],
+            true,
+        ),
+    )?;
+
+    // 5. recovery_codes
+    store.register_table(
+        TableSchema::new("recovery_codes", vec!["id".into()])
+            .with_secondary_index("recovery_user_idx", vec!["user_id".into()], None)
+            .with_foreign_key(
+                "fk_recovery_user",
+                vec!["user_id".into()],
+                "users",
+                vec!["id".into()],
+                true,
+            ),
+    )?;
+
+    // 6. projects
+    store.register_table(
+        TableSchema::new("projects", vec!["id".into()]).with_unique_index(
+            "projects_name_live",
+            vec!["name".into()],
+            Some(Predicate::IsNull("archived_at".into())),
+        ),
+    )?;
+
+    // 7. project_members
+    store.register_table(
+        TableSchema::new("project_members", vec!["project_id".into(), "user_id".into()])
+            .with_secondary_index("pm_user_idx", vec!["user_id".into()], None),
+    )?;
+
+    // 8. time_entries (partial unique: at most one open entry per user)
+    store.register_table(
+        TableSchema::new("time_entries", vec!["id".into()])
+            .with_unique_index(
+                "time_entries_one_open",
+                vec!["user_id".into()],
+                Some(Predicate::IsNull("ended_at".into())),
+            )
+            .with_secondary_index(
+                "time_entries_user_start",
+                vec!["user_id".into(), "started_at".into()],
+                None,
+            ),
+    )?;
+
+    // 9. time_entry_photos
+    store.register_table(
+        TableSchema::new("time_entry_photos", vec!["id".into()]).with_secondary_index(
+            "photos_entry_idx",
+            vec!["time_entry_id".into()],
+            None,
+        ),
+    )?;
+
+    // 10. change_requests
+    store.register_table(
+        TableSchema::new("change_requests", vec!["id".into()]).with_secondary_index(
+            "cr_entry_idx",
+            vec!["time_entry_id".into()],
+            None,
+        ),
+    )?;
+
+    // 11. reimbursements
+    store.register_table(
+        TableSchema::new("reimbursements", vec!["id".into()]).with_secondary_index(
+            "reimb_user_idx",
+            vec!["user_id".into()],
+            None,
+        ),
+    )?;
+
+    // 12. share_pages
+    store.register_table(
+        TableSchema::new("share_pages", vec!["id".into()])
+            .with_unique_index("share_token_hash_uniq", vec!["token_hash".into()], None),
+    )?;
+
+    // 13. settings
+    store.register_table(TableSchema::new("settings", vec!["key".into()]))?;
+
+    // 14. audit_log (strictly append-only)
+    store.register_table(TableSchema::new("audit_log", vec!["id".into()]).append_only())?;
+
+    Ok(())
+}
