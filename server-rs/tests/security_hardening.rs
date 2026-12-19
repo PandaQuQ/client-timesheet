@@ -171,6 +171,6 @@ fn static_assets_serve_cleanly_and_block_path_traversal() {
     assert!(trav.starts_with("HTTP/1.1 404"), "traversal must 404: {trav}");
     assert!(!trav.contains("top-secret"));
 
-    drop(handle);
+    let _ = handle;
     let _ = fs::remove_dir_all(&root);
 }
