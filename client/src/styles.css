@@ -2,6 +2,37 @@
 /* critique: a British engineering brand's timesheet tool drawn as an editorial print layout: hairline grid, oversized Syne numerals, inverted focal blocks, amber and teal as flat structural marks, zero rounded card stacks or soft shadows. */
 /* Hallmark · waive · 24b: spacing follows the shipped client's own rhythm (multiples of 2 and 4). */
 
+
+/* v2.1 Urdu: self-hosted Harmattan (SIL Open Font License 1.1), subset to the Arabic letters, digits and
+   punctuation used by the Urdu UI. Loaded by app pages and /s/ alike (both import styles.css), never from an
+   external host. Harmattan is used instead of Noto Naskh Arabic because Linux WebKit draws the dots and marks of
+   Noto Naskh Arabic (and Noto Sans Arabic) detached from their letters, even with the self-hosted font.
+   License: see ./assets/fonts/OFL-Harmattan.txt */
+@font-face {
+  font-family: "Harmattan";
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  src: url("./assets/fonts/harmattan-urdu-regular.woff2") format("woff2");
+  unicode-range: U+0030-0039, U+060C, U+061B, U+061F, U+0621-063A, U+0640-0652, U+0656-065F, U+0660-0669, U+066A-066D, U+0670, U+0679-06D3, U+06D4, U+06F0-06F9, U+200C-200F, U+25CC;
+}
+@font-face {
+  font-family: "Harmattan";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./assets/fonts/harmattan-urdu-semibold.woff2") format("woff2");
+  unicode-range: U+0030-0039, U+060C, U+061B, U+061F, U+0621-063A, U+0640-0652, U+0656-065F, U+0660-0669, U+066A-066D, U+0670, U+0679-06D3, U+06D4, U+06F0-06F9, U+200C-200F, U+25CC;
+}
+@font-face {
+  font-family: "Harmattan";
+  font-style: normal;
+  font-weight: 700 900;
+  font-display: swap;
+  src: url("./assets/fonts/harmattan-urdu-bold.woff2") format("woff2");
+  unicode-range: U+0030-0039, U+060C, U+061B, U+061F, U+0621-063A, U+0640-0652, U+0656-065F, U+0660-0669, U+066A-066D, U+0670, U+0679-06D3, U+06D4, U+06F0-06F9, U+200C-200F, U+25CC;
+}
+
 /* ---------- light (derived from UKSEV dark palette, see docs/wireframes/uksev-theme/README.md) ---------- */
 :root {
   --ink: #0a0c0e;
@@ -806,8 +837,8 @@ html[lang="hi"] .langbtn {
 
 /* ---------- v2.1 Urdu (ur) typography & RTL hardening ---------- */
 html[lang="ur"] {
-  --font: "Noto Naskh Arabic", "Noto Sans Arabic", "Sora Variable", "Sora", system-ui, sans-serif;
-  --display: "Noto Naskh Arabic", "Noto Sans Arabic", "Syne Variable", "Syne", system-ui, sans-serif;
+  --font: "Harmattan", "Noto Naskh Arabic", "Noto Sans Arabic", "Sora Variable", "Sora", system-ui, sans-serif;
+  --display: "Harmattan", "Noto Naskh Arabic", "Noto Sans Arabic", "Syne Variable", "Syne", system-ui, sans-serif;
 }
 
 html[lang="ur"] body {

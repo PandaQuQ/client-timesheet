@@ -1471,7 +1471,7 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
 }
 
 [lang="ur"] {
-  font-family: "Noto Naskh Arabic", "Noto Sans Arabic", "Sora Variable", "Sora", system-ui, sans-serif;
+  font-family: "Harmattan", "Noto Naskh Arabic", "Noto Sans Arabic", "Sora Variable", "Sora", system-ui, sans-serif;
   line-height: 1.65;
 }
 

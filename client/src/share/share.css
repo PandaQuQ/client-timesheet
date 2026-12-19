@@ -302,3 +302,29 @@
 .totals .inv .grand {
   white-space: nowrap;
 }
+
+/* v2.1 Urdu: the big total uses line-height 0.9 for Latin digits; Urdu unit glyphs (ascenders, dots) are taller,
+   so give the Urdu total and its unit spans more vertical room and keep them clear of the number. */
+html[lang="ur"] .totals .inv .grand {
+  line-height: 1.35;
+  overflow: visible;
+  padding-block: 0.08em;
+}
+html[lang="ur"] .totals .inv .grand .dur-u {
+  line-height: 1.6;
+  margin-inline-start: 0.18em;
+}
+html[lang="ur"] .list .hours {
+  line-height: 1.65;
+}
+
+/* v2.1 Urdu: on phones each member cell is "<name> <duration>". A Latin letter at the end of the name ("成员 B")
+   pulls the following number into its LTR run, so "8 گھنٹے" splits around the name. Lay the cell out as a flex row
+   so the name and the duration are separate bidi runs and keep their RTL order. */
+@media (max-width: 719px) {
+  html[lang="ur"] .dayrow .uc {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.3em;
+  }
+}
