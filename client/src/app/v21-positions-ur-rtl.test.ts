@@ -263,3 +263,27 @@ test("v2.1 UI: Urdu locale renders RTL document direction and Urdu copy", async 
   await screen.findByText("ڈرائیور / سیفٹی آپریٹر");
   assert.ok(screen.getByText("ٹیسٹ انجینئر"));
 });
+
+test("v2.1 UI: employee record detail (#/records/:id) is a form page with no bottom nav; records list keeps it", async () => {
+  renderApp("13a");
+  await waitFor(() => {
+    assert.equal(document.body.classList.contains("form-page"), true);
+    assert.equal(document.body.classList.contains("has-nav"), false);
+  });
+  cleanup();
+  renderApp("12a");
+  await waitFor(() => assert.equal(document.body.classList.contains("has-nav"), true));
+  assert.equal(document.body.classList.contains("form-page"), false);
+  cleanup();
+  renderApp("10a");
+  await waitFor(() => assert.equal(document.body.classList.contains("has-nav"), true));
+  assert.equal(document.body.classList.contains("form-page"), false);
+});
+
+test("v2.1 CSS: /s/ share durations do not wrap between a number and its unit", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../share/share.css", import.meta.url), "utf8");
+  const blocks = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => /white-space:\s*nowrap/.test(m[2]));
+  const covered = (sel: string) => blocks.some((m) => m[1].split(",").some((x) => x.trim() === sel));
+  for (const sel of [".dayrow .dt", ".dayrow .uc", ".hours"]) assert.ok(covered(sel), sel + " should be nowrap");
+});

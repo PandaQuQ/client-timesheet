@@ -265,7 +265,8 @@ export function App({ deps }: { deps: AppDeps }) {
     const formPage =
       r.name === "reimbursementNew" ||
       r.name === "memberEntry" ||
-      (m?.user.role === "admin" && r.name === "record") ||
+      // #/records/:id is an edit/detail form for admins and employees alike: no bottom nav.
+      r.name === "record" ||
       r.name === "settings";
     const hasNav = !!m && !formPage;
     document.body.classList.toggle("has-nav", hasNav);

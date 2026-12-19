@@ -293,3 +293,12 @@
   .totals .inv .grand { grid-column: 1 / -1; grid-row: 2; justify-self: start; white-space: nowrap; max-width: 100%; }
   .totals .inv .sub { grid-column: 1 / -1; grid-row: 3; }
 }
+
+/* v2.1: keep each duration (number + unit) on one line on /s/, e.g. Urdu "30 گھنٹے 13 منٹ". */
+.dayrow .dt,
+.dayrow .uc,
+.hours,
+.sumline .big,
+.totals .inv .grand {
+  white-space: nowrap;
+}
