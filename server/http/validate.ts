@@ -6,7 +6,7 @@ import { validationFailed } from "./errors";
  */
 export type FieldSpec =
   | { type: "string"; min?: number; max?: number; optional?: boolean; nullable?: boolean; trim?: boolean }
-  | { type: "int"; min: number; max: number; optional?: boolean }
+  | { type: "int"; min: number; max: number; optional?: boolean; nullable?: boolean }
   | { type: "enum"; values: readonly string[]; optional?: boolean }
   | { type: "json"; optional?: boolean };
 
@@ -37,6 +37,7 @@ export function parseObject<T>(input: unknown, schema: Schema): T {
         break;
       }
       case "int":
+        if (v === null && spec.nullable) break;
         if (typeof v !== "number" || !Number.isInteger(v) || v < spec.min || v > spec.max) throw validationFailed(key);
         break;
       case "enum":

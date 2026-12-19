@@ -1,5 +1,15 @@
 import { Router } from "express";
-import type { MeResponse, PublicConfig, SessionUser } from "../../shared/contract";
+import {
+  SESSION_TIMEOUT_MAX_HOURS,
+  SESSION_TIMEOUT_MIN_HOURS,
+  USER_LOCALES,
+  type AuditAction,
+  type MeResponse,
+  type PatchMePreferencesRequest,
+  type PatchMePreferencesResponse,
+  type PublicConfig,
+  type SessionUser,
+} from "../../shared/contract";
 import { csrfTokenFor } from "../auth/csrf";
 import { run, tx } from "../db";
 import { authed, h } from "../http/context";
@@ -9,9 +19,14 @@ import { isValidTimezone } from "../http/validate";
 import { isoSeconds } from "../lib/time";
 import { hasSecondFactor, methodsOf, mfaState } from "../mfa/mfa";
 import type { Services } from "../services";
-import { cleanDisplayName, findUserById, toSessionUser, updateDisplayName } from "../users/users";
+import { cleanDisplayName, findUserById, toSessionUser, toUserPreferences, updateDisplayName } from "../users/users";
 import { hasClockedIn, ledgerTimezone } from "../users/onboarding";
 import { audit } from "./shared";
+
+const PREFS_AUDIT = {
+  sessionTimeout: "user.session_timeout_changed",
+  locale: "user.locale_changed",
+} as const satisfies Record<string, AuditAction>;
 
 export function meRoutes(s: Services): Router {
   const r = Router();
@@ -33,6 +48,7 @@ export function meRoutes(s: Services): Router {
       mfa: { required, enrolled, methods: methodsOf(st) },
       onboarding: { mfaDone: enrolled || !required, hasClockedIn: hasClockedIn(s.db, user.id) },
       ledgerTimezone: ledgerTimezone(s.db),
+      preferences: toUserPreferences(user),
     };
     res.json(out);
   }));
@@ -61,6 +77,61 @@ export function meRoutes(s: Services): Router {
       return after;
     });
     const out: SessionUser = toSessionUser(updated);
+    res.json(out);
+  }));
+
+  /** Contract 5.1 (v1.11): per-user session timeout (1..720 h or null) and locale preferences. */
+  r.patch("/me/preferences", requireSession(s), h((req, res) => {
+    const b = body<PatchMePreferencesRequest>(req, res, {
+      sessionTimeoutHours: {
+        type: "int",
+        min: SESSION_TIMEOUT_MIN_HOURS,
+        max: SESSION_TIMEOUT_MAX_HOURS,
+        optional: true,
+        nullable: true,
+      },
+      locale: { type: "enum", values: USER_LOCALES, optional: true },
+    });
+    if (b.sessionTimeoutHours === undefined && b.locale === undefined) throw validationFailed("body");
+    const { user } = authed(res);
+    const timeoutChanged = b.sessionTimeoutHours !== undefined && b.sessionTimeoutHours !== user.session_timeout_hours;
+    const localeChanged = b.locale !== undefined && b.locale !== user.locale;
+    if (!timeoutChanged && !localeChanged) {
+      const out: PatchMePreferencesResponse = { preferences: toUserPreferences(user) };
+      res.json(out);
+      return;
+    }
+    const updated = tx(s.db, () => {
+      const nowIso = isoSeconds(s.now());
+      const nextTimeout = b.sessionTimeoutHours !== undefined ? b.sessionTimeoutHours : user.session_timeout_hours;
+      const nextLocale = b.locale !== undefined ? b.locale : user.locale;
+      run(
+        s.db,
+        "UPDATE users SET session_timeout_hours=?, locale=?, updated_at=? WHERE id=?",
+        nextTimeout, nextLocale, nowIso, user.id,
+      );
+      if (timeoutChanged) {
+        s.sessions.recomputeForUser(user.id, user.role, nextTimeout);
+        audit(s, res, {
+          action: PREFS_AUDIT.sessionTimeout,
+          targetKind: "user",
+          targetId: user.id,
+          before: { sessionTimeoutHours: user.session_timeout_hours },
+          after: { sessionTimeoutHours: nextTimeout },
+        });
+      }
+      if (localeChanged) {
+        audit(s, res, {
+          action: PREFS_AUDIT.locale,
+          targetKind: "user",
+          targetId: user.id,
+          before: { locale: user.locale },
+          after: { locale: nextLocale },
+        });
+      }
+      return findUserById(s.db, user.id)!;
+    });
+    const out: PatchMePreferencesResponse = { preferences: toUserPreferences(updated) };
     res.json(out);
   }));
 

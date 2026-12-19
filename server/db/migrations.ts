@@ -270,4 +270,12 @@ CREATE TABLE share_page_users (
 );
 `,
   },
+  {
+    version: 4,
+    name: "v111_user_preferences",
+    sql: `
+ALTER TABLE users ADD COLUMN session_timeout_hours INTEGER NULL CHECK (session_timeout_hours IS NULL OR (session_timeout_hours >= 1 AND session_timeout_hours <= 720));
+ALTER TABLE users ADD COLUMN locale TEXT NOT NULL DEFAULT 'auto' CHECK (locale IN ('auto', 'zh-CN', 'zh-HK', 'en-GB', 'hi'));
+`,
+  },
 ];

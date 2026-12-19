@@ -62,7 +62,7 @@ export function requireSession(s: Services, states: readonly SessionState[] = ["
       if (session.state === "active") return next(new ApiError("not_found"));
       return next(new ApiError("mfa_required", { state: session.state }));
     }
-    s.sessions.touch(session, user.role);
+    s.sessions.touch(session, user.role, user.session_timeout_hours);
     c.session = session;
     c.user = user;
     next();
