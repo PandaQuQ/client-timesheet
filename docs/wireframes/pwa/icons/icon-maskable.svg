@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="UKSEV timesheet maskable">
+  <title>UKSEV timesheet maskable icon</title>
+  <!-- background layer: solid #0A0C0E, full bleed to every edge (no white edges under any mask) -->
+  <g id="background"><rect width="512" height="512" fill="#0A0C0E"/></g>
+  <!-- foreground layer: the master emblem scaled to 0.625 about the centre (256,256); every point lies within 170px of the centre (66% safe zone) -->
+  <g id="foreground" transform="translate(256 256) scale(0.625) translate(-256 -256)">
+    <path d="M84 84H428V428H84Z" fill="none" stroke="#F4F4F2" stroke-width="24"/>
+    <path d="M256 96V128M256 384V416M96 256H128M384 256H416" stroke="#F4F4F2" stroke-width="16"/>
+    <path d="M256 256V160M256 256H336" fill="none" stroke="#E8913C" stroke-width="32"/>
+    <rect x="238" y="238" width="36" height="36" fill="#F4F4F2"/>
+  </g>
+</svg>
