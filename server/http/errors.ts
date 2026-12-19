@@ -40,6 +40,9 @@ const MESSAGES: Partial<Record<ServerErrorCode, string>> = {
   project_not_assigned: "你没有被派遣到该项目",
   project_archived: "该项目已归档，无法打卡",
   project_name_taken: "项目名已被使用，换一个吧",
+  cannot_delete_self: "不能删除自己的账号",
+  user_deleted: "这个账号已删除",
+  code_not_deletable: "可用的码要先撤销，已用的码不能删除",
 };
 
 

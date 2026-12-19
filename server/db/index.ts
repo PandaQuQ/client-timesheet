@@ -20,10 +20,21 @@ export function migrate(db: Db, migrations: Migration[]): void {
   const applied = new Set(all<{ version: number }>(db, "SELECT version FROM schema_migrations").map((r) => r.version));
   for (const m of [...migrations].sort((a, b) => a.version - b.version)) {
     if (applied.has(m.version)) continue;
-    tx(db, () => {
-      db.exec(m.sql);
-      run(db, "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)", m.version, m.name, new Date().toISOString());
-    });
+    if (m.disableForeignKeys) db.exec("PRAGMA foreign_keys = OFF");
+    try {
+      tx(db, () => {
+        db.exec(m.sql);
+        if (m.disableForeignKeys) {
+          const violations = all<Record<string, unknown>>(db, "PRAGMA foreign_key_check");
+          if (violations.length > 0) {
+            throw new Error("migration v" + m.version + " failed foreign_key_check: " + JSON.stringify(violations[0]));
+          }
+        }
+        run(db, "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)", m.version, m.name, new Date().toISOString());
+      });
+    } finally {
+      if (m.disableForeignKeys) db.exec("PRAGMA foreign_keys = ON");
+    }
   }
 }
 

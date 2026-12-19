@@ -1,6 +1,6 @@
 import { Router } from "express";
 import type { CreateRegistrationCodeResponse, RegistrationCodeStatus, Role } from "../../shared/contract";
-import { codeStatus, createCode, findCodeById, listCodes, revokeCode, toCodeItem, type CodeKind } from "../codes/registration-codes";
+import { codeStatus, createCode, deleteCode, findCodeById, listCodes, revokeCode, toCodeItem, type CodeKind } from "../codes/registration-codes";
 import { tx } from "../db";
 import { authed, h } from "../http/context";
 import { ApiError, validationFailed } from "../http/errors";
@@ -65,6 +65,28 @@ export function registrationCodeRoutes(s: Services): Router {
       if (codeStatus(row, now) !== "active") throw new ApiError("code_not_active");
       revokeCode(s.db, now, row.id, user.id);
       audit(s, res, { action: "regcode.revoked", targetKind: "registration_code", targetId: row.id, meta: { kind: row.kind, ...(row.target_user_id ? { target_user_id: row.target_user_id } : {}) } });
+    });
+    res.status(204).end();
+  }));
+
+
+  /** v1.15: delete an expired or revoked code row (audit written first in the same transaction). */
+  r.delete("/registration-codes/:id", ...admin, h((req, res) => {
+    tx(s.db, () => {
+      const now = s.now();
+      const row = findCodeById(s.db, String(req.params.id));
+      if (!row) throw new ApiError("not_found");
+      const status = codeStatus(row, now);
+      if (status !== "expired" && status !== "revoked") throw new ApiError("code_not_deletable");
+      audit(s, res, {
+        action: "regcode.deleted",
+        targetKind: "registration_code",
+        targetId: row.id,
+        before: { kind: row.kind, status, expiresAt: row.expires_at },
+        after: null,
+        meta: { kind: row.kind, ...(row.target_user_id ? { target_user_id: row.target_user_id } : {}) },
+      });
+      deleteCode(s.db, row.id);
     });
     res.status(204).end();
   }));

@@ -29,13 +29,15 @@ export function userRoutes(s: Services): Router {
   /** Admin-only (contract 5.2; PM 2026-12-13): employees get 404 and read their own profile via GET /api/me. */
   r.get("/users", ...admin, h((req, res) => {
     const q = parseQuery(req.query as Record<string, unknown>, ["status", "role", "limit", "cursor"]);
-    if (q.status !== undefined && q.status !== "active" && q.status !== "disabled") throw validationFailed("status");
+    if (q.status !== undefined && q.status !== "active" && q.status !== "disabled" && q.status !== "deleted" && q.status !== "all") throw validationFailed("status");
     if (q.role !== undefined && q.role !== "admin" && q.role !== "employee") throw validationFailed("role");
     const limit = parseLimit(q.limit);
     const after = decodeCursor(q.cursor);
     const where: string[] = [];
     const params: Record<string, string | number> = { lim: limit + 1 };
-    if (q.status) {
+    if (q.status === undefined) {
+      where.push("status <> 'deleted'");
+    } else if (q.status !== "all") {
       where.push("status = :status");
       params.status = q.status;
     }
@@ -70,6 +72,7 @@ export function userRoutes(s: Services): Router {
       const now = s.now();
       const target = findUserById(s.db, String(req.params.id));
       if (!target) throw new ApiError("not_found");
+      if (target.status === "deleted") throw new ApiError("user_deleted");
       const role = b.role ?? target.role;
       const status = b.status ?? target.status;
       // v1.7 (B3): no role change on a disabled member, also not together with restoring them; nothing is written.
@@ -105,6 +108,7 @@ export function userRoutes(s: Services): Router {
     tx(s.db, () => {
       const target = findUserById(s.db, String(req.params.id));
       if (!target) throw new ApiError("not_found");
+      if (target.status === "deleted") throw new ApiError("user_deleted");
       // v1.7 (B2): sessions are always revoked; each audit row is written only when something really changed.
       // revokeAll also marks expired sessions, so the audited count is the number of sessions that were still valid.
       const hadSecondFactor = resetMfa(s.db, s.now(), target.id);
@@ -120,6 +124,7 @@ export function userRoutes(s: Services): Router {
     tx(s.db, () => {
       const target = findUserById(s.db, String(req.params.id));
       if (!target) throw new ApiError("not_found");
+      if (target.status === "deleted") throw new ApiError("user_deleted");
       const count = s.sessions.revokeAllLive(target.id);
       // v1.8: when no valid session was revoked, still 204 but no user.sessions_revoked row.
       if (count > 0) audit(s, res, { action: "user.sessions_revoked", targetKind: "user", targetId: target.id, meta: { count, reason: "admin" } });
@@ -134,6 +139,7 @@ export function userRoutes(s: Services): Router {
       const now = s.now();
       const target = findUserById(s.db, String(req.params.id));
       if (!target) throw new ApiError("not_found");
+      if (target.status === "deleted") throw new ApiError("user_deleted");
       // v1.6 item 8: a disabled member cannot get a reset code. Issuing one to yourself is allowed (v1.7 B8).
       if (target.status === "disabled") throw validationFailed("status");
       // Only one live reset code per user: issuing a new one revokes the old ones.
@@ -146,6 +152,35 @@ export function userRoutes(s: Services): Router {
       return { code: c.code, expiresAt: c.expiresAt } satisfies PasswordResetCodeResponse;
     });
     res.status(201).json(out);
+  }));
+
+
+  /** v1.15: soft-delete a member account; revokes sessions and active reset codes in one transaction. */
+  r.delete("/users/:id", ...admin, h((req, res) => {
+    const { user: actor } = authed(res);
+    tx(s.db, () => {
+      const now = s.now();
+      const target = findUserById(s.db, String(req.params.id));
+      if (!target) throw new ApiError("not_found");
+      if (target.id === actor.id) throw new ApiError("cannot_delete_self");
+      if (target.status === "deleted") throw new ApiError("user_deleted");
+      if (target.role === "admin" && target.status === "active" && activeAdminCount(s.db) <= 1) throw new ApiError("last_admin");
+      const at = isoSeconds(now);
+      run(s.db, "UPDATE users SET status='deleted', deleted_at=?, updated_at=? WHERE id=?", at, at, target.id);
+      run(s.db, "DELETE FROM sessions WHERE user_id = ?", target.id);
+      for (const old of activeResetCodes(s.db, now, target.id)) {
+        revokeCode(s.db, now, old.id, actor.id);
+        audit(s, res, { action: "regcode.revoked", targetKind: "registration_code", targetId: old.id, meta: { kind: "password_reset", target_user_id: target.id, reason: "user_deleted" } });
+      }
+      audit(s, res, {
+        action: "user.deleted",
+        targetKind: "user",
+        targetId: target.id,
+        before: { status: target.status },
+        after: { status: "deleted", deletedAt: at },
+      });
+    });
+    res.status(204).end();
   }));
 
   return r;

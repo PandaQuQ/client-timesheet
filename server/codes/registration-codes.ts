@@ -4,7 +4,7 @@ import { groupCode, normalizeCode, randomCrockford } from "../lib/crockford";
 import { sha256Hex } from "../lib/crypto";
 import { ulid } from "../lib/ids";
 import { HOUR, isoSeconds } from "../lib/time";
-import type { RegistrationCodeItem, RegistrationCodeStatus, Role } from "../../shared/contract";
+import type { RegistrationCodeItem, RegistrationCodeStatus, Role, UserStatus } from "../../shared/contract";
 
 /** 30 Crockford characters = 150 bits (contract section 2), shown in groups of 5. */
 export const CODE_LENGTH = 30;
@@ -26,6 +26,13 @@ export interface CodeRow {
   used_by: string | null;
   revoked_at: string | null;
   revoked_by: string | null;
+}
+
+export interface CodeListRow extends CodeRow {
+  target_user_status: UserStatus | null;
+  target_user_display_name: string | null;
+  used_by_status: UserStatus | null;
+  used_by_display_name: string | null;
 }
 
 /** SHA-256 of the normalised plaintext; null when the input cannot be a code at all. */
@@ -95,7 +102,7 @@ export function codeStatus(row: CodeRow, nowMs: number): RegistrationCodeStatus 
   return "active";
 }
 
-export function toCodeItem(row: CodeRow, nowMs: number): RegistrationCodeItem {
+export function toCodeItem(row: CodeListRow, nowMs: number): RegistrationCodeItem {
   return {
     id: row.id,
     kind: row.kind,
@@ -111,14 +118,18 @@ export function toCodeItem(row: CodeRow, nowMs: number): RegistrationCodeItem {
     usedBy: row.used_by,
     revokedAt: row.revoked_at,
     revokedBy: row.revoked_by,
+    targetUserStatus: row.target_user_status ?? null,
+    targetUserDisplayName: row.target_user_display_name ?? null,
+    usedByStatus: row.used_by_status ?? null,
+    usedByDisplayName: row.used_by_display_name ?? null,
   };
 }
 
 const STATUS_SQL: Record<RegistrationCodeStatus, string> = {
-  active: "used_at IS NULL AND revoked_at IS NULL AND expires_at > :now",
-  used: "used_at IS NOT NULL",
-  revoked: "used_at IS NULL AND revoked_at IS NOT NULL",
-  expired: "used_at IS NULL AND revoked_at IS NULL AND expires_at <= :now",
+  active: "rc.used_at IS NULL AND rc.revoked_at IS NULL AND rc.expires_at > :now",
+  used: "rc.used_at IS NOT NULL",
+  revoked: "rc.used_at IS NULL AND rc.revoked_at IS NOT NULL",
+  expired: "rc.used_at IS NULL AND rc.revoked_at IS NULL AND rc.expires_at <= :now",
 };
 
 /** created_at DESC, id DESC; fetches limit+1 rows for the cursor. */
@@ -128,7 +139,7 @@ export interface CodeListFilter {
   kind?: CodeKind;
 }
 
-export function listCodes(db: Db, nowMs: number, filter: CodeListFilter, limit: number, after: { sortKey: string; id: string } | null): CodeRow[] {
+export function listCodes(db: Db, nowMs: number, filter: CodeListFilter, limit: number, after: { sortKey: string; id: string } | null): CodeListRow[] {
   const where: string[] = [];
   const params: Record<string, string | number> = {};
   const { status, kind } = filter;
@@ -137,17 +148,20 @@ export function listCodes(db: Db, nowMs: number, filter: CodeListFilter, limit: 
     if (STATUS_SQL[status].includes(":now")) params.now = isoSeconds(nowMs);
   }
   if (kind) {
-    where.push("kind = :kind");
+    where.push("rc.kind = :kind");
     params.kind = kind;
   }
   if (after) {
-    where.push("(created_at < :ck OR (created_at = :ck AND id < :cid))");
+    where.push("(rc.created_at < :ck OR (rc.created_at = :ck AND rc.id < :cid))");
     params.ck = after.sortKey;
     params.cid = after.id;
   }
   params.lim = limit + 1;
-  const sql = "SELECT * FROM registration_codes" + (where.length ? " WHERE " + where.join(" AND ") : "") + " ORDER BY created_at DESC, id DESC LIMIT :lim";
-  return db.prepare(sql).all(params) as unknown as CodeRow[];
+  const sql =
+    "SELECT rc.*, tu.status AS target_user_status, tu.display_name AS target_user_display_name, uu.status AS used_by_status, uu.display_name AS used_by_display_name FROM registration_codes rc LEFT JOIN users tu ON tu.id = rc.target_user_id LEFT JOIN users uu ON uu.id = rc.used_by" +
+    (where.length ? " WHERE " + where.join(" AND ") : "") +
+    " ORDER BY rc.created_at DESC, rc.id DESC LIMIT :lim";
+  return db.prepare(sql).all(params) as unknown as CodeListRow[];
 }
 
 export function findCodeById(db: Db, id: string): CodeRow | undefined {
@@ -165,4 +179,8 @@ export function activeResetCodes(db: Db, nowMs: number, userId: string): CodeRow
 
 export function revokeCode(db: Db, nowMs: number, id: string, by: string | null): void {
   run(db, "UPDATE registration_codes SET revoked_at=?, revoked_by=? WHERE id=?", isoSeconds(nowMs), by, id);
+}
+
+export function deleteCode(db: Db, id: string): void {
+  run(db, "DELETE FROM registration_codes WHERE id=?", id);
 }
