@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v2.1 (docs/contract.md, sha256 prefix c16a39a8c561).
+ * TypeScript types for the backend contract v2.1 (docs/contract.md, sha256 prefix 0c812323f12e).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -253,6 +253,12 @@ export interface PublicConfig {
    * null falls back to the web "add to home screen" flow and never offers the APK.
    */
   harmonyDownloadUrl?: string | null;
+  /**
+   * Optional HTTPS URL for the Ubuntu Touch (Ubuntu Phone) .click package download (v2.1), from UBUNTU_DOWNLOAD_URL.
+   * Only https:// is accepted; otherwise null. The Ubuntu Phone install prompt reads only this field;
+   * null falls back to the web "add to home screen" flow and never offers the APK or HAP.
+   */
+  ubuntuDownloadUrl?: string | null;
 }
 
 export interface RegisterCheckRequest {

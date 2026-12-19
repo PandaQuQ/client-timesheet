@@ -533,7 +533,7 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 ### 5.1 认证（M1）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
-| GET /api/config | — | — | `{turnstileSiteKey, appName}`（只放公开值）；**v2.0**：可含 `appDownloadUrl`；**v2.1 增补**：可含 `harmonyDownloadUrl`（见文末「安装包下载地址」） |
+| GET /api/config | — | — | `{turnstileSiteKey, appName}`（只放公开值）；**v2.0**：可含 `appDownloadUrl`；**v2.1 增补**：可含 `harmonyDownloadUrl` 和 `ubuntuDownloadUrl`（见文末「安装包下载地址」） |
 | POST /api/auth/register/check | — | `{code, turnstileToken}` | `{presetRole, presetDisplayName}`；`invalid_code`、`turnstile_failed`、`too_many_attempts`。**v1.1**：响应增加 `kind: 'signup'|'password_reset'`；`presetRole`、`presetDisplayName` 只在 `kind='signup'` 时出现（`password_reset` 时省略，不返回 null）。本接口接受两种码；两种码的未知、已用、已撤、已过期仍统一 `400 invalid_code`，不区分；两种码的失败计入同一个按 IP 的限频。`kind` 只有持有效码的人才能看到 |
 | POST /api/auth/register | — | `{code, email, displayName, password, timezone, turnstileToken}` | `201 {user, session:{state}, csrfToken}`（**v1.2**：`user` = `{id,email,displayName,role,timezone}`，与 `GET /api/me` 的 `user` 相同）；`400 invalid_code`、`409 email_taken`、`422 weak_password`、`422 validation_failed`；**v1.1** `409 display_name_taken` |
 | POST /api/auth/login | — | `{email, password, turnstileToken}` | `{state:'active'|'mfa_pending'|'enroll_required', methods:['totp','webauthn','recovery'], csrfToken}`；`invalid_credentials`、`turnstile_failed`、`too_many_attempts` |
@@ -984,8 +984,10 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 |---|---|---|---|
 | `appDownloadUrl` | `string \| null`，可省略 | `APP_DOWNLOAD_URL` | 签名 APK 的下载地址，供 Android 和 HarmonyOS 4 及更早版本使用 |
 | `harmonyDownloadUrl` | `string \| null`，可省略 | `HARMONY_DOWNLOAD_URL` | 签名 HAP（`entry-default-signed.hap`）的下载地址，供 HarmonyOS NEXT（HarmonyOS 5 及以后）使用 |
+| `ubuntuDownloadUrl` | `string \| null`，可省略 | `UBUNTU_DOWNLOAD_URL` | Ubuntu Touch（Ubuntu Phone）`.click` 安装包的下载地址，供 Ubuntu Phone 使用 |
 
-- 两个字段的校验规则相同：只接受 `https://` 地址。环境变量未设置、为空或不是 `https://` 时，对应字段返回 `null`。
+- 三个字段的校验规则相同：只接受 `https://` 地址。环境变量未设置、为空或不是 `https://` 时，对应字段返回 `null`。
 - `appDownloadUrl` 继续只给 APK 使用。
 - HarmonyOS NEXT 的安装弹窗只读取 `harmonyDownloadUrl`。该字段为 `null` 或省略时，弹窗直接退回网页的「添加到桌面」，不提供 APK 下载，因为 HarmonyOS NEXT 不能安装 APK。
+- Ubuntu Phone 的安装弹窗只读取 `ubuntuDownloadUrl`。该字段为 `null` 或省略时，弹窗直接退回网页的「添加到桌面」，不提供 APK 或 HAP 下载。
 - 安装包分发方式与 APK 相同，挂在 GitHub Release 上直接下载。签名材料放在仓库外，不进 git。
