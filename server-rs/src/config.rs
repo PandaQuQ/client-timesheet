@@ -3,7 +3,7 @@
 use std::env;
 use std::path::PathBuf;
 
-use crate::crypto::{decode_key_32, random_bytes, random_hex};
+use crate::crypto::{decode_key_32, random_hex};
 use crate::trusted_proxies::TrustedProxies;
 use crate::turnstile::origin_hostname;
 
