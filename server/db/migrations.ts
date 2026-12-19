@@ -278,4 +278,46 @@ ALTER TABLE users ADD COLUMN session_timeout_hours INTEGER NULL CHECK (session_t
 ALTER TABLE users ADD COLUMN locale TEXT NOT NULL DEFAULT 'auto' CHECK (locale IN ('auto', 'zh-CN', 'zh-HK', 'en-GB', 'hi'));
 `,
   },
+  {
+    version: 5,
+    name: "v112_clock_photos_and_share_links",
+    sql: `
+CREATE TABLE time_entries_new (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  started_at TEXT NOT NULL,
+  ended_at TEXT,
+  duration_minutes INTEGER,
+  project TEXT,
+  note TEXT,
+  status TEXT NOT NULL CHECK (status IN ('open','closed','void')),
+  source TEXT NOT NULL CHECK (source IN ('clock','admin','manual')),
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  CHECK (ended_at IS NULL OR ended_at > started_at),
+  CHECK (duration_minutes IS NULL OR duration_minutes > 0),
+  CHECK (status <> 'open' OR ended_at IS NULL),
+  CHECK (status <> 'closed' OR (ended_at IS NOT NULL AND duration_minutes IS NOT NULL))
+);
+INSERT INTO time_entries_new(id, user_id, started_at, ended_at, duration_minutes, project, note, status, source, version, created_at, updated_at)
+SELECT id, user_id, started_at, ended_at, duration_minutes, project, note, status, source, version, created_at, updated_at FROM time_entries;
+DROP TABLE time_entries;
+ALTER TABLE time_entries_new RENAME TO time_entries;
+CREATE UNIQUE INDEX time_entries_one_open ON time_entries(user_id) WHERE status = 'open';
+CREATE INDEX time_entries_user_start ON time_entries(user_id, started_at);
+CREATE INDEX time_entries_start ON time_entries(started_at);
+
+CREATE TABLE time_entry_photos (
+  time_entry_id TEXT NOT NULL REFERENCES time_entries(id),
+  file_id TEXT NOT NULL UNIQUE REFERENCES files(id),
+  sort_order INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (time_entry_id, file_id)
+);
+
+ALTER TABLE share_pages ADD COLUMN show_photos INTEGER NOT NULL DEFAULT 0 CHECK (show_photos IN (0, 1));
+ALTER TABLE share_pages ADD COLUMN token_enc TEXT NULL;
+`,
+  },
 ];

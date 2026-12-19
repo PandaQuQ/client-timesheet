@@ -5,6 +5,7 @@ import { isoSeconds } from "../lib/time";
 
 /** A closed entry's piece inside one ledger-local day, clipped to the requested window. */
 export interface UserDaySlice {
+  entryId: string;
   userId: string;
   date: string;
   startMs: number;
@@ -23,9 +24,9 @@ export interface UserDaySlice {
 export function closedDaySlices(db: Db, userIds: readonly string[], from: string, to: string, tz: string): UserDaySlice[] {
   if (userIds.length === 0) return [];
   const { start, end } = dateWindow(from, to, tz);
-  const rows = all<{ user_id: string; started_at: string; ended_at: string }>(
+  const rows = all<{ id: string; user_id: string; started_at: string; ended_at: string }>(
     db,
-    "SELECT user_id, started_at, ended_at FROM time_entries WHERE status = 'closed' AND user_id IN (" +
+    "SELECT id, user_id, started_at, ended_at FROM time_entries WHERE status = 'closed' AND user_id IN (" +
       userIds.map(() => "?").join(",") +
       ") AND started_at < ? AND ended_at > ? ORDER BY user_id, started_at",
     ...userIds,
@@ -38,7 +39,7 @@ export function closedDaySlices(db: Db, userIds: readonly string[], from: string
     const entryEndMs = Date.parse(r.ended_at);
     const a = Math.max(entryStartMs, start);
     const b = Math.min(entryEndMs, end);
-    for (const slice of sliceByLocalDay(a, b, tz)) out.push({ userId: r.user_id, ...slice, entryStartMs, entryEndMs });
+    for (const slice of sliceByLocalDay(a, b, tz)) out.push({ entryId: r.id, userId: r.user_id, ...slice, entryStartMs, entryEndMs });
   }
   return out;
 }

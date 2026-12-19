@@ -20,9 +20,10 @@ test("list: sharePage items without token or url, newest first, status filter, c
     assert.equal(all.status, 200);
     assert.deepEqual(all.body.items.map((i: { title: string }) => i.title), ["C", "B", "A"]);
     assert.equal(all.body.nextCursor, null);
-    assert.deepEqual(Object.keys(all.body.items[0]).sort(), ["accessCount", "createdAt", "createdBy", "expiresAt", "from", "id", "lastAccessedAt", "revokedAt", "revokedBy", "status", "title", "to", "userIds"]);
-    const text = JSON.stringify(all.body);
-    for (const secret of [a.token, b.token, c.token, "token", "url"]) assert.ok(!text.toLowerCase().includes(secret.toLowerCase()), secret);
+    assert.deepEqual(Object.keys(all.body.items[0]).sort(), ["accessCount", "createdAt", "createdBy", "expiresAt", "from", "id", "lastAccessedAt", "revokedAt", "revokedBy", "shareUrl", "showPhotos", "status", "title", "to", "userIds"]);
+    // v1.12: admin list includes decrypted shareUrl (<APP_ORIGIN>/s/<token>) and never exposes token_hash or a bare token key.
+    assert.deepEqual(all.body.items.map((i: { shareUrl: string | null }) => i.shareUrl), [c.token, b.token, a.token].map((tok) => t.h.s.config.appOrigin + "/s/" + tok));
+    assert.ok(!("token" in all.body.items[0]) && !("tokenHash" in all.body.items[0]));
     const byStatus = async (s: string) => (await t.admin.client.get("/api/share-pages?status=" + s)).body.items.map((i: { title: string }) => i.title);
     assert.deepEqual([await byStatus("active"), await byStatus("expired"), await byStatus("revoked")], [["C"], ["B"], ["A"]]);
     const item = (all.body.items as { title: string; status: string; revokedBy: string | null; userIds: string[]; from: string; to: string }[]).find((i) => i.title === "A")!;
@@ -121,7 +122,7 @@ test("audit: share.created, share.updated and share.revoked name the actor and t
     const rows = shareAudits(t.h);
     assert.deepEqual(rows.map((r) => r.action), ["share.created", "share.updated", "share.revoked"]);
     for (const r of rows) assert.deepEqual([r.actor_user_id, r.actor_kind, r.target_kind, r.target_id], [t.admin.userId, "user", "share_page", s.id]);
-    assert.deepEqual(rows[0].after, { title: "12 月工时", userIds: [t.amy.userId, t.ben.userId], from: "2026-12-01", to: "2026-12-31", expiresAt: s.expiresAt });
+    assert.deepEqual(rows[0].after, { title: "12 月工时", userIds: [t.amy.userId, t.ben.userId], from: "2026-12-01", to: "2026-12-31", expiresAt: s.expiresAt, showPhotos: false });
     assert.deepEqual([rows[1].before, rows[1].after], [{ title: "12 月工时" }, { title: "Renamed" }]);
     assert.deepEqual(rows[2].after, { revokedAt: "2026-12-14T09:00:00Z" });
     const log = await t.admin.client.get("/api/admin/audit-log?targetKind=share_page&targetId=" + s.id);

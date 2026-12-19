@@ -15,6 +15,7 @@ import {
   SHARE_TITLE_MAX,
   SHARE_USER_IDS_MAX,
   createSharePage,
+  deriveShareTokenKey,
   findShareById,
   itemsFor,
   listSharePages,
@@ -23,6 +24,7 @@ import {
   updateSharePage,
 } from "../shares/share-pages";
 import { findUserById } from "../users/users";
+import { audit } from "./shared";
 
 /** Audit actions for share pages, checked against the contract's AUDIT_ACTIONS (v1.9). */
 const SHARE_AUDIT = {
@@ -32,7 +34,6 @@ const SHARE_AUDIT = {
 } as const satisfies Record<string, AuditAction>;
 /** Audit targetKind for share pages (contract v1.9 §1.10). */
 const SHARE_TARGET_KIND = "share_page";
-import { audit } from "./shared";
 
 const STATUSES: SharePageStatus[] = ["active", "expired", "revoked"];
 
@@ -44,18 +45,28 @@ function parseExpiresAt(v: unknown, nowMs: number): string | null {
   return isoSeconds(ms);
 }
 
-/** Contract 6.1: creating and managing share pages. Admin only; employees and anonymous callers never see them. */
+/** Optional boolean showPhotos; any non-boolean value is 422 showPhotos. */
+function parseShowPhotos(v: unknown): boolean | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== "boolean") throw validationFailed("showPhotos");
+  return v;
+}
+
+/** Contract 6.1 + v1.12: creating and managing share pages. Admin only; employees and anonymous callers never see them. */
 export function sharePageAdminRoutes(s: Services): Router {
   const r = Router();
   const admin = [requireSession(s), requireAdmin()];
+  const tokenKey = deriveShareTokenKey(s.config.totpEncKey);
+  const urlOpts = { appOrigin: s.config.appOrigin, tokenKey };
 
   r.post("/share-pages", ...admin, h((req, res) => {
-    const b = body<{ title: string; userIds: unknown; from: unknown; to: unknown; expiresAt?: unknown }>(req, res, {
+    const b = body<{ title: string; userIds: unknown; from: unknown; to: unknown; expiresAt?: unknown; showPhotos?: unknown }>(req, res, {
       title: { type: "string", min: 1, max: SHARE_TITLE_MAX, trim: true },
       userIds: { type: "json" },
       from: { type: "json" },
       to: { type: "json" },
       expiresAt: { type: "json", optional: true },
+      showPhotos: { type: "json", optional: true },
     });
     if (!Array.isArray(b.userIds) || b.userIds.some((x) => typeof x !== "string" || x === "")) throw validationFailed("userIds");
     const userIds = [...new Set(b.userIds as string[])];
@@ -63,17 +74,18 @@ export function sharePageAdminRoutes(s: Services): Router {
     if (typeof b.from !== "string") throw validationFailed("from");
     if (typeof b.to !== "string") throw validationFailed("to");
     const { from, to } = parseDateRange(b.from, b.to, true);
+    const showPhotos = parseShowPhotos(b.showPhotos) ?? false;
     const now = s.now();
     const expiresAt = b.expiresAt === undefined ? isoSeconds(floorMinute(now + SHARE_DEFAULT_EXPIRY_MS)) : parseExpiresAt(b.expiresAt, now);
     const { user } = authed(res);
     const out = tx(s.db, () => {
       if (userIds.some((id) => !findUserById(s.db, id))) throw new ApiError("not_found");
-      const created = createSharePage(s.db, now, { title: b.title, userIds, from: from!, to: to!, expiresAt, createdBy: user.id });
+      const created = createSharePage(s.db, now, { title: b.title, userIds, from: from!, to: to!, expiresAt, showPhotos, createdBy: user.id, tokenKey });
       audit(s, res, {
         action: SHARE_AUDIT.created,
         targetKind: SHARE_TARGET_KIND,
         targetId: created.id,
-        after: { title: b.title, userIds, from, to, expiresAt },
+        after: { title: b.title, userIds, from, to, expiresAt, showPhotos },
       });
       return { id: created.id, token: created.token, url: s.config.appOrigin + "/s/" + created.token, expiresAt } satisfies CreateSharePageResponse;
     });
@@ -87,16 +99,18 @@ export function sharePageAdminRoutes(s: Services): Router {
     const now = s.now();
     const rows = listSharePages(s.db, now, q.status as SharePageStatus | undefined, limit, decodeCursor(q.cursor));
     const p = page(rows, limit, (x) => [x.created_at, x.id]);
-    res.json({ items: itemsFor(s.db, p.items, now), nextCursor: p.nextCursor });
+    res.json({ items: itemsFor(s.db, p.items, now, urlOpts), nextCursor: p.nextCursor });
   }));
 
   r.patch("/share-pages/:id", ...admin, h((req, res) => {
     // userIds, from and to are fixed at creation; sending them is an unknown field (422), the same as any other.
-    const b = body<{ title?: string; expiresAt?: unknown }>(req, res, {
+    const b = body<{ title?: string; expiresAt?: unknown; showPhotos?: unknown }>(req, res, {
       title: { type: "string", min: 1, max: SHARE_TITLE_MAX, trim: true, optional: true },
       expiresAt: { type: "json", optional: true },
+      showPhotos: { type: "json", optional: true },
     });
-    if (b.title === undefined && b.expiresAt === undefined) throw validationFailed("body");
+    if (b.title === undefined && b.expiresAt === undefined && b.showPhotos === undefined) throw validationFailed("body");
+    const showPhotos = parseShowPhotos(b.showPhotos);
     const now = s.now();
     const expiresAt = b.expiresAt === undefined ? undefined : parseExpiresAt(b.expiresAt, now);
     const out = tx(s.db, () => {
@@ -104,7 +118,7 @@ export function sharePageAdminRoutes(s: Services): Router {
       if (!row) throw new ApiError("not_found");
       const before: Record<string, unknown> = {};
       const after: Record<string, unknown> = {};
-      const patch: { title?: string; expiresAt?: string | null } = {};
+      const patch: { title?: string; expiresAt?: string | null; showPhotos?: boolean } = {};
       if (b.title !== undefined && b.title !== row.title) {
         patch.title = b.title;
         before.title = row.title;
@@ -115,12 +129,17 @@ export function sharePageAdminRoutes(s: Services): Router {
         before.expiresAt = row.expires_at;
         after.expiresAt = expiresAt;
       }
+      if (showPhotos !== undefined && showPhotos !== Boolean(row.show_photos)) {
+        patch.showPhotos = showPhotos;
+        before.showPhotos = Boolean(row.show_photos);
+        after.showPhotos = showPhotos;
+      }
       // No change: 200 with the current metadata and no audit row.
       if (Object.keys(after).length > 0) {
         updateSharePage(s.db, row.id, patch);
         audit(s, res, { action: SHARE_AUDIT.updated, targetKind: SHARE_TARGET_KIND, targetId: row.id, before, after });
       }
-      return sharePageItem(s.db, findShareById(s.db, row.id)!, now) satisfies SharePageItem;
+      return sharePageItem(s.db, findShareById(s.db, row.id)!, now, urlOpts) satisfies SharePageItem;
     });
     res.json(out);
   }));

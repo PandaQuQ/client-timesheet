@@ -1,11 +1,12 @@
 import type { ShareDay, ShareResponse, ShareSlice, ShareUser } from "../../shared/contract";
 import { all, type Db } from "../db";
 import { isoMinute } from "../lib/ledger-time";
+import { photosByEntry } from "../time/photos";
 import { closedDaySlices, computeTotals } from "../time/totals";
 import { shareUserIds, type SharePageRow } from "./share-pages";
 
 /**
- * The anonymous share page body (contract 6.2). Minutes only: people are page-local keys u1, u2, ... in sort order,
+ * The anonymous share page body (contract 6.2, v1.12). Minutes only: people are page-local keys u1, u2, ... in sort order,
  * never ids or emails. Totals come from the same function as /api/admin/totals (6.3) and the day slices from the same
  * clipping and splitting, in the given ledger timezone (the current settings.ledger_timezone, v1.7 B11), so the
  * per-user, per-day and grand totals always agree with the slices.
@@ -17,8 +18,12 @@ export function buildShareView(db: Db, page: SharePageRow, nowMs: number, tz: st
     all<{ id: string; display_name: string }>(db, "SELECT id, display_name FROM users WHERE id IN (" + ids.map(() => "?").join(",") + ")", ...ids).map((u) => [u.id, u.display_name]),
   );
 
+  const showPhotos = Boolean(page.show_photos);
+  const slices = closedDaySlices(db, ids, page.range_start, page.range_end, tz);
+  const photoMap = showPhotos ? photosByEntry(db, slices.map((s) => s.entryId)) : null;
+
   const byUser = new Map<string, Map<string, ShareDay>>(ids.map((id) => [id, new Map()]));
-  for (const s of closedDaySlices(db, ids, page.range_start, page.range_end, tz)) {
+  for (const s of slices) {
     const days = byUser.get(s.userId)!;
     let day = days.get(s.date);
     if (!day) days.set(s.date, (day = { date: s.date, minutes: 0, slices: [] }));
@@ -28,6 +33,7 @@ export function buildShareView(db: Db, page: SharePageRow, nowMs: number, tz: st
       minutes: s.minutes,
       continuesFromPrev: s.entryStartMs < s.startMs,
       continuesToNext: s.entryEndMs > s.endMs,
+      ...(photoMap ? { photos: (photoMap.get(s.entryId) ?? []).map((p) => ({ id: p.id, mime: p.mime })) } : {}),
     };
     day.slices.push(slice);
     day.minutes += s.minutes;
@@ -41,7 +47,14 @@ export function buildShareView(db: Db, page: SharePageRow, nowMs: number, tz: st
 
   const t = computeTotals(db, ids, page.range_start, page.range_end, tz);
   return {
-    page: { title: page.title, from: page.range_start, to: page.range_end, timezone: tz, generatedAt: isoMinute(nowMs) as ShareResponse["page"]["generatedAt"] },
+    page: {
+      title: page.title,
+      from: page.range_start,
+      to: page.range_end,
+      timezone: tz,
+      generatedAt: isoMinute(nowMs) as ShareResponse["page"]["generatedAt"],
+      showPhotos,
+    },
     users,
     totals: {
       perUser: t.perUser.map((p) => ({ key: keyOf.get(p.userId)!, totalMinutes: p.totalMinutes })),

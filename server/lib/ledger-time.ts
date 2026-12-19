@@ -21,6 +21,30 @@ export function isValidDate(s: string): boolean {
   return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d;
 }
 
+const UTC_ISO_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?Z$/;
+
+/** Parses any valid UTC ISO-8601 instant (with seconds and optional fractional seconds) and truncates to the minute. */
+export function parseUtcIsoToMinute(s: string): { ms: number; iso: string } | null {
+  const m = UTC_ISO_RE.exec(s);
+  if (!m) return null;
+  const [y, mo, d, h, mi, sec] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])];
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || sec > 59) return null;
+  const raw = Date.UTC(y, mo - 1, d, h, mi, sec);
+  const check = new Date(raw);
+  if (
+    check.getUTCFullYear() !== y ||
+    check.getUTCMonth() !== mo - 1 ||
+    check.getUTCDate() !== d ||
+    check.getUTCHours() !== h ||
+    check.getUTCMinutes() !== mi ||
+    check.getUTCSeconds() !== sec
+  ) {
+    return null;
+  }
+  const ms = floorMinute(raw);
+  return { ms, iso: isoMinute(ms) };
+}
+
 /** Parses YYYY-MM-DDTHH:MM:00Z to ms, or null when malformed or not a real instant. */
 export function parseIsoMinute(s: string): number | null {
   if (!MINUTE_RE.test(s)) return null;
