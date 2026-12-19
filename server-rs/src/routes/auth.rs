@@ -19,7 +19,7 @@ const ALL_STATES: &[&str] = &["mfa_pending", "enroll_required", "active"];
 pub fn get_session(state: &AppState, req: &Request) -> Result<Response, ApiError> {
     let authed = state.require_session(req, ALL_STATES)?;
     let methods = if authed.state == "mfa_pending" {
-        let store = state.store.lock().unwrap();
+        let store = state.lock_store();
         user_mfa_methods(&store, row_str(&authed.user, "id")).1
     } else {
         Vec::new()
@@ -70,7 +70,7 @@ pub fn post_register(state: &AppState, req: &Request) -> Result<Response, ApiErr
     let code_hash = sha256_hex(normalize_code(raw_code).as_bytes());
     let now = now_iso();
 
-    let mut store = state.store.lock().unwrap();
+    let mut store = state.lock_store();
     let codes = store
         .query_index_eq("registration_codes", "codes_hash_uniq", &[Value::Text(code_hash)])
         .map_err(|_| ApiError::new("internal_error"))?;
@@ -125,6 +125,7 @@ pub fn post_register(state: &AppState, req: &Request) -> Result<Response, ApiErr
         tx.put_row("registration_codes", code_row)
             .map_err(|_| ApiError::new("internal_error"))?;
         tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
     }
 
     let session_state = if mfa_required == 1 {
@@ -147,6 +148,13 @@ pub fn post_register(state: &AppState, req: &Request) -> Result<Response, ApiErr
         201,
         &JsonValue::obj(vec![
             ("state", JsonValue::from(session_state)),
+            (
+                "session",
+                JsonValue::obj(vec![
+                    ("state", JsonValue::from(session_state)),
+                    ("csrfToken", JsonValue::from(csrf.clone())),
+                ]),
+            ),
             ("user", to_session_user_json(&user)),
             ("csrfToken", JsonValue::from(csrf)),
         ]),
@@ -167,7 +175,7 @@ pub fn post_login(state: &AppState, req: &Request) -> Result<Response, ApiError>
         .and_then(JsonValue::as_str)
         .ok_or_else(|| ApiError::validation("password"))?;
 
-    let mut store = state.store.lock().unwrap();
+    let mut store = state.lock_store();
     let users = store
         .query_index_eq("users", "users_email_live", &[Value::Text(email)])
         .map_err(|_| ApiError::new("internal_error"))?;
@@ -214,7 +222,7 @@ pub fn post_login(state: &AppState, req: &Request) -> Result<Response, ApiError>
 
 pub fn post_logout(state: &AppState, req: &Request) -> Result<Response, ApiError> {
     let authed = state.require_session(req, ALL_STATES)?;
-    let mut store = state.store.lock().unwrap();
+    let mut store = state.lock_store();
     let mut tx = store.begin_write();
     let _ = tx.delete_row("sessions", &[Value::Text(authed.session_id_hash)]);
     let _ = tx.commit();
@@ -234,11 +242,12 @@ pub fn post_totp_enroll(state: &AppState, req: &Request) -> Result<Response, Api
     row.insert("confirmed_at".into(), Value::Null);
     row.insert("created_at".into(), Value::Text(now_iso()));
 
-    let mut store = state.store.lock().unwrap();
+    let mut store = state.lock_store();
     let mut tx = store.begin_write();
     tx.put_row("user_totp", row)
         .map_err(|_| ApiError::new("internal_error"))?;
     tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
 
     let otpauth_url = format!(
         "otpauth://totp/{}:{email}?secret={secret}&issuer={}",
@@ -266,7 +275,7 @@ pub fn post_totp_confirm(state: &AppState, req: &Request) -> Result<Response, Ap
     let now_secs = crate::time::now_unix_secs() as u64;
     let now = now_iso();
 
-    let mut store = state.store.lock().unwrap();
+    let mut store = state.lock_store();
     let mut totp_row = store
         .get_row("user_totp", &[Value::Text(uid.clone())])
         .map_err(|_| ApiError::new("internal_error"))?
@@ -296,6 +305,7 @@ pub fn post_totp_confirm(state: &AppState, req: &Request) -> Result<Response, Ap
         // Rotate session: delete old semi-session and issue fresh active session.
         let _ = tx.delete_row("sessions", &[Value::Text(authed.session_id_hash)]);
         tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
     }
 
     let (_raw, new_hash, cookie) = state.create_session(&mut store, &authed.user, "active")?;
@@ -326,7 +336,7 @@ pub fn post_totp_verify(state: &AppState, req: &Request) -> Result<Response, Api
     let uid = row_str(&authed.user, "id").to_string();
     let now_secs = crate::time::now_unix_secs() as u64;
 
-    let mut store = state.store.lock().unwrap();
+    let mut store = state.lock_store();
     let totp_row = store
         .get_row("user_totp", &[Value::Text(uid)])
         .map_err(|_| ApiError::new("internal_error"))?
@@ -365,7 +375,7 @@ pub fn post_recovery_verify(state: &AppState, req: &Request) -> Result<Response,
     let want_hash = sha256_hex(normalize_code(code).as_bytes());
     let uid = row_str(&authed.user, "id").to_string();
 
-    let mut store = state.store.lock().unwrap();
+    let mut store = state.lock_store();
     let rows = store
         .query_index_eq("recovery_codes", "recovery_user_idx", &[Value::Text(uid)])
         .map_err(|_| ApiError::new("internal_error"))?;
@@ -381,6 +391,7 @@ pub fn post_recovery_verify(state: &AppState, req: &Request) -> Result<Response,
             .map_err(|_| ApiError::new("internal_error"))?;
         let _ = tx.delete_row("sessions", &[Value::Text(authed.session_id_hash)]);
         tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
     }
     let (_raw, new_hash, cookie) = state.create_session(&mut store, &authed.user, "active")?;
     let csrf = csrf_token_for(&state.config.csrf_hmac_key, &new_hash);

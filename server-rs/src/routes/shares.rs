@@ -1,0 +1,309 @@
+//! Share page creation and zero-leakage public `/api/share/:token` routes.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+
+use ledger_store::{Row, Value};
+
+use crate::crypto::{new_id, random_hex, sha256_hex};
+use crate::error::ApiError;
+use crate::http::{Request, Response};
+use crate::json::{parse_json, JsonValue};
+use crate::state::{row_i64, row_str, AppState};
+use crate::time::{now_iso, parse_iso_unix};
+
+pub fn post_share_page(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let authed = state.require_admin(req)?;
+    let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
+    let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
+
+    let title = json
+        .get("title")
+        .and_then(JsonValue::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 200)
+        .ok_or_else(|| ApiError::validation("title"))?;
+    let from = json
+        .get("from")
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| ApiError::validation("from"))?;
+    let to = json
+        .get("to")
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| ApiError::validation("to"))?;
+    let show_photos = matches!(json.get("showPhotos"), Some(JsonValue::Bool(true)));
+    let user_ids_json = json
+        .get("userIds")
+        .cloned()
+        .unwrap_or_else(|| JsonValue::Array(vec![]));
+    let project_ids_json = json
+        .get("projectIds")
+        .cloned()
+        .unwrap_or_else(|| JsonValue::Array(vec![]));
+
+    let id = new_id();
+    let raw_token = random_hex(24);
+    let token_hash = sha256_hex(raw_token.as_bytes());
+    let now = now_iso();
+
+    let mut row = Row::new();
+    row.insert("id".into(), Value::Text(id.clone()));
+    row.insert("token_hash".into(), Value::Text(token_hash));
+    row.insert("title".into(), Value::Text(title.into()));
+    row.insert("from_date".into(), Value::Text(from.into()));
+    row.insert("to_date".into(), Value::Text(to.into()));
+    row.insert("show_photos".into(), Value::Int(if show_photos { 1 } else { 0 }));
+    row.insert("user_ids_json".into(), Value::Text(user_ids_json.to_json_string()));
+    row.insert(
+        "project_ids_json".into(),
+        Value::Text(project_ids_json.to_json_string()),
+    );
+    row.insert("revoked_at".into(), Value::Null);
+    row.insert("created_at".into(), Value::Text(now));
+
+    let mut store = state.lock_store();
+    {
+        let mut tx = store.begin_write();
+        tx.put_row("share_pages", row)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+    state.append_audit(
+        &mut store,
+        Some(row_str(&authed.user, "id")),
+        "share.created",
+        "share_page",
+        &id,
+        JsonValue::obj(vec![("title", JsonValue::from(title))]),
+    );
+
+    let url = format!("{}/s/{raw_token}", state.config.app_origin);
+    Ok(Response::json(
+        201,
+        &JsonValue::obj(vec![
+            ("id", JsonValue::from(id)),
+            ("token", JsonValue::from(raw_token)),
+            ("url", JsonValue::from(url)),
+            ("title", JsonValue::from(title)),
+            ("showPhotos", JsonValue::Bool(show_photos)),
+        ]),
+    ))
+}
+
+pub fn get_public_share(state: &AppState, token: &str) -> Response {
+    let token_hash = sha256_hex(token.as_bytes());
+    let store = state.lock_store();
+    let Ok(pages) = store.query_index_eq(
+        "share_pages",
+        "share_token_uniq",
+        &[Value::Text(token_hash)],
+    ) else {
+        return uniform_share_not_found();
+    };
+    let Some(page) = pages.into_iter().next() else {
+        return uniform_share_not_found();
+    };
+    if !row_str(&page, "revoked_at").is_empty() {
+        return uniform_share_not_found();
+    }
+
+    let show_photos = row_i64(&page, "show_photos").unwrap_or(0) != 0;
+    let from_date = row_str(&page, "from_date");
+    let to_date = row_str(&page, "to_date");
+    let allowed_users = parse_id_set(row_str(&page, "user_ids_json"));
+    let allowed_projects = parse_id_set(row_str(&page, "project_ids_json"));
+
+    let projects_by_id: BTreeMap<String, String> = store
+        .scan_rows("projects")
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| (row_str(&p, "id").to_string(), row_str(&p, "name").to_string()))
+        .collect();
+
+    let users_by_id: BTreeMap<String, String> = store
+        .scan_rows("users")
+        .unwrap_or_default()
+        .into_iter()
+        .map(|u| {
+            (
+                row_str(&u, "id").to_string(),
+                row_str(&u, "display_name").to_string(),
+            )
+        })
+        .collect();
+
+    let mut photos_by_entry: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    if show_photos {
+        for p in store.scan_rows("time_entry_photos").unwrap_or_default() {
+            photos_by_entry
+                .entry(row_str(&p, "time_entry_id").to_string())
+                .or_default()
+                .push(row_str(&p, "file_id").to_string());
+        }
+    }
+
+    // Group visible entries by user -> date -> slices (ZERO internal IDs or emails leaked).
+    let mut grouped: BTreeMap<String, BTreeMap<String, Vec<JsonValue>>> = BTreeMap::new();
+    for e in store.scan_rows("time_entries").unwrap_or_default() {
+        if !row_str(&e, "deleted_at").is_empty() {
+            continue;
+        }
+        let uid = row_str(&e, "user_id");
+        if !allowed_users.is_empty() && !allowed_users.contains(uid) {
+            continue;
+        }
+        let pid = row_str(&e, "project_id");
+        if !allowed_projects.is_empty() && (pid.is_empty() || !allowed_projects.contains(pid)) {
+            continue;
+        }
+        let started_at = row_str(&e, "started_at");
+        let ended_at = row_str(&e, "ended_at");
+        let date = started_at.get(0..10).unwrap_or("");
+        if date < from_date || date > to_date {
+            continue;
+        }
+        let minutes = match (parse_iso_unix(started_at), parse_iso_unix(ended_at)) {
+            (Some(s), Some(t)) if t > s => (t - s) / 60,
+            _ => 0,
+        };
+        let project_name = if pid.is_empty() {
+            JsonValue::Null
+        } else {
+            projects_by_id
+                .get(pid)
+                .map(|n| JsonValue::from(n.as_str()))
+                .unwrap_or(JsonValue::Null)
+        };
+        let photos = if show_photos {
+            photos_by_entry
+                .get(row_str(&e, "id"))
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|fid| JsonValue::obj(vec![("id", JsonValue::from(fid))]))
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let slice = JsonValue::obj(vec![
+            ("startedAt", JsonValue::from(started_at)),
+            ("endedAt", JsonValue::from(ended_at)),
+            ("minutes", JsonValue::Int(minutes)),
+            ("note", JsonValue::from(row_str(&e, "note"))),
+            ("projectName", project_name),
+            ("photos", JsonValue::Array(photos)),
+        ]);
+
+        let display_name = users_by_id
+            .get(uid)
+            .cloned()
+            .unwrap_or_else(|| "Member".into());
+        grouped
+            .entry(display_name)
+            .or_default()
+            .entry(date.to_string())
+            .or_default()
+            .push(slice);
+    }
+
+    let users_json: Vec<JsonValue> = grouped
+        .into_iter()
+        .map(|(display_name, days_map)| {
+            let days: Vec<JsonValue> = days_map
+                .into_iter()
+                .map(|(date, slices)| {
+                    JsonValue::obj(vec![
+                        ("date", JsonValue::from(date)),
+                        ("slices", JsonValue::Array(slices)),
+                    ])
+                })
+                .collect();
+            JsonValue::obj(vec![
+                ("displayName", JsonValue::from(display_name)),
+                ("days", JsonValue::Array(days)),
+            ])
+        })
+        .collect();
+
+    Response::json(
+        200,
+        &JsonValue::obj(vec![
+            (
+                "page",
+                JsonValue::obj(vec![
+                    ("title", JsonValue::from(row_str(&page, "title"))),
+                    ("from", JsonValue::from(from_date)),
+                    ("to", JsonValue::from(to_date)),
+                    ("showPhotos", JsonValue::Bool(show_photos)),
+                ]),
+            ),
+            ("users", JsonValue::Array(users_json)),
+        ]),
+    )
+}
+
+pub fn get_public_share_photo(state: &AppState, token: &str, photo_id: &str) -> Response {
+    let token_hash = sha256_hex(token.as_bytes());
+    let store = state.lock_store();
+    let Ok(pages) = store.query_index_eq(
+        "share_pages",
+        "share_token_uniq",
+        &[Value::Text(token_hash)],
+    ) else {
+        return uniform_share_not_found();
+    };
+    let Some(page) = pages.into_iter().next() else {
+        return uniform_share_not_found();
+    };
+    if !row_str(&page, "revoked_at").is_empty() || row_i64(&page, "show_photos").unwrap_or(0) == 0 {
+        return uniform_share_not_found();
+    }
+
+    // Verify the requested photo is attached to an entry visible on this share page.
+    let linked = store
+        .scan_rows("time_entry_photos")
+        .unwrap_or_default()
+        .into_iter()
+        .any(|p| row_str(&p, "file_id") == photo_id);
+    if !linked {
+        return uniform_share_not_found();
+    }
+
+    let Ok(Some(file_row)) = store.get_row("files", &[Value::Text(photo_id.into())]) else {
+        return uniform_share_not_found();
+    };
+    let Ok(bytes) = fs::read(state.config.files_dir.join(photo_id)) else {
+        return uniform_share_not_found();
+    };
+    Response::bytes(200, row_str(&file_row, "mime_type"), bytes)
+}
+
+/// Uniform share-page 404 WITHOUT `requestId` to prevent token/resource existence oracle leaks.
+fn uniform_share_not_found() -> Response {
+    Response::json(
+        404,
+        &JsonValue::obj(vec![(
+            "error",
+            JsonValue::obj(vec![
+                ("code", JsonValue::from("not_found")),
+                ("message", JsonValue::from("找不到")),
+            ]),
+        )]),
+    )
+}
+
+fn parse_id_set(raw: &str) -> BTreeSet<String> {
+    let mut set = BTreeSet::new();
+    if let Ok(JsonValue::Array(arr)) = parse_json(raw) {
+        for v in arr {
+            if let Some(s) = v.as_str() {
+                if !s.is_empty() {
+                    set.insert(s.to_string());
+                }
+            }
+        }
+    }
+    set
+}

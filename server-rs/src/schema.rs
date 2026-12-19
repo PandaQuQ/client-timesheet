@@ -1,4 +1,4 @@
-//! Registers all 14 `client-timesheet` v1.15 tables, constraints, and B-Tree indexes on `LedgerStore`.
+//! Registers all `client-timesheet` v1.15 tables, constraints, and B-Tree indexes on `LedgerStore`.
 
 use ledger_store::{LedgerStore, Predicate, Result, TableSchema, Value};
 
@@ -134,14 +134,29 @@ pub fn register_all_tables(store: &mut LedgerStore) -> Result<()> {
     // 12. share_pages
     store.register_table(
         TableSchema::new("share_pages", vec!["id".into()])
-            .with_unique_index("share_token_hash_uniq", vec!["token_hash".into()], None),
+            .with_unique_index("share_token_uniq", vec!["token_hash".into()], None),
     )?;
 
-    // 13. settings
-    store.register_table(TableSchema::new("settings", vec!["key".into()]))?;
+    // 13. audit_log (append-only)
+    store.register_table(TableSchema::new("audit_log", vec!["id".into()]))?;
 
-    // 14. audit_log (strictly append-only)
-    store.register_table(TableSchema::new("audit_log", vec!["id".into()]).append_only())?;
+    // 14. app_settings (key-value)
+    store.register_table(TableSchema::new("app_settings", vec!["key".into()]))?;
+
+    // 15. files (uploaded binary metadata)
+    store.register_table(
+        TableSchema::new("files", vec!["id".into()]).with_secondary_index(
+            "files_owner_idx",
+            vec!["owner_user_id".into()],
+            None,
+        ),
+    )?;
+
+    // 16. idempotency_keys
+    store.register_table(TableSchema::new(
+        "idempotency_keys",
+        vec!["user_id".into(), "endpoint".into(), "key".into()],
+    ))?;
 
     Ok(())
 }

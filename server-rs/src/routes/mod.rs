@@ -1,7 +1,12 @@
 //! Top-level HTTP router for `/api/*`, HTML entries with per-entry CSP, and static assets.
 
+pub mod admin;
 pub mod auth;
+pub mod files;
 pub mod me;
+pub mod projects;
+pub mod shares;
+pub mod work;
 
 use std::fs;
 
@@ -40,7 +45,10 @@ pub fn dispatch(state: &AppState, req: &Request) -> Response {
 }
 
 fn dispatch_api(state: &AppState, req: &Request) -> Result<Response, ApiError> {
-    match (req.method.as_str(), req.path.as_str()) {
+    let method = req.method.as_str();
+    let path = req.path.as_str();
+
+    match (method, path) {
         ("GET", "/api/config") => Ok(me::get_config(state)),
         ("GET", "/api/me") => me::get_me(state, req),
         ("PATCH", "/api/me/preferences") => me::patch_me_preferences(state, req),
@@ -52,13 +60,118 @@ fn dispatch_api(state: &AppState, req: &Request) -> Result<Response, ApiError> {
         ("POST", "/api/auth/totp/enroll") => auth::post_totp_enroll(state, req),
         ("POST", "/api/auth/totp/confirm") => auth::post_totp_confirm(state, req),
         ("POST", "/api/auth/totp/verify") => auth::post_totp_verify(state, req),
-        ("POST", "/api/auth/recovery-code/verify") => auth::post_recovery_verify(state, req),
-
-        // Guard precedence: protected routes must return 401 before 404/CSRF when unauthenticated.
-        (_, p) if p.starts_with("/api/admin/") => {
-            let _ = state.require_session(req, &["active"])?;
-            Err(ApiError::new("not_found"))
+        ("POST", "/api/auth/recovery-code/verify") | ("POST", "/api/auth/mfa/recovery") => {
+            auth::post_recovery_verify(state, req)
         }
-        _ => Err(ApiError::new("not_found")),
+
+        // Registration codes
+        ("POST", "/api/registration-codes") => admin::post_registration_code(state, req),
+        ("GET", "/api/registration-codes") => admin::get_registration_codes(state, req),
+
+        // Users
+        ("GET", "/api/users") => admin::get_users(state, req),
+
+        // Projects
+        ("POST", "/api/admin/projects") => projects::post_admin_project(state, req),
+        ("GET", "/api/projects") => projects::get_projects(state, req),
+
+        // Files
+        ("POST", "/api/files") => files::post_file(state, req),
+
+        // Time entries, reimbursements, change requests
+        ("POST", "/api/time-entries/manual") => work::post_manual_time_entry(state, req),
+        ("POST", "/api/reimbursements") => work::post_reimbursement(state, req),
+        ("POST", "/api/change-requests") => work::post_change_request(state, req),
+
+        // Share pages
+        ("POST", "/api/share-pages") => shares::post_share_page(state, req),
+
+        // Admin audit & settings
+        ("GET", "/api/admin/audit-log") => admin::get_audit_log(state, req),
+        ("GET", "/api/admin/settings") => admin::get_admin_settings(state, req),
+
+        _ => dispatch_dynamic(state, req, method, path),
     }
+}
+
+fn dispatch_dynamic(
+    state: &AppState,
+    req: &Request,
+    method: &str,
+    path: &str,
+) -> Result<Response, ApiError> {
+    // /api/registration-codes/:id/revoke & DELETE /api/registration-codes/:id
+    if let Some(rest) = path.strip_prefix("/api/registration-codes/") {
+        if let Some(id) = rest.strip_suffix("/revoke") {
+            if method == "POST" && !id.contains('/') {
+                return admin::post_revoke_registration_code(state, req, id);
+            }
+        } else if method == "DELETE" && !rest.contains('/') {
+            return admin::delete_registration_code(state, req, rest);
+        }
+    }
+
+    // /api/users/:id
+    if let Some(id) = path.strip_prefix("/api/users/") {
+        if !id.contains('/') {
+            return match method {
+                "PATCH" => admin::patch_user(state, req, id),
+                "DELETE" => admin::delete_user(state, req, id),
+                _ => Err(ApiError::new("not_found")),
+            };
+        }
+    }
+
+    // /api/admin/projects/:id/members
+    if let Some(rest) = path.strip_prefix("/api/admin/projects/") {
+        if let Some(id) = rest.strip_suffix("/members") {
+            if method == "PUT" && !id.contains('/') {
+                return projects::put_project_members(state, req, id);
+            }
+        }
+    }
+
+    // /api/files/:id
+    if let Some(id) = path.strip_prefix("/api/files/") {
+        if method == "GET" && !id.contains('/') {
+            return files::get_file(state, req, id);
+        }
+    }
+
+    // /api/admin/reimbursements/:id/decision
+    if let Some(rest) = path.strip_prefix("/api/admin/reimbursements/") {
+        if let Some(id) = rest.strip_suffix("/decision") {
+            if method == "POST" && !id.contains('/') {
+                return work::post_reimbursement_decision(state, req, id);
+            }
+        }
+    }
+
+    // /api/change-requests/:id/approve
+    if let Some(rest) = path.strip_prefix("/api/change-requests/") {
+        if let Some(id) = rest.strip_suffix("/approve") {
+            if method == "POST" && !id.contains('/') {
+                return work::post_approve_change_request(state, req, id);
+            }
+        }
+    }
+
+    // Public share routes: /api/share/:token and /api/share/:token/photos/:photoId
+    if let Some(rest) = path.strip_prefix("/api/share/") {
+        if method == "GET" {
+            if let Some((token, photo_id)) = rest.split_once("/photos/") {
+                if !token.contains('/') && !photo_id.contains('/') {
+                    return Ok(shares::get_public_share_photo(state, token, photo_id));
+                }
+            } else if !rest.contains('/') {
+                return Ok(shares::get_public_share(state, rest));
+            }
+        }
+    }
+
+    // Guard precedence: protected admin routes must return 401 before 404/CSRF when unauthenticated.
+    if path.starts_with("/api/admin/") {
+        let _ = state.require_session(req, &["active"])?;
+    }
+    Err(ApiError::new("not_found"))
 }

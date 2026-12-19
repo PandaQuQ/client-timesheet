@@ -1,0 +1,109 @@
+//! File upload (magic-byte validated) and authenticated download routes.
+
+use std::fs;
+
+use ledger_store::{Row, Value};
+
+use crate::crypto::{new_id, sha256_hex};
+use crate::error::ApiError;
+use crate::http::{parse_multipart_file, Request, Response};
+use crate::json::JsonValue;
+use crate::state::{row_str, AppState};
+use crate::time::now_iso;
+
+const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
+
+pub fn post_file(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let authed = state.require_session(req, &["active"])?;
+    let ct = req.header("content-type").unwrap_or("");
+    let (filename, bytes) =
+        parse_multipart_file(ct, &req.body).ok_or_else(|| ApiError::validation("file"))?;
+
+    if bytes.is_empty() {
+        return Err(ApiError::validation("file"));
+    }
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(ApiError::new("file_too_large"));
+    }
+
+    let mime = sniff_magic_mime(&bytes).ok_or_else(|| ApiError::new("unsupported_file_type"))?;
+
+    let uid = row_str(&authed.user, "id");
+    let idem_key = req.header("idempotency-key").map(str::trim).filter(|s| !s.is_empty());
+    let payload_hash = sha256_hex(&bytes);
+
+    let mut store = state.lock_store();
+    if let Some(key) = idem_key {
+        if let Some(replay) = state.check_idempotency(&store, uid, "POST /api/files", key, &payload_hash)? {
+            return Ok(replay);
+        }
+    }
+
+    let id = new_id();
+    let _ = fs::create_dir_all(&state.config.files_dir);
+    let dest = state.config.files_dir.join(&id);
+    fs::write(&dest, &bytes).map_err(|_| ApiError::new("internal_error"))?;
+
+    let mut row = Row::new();
+    row.insert("id".into(), Value::Text(id.clone()));
+    row.insert("owner_user_id".into(), Value::Text(uid.into()));
+    row.insert("filename".into(), Value::Text(filename));
+    row.insert("mime_type".into(), Value::Text(mime.into()));
+    row.insert("size_bytes".into(), Value::Int(bytes.len() as i64));
+    row.insert("created_at".into(), Value::Text(now_iso()));
+
+    {
+        let mut tx = store.begin_write();
+        tx.put_row("files", row)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+
+    let body = JsonValue::obj(vec![
+        ("id", JsonValue::from(id)),
+        ("mimeType", JsonValue::from(mime)),
+        ("sizeBytes", JsonValue::Int(bytes.len() as i64)),
+    ]);
+    if let Some(key) = idem_key {
+        state.save_idempotency(&mut store, (uid, "POST /api/files", key), &payload_hash, 201, &body);
+    }
+
+    Ok(Response::json(201, &body))
+}
+
+pub fn get_file(state: &AppState, req: &Request, id: &str) -> Result<Response, ApiError> {
+    let authed = state.require_session(req, &["active"])?;
+    let store = state.lock_store();
+    let row = store
+        .get_row("files", &[Value::Text(id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("not_found"))?;
+
+    let uid = row_str(&authed.user, "id");
+    let role = row_str(&authed.user, "role");
+    if role != "admin" && row_str(&row, "owner_user_id") != uid {
+        return Err(ApiError::new("not_found"));
+    }
+
+    let data = fs::read(state.config.files_dir.join(id))
+        .map_err(|_| ApiError::new("not_found"))?;
+    let mime = row_str(&row, "mime_type");
+    Ok(Response::bytes(200, mime, data))
+}
+
+pub fn sniff_magic_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 8 && bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some("image/png");
+    }
+    if bytes.len() >= 3 && bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("image/jpeg");
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.len() >= 5 && bytes.starts_with(b"%PDF-") {
+        return Some("application/pdf");
+    }
+    None
+}

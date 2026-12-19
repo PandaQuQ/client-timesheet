@@ -1,0 +1,495 @@
+//! Time entries (clock-in/out & manual), reimbursements, and change-request routes.
+
+use ledger_store::{Row, Value};
+
+use crate::crypto::{new_id, sha256_hex};
+use crate::error::ApiError;
+use crate::http::{Request, Response};
+use crate::json::{parse_json, JsonValue};
+use crate::state::{row_i64, row_str, AppState};
+use crate::time::{now_iso, parse_iso_unix};
+
+pub fn post_manual_time_entry(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let authed = state.require_session(req, &["active"])?;
+    let uid = row_str(&authed.user, "id");
+    let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
+    let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
+
+    let idem_key = req
+        .header("idempotency-key")
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let payload_hash = sha256_hex(&req.body);
+
+    let mut store = state.lock_store();
+    if let Some(key) = idem_key {
+        if let Some(replay) = state.check_idempotency(
+            &store,
+            uid,
+            "POST /api/time-entries/manual",
+            key,
+            &payload_hash,
+        )? {
+            return Ok(replay);
+        }
+    }
+
+    let started_at = json
+        .get("startedAt")
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| ApiError::validation("startedAt"))?;
+    let ended_at = json
+        .get("endedAt")
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| ApiError::validation("endedAt"))?;
+    let start_s = parse_iso_unix(started_at).ok_or_else(|| ApiError::validation("startedAt"))?;
+    let end_s = parse_iso_unix(ended_at).ok_or_else(|| ApiError::validation("endedAt"))?;
+    if end_s <= start_s {
+        return Err(ApiError::validation("endedAt"));
+    }
+
+    let note = json
+        .get("note")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("");
+    let project_id = json
+        .get("projectId")
+        .and_then(JsonValue::as_str)
+        .filter(|s| !s.is_empty());
+
+    if let Some(pid) = project_id {
+        let _proj = store
+            .get_row("projects", &[Value::Text(pid.into())])
+            .map_err(|_| ApiError::new("internal_error"))?
+            .ok_or_else(|| ApiError::new("not_found"))?;
+    }
+
+    let photo_ids: Vec<String> = match json.get("photoIds") {
+        Some(JsonValue::Array(arr)) => {
+            let mut v = Vec::with_capacity(arr.len());
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    if !s.is_empty() {
+                        v.push(s.to_string());
+                    }
+                }
+            }
+            v
+        }
+        _ => Vec::new(),
+    };
+
+    // Check overlap with existing entries for this user.
+    let existing = store
+        .scan_rows("time_entries")
+        .map_err(|_| ApiError::new("internal_error"))?;
+    for e in existing {
+        if row_str(&e, "user_id") != uid || !row_str(&e, "deleted_at").is_empty() {
+            continue;
+        }
+        let Some(es) = parse_iso_unix(row_str(&e, "started_at")) else {
+            continue;
+        };
+        let ee = parse_iso_unix(row_str(&e, "ended_at")).unwrap_or(i64::MAX);
+        if start_s < ee && end_s > es {
+            return Err(ApiError::new("entry_overlap"));
+        }
+    }
+
+    let id = new_id();
+    let now = now_iso();
+    let mut row = Row::new();
+    row.insert("id".into(), Value::Text(id.clone()));
+    row.insert("user_id".into(), Value::Text(uid.into()));
+    row.insert("started_at".into(), Value::Text(started_at.into()));
+    row.insert("ended_at".into(), Value::Text(ended_at.into()));
+    row.insert("note".into(), Value::Text(note.into()));
+    row.insert(
+        "project_id".into(),
+        project_id.map(|s| Value::Text(s.into())).unwrap_or(Value::Null),
+    );
+    row.insert("source".into(), Value::Text("manual".into()));
+    row.insert("deleted_at".into(), Value::Null);
+    row.insert("created_at".into(), Value::Text(now.clone()));
+    row.insert("updated_at".into(), Value::Text(now.clone()));
+
+    {
+        let mut tx = store.begin_write();
+        tx.put_row("time_entries", row.clone())
+            .map_err(|_| ApiError::new("internal_error"))?;
+        for pid in &photo_ids {
+            let mut pr = Row::new();
+            pr.insert("id".into(), Value::Text(new_id()));
+            pr.insert("time_entry_id".into(), Value::Text(id.clone()));
+            pr.insert("file_id".into(), Value::Text(pid.clone()));
+            pr.insert("created_at".into(), Value::Text(now.clone()));
+            tx.put_row("time_entry_photos", pr)
+                .map_err(|_| ApiError::new("internal_error"))?;
+        }
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+
+    state.append_audit(
+        &mut store,
+        Some(uid),
+        "time_entry.manual_created",
+        "time_entry",
+        &id,
+        JsonValue::obj(vec![("startedAt", JsonValue::from(started_at))]),
+    );
+
+    let body = JsonValue::obj(vec![("entry", entry_json(&row, &photo_ids))]);
+    if let Some(key) = idem_key {
+        state.save_idempotency(
+            &mut store,
+            (uid, "POST /api/time-entries/manual", key),
+            &payload_hash,
+            201,
+            &body,
+        );
+    }
+
+    Ok(Response::json(201, &body))
+}
+
+pub fn post_reimbursement(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let authed = state.require_session(req, &["active"])?;
+    let uid = row_str(&authed.user, "id");
+    let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
+    let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
+
+    let idem_key = req
+        .header("idempotency-key")
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let payload_hash = sha256_hex(&req.body);
+
+    let mut store = state.lock_store();
+    if let Some(key) = idem_key {
+        if let Some(replay) =
+            state.check_idempotency(&store, uid, "POST /api/reimbursements", key, &payload_hash)?
+        {
+            return Ok(replay);
+        }
+    }
+
+    let amount_minor = json
+        .get("amountMinor")
+        .and_then(JsonValue::as_i64)
+        .filter(|&v| v > 0)
+        .ok_or_else(|| ApiError::validation("amountMinor"))?;
+    let currency = json
+        .get("currency")
+        .and_then(JsonValue::as_str)
+        .filter(|s| s.len() == 3)
+        .unwrap_or("GBP");
+    let category = json
+        .get("category")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("other");
+    let description = json
+        .get("description")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("");
+    let incurred_on = json
+        .get("incurredOn")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("");
+    let receipt_file_id = json
+        .get("receiptFileId")
+        .and_then(JsonValue::as_str)
+        .filter(|s| !s.is_empty());
+
+    let id = new_id();
+    let now = now_iso();
+    let mut row = Row::new();
+    row.insert("id".into(), Value::Text(id.clone()));
+    row.insert("user_id".into(), Value::Text(uid.into()));
+    row.insert("amount_minor".into(), Value::Int(amount_minor));
+    row.insert("currency".into(), Value::Text(currency.into()));
+    row.insert("category".into(), Value::Text(category.into()));
+    row.insert("description".into(), Value::Text(description.into()));
+    row.insert("incurred_on".into(), Value::Text(incurred_on.into()));
+    row.insert(
+        "receipt_file_id".into(),
+        receipt_file_id
+            .map(|s| Value::Text(s.into()))
+            .unwrap_or(Value::Null),
+    );
+    row.insert("status".into(), Value::Text("pending".into()));
+    row.insert("decision_note".into(), Value::Null);
+    row.insert("created_at".into(), Value::Text(now.clone()));
+    row.insert("updated_at".into(), Value::Text(now));
+
+    {
+        let mut tx = store.begin_write();
+        tx.put_row("reimbursements", row.clone())
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+    state.append_audit(
+        &mut store,
+        Some(uid),
+        "reimbursement.created",
+        "reimbursement",
+        &id,
+        JsonValue::obj(vec![("amountMinor", JsonValue::Int(amount_minor))]),
+    );
+
+    let body = JsonValue::obj(vec![("reimbursement", reimbursement_json(&row))]);
+    if let Some(key) = idem_key {
+        state.save_idempotency(
+            &mut store,
+            (uid, "POST /api/reimbursements", key),
+            &payload_hash,
+            201,
+            &body,
+        );
+    }
+    Ok(Response::json(201, &body))
+}
+
+pub fn post_reimbursement_decision(
+    state: &AppState,
+    req: &Request,
+    id: &str,
+) -> Result<Response, ApiError> {
+    let authed = state.require_admin(req)?;
+    let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
+    let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
+
+    let decision = json
+        .get("decision")
+        .or_else(|| json.get("status"))
+        .and_then(JsonValue::as_str)
+        .ok_or_else(|| ApiError::validation("decision"))?;
+    let new_status = match decision {
+        "approve" | "approved" => "approved",
+        "reject" | "rejected" => "rejected",
+        _ => return Err(ApiError::validation("decision")),
+    };
+    let note = json
+        .get("note")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("");
+
+    let mut store = state.lock_store();
+    let mut row = store
+        .get_row("reimbursements", &[Value::Text(id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("not_found"))?;
+
+    row.insert("status".into(), Value::Text(new_status.into()));
+    row.insert("decision_note".into(), Value::Text(note.into()));
+    row.insert("updated_at".into(), Value::Text(now_iso()));
+    let updated = row.clone();
+
+    {
+        let mut tx = store.begin_write();
+        tx.put_row("reimbursements", row)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+    state.append_audit(
+        &mut store,
+        Some(row_str(&authed.user, "id")),
+        "reimbursement.decided",
+        "reimbursement",
+        id,
+        JsonValue::obj(vec![("status", JsonValue::from(new_status))]),
+    );
+
+    Ok(Response::json(
+        200,
+        &JsonValue::obj(vec![
+            ("id", JsonValue::from(id)),
+            ("status", JsonValue::from(new_status)),
+            ("reimbursement", reimbursement_json(&updated)),
+        ]),
+    ))
+}
+
+pub fn post_change_request(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let authed = state.require_session(req, &["active"])?;
+    let uid = row_str(&authed.user, "id");
+    let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
+    let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
+
+    let entry_id = json
+        .get("targetId").or_else(|| json.get("timeEntryId"))
+        .or_else(|| json.get("entryId"))
+        .and_then(JsonValue::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::validation("timeEntryId"))?;
+    let reason = json
+        .get("reason")
+        .and_then(JsonValue::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::validation("reason"))?;
+    let diff = json
+        .get("proposedDiff")
+        .cloned()
+        .unwrap_or_else(|| JsonValue::obj(vec![]));
+
+    let mut store = state.lock_store();
+    let _entry = store
+        .get_row("time_entries", &[Value::Text(entry_id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("not_found"))?;
+
+    let id = new_id();
+    let now = now_iso();
+    let mut row = Row::new();
+    row.insert("id".into(), Value::Text(id.clone()));
+    row.insert("time_entry_id".into(), Value::Text(entry_id.into()));
+    row.insert("requester_user_id".into(), Value::Text(uid.into()));
+    row.insert("reason".into(), Value::Text(reason.into()));
+    row.insert("proposed_diff_json".into(), Value::Text(diff.to_json_string()));
+    row.insert("status".into(), Value::Text("pending".into()));
+    row.insert("created_at".into(), Value::Text(now.clone()));
+    row.insert("updated_at".into(), Value::Text(now));
+
+    {
+        let mut tx = store.begin_write();
+        tx.put_row("change_requests", row.clone())
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+    state.append_audit(
+        &mut store,
+        Some(uid),
+        "change_request.created",
+        "change_request",
+        &id,
+        JsonValue::obj(vec![("timeEntryId", JsonValue::from(entry_id))]),
+    );
+
+    Ok(Response::json(
+        201,
+        &JsonValue::obj(vec![("changeRequest", change_request_json(&row))]),
+    ))
+}
+
+pub fn post_approve_change_request(
+    state: &AppState,
+    req: &Request,
+    id: &str,
+) -> Result<Response, ApiError> {
+    let authed = state.require_admin(req)?;
+    let mut store = state.lock_store();
+    let mut cr = store
+        .get_row("change_requests", &[Value::Text(id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("not_found"))?;
+
+    let entry_id = row_str(&cr, "time_entry_id").to_string();
+    let diff = parse_json(row_str(&cr, "proposed_diff_json")).unwrap_or(JsonValue::Null);
+
+    let mut entry = store
+        .get_row("time_entries", &[Value::Text(entry_id.clone())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("not_found"))?;
+
+    if let Some(note) = diff.get("note").and_then(JsonValue::as_str) {
+        entry.insert("note".into(), Value::Text(note.into()));
+    }
+    if let Some(s) = diff.get("startedAt").and_then(JsonValue::as_str) {
+        entry.insert("started_at".into(), Value::Text(s.into()));
+    }
+    if let Some(e) = diff.get("endedAt").and_then(JsonValue::as_str) {
+        entry.insert("ended_at".into(), Value::Text(e.into()));
+    }
+    let now = now_iso();
+    entry.insert("updated_at".into(), Value::Text(now.clone()));
+    cr.insert("status".into(), Value::Text("approved".into()));
+    cr.insert("updated_at".into(), Value::Text(now));
+    let updated_cr = cr.clone();
+
+    {
+        let mut tx = store.begin_write();
+        tx.put_row("time_entries", entry)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.put_row("change_requests", cr)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+    state.append_audit(
+        &mut store,
+        Some(row_str(&authed.user, "id")),
+        "change_request.approved",
+        "change_request",
+        id,
+        JsonValue::obj(vec![("timeEntryId", JsonValue::from(entry_id))]),
+    );
+
+    Ok(Response::json(
+        200,
+        &JsonValue::obj(vec![
+            ("status", JsonValue::from("approved")),
+            ("changeRequest", change_request_json(&updated_cr)),
+        ]),
+    ))
+}
+
+fn entry_json(row: &Row, photo_ids: &[String]) -> JsonValue {
+    let pid = row_str(row, "project_id");
+    JsonValue::obj(vec![
+        ("id", JsonValue::from(row_str(row, "id"))),
+        ("userId", JsonValue::from(row_str(row, "user_id"))),
+        ("startedAt", JsonValue::from(row_str(row, "started_at"))),
+        ("endedAt", JsonValue::from(row_str(row, "ended_at"))),
+        ("note", JsonValue::from(row_str(row, "note"))),
+        (
+            "projectId",
+            if pid.is_empty() {
+                JsonValue::Null
+            } else {
+                JsonValue::from(pid)
+            },
+        ),
+        (
+            "photoIds",
+            JsonValue::Array(photo_ids.iter().cloned().map(JsonValue::from).collect()),
+        ),
+    ])
+}
+
+fn reimbursement_json(row: &Row) -> JsonValue {
+    let receipt = row_str(row, "receipt_file_id");
+    JsonValue::obj(vec![
+        ("id", JsonValue::from(row_str(row, "id"))),
+        ("userId", JsonValue::from(row_str(row, "user_id"))),
+        (
+            "amountMinor",
+            JsonValue::Int(row_i64(row, "amount_minor").unwrap_or(0)),
+        ),
+        ("currency", JsonValue::from(row_str(row, "currency"))),
+        ("category", JsonValue::from(row_str(row, "category"))),
+        ("description", JsonValue::from(row_str(row, "description"))),
+        ("incurredOn", JsonValue::from(row_str(row, "incurred_on"))),
+        (
+            "receiptFileId",
+            if receipt.is_empty() {
+                JsonValue::Null
+            } else {
+                JsonValue::from(receipt)
+            },
+        ),
+        ("status", JsonValue::from(row_str(row, "status"))),
+    ])
+}
+
+fn change_request_json(row: &Row) -> JsonValue {
+    JsonValue::obj(vec![
+        ("id", JsonValue::from(row_str(row, "id"))),
+        ("timeEntryId", JsonValue::from(row_str(row, "time_entry_id"))),
+        ("reason", JsonValue::from(row_str(row, "reason"))),
+        ("status", JsonValue::from(row_str(row, "status"))),
+    ])
+}
