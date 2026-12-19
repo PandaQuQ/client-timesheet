@@ -18,6 +18,11 @@ export function tokenFromPath(pathname: string): string | null {
   }
 }
 
+/** Public photo URL for GET /api/share/:token/photos/:photoId (v1.12). */
+export function sharePhotoUrl(token: string, photoId: string): string {
+  return "/api/share/" + encodeURIComponent(token) + "/photos/" + encodeURIComponent(photoId);
+}
+
 function retryAfter(res: Response, body: unknown): number | undefined {
   const d = (body as { error?: { details?: { retryAfterSeconds?: unknown } } } | null)?.error?.details?.retryAfterSeconds;
   if (typeof d === "number" && Number.isInteger(d) && d >= 1) return d;

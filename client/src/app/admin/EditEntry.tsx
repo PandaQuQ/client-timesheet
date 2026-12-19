@@ -4,6 +4,7 @@ import { ApiError } from "../../api/errors";
 import { useCountdown } from "../../auth/countdown";
 import { Fld } from "../ChangeRequestSheet";
 import { APP_COPY, overlapText } from "../copy";
+import { PhotoGalleryCard } from "../PhotoProofs";
 import { serverNowMs, useEnv } from "../env";
 import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "../errors";
 import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, stampLabel, toIsoMinute, zonedToUtcMs } from "../time";
@@ -271,6 +272,8 @@ export function EditEntry({ userId, entryId, backHref, backLabel }: { userId: st
             </form>
           )}
         </div>
+        <div className="stack">
+        {entry.photos && entry.photos.length > 0 && <PhotoGalleryCard photos={entry.photos} showPrivacyHint={false} />}
         <div className="card">
           <div className="sec-head">
             <h2>{ADMIN_COPY.auditTitle}</h2>
@@ -286,6 +289,7 @@ export function EditEntry({ userId, entryId, backHref, backLabel }: { userId: st
             </ol>
           )}
           <p className="hintline">{auditTzLine(tz)}</p>
+        </div>
         </div>
       </div>
     </main>

@@ -59,6 +59,8 @@ export interface MockCode extends RegistrationCodeItem {
 
 export interface MockShare extends Omit<SharePageItem, "status"> {
   token: string;
+  showPhotos?: boolean;
+  legacyNoUrl?: boolean;
 }
 
 export interface MockState {
@@ -488,9 +490,13 @@ export function createMockBackend(opts: MockBackendOptions) {
   // ---- M4 share pages (contract v1.9 §6.1, §6.2) ----
   const shareStatus = (p: MockShare): SharePageStatus => (p.revokedAt ? "revoked" : p.expiresAt !== null && Date.parse(p.expiresAt) <= opts.now() ? "expired" : "active");
   const shareItem = (p: MockShare): SharePageItem => {
-    const { token: _token, ...rest } = p;
-    void _token;
-    return { ...rest, status: shareStatus(p) };
+    const { token, legacyNoUrl, ...rest } = p;
+    return {
+      ...rest,
+      shareUrl: legacyNoUrl ? null : MOCK_APP_ORIGIN + "/s/" + token,
+      showPhotos: Boolean(p.showPhotos),
+      status: shareStatus(p),
+    };
   };
   const isWholeMinuteFuture = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00Z$/.test(v) && Date.parse(v) > opts.now();
 
@@ -512,7 +518,14 @@ export function createMockBackend(opts: MockBackendOptions) {
           const sMs = Math.max(startMs, dayStart);
           const eMs = Math.min(endMs, dayEnd);
           const day = days.get(part.date) ?? { date: part.date, minutes: 0, slices: [] };
-          day.slices.push({ startedAt: toIsoMinute(sMs), endedAt: toIsoMinute(eMs), minutes: part.minutes, continuesFromPrev: startMs < sMs, continuesToNext: endMs > eMs });
+          day.slices.push({
+            startedAt: toIsoMinute(sMs),
+            endedAt: toIsoMinute(eMs),
+            minutes: part.minutes,
+            continuesFromPrev: startMs < sMs,
+            continuesToNext: endMs > eMs,
+            ...(p.showPhotos ? { photos: (e.photos ?? []).map((ph) => ({ id: ph.id, mime: ph.mime })) } : {}),
+          });
           day.minutes += part.minutes;
           days.set(part.date, day);
         }
@@ -524,7 +537,7 @@ export function createMockBackend(opts: MockBackendOptions) {
     p.accessCount += 1;
     p.lastAccessedAt = nowStamp();
     return {
-      page: { title: p.title, from: p.from, to: p.to, timezone: tz, generatedAt: nowMinute() },
+      page: { title: p.title, from: p.from, to: p.to, timezone: tz, generatedAt: nowMinute(), showPhotos: Boolean(p.showPhotos) },
       users,
       totals: {
         perUser: t.perUser.map((x) => ({ key: keyOf.get(x.userId) as string, totalMinutes: x.totalMinutes })),
@@ -544,7 +557,7 @@ export function createMockBackend(opts: MockBackendOptions) {
       return p;
     };
     if (method === "POST" && path === "/api/share-pages") {
-      const b = (body ?? {}) as { title?: unknown; userIds?: unknown; from?: unknown; to?: unknown; expiresAt?: unknown };
+      const b = (body ?? {}) as { title?: unknown; userIds?: unknown; from?: unknown; to?: unknown; expiresAt?: unknown; showPhotos?: unknown };
       const title = typeof b.title === "string" ? b.title.trim() : "";
       if ([...title].length < 1 || [...title].length > 80) throw new HttpError("validation_failed", { field: "title" });
       const ids = Array.isArray(b.userIds) && b.userIds.every((x) => typeof x === "string" && x) ? [...new Set(b.userIds as string[])] : null;
@@ -560,7 +573,8 @@ export function createMockBackend(opts: MockBackendOptions) {
       if (ids.some((id) => !state.users.some((u) => u.id === id))) throw new HttpError("not_found");
       const id = newId();
       const token = "mock" + id.slice(-6) + "TokenQ7mK2xV9dL4rTn8YbH3uZc0WfA6sPjE1oGi";
-      state.shares.unshift({ id, token, title, userIds: ids, from: b.from, to: b.to, expiresAt, revokedAt: null, revokedBy: null, createdBy: meId, createdAt: nowStamp(), lastAccessedAt: null, accessCount: 0 });
+      const showPhotos = b.showPhotos === undefined ? false : Boolean(b.showPhotos);
+      state.shares.unshift({ id, token, title, userIds: ids, from: b.from, to: b.to, expiresAt, showPhotos, revokedAt: null, revokedBy: null, createdBy: meId, createdAt: nowStamp(), lastAccessedAt: null, accessCount: 0 });
       audit("share.created" satisfies AuditAction, "share_page", id, null, { title, userIds: ids, from: b.from, to: b.to, expiresAt });
       return [201, { id, token, url: MOCK_APP_ORIGIN + "/s/" + token, expiresAt } satisfies CreateSharePageResponse];
     }
@@ -570,8 +584,8 @@ export function createMockBackend(opts: MockBackendOptions) {
     }
     if (method === "PATCH" && (m = /^\/api\/share-pages\/([^/]+)$/.exec(path))) {
       const p = find(m[1]);
-      const b = (body ?? {}) as { title?: unknown; expiresAt?: unknown };
-      if (b.title === undefined && b.expiresAt === undefined) throw new HttpError("validation_failed", { field: "body" });
+      const b = (body ?? {}) as { title?: unknown; expiresAt?: unknown; showPhotos?: unknown };
+      if (b.title === undefined && b.expiresAt === undefined && b.showPhotos === undefined) throw new HttpError("validation_failed", { field: "body" });
       if (b.title !== undefined) {
         const t = typeof b.title === "string" ? b.title.trim() : "";
         if ([...t].length < 1 || [...t].length > 80) throw new HttpError("validation_failed", { field: "title" });
@@ -581,7 +595,11 @@ export function createMockBackend(opts: MockBackendOptions) {
         if (b.expiresAt !== null && !isWholeMinuteFuture(b.expiresAt)) throw new HttpError("validation_failed", { field: "expiresAt" });
         p.expiresAt = b.expiresAt as string | null;
       }
-      audit("share.updated" satisfies AuditAction, "share_page", p.id, null, { title: p.title, expiresAt: p.expiresAt });
+      if (b.showPhotos !== undefined) {
+        if (typeof b.showPhotos !== "boolean") throw new HttpError("validation_failed", { field: "showPhotos" });
+        p.showPhotos = b.showPhotos;
+      }
+      audit("share.updated" satisfies AuditAction, "share_page", p.id, null, { title: p.title, expiresAt: p.expiresAt, showPhotos: p.showPhotos });
       return [200, shareItem(p)];
     }
     if (method === "POST" && (m = /^\/api\/share-pages\/([^/]+)\/revoke$/.exec(path))) {
@@ -656,7 +674,18 @@ export function createMockBackend(opts: MockBackendOptions) {
       return [200, res];
     }
 
-    if (method === "POST" && (path === "/api/clock/in" || path === "/api/clock/out")) {
+    const resolvePhotos = (photoIds: unknown, existingCount = 0) => {
+      if (photoIds === undefined) return [];
+      if (!Array.isArray(photoIds) || photoIds.length + existingCount > 3) throw new HttpError("validation_failed", { field: "photoIds" });
+      return photoIds.map((id) => {
+        if (typeof id !== "string" || !id) throw new HttpError("validation_failed", { field: "photoIds" });
+        const f = state.files.find((x) => x.id === id);
+        const mime = f && (f.mime === "image/jpeg" || f.mime === "image/png" || f.mime === "image/webp") ? f.mime : "image/png";
+        return { id, mime, sizeBytes: f?.sizeBytes ?? 1024 } as const;
+      });
+    };
+
+    if (method === "POST" && (path === "/api/clock/in" || path === "/api/clock/out" || path === "/api/time-entries/manual")) {
       const key = headers["idempotency-key"];
       // v1.4: missing or malformed (1-128 chars of [A-Za-z0-9_-]) -> 400 idempotency_key_required
       if (!key || !/^[A-Za-z0-9_-]{1,128}$/.test(key)) throw new HttpError("idempotency_key_required");
@@ -668,11 +697,26 @@ export function createMockBackend(opts: MockBackendOptions) {
         return [hit.status, hit.json];
       }
       const open = state.entries.find((e) => e.userId === meId && e.status === "open");
+      const nowMinMs = Math.floor(opts.now() / 60000) * 60000;
+      const lookbackMs = 30 * 86_400_000;
+      const maxDurMs = 24 * 3_600_000;
       let result: [number, ClockResponse];
       if (path === "/api/clock/in") {
         if (open) throw new HttpError("already_clocked_in", { entryId: open.id, startedAt: open.startedAt, serverNow: serverNowIso() });
-        const b = (body ?? {}) as { project?: string; note?: string };
-        const t = nowMinute();
+        const b = (body ?? {}) as { project?: string; note?: string; at?: string; photoIds?: unknown };
+        const t = b.at ?? nowMinute();
+        const tMs = Date.parse(t);
+        if (b.at !== undefined) {
+          if (!Number.isFinite(tMs)) throw new HttpError("validation_failed", { field: "at" });
+          if (tMs > nowMinMs) throw new HttpError("validation_failed", { field: "at", reason: "after_now" });
+          if (tMs < nowMinMs - lookbackMs) throw new HttpError("validation_failed", { field: "at", reason: "before_lookback" });
+        }
+        const conflict = state.entries.find(
+          (x) => x.userId === meId && x.status !== "void" && Date.parse(x.startedAt) < (x.endedAt ? Date.parse(x.endedAt) : Infinity) && (x.endedAt === null || Date.parse(x.endedAt) > tMs) && Date.parse(x.startedAt) <= tMs,
+        );
+        if (conflict) throw new HttpError("entry_overlap", { conflicting: { id: conflict.id, startedAt: conflict.startedAt, endedAt: conflict.endedAt } });
+        const photos = resolvePhotos(b.photoIds, 0);
+        const nowIso = nowMinute();
         const e: TimeEntry = {
           id: newId(),
           userId: meId,
@@ -684,25 +728,73 @@ export function createMockBackend(opts: MockBackendOptions) {
           status: "open",
           source: "clock",
           version: 1,
+          photos: [...photos],
           latestChangeRequest: null,
-          createdAt: t,
-          updatedAt: t,
+          createdAt: nowIso,
+          updatedAt: nowIso,
         };
         state.entries.push(e);
         result = [201, { entry: entryOut(e), serverNow: serverNowIso() }];
-      } else {
+      } else if (path === "/api/clock/out") {
         if (!open) throw new HttpError("not_clocked_in", { serverNow: serverNowIso() });
-        const end = nowMinute();
-        if (Date.parse(end) <= Date.parse(open.startedAt))
+        const b = (body ?? {}) as { note?: string; at?: string; photoIds?: unknown };
+        const end = b.at ?? nowMinute();
+        const endMs = Date.parse(end);
+        if (b.at !== undefined) {
+          if (!Number.isFinite(endMs)) throw new HttpError("validation_failed", { field: "at" });
+          if (endMs > nowMinMs) throw new HttpError("validation_failed", { field: "at", reason: "after_now" });
+          if (endMs < nowMinMs - lookbackMs) throw new HttpError("validation_failed", { field: "at", reason: "before_lookback" });
+        }
+        if (endMs <= Date.parse(open.startedAt))
           throw new HttpError("entry_too_short", { entryId: open.id, startedAt: open.startedAt, serverNow: serverNowIso() });
-        const b = (body ?? {}) as { note?: string };
+        if (b.at !== undefined && endMs - Date.parse(open.startedAt) > maxDurMs)
+          throw new HttpError("validation_failed", { field: "endedAt", reason: "too_long" });
+        const existingPhotos = open.photos ?? [];
+        const addedPhotos = resolvePhotos(b.photoIds, existingPhotos.length);
         open.endedAt = end;
-        open.durationMinutes = Math.round((Date.parse(end) - Date.parse(open.startedAt)) / 60000);
+        open.durationMinutes = Math.round((endMs - Date.parse(open.startedAt)) / 60000);
         open.status = "closed";
         if (!open.note && b.note) open.note = b.note;
+        if (addedPhotos.length > 0) open.photos = [...existingPhotos, ...addedPhotos];
         open.version += 1;
-        open.updatedAt = end;
+        open.updatedAt = nowMinute();
         result = [200, { entry: entryOut(open), serverNow: serverNowIso() }];
+      } else {
+        const b = (body ?? {}) as { startedAt?: string; endedAt?: string; note?: string; photoIds?: unknown };
+        const sMs = typeof b.startedAt === "string" ? Date.parse(b.startedAt) : NaN;
+        const eMs = typeof b.endedAt === "string" ? Date.parse(b.endedAt) : NaN;
+        if (!Number.isFinite(sMs)) throw new HttpError("validation_failed", { field: "startedAt" });
+        if (!Number.isFinite(eMs)) throw new HttpError("validation_failed", { field: "endedAt" });
+        if (sMs > nowMinMs) throw new HttpError("validation_failed", { field: "startedAt", reason: "after_now" });
+        if (eMs > nowMinMs) throw new HttpError("validation_failed", { field: "endedAt", reason: "after_now" });
+        if (sMs < nowMinMs - lookbackMs) throw new HttpError("validation_failed", { field: "startedAt", reason: "before_lookback" });
+        if (eMs < nowMinMs - lookbackMs) throw new HttpError("validation_failed", { field: "endedAt", reason: "before_lookback" });
+        if (eMs <= sMs) throw new HttpError("validation_failed", { field: "endedAt", reason: "before_start" });
+        if (eMs - sMs > maxDurMs) throw new HttpError("validation_failed", { field: "endedAt", reason: "too_long" });
+        const conflict = state.entries.find(
+          (x) => x.userId === meId && x.status !== "void" && Date.parse(x.startedAt) < eMs && (x.endedAt === null || Date.parse(x.endedAt) > sMs),
+        );
+        if (conflict) throw new HttpError("entry_overlap", { conflicting: { id: conflict.id, startedAt: conflict.startedAt, endedAt: conflict.endedAt } });
+        const photos = resolvePhotos(b.photoIds, 0);
+        const nowIso = nowMinute();
+        const e: TimeEntry = {
+          id: newId(),
+          userId: meId,
+          startedAt: b.startedAt!,
+          endedAt: b.endedAt!,
+          durationMinutes: Math.round((eMs - sMs) / 60000),
+          project: null,
+          note: b.note ?? null,
+          status: "closed",
+          source: "manual",
+          version: 1,
+          photos: [...photos],
+          latestChangeRequest: null,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        state.entries.push(e);
+        result = [201, { entry: entryOut(e), serverNow: serverNowIso() }];
       }
       idempotency.set(cacheKey, { body: raw, status: result[0], json: result[1] });
       return result;

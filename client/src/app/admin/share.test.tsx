@@ -31,8 +31,8 @@ test("26a: list rows show status, members, range, expiry and opens; revoked has 
   await screen.findByText("12 月第 2 周工时");
   const r = rows();
   assert.equal(r.length, 4);
-  assert.match(r[0].textContent!, /12 月第 2 周工时有效成员 B、成员 C、成员 D12-07 至 12-1301-12 11:40 前有效（伦敦时间）最近打开 12-13 09:12编辑撤销/);
-  assert.match(r[1].textContent!, /11 月工时有效.*永不过期最近打开 12-02 16:20编辑撤销/);
+  assert.match(r[0].textContent!, /12 月第 2 周工时有效成员 B、成员 C、成员 D12-07 至 12-1301-12 11:40 前有效（伦敦时间）最近打开 12-13 09:12复制链接打开预览编辑撤销/);
+  assert.match(r[1].textContent!, /11 月工时有效.*永不过期最近打开 12-02 16:20复制链接打开预览编辑撤销/);
   assert.match(r[2].textContent!, /10 月工时已过期.*11-30 11:40 已过期（伦敦时间）还没人打开过编辑$/);
   assert.match(r[3].textContent!, /9 月试用期工时已撤销.*成员 A 在 10-05 15:08 撤销（伦敦时间）最近打开 10-04 11:15$/);
   assert.ok(r[3].classList.contains("faded"));
@@ -67,7 +67,7 @@ const setField = (label: string, value: string) => fireEvent.change(within(dialo
 
 test("27a: members include disabled ones with a tag; defaults are the 30 day expiry", async () => {
   await openCreate(renderApp("m4-26a"));
-  assert.equal(within(dialog()).getAllByRole("checkbox").length, 5);
+  assert.equal(within(dialog()).getAllByRole("checkbox").length, 6);
   assert.ok(within(dialog()).getByRole("checkbox", { name: /成员 E已停用/ }));
   assert.equal(within(dialog()).getByRole("radio", { name: "30 天" }).getAttribute("aria-checked"), "true");
   assert.ok(within(dialog()).getByText("含首尾两天，按伦敦时间分天，最长 366 天。"));
@@ -110,7 +110,7 @@ test("27c / 27d: create sends trimmed title, de-duplicated userIds and no expire
   setField("从", "2026-12-14");
   setField("到", "2026-12-20");
   fireEvent.click(within(dialog()).getByRole("button", { name: "生成链接" }));
-  assert.ok(await screen.findByText("只显示这一次"));
+  assert.ok(await screen.findByText("链接已生成"));
   const made = t.backend.state.shares[0];
   assert.equal(made.title, "12 月第 3 周工时");
   assert.deepEqual(made.userIds, [U_B, U_C]);
@@ -135,7 +135,7 @@ test("27e: when copying fails the button stays and a line says so", async () => 
   setField("标题", "x");
   pick("成员 D");
   fireEvent.click(within(dialog()).getByRole("button", { name: "生成链接" }));
-  await screen.findByText("只显示这一次");
+  await screen.findByText("链接已生成");
   fireEvent.click(within(dialog()).getByRole("button", { name: "复制链接" }));
   assert.ok(await within(dialog()).findByText("没复制成功，请手动选中上面的链接复制。"));
   assert.ok(within(dialog()).getByRole("button", { name: "复制链接" }));
@@ -147,7 +147,7 @@ test("expiry choices: 永不过期 sends null, 7 days sends a whole-minute insta
   pick("成员 B");
   fireEvent.click(within(dialog()).getByRole("radio", { name: "永不过期" }));
   fireEvent.click(within(dialog()).getByRole("button", { name: "生成链接" }));
-  await screen.findByText("只显示这一次");
+  await screen.findByText("链接已生成");
   assert.equal(t.backend.state.shares[0].expiresAt, null);
   assert.ok(within(dialog()).getByText("永不过期", { selector: ".cd" }));
   fireEvent.click(within(dialog()).getByRole("button", { name: "完成" }));
@@ -158,7 +158,7 @@ test("expiry choices: 永不过期 sends null, 7 days sends a whole-minute insta
   pick("成员 B");
   fireEvent.click(within(dialog()).getByRole("radio", { name: "7 天" }));
   fireEvent.click(within(dialog()).getByRole("button", { name: "生成链接" }));
-  await screen.findByText("只显示这一次");
+  await screen.findByText("链接已生成");
   assert.equal(t.backend.state.shares[0].expiresAt, "2026-12-20T11:00:00Z");
 });
 
@@ -195,7 +195,7 @@ test("27f: edit changes title and expiry only; extending an expired page makes i
   assert.ok(!within(d).queryByLabelText("从"));
   assert.ok(within(d).getByText("现在是 11-30 11:40 已过期（伦敦时间）。"));
   fireEvent.change(within(d).getAllByLabelText("有效至")[0], { target: { value: "2027-02-01" } });
-  fireEvent.click(within(d).getByRole("button", { name: "保存" }));
+  fireEvent.click(within(d).getByRole("button", { name: "保存修改" }));
   await waitFor(() => assert.ok(!screen.queryByRole("dialog")));
   const page = t.backend.state.shares[2];
   assert.equal(page.expiresAt, "2027-02-01T11:40:00Z");
@@ -209,10 +209,10 @@ test("27f: 永不过期 clears the expiry; a past time is refused on the form", 
   fireEvent.click(within(rows()[0]).getByRole("button", { name: "编辑" }));
   let d = await screen.findByRole("dialog");
   fireEvent.change(within(d).getAllByLabelText("有效至")[0], { target: { value: "2026-12-01" } });
-  fireEvent.click(within(d).getByRole("button", { name: "保存" }));
+  fireEvent.click(within(d).getByRole("button", { name: "保存修改" }));
   assert.ok(await within(d).findByText("有效期要是将来的时间。"));
   fireEvent.click(within(d).getByRole("checkbox", { name: "永不过期" }));
-  fireEvent.click(within(d).getByRole("button", { name: "保存" }));
+  fireEvent.click(within(d).getByRole("button", { name: "保存修改" }));
   await waitFor(() => assert.ok(!screen.queryByRole("dialog")));
   assert.equal(t.backend.state.shares[0].expiresAt, null);
   d = undefined as never;

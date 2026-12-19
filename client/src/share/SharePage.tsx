@@ -2,13 +2,15 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import type { ShareResponse, ShareSlice, ShareUser } from "@shared/contract";
 import { dayLabel, fmtMinutes, mdLabel, rangeLabel, stampLabel } from "../app/time";
 import { tzDisplayName } from "../app/tz";
+import { PhotoLightbox, type LightboxItem } from "../components/PhotoLightbox";
 import { useSlidingIndicator } from "../components/useSlidingIndicator";
 import { LanguageSwitcher } from "../components/LanguageSwitcher";
 import { useLocalLocale } from "../locale";
-import { fetchShare, tokenFromPath, type ShareResult } from "./api";
-import { generatedLine, rateLimitedMinutes, rangeLine, SHARE_COPY as C, tzLine } from "./copy";
+import { fetchShare, sharePhotoUrl, tokenFromPath, type ShareResult } from "./api";
+import { generatedLine, rateLimitedMinutes, rangeLine, SHARE_COPY as C, sharePhotoCap, tzLine } from "./copy";
 
 type View = { kind: "loading" } | ShareResult;
+type PublicPhoto = { id: string; mime: "image/jpeg" | "image/png" | "image/webp" };
 
 function Frame({ children, narrow }: { children: React.ReactNode; narrow?: boolean }) {
   const [locale, chooseLocale] = useLocalLocale();
@@ -61,6 +63,52 @@ function ShareSkeleton() {
 
 const bar = (minutes: number, max: number): CSSProperties => ({ "--w": (max > 0 ? Math.round((minutes / max) * 100) : 0) + "%" } as CSSProperties);
 
+function collectPhotos(slices: readonly ShareSlice[]): PublicPhoto[] {
+  const seen = new Set<string>();
+  const out: PublicPhoto[] = [];
+  for (const s of slices) {
+    for (const p of s.photos ?? []) {
+      if (seen.has(p.id)) continue;
+      seen.add(p.id);
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+function SharePhotoStrip({
+  photos,
+  token,
+  onOpen,
+}: {
+  photos: readonly PublicPhoto[];
+  token: string;
+  onOpen(items: LightboxItem[], idx: number): void;
+}) {
+  if (photos.length === 0) return null;
+  const items: LightboxItem[] = photos.map((p, idx) => ({
+    id: p.id,
+    src: sharePhotoUrl(token, p.id),
+    label: `照片 ${idx + 1}`,
+  }));
+  return (
+    <div className="share-photos" aria-label="打卡照片凭证">
+      {items.map((item, idx) => (
+        <button
+          key={item.id}
+          type="button"
+          className="share-thumb"
+          aria-label={`查看照片 ${idx + 1}`}
+          onClick={() => onOpen(items, idx)}
+        >
+          <img src={item.src} alt={item.label} loading="lazy" />
+        </button>
+      ))}
+      <span className="share-photo-cap">{sharePhotoCap(photos.length)}</span>
+    </div>
+  );
+}
+
 function Header({ data }: { data: ShareResponse }) {
   const tz = data.page.timezone;
   const city = tzDisplayName(tz).city;
@@ -76,7 +124,15 @@ function Header({ data }: { data: ShareResponse }) {
   );
 }
 
-function Totals({ data }: { data: ShareResponse }) {
+function Totals({
+  data,
+  token,
+  onOpenPhotos,
+}: {
+  data: ShareResponse;
+  token: string;
+  onOpenPhotos(items: LightboxItem[], idx: number): void;
+}) {
   const { users, totals } = data;
   if (totals.grandTotalMinutes === 0)
     return (
@@ -90,6 +146,21 @@ function Totals({ data }: { data: ShareResponse }) {
   const names = new Map(users.map((u) => [u.key, u.displayName]));
   const max = Math.max(...totals.perUser.map((p) => p.totalMinutes), 0);
   const range = rangeLine(mdLabel(data.page.from), mdLabel(data.page.to));
+  const showPhotos = Boolean(data.page.showPhotos);
+
+  const photosByDate = new Map<string, PublicPhoto[]>();
+  if (showPhotos) {
+    for (const d of totals.days) {
+      const slices: ShareSlice[] = [];
+      for (const u of users) {
+        const ud = u.days.find((x) => x.date === d.date);
+        if (ud) slices.push(...ud.slices);
+      }
+      const list = collectPhotos(slices);
+      if (list.length > 0) photosByDate.set(d.date, list);
+    }
+  }
+
   return (
     <>
       <section className="card totals">
@@ -134,22 +205,46 @@ function Totals({ data }: { data: ShareResponse }) {
             <span className="hc">{C.sum}</span>
           </div>
           <ul className="dayrows">
-            {totals.days.map((d) => (
-              <li key={d.date} className={d.totalMinutes === 0 ? "dayrow zero" : "dayrow"}>
-                <span className="dd">{dayLabel(d.date)}</span>
-                <span className="ucs">
-                  {users.map((u) => {
-                    const m = d.byUser[u.key] ?? 0;
-                    return (
-                      <span key={u.key} className={m === 0 ? "uc z" : "uc"}>
-                        <span className="un">{names.get(u.key)}</span> <b>{m === 0 ? C.dash : fmtMinutes(m)}</b>
+            {totals.days.map((d) => {
+              const dayPhotos = showPhotos ? photosByDate.get(d.date) ?? [] : [];
+              if (dayPhotos.length > 0) {
+                return (
+                  <li key={d.date} className="day-block">
+                    <div className={d.totalMinutes === 0 ? "dayrow zero" : "dayrow"}>
+                      <span className="dd">{dayLabel(d.date)}</span>
+                      <span className="ucs">
+                        {users.map((u) => {
+                          const m = d.byUser[u.key] ?? 0;
+                          return (
+                            <span key={u.key} className={m === 0 ? "uc z" : "uc"}>
+                              <span className="un">{names.get(u.key)}</span> <b>{m === 0 ? C.dash : fmtMinutes(m)}</b>
+                            </span>
+                          );
+                        })}
                       </span>
-                    );
-                  })}
-                </span>
-                <span className="dt">{fmtMinutes(d.totalMinutes)}</span>
-              </li>
-            ))}
+                      <span className="dt">{fmtMinutes(d.totalMinutes)}</span>
+                    </div>
+                    <SharePhotoStrip photos={dayPhotos} token={token} onOpen={onOpenPhotos} />
+                  </li>
+                );
+              }
+              return (
+                <li key={d.date} className={d.totalMinutes === 0 ? "dayrow zero" : "dayrow"}>
+                  <span className="dd">{dayLabel(d.date)}</span>
+                  <span className="ucs">
+                    {users.map((u) => {
+                      const m = d.byUser[u.key] ?? 0;
+                      return (
+                        <span key={u.key} className={m === 0 ? "uc z" : "uc"}>
+                          <span className="un">{names.get(u.key)}</span> <b>{m === 0 ? C.dash : fmtMinutes(m)}</b>
+                        </span>
+                      );
+                    })}
+                  </span>
+                  <span className="dt">{fmtMinutes(d.totalMinutes)}</span>
+                </li>
+              );
+            })}
           </ul>
         </div>
       </section>
@@ -167,7 +262,19 @@ function sliceText(s: ShareSlice, tz: string) {
   );
 }
 
-function UserTab({ user, tz }: { user: ShareUser; tz: string }) {
+function UserTab({
+  user,
+  tz,
+  token,
+  showPhotos,
+  onOpenPhotos,
+}: {
+  user: ShareUser;
+  tz: string;
+  token: string;
+  showPhotos: boolean;
+  onOpenPhotos(items: LightboxItem[], idx: number): void;
+}) {
   if (user.days.length === 0 || user.totalMinutes === 0)
     return (
       <section className="card">
@@ -187,6 +294,7 @@ function UserTab({ user, tz }: { user: ShareUser; tz: string }) {
       <ul className="list">
         {user.days.map((d) => {
           const isLead = max > 0 && d.minutes === max;
+          const dayPhotos = showPhotos ? collectPhotos(d.slices) : [];
           return (
             <li key={d.date}>
               <div className="main">
@@ -196,6 +304,7 @@ function UserTab({ user, tz }: { user: ShareUser; tz: string }) {
                     <span key={i}>{sliceText(s, tz)}</span>
                   ))}
                 </span>
+                {dayPhotos.length > 0 && <SharePhotoStrip photos={dayPhotos} token={token} onOpen={onOpenPhotos} />}
               </div>
               <div className="end">
                 <span className="hours">{fmtMinutes(d.minutes)}</span>
@@ -234,11 +343,12 @@ function ShareTabs({ users, activeKey, onSelect }: { users: ShareUser[]; activeK
   );
 }
 
-/** Anonymous, read-only share page at /s/<token> (screens 30-33). */
+/** Anonymous, read-only share page at /s/<token> (screens 30-33 + v112-40a). */
 export function SharePage({ pathname = window.location.pathname, f }: { pathname?: string; f?: typeof fetch }) {
   const token = tokenFromPath(pathname);
   const [view, setView] = useState<View>(token ? { kind: "loading" } : { kind: "invalid" });
   const [tab, setTab] = useState<string>(() => window.location.hash.replace(/^#/, ""));
+  const [lightbox, setLightbox] = useState<{ items: LightboxItem[]; index: number } | null>(null);
 
   const load = useCallback(() => {
     if (!token) return;
@@ -263,13 +373,32 @@ export function SharePage({ pathname = window.location.pathname, f }: { pathname
 
   const data = view.data;
   const user = data.users.find((u) => u.key === tab);
+  const openPhotos = (items: LightboxItem[], index: number) => setLightbox({ items, index });
+
   return (
     <Frame>
       <Header data={data} />
       <ShareTabs users={data.users} activeKey={user ? user.key : ""} onSelect={setTab} />
       <div key={user ? user.key : "totals"} className="fade-in stack">
-        {user ? <UserTab user={user} tz={data.page.timezone} /> : <Totals data={data} />}
+        {user ? (
+          <UserTab
+            user={user}
+            tz={data.page.timezone}
+            token={token ?? ""}
+            showPhotos={Boolean(data.page.showPhotos)}
+            onOpenPhotos={openPhotos}
+          />
+        ) : (
+          <Totals data={data} token={token ?? ""} onOpenPhotos={openPhotos} />
+        )}
       </div>
+      {lightbox && (
+        <PhotoLightbox
+          items={lightbox.items}
+          initialIndex={lightbox.index}
+          onClose={() => setLightbox(null)}
+        />
+      )}
     </Frame>
   );
 }

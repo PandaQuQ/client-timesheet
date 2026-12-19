@@ -103,6 +103,41 @@ export const APP_COPY = {
   selfVoidClosedTitle: "撤销这条记录？",
   voidWindowExpired: "已超过 15 分钟，不能直接撤销。请点「申请修改」提交作废申请。",
   versionConflict: "这条记录刚刚被改动，已刷新。",
+
+  // v1.12: custom clock time, manual entry & optional photo proofs (38a-38c)
+  manualEntryBtn: "补记一段工时",
+  customTimeBtn: "自选时间",
+  manualSheetTitle: "补记工时",
+  customClockTitle: "自选时间打卡",
+  modeCustomClockIn: "自选时间上班",
+  modeCustomClockOut: "自选时间下班",
+  modeManualRange: "补记一段工时",
+  entryModeLabel: "录入方式",
+  startDate: "开始日期",
+  startTime: "开始时间",
+  endDate: "结束日期",
+  endTime: "结束时间",
+  estimatedDuration: "预计时长（允许跨天，单段最长 24 小时）",
+  manualRuleHint: "可补记近 30 天内的工时，不可选未来时间，不可与已有记录重叠。",
+  photoProofTitle: "照片凭证（可选，最多 3 张）",
+  addPhoto: "添加照片",
+  photoHint: "支持拍照或从相册选择 JPEG、PNG、WebP，不阻塞直接打卡。",
+  photoUploading: "上传中…",
+  photoTooMany: "单条记录最多上传 3 张照片。",
+  photoBadType: "仅支持 JPEG、PNG 或 WebP 格式的照片。",
+  photoTooLarge: "照片体积超过限制，请压缩或换一张后重试。",
+  photoUploadFailed: "照片上传失败，可重试或移除后先提交打卡。",
+  saveRecord: "保存记录",
+  recordSaved: "已保存工时记录。",
+  manualSourceMeta: "自选时间录入",
+  photoSectionTitle: "照片凭证",
+  photoPrivacyHint: "仅本人与管理员可见；默认不在对外展示页显示。",
+  noteSectionTitle: "备注",
+  futureTime: "不能选择未来时间，请调整到当前时间之前。",
+  endBeforeStartV112: "下班时间必须晚于上班时间。",
+  entryTooLong: "单段工时不能超过 24 小时，请拆分记录。",
+  beforeLookback: "仅支持补记近 30 天内的工时，更早记录请联系管理员修改。",
+  entryOverlap: "该时段与已有工时记录重叠，请检查起止时间。",
 } as const;
 
 /** "你在 12-12 18:40 撤回了这条记录的修改申请，记录保持原样。" (13f) */
@@ -176,4 +211,14 @@ export function selfVoidDeadlineLine(deadlineMs: number, tz: string): string {
 /** v1.10 (36b, PM ruling: keep 「，共 8h」): "09:00 至 17:00，共 8h，会被作废，不计入工时。撤销后不能恢复。" */
 export function selfVoidClosedBody(range: string, duration: string | null): string {
   return range + (duration ? "，共 " + duration : "") + "，会被作废，不计入工时。撤销后不能恢复。";
+}
+
+/** v1.12 (38c): "共 2 张，点击查看大图" */
+export function photoCountLine(count: number): string {
+  return "共 " + count + " 张，点击查看大图";
+}
+
+/** v1.12 (38c): "提交于 12-17 18:42" */
+export function submittedAtLine(stamp: string): string {
+  return "提交于 " + stamp;
 }

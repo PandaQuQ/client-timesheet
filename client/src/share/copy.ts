@@ -1,6 +1,5 @@
 /**
- * M4 share pages: copy. SPEC §5 text where SPEC has it; the rest follows the M4 wireframes (docs/wireframes/m4,
- * PR #55), whose added copy still waits for PM approval. No "·" separators.
+ * M4 + v1.12 share pages: copy. Zero "·" separators, zero "确定".
  */
 export const SHARE_COPY = {
   brand: "工时账本",
@@ -23,18 +22,21 @@ export const SHARE_COPY = {
   generic: "出了点问题，请稍后再试。",
   tabsLabel: "展示页标签",
   dash: "—",
-  // admin
+  // admin (M4 + v1.12)
   entry: "展示页",
   entryLine: "给甲方看的只读链接：新建、查看、撤销。",
   listTitle: "展示页",
   create: "新建展示页",
-  listLine: "链接只在新建时显示一次，丢了就撤销，再新建一个。",
+  listLine: "创建只读工时链接给外部查看，有效链接可随时复制或预览。",
   all: "全部",
   active: "有效",
   expired: "已过期",
   revoked: "已撤销",
+  withPhotosTag: "含照片",
   edit: "编辑",
   revoke: "撤销",
+  openPreview: "打开预览",
+  legacyLinkNote: "历史链接未留存原文，如需查看可新建",
   never: "永不过期",
   neverOpened: "还没人打开过",
   emptyList: "还没有展示页",
@@ -45,7 +47,7 @@ export const SHARE_COPY = {
   titleHint: "甲方打开页面时看到的标题。",
   titleInvalid: "标题去掉首尾空格后要有 1 到 80 个字。",
   members: "成员",
-  membersHint: "标签页按列表里的顺序排。新建后不能再改成员和日期，只能改标题和有效期。",
+  membersHint: "标签页按列表里的顺序排。新建后不能再改成员和日期，只能改标题、有效期和照片展示。",
   membersInvalid: "至少选 1 个成员，最多 200 个。",
   disabled: "已停用",
   from: "从",
@@ -58,9 +60,13 @@ export const SHARE_COPY = {
   expiryInvalid: "有效期要是将来的时间。",
   cancel: "取消",
   generate: "生成链接",
-  onlyOnce: "只显示这一次",
-  linkShownBody: "关掉后看不到完整的链接。现在复制，发给甲方。",
+  createdTitle: "链接已生成",
+  createdBody: "之后随时可以在展示页列表或编辑页复制链接或打开预览。",
   linkKind: "展示链接，只读",
+  shareLinkLabel: "展示页链接",
+  photoSectionLabel: "照片凭证",
+  showPhotosToggle: "展示打卡照片凭证",
+  showPhotosHint: "开启后，打开该链接的外部访客可见所选成员在时段内的打卡照片；撤销链接后照片立即失效。",
   copyLink: "复制链接",
   copied: "已复制",
   copyFailed: "没复制成功，请手动选中上面的链接复制。",
@@ -68,7 +74,7 @@ export const SHARE_COPY = {
   editTitle: "编辑展示页",
   until: "有效至",
   editHint: "要换成员或日期，就新建一个，再撤销这个。",
-  save: "保存",
+  save: "保存修改",
   revokeLine1: "撤销后这个链接马上打不开，已经发出去的也一样。",
   revokeLine2: "撤销不能恢复。要再给甲方看，就新建一个。",
   revokedNotice: "已撤销。这个链接现在打不开了。",
@@ -87,3 +93,4 @@ export const rangeLine = (from: string, to: string) => from + " 至 " + to;
 export const rangeHint = (city: string) => "含首尾两天，按" + city + "时间分天，最长 366 天。";
 export const nowValidLine = (line: string) => "现在是 " + line + "。";
 export const revokeTitle = (title: string) => "撤销 " + title + "？";
+export const sharePhotoCap = (count: number) => "打卡照片 " + count + " 张，点击查看大图";
