@@ -24,7 +24,17 @@ const deps: AppDeps = {
   origin: window.location.origin,
 };
 
+/** Registers the minimal install-only service worker (never caches /api/*). Skipped in tests and where unsupported. */
+function registerServiceWorker() {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+  if (import.meta.env.MODE === "test") return;
+  const go = () => void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+  if (document.readyState === "complete") go();
+  else window.addEventListener("load", go, { once: true });
+}
+
 async function boot() {
+  registerServiceWorker();
   // Screenshot build only (VITE_TIMESHEET_MOCK=1): an in-browser mock backend answers /api. The default build
   // replaces the flag with undefined, so this branch and the mock chunk are dropped (client/build.test.ts).
   if (import.meta.env.VITE_TIMESHEET_MOCK === "1") {

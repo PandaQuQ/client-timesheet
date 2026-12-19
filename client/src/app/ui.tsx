@@ -161,7 +161,7 @@ export function Loading({ variant = "list", delayMs = 200 }: { variant?: "clock"
  * Bottom sheet on phones (slides up + drag-down handle to dismiss), centred dialog on desktop (opacity + scale).
  * Locks background scroll while open, closes on Escape / scrim click / >96px drag down, and restores focus on close.
  */
-export function Sheet({ label, onClose, children }: { label: string; onClose(): void; children: ReactNode }) {
+export function Sheet({ label, onClose, children, dialogClassName }: { label: string; onClose(): void; children: ReactNode; dialogClassName?: string }) {
   const [open, setOpen] = useState(false);
   const layerRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -263,7 +263,7 @@ export function Sheet({ label, onClose, children }: { label: string; onClose(): 
   return (
     <div ref={layerRef} className={open ? "layer open" : "layer"}>
       <div ref={scrimRef} className="scrim" onClick={onClose} />
-      <div ref={dialogRef} className="dialog" role="dialog" aria-modal="true" aria-label={label}>
+      <div ref={dialogRef} className={dialogClassName ? "dialog " + dialogClassName : "dialog"} role="dialog" aria-modal="true" aria-label={label}>
         <div
           className="grab"
           data-testid="sheet-grab"

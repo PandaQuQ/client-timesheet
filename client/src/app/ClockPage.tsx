@@ -10,6 +10,7 @@ import { serverNowMs, serverToday, useEnv, useTick } from "./env";
 import { isRedirecting, pageErrorText } from "./errors";
 import { addDays, fmtHoursShort, fmtMinutes, hm, longDayLabel, rangeLabel, WEEK_CHARS, weekStart, zonedToUtcMs } from "./time";
 import { entryTag, LoadError, Loading, Notice, Sheet, Tag } from "./ui";
+import { InstallBanner } from "./PwaInstall";
 import { useChangePulse } from "./motion";
 
 type Data = { open: TimeEntry | null; today: TimeEntry[]; week: UserTotals | null; date: string };
@@ -222,6 +223,7 @@ export function ClockPage() {
         <h1>{title}</h1>
         <p className="lede">{longDayLabel(today)}</p>
       </div>
+      <InstallBanner />
       <div className="cols wide-l">
         <div className="stack">
           <section ref={heroRef} className="inv clock-hero">
