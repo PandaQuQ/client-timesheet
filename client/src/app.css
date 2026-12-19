@@ -1383,6 +1383,9 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
   .frow { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .flab { padding-top: 0; }
   .proj-v { font-size: 16px; }
+  /* Clocked-in current project: stack the lock hint under the name so it never collides at 390px. */
+  .proj-row.locked { grid-template-columns: minmax(0, 1fr); align-items: start; gap: 6px; }
+  .proj-row.locked .proj-lock { white-space: normal; }
 }
 
 /* ---------- v1.15: code cleanup & account soft-delete linkage ---------- */

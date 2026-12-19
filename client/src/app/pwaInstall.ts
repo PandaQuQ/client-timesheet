@@ -1,3 +1,4 @@
+import { parseAppDownloadUrl } from "../api/config";
 /**
  * PWA install prompt: platform detection, the optional v2.0 native-app download hook and the small shared store
  * behind the ClockPage banner (pwa-41a), the WebKit guide sheet (pwa-41b) and the AccountPage row (pwa-41c).
@@ -204,7 +205,7 @@ export function closeGuide(): void {
 
 /** v2.0: point Android / HarmonyOS at the native package. Empty string or null returns to the v1.x Web flow. */
 export function setAppDownloadUrl(url: string | null): void {
-  PWA_CONFIG.appDownloadUrl = url && url.trim() ? url.trim() : null;
+  PWA_CONFIG.appDownloadUrl = safeDownloadTarget(url);
   emit();
 }
 
@@ -247,4 +248,14 @@ export function resetPwaForTests(opts: { standalone?: boolean | null } = {}): vo
   state = { dismissed: false, nativeDeclined: false, installed: false, guide: null, standaloneOverride: opts.standalone ?? null };
   PWA_CONFIG.appDownloadUrl = null;
   snapshot = null;
+}
+
+/** Defence in depth: https URLs only (as GET /api/config), plus same-origin "/..." paths; anything else becomes null. */
+function safeDownloadTarget(url: string | null): string | null {
+  if (typeof url !== "string" || !url.trim()) return null;
+  const https = parseAppDownloadUrl(url);
+  if (https) return https;
+  const t = url.trim();
+  if (t.startsWith("/") && !t.startsWith("//") && !/[\s\\]/.test(t) && !/[\u0000-\u001f\u007f]/.test(t)) return t;
+  return null;
 }

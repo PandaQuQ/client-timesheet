@@ -61,3 +61,22 @@ export async function fetchAppDownloadUrl(reader: ConfigReader): Promise<string 
     return null;
   }
 }
+
+/**
+ * O(1) guard for link targets that come from the server (share page links): only absolute http(s) URLs without
+ * credentials, or same-origin paths starting with a single "/". Anything else (javascript:, vbscript:, data:,
+ * blob:, protocol-relative "//host") returns null so the caller can drop the link.
+ */
+export function safeLinkHref(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const s = raw.trim();
+  if (!s || /[\s\\]/.test(s) || /[\u0000-\u001f\u007f]/.test(s)) return null;
+  if (s.startsWith("/")) return s.startsWith("//") ? null : s;
+  try {
+    const u = new URL(s);
+    if ((u.protocol !== "https:" && u.protocol !== "http:") || u.username || u.password) return null;
+    return s;
+  } catch {
+    return null;
+  }
+}

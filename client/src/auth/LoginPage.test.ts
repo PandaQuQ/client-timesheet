@@ -491,3 +491,33 @@ test("recovery code: 401 invalid_mfa_code stays on the recovery form, shows 这�
   assert.equal(screen.queryByText("登录已过期，请重新登录。"), null);
   assert.equal((screen.getByLabelText("恢复码") as HTMLInputElement).value, "A7K2-9QXM", "the typed code stays so it can be corrected");
 });
+
+test("login: heading and subtitle follow the language switcher live (en-GB -> zh-HK -> hi -> zh-CN)", async () => {
+  const { LOCAL_LOCALE_KEY } = await import("../locale");
+  window.localStorage.setItem(LOCAL_LOCALE_KEY, "en-GB");
+  try {
+    const t = makeEnv();
+    await renderRecovered(t.env);
+    const lede = () => document.querySelector(".head .lede")?.textContent;
+    const heading = () => document.querySelector(".head h1")?.textContent;
+    assert.equal(heading(), "Sign in");
+    assert.equal(lede(), "Sign in with your email and password.");
+    const steps: [string, string, string][] = [
+      ["繁體中文", "登入", "使用電郵及密碼登入。"],
+      ["हिन्दी", "लॉग इन", "ईमेल और पासवर्ड से लॉग इन करें।"],
+      ["简体中文", "登录", "用邮箱和密码登录。"],
+    ];
+    for (const [option, title, sub] of steps) {
+      fireEvent.click(document.querySelector(".langbtn")!);
+      const item = Array.from(document.querySelectorAll('[role="menuitemradio"], [role="menuitem"]')).find((el) =>
+        (el.textContent ?? "").includes(option),
+      );
+      assert.ok(item, "language option " + option);
+      fireEvent.click(item!);
+      await waitFor(() => assert.equal(heading(), title));
+      assert.equal(lede(), sub, option + " subtitle");
+    }
+  } finally {
+    window.localStorage.removeItem(LOCAL_LOCALE_KEY);
+  }
+});

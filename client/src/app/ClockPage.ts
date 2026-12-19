@@ -395,7 +395,7 @@ export function ClockPage() {
                     if (open) {
                       return h(
                         "div",
-                        { class: "proj-row", "aria-label": APP_COPY.currentProject },
+                        { class: "proj-row locked", "aria-label": APP_COPY.currentProject },
                         h(
                           "div",
                           { class: "proj-main" },

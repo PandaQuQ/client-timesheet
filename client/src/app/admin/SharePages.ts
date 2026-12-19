@@ -2,6 +2,7 @@ import { computed, effect, For, h, onCleanup, Show, signal, type Child } from "s
 import type { CreateSharePageRequest, CreateSharePageResponse, IsoMinute, PatchSharePageRequest, Project, SharePageItem, SharePageStatus, UserSummary } from "@shared/contract";
 import { getActiveLocale } from "../../locale";
 import { ApiError } from "../../api/errors";
+import { safeLinkHref } from "../../api/config";
 import { serverNowMs, useEnv } from "../env";
 import { failedField, pageErrorText } from "../errors";
 import { hm, localDate, mdLabel, stampLabel, toIsoMinute, zonedToUtcMs } from "../time";
@@ -299,7 +300,7 @@ export function SharePagesPage(): Node {
                                       ShareCopyButton({ text: p.shareUrl!, variant: "ghost sm" }),
                                       h(
                                         "a",
-                                        { class: "btn ghost sm", href: p.shareUrl!, target: "_blank", rel: "noopener noreferrer" },
+                                        { class: "btn ghost sm", href: safeLinkHref(p.shareUrl), target: "_blank", rel: "noopener noreferrer" },
                                         ExtIcon(),
                                         () => C.openPreview,
                                       ),
@@ -567,7 +568,7 @@ function CreateShareSheet(props: { users: () => UserSummary[]; projects: () => P
             ShareCopyButton({ text: link }),
             h(
               "a",
-              { class: "btn ghost", href: link, target: "_blank", rel: "noopener noreferrer" },
+              { class: "btn ghost", href: safeLinkHref(link), target: "_blank", rel: "noopener noreferrer" },
               ExtIcon(),
               () => C.openPreview,
             ),

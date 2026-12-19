@@ -68,7 +68,9 @@ export function Head({ title, lede }: { title: MaybeFn<string>; lede?: MaybeFn<s
     lede !== undefined
       ? Show({
           when: () => resolve(lede),
-          children: (l) => h("p", { class: "lede" }, l),
+          // Re-read the lede inside the branch: Show keeps the branch while `when` stays truthy,
+          // so the captured `l` would freeze the language the page first rendered in.
+          children: () => h("p", { class: "lede" }, () => resolve(lede)),
         })
       : null,
   );
