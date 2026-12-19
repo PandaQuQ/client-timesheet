@@ -293,6 +293,8 @@ fn start(
         csrf_hmac_key: b"0123456789abcdef0123456789abcdef".to_vec(),
         turnstile_site_key: String::new(),
         app_download_url: None,
+        harmony_download_url: None,
+        ubuntu_download_url: None,
         data_dir: ledger_dir.to_path_buf(),
         files_dir,
         static_dir,

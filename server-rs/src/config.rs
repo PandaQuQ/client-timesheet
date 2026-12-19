@@ -23,6 +23,10 @@ pub struct AppConfig {
     pub webauthn_rp_id: String,
     pub webauthn_rp_name: String,
     pub app_download_url: Option<String>,
+    /// Signed HarmonyOS NEXT HAP download URL (HARMONY_DOWNLOAD_URL), contract v2.1.
+    pub harmony_download_url: Option<String>,
+    /// Ubuntu Touch .click package download URL (UBUNTU_DOWNLOAD_URL), contract v2.1.
+    pub ubuntu_download_url: Option<String>,
     pub data_dir: PathBuf,
     pub files_dir: PathBuf,
     pub static_dir: PathBuf,
@@ -128,6 +132,12 @@ impl AppConfig {
             webauthn_rp_id,
             webauthn_rp_name,
             app_download_url: parse_app_download_url(env::var("APP_DOWNLOAD_URL").ok().as_deref()),
+            harmony_download_url: parse_app_download_url(
+                env::var("HARMONY_DOWNLOAD_URL").ok().as_deref(),
+            ),
+            ubuntu_download_url: parse_app_download_url(
+                env::var("UBUNTU_DOWNLOAD_URL").ok().as_deref(),
+            ),
             data_dir,
             files_dir,
             static_dir,

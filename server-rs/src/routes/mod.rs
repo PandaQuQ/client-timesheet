@@ -51,6 +51,34 @@ pub fn dispatch(state: &AppState, req: &Request) -> Response {
     }
 }
 
+/// Install packages served as downloads: `.apk` (Android / HarmonyOS 4 and earlier),
+/// `.hap` (HarmonyOS NEXT) and `.click` (Ubuntu Touch). Returns a header-safe file name
+/// and the lower-cased extension; `None` for every other file.
+fn install_package_download_name(path: &std::path::Path) -> Option<(String, &'static str)> {
+    let ext = path.extension().and_then(|e| e.to_str())?.to_ascii_lowercase();
+    let kind = match ext.as_str() {
+        "apk" => "apk",
+        "hap" => "hap",
+        "click" => "click",
+        _ => return None,
+    };
+    let raw = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let mut name: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if name.is_empty() || name.starts_with('.') {
+        name = format!("download.{kind}");
+    }
+    Some((name, kind))
+}
+
 fn serve_static_asset(state: &AppState, req_path: &str) -> Response {
     let rel = req_path.trim_start_matches('/');
     if rel.is_empty()
@@ -96,8 +124,20 @@ fn serve_static_asset(state: &AppState, req_path: &str) -> Response {
     } else {
         "public, max-age=3600"
     };
+    let download_name = install_package_download_name(&resolved);
+    let content_type = match download_name.as_ref().map(|(_, kind)| *kind) {
+        Some("apk") => "application/vnd.android.package-archive",
+        Some(_) => "application/octet-stream",
+        None => content_type,
+    };
     let mut resp = Response::bytes(200, content_type, bytes)
         .with_header("Cache-Control", cache.to_string());
+    if let Some((name, _)) = download_name {
+        resp = resp.with_header(
+            "Content-Disposition",
+            format!("attachment; filename=\"{name}\""),
+        );
+    }
     for (k, v) in base_headers() {
         resp = resp.with_header(&k, v);
     }
