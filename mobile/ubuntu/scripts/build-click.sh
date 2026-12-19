@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Ubuntu Touch .click package for the UKSEV Timesheet web app.
+# Build the Ubuntu Touch .click package for the MKPM 账本 web app.
 # The package is unsigned. Output: <out-dir>/uksev-timesheet-<version>.click and its .sha256.
 set -euo pipefail
 
