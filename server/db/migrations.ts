@@ -6,6 +6,8 @@ export interface Migration {
   version: number;
   name: string;
   sql: string;
+  /** Runs PRAGMA foreign_keys = OFF outside the tx and enforces PRAGMA foreign_key_check before commit. */
+  disableForeignKeys?: boolean;
 }
 
 export const MIGRATIONS: Migration[] = [
@@ -353,6 +355,39 @@ CREATE TABLE share_page_projects (
   sort_order INTEGER NOT NULL,
   PRIMARY KEY (share_page_id, project_id)
 );
+`,
+  },
+  {
+    version: 7,
+    name: "v115_users_soft_delete",
+    disableForeignKeys: true,
+    sql: `
+CREATE TABLE users_new (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL COLLATE NOCASE,
+  display_name TEXT NOT NULL,
+  display_name_norm TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('admin','employee')),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled','deleted')),
+  password_hash TEXT NOT NULL,
+  timezone TEXT NOT NULL DEFAULT 'Europe/London',
+  mfa_required INTEGER NOT NULL CHECK (mfa_required IN (0,1)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  created_via_code_id TEXT REFERENCES registration_codes(id),
+  session_timeout_hours INTEGER NULL CHECK (session_timeout_hours IS NULL OR (session_timeout_hours >= 1 AND session_timeout_hours <= 720)),
+  locale TEXT NOT NULL DEFAULT 'auto' CHECK (locale IN ('auto', 'zh-CN', 'zh-HK', 'en-GB', 'hi')),
+  deleted_at TEXT NULL,
+  CHECK (role <> 'admin' OR mfa_required = 1)
+);
+INSERT INTO users_new(id, email, display_name, display_name_norm, role, status, password_hash, timezone, mfa_required, created_at, updated_at, created_via_code_id, session_timeout_hours, locale, deleted_at)
+SELECT id, email, display_name, display_name_norm, role, status, password_hash, timezone, mfa_required, created_at, updated_at, created_via_code_id, session_timeout_hours, locale, NULL FROM users;
+DROP TABLE users;
+ALTER TABLE users_new RENAME TO users;
+CREATE INDEX users_role_status ON users(role, status);
+CREATE INDEX users_created ON users(created_at, id);
+CREATE UNIQUE INDEX users_email_live ON users(email COLLATE NOCASE) WHERE status <> 'deleted';
+CREATE UNIQUE INDEX users_display_name_norm_live ON users(display_name_norm) WHERE status <> 'deleted';
 `,
   },
 ];

@@ -37,7 +37,7 @@ test("admin-only endpoints, GET /api/users included, answer 404 to employees", (
     assert.equal(next.body.items.length, 1);
     assert.equal(next.body.nextCursor, null);
     assert.notEqual(next.body.items[0].id, all.body.items[0].id);
-    assert.deepEqual(Object.keys(all.body.items[0]).sort(), ["createdAt", "displayName", "email", "hasOpenEntry", "id", "mfaEnrolled", "role", "status"]);
+    assert.deepEqual(Object.keys(all.body.items[0]).sort(), ["createdAt", "deletedAt", "displayName", "email", "hasOpenEntry", "id", "mfaEnrolled", "role", "status"]);
     assert.equal((await admin.client.get("/api/users?limit=0")).body.error.code, "validation_failed");
     assert.equal((await admin.client.get("/api/users?bogus=1")).body.error.code, "validation_failed");
   }));
@@ -110,7 +110,7 @@ test("registration codes: list without secrets, filter by status, revoke 204 the
     const used = await c.get("/api/registration-codes?status=used");
     assert.equal(used.body.items.length, 1, "the bootstrap code");
     assert.equal(used.body.items[0].createdBy, null);
-    assert.deepEqual(Object.keys(used.body.items[0]).sort(), ["createdAt", "createdBy", "expiresAt", "id", "kind", "note", "presetDisplayName", "presetRole", "revokedAt", "revokedBy", "status", "targetUserId", "usedAt", "usedBy"]);
+    assert.deepEqual(Object.keys(used.body.items[0]).sort(), ["createdAt", "createdBy", "expiresAt", "id", "kind", "note", "presetDisplayName", "presetRole", "revokedAt", "revokedBy", "status", "targetUserDisplayName", "targetUserId", "targetUserStatus", "usedAt", "usedBy", "usedByDisplayName", "usedByStatus"]);
     assert.equal((await new Client(h).post("/api/auth/register/check", { code: a.body.code, turnstileToken: "t" })).body.error.code, "invalid_code", "expired");
   }));
 

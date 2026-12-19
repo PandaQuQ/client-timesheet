@@ -21,6 +21,7 @@ export interface UserRow {
   created_via_code_id: string | null;
   session_timeout_hours: number | null;
   locale: UserLocale;
+  deleted_at: string | null;
 }
 
 /** display_name_norm = NFKC(trim(name)).toLowerCase(), computed in the app (contract 1.1 v1.2), never SQLite lower(). */
@@ -37,9 +38,9 @@ export function cleanDisplayName(name: string, field = "displayName"): string {
   return t;
 }
 
-/** Unique among ALL users, disabled ones included (contract 1.1 v1.1). */
+/** Unique among all non-deleted users, disabled ones included (contract v1.15). */
 export function displayNameTaken(db: Db, name: string, exceptUserId?: string): boolean {
-  const row = get<{ id: string }>(db, "SELECT id FROM users WHERE display_name_norm = ?", normalizeDisplayName(name));
+  const row = get<{ id: string }>(db, "SELECT id FROM users WHERE display_name_norm = ? AND status <> 'deleted'", normalizeDisplayName(name));
   return !!row && row.id !== exceptUserId;
 }
 
@@ -47,8 +48,9 @@ export function findUserById(db: Db, id: string): UserRow | undefined {
   return get<UserRow>(db, "SELECT * FROM users WHERE id = ?", id);
 }
 
+/** Live (non-deleted) user with this email (contract v1.15). */
 export function findUserByEmail(db: Db, email: string): UserRow | undefined {
-  return get<UserRow>(db, "SELECT * FROM users WHERE email = ?", email);
+  return get<UserRow>(db, "SELECT * FROM users WHERE email = ? AND status <> 'deleted'", email);
 }
 
 export interface NewUser {
@@ -102,7 +104,7 @@ export function toUserPreferences(u: UserRow): UserPreferences {
 }
 
 export function toUserSummary(u: UserRow, mfaEnrolled: boolean, hasOpenEntry: boolean): UserSummary {
-  return { id: u.id, email: u.email, displayName: u.display_name, role: u.role, status: u.status, mfaEnrolled, createdAt: u.created_at, hasOpenEntry };
+  return { id: u.id, email: u.email, displayName: u.display_name, role: u.role, status: u.status, mfaEnrolled, createdAt: u.created_at, hasOpenEntry, deletedAt: u.deleted_at };
 }
 
 /** Contract 5.2 v1.7 (B5): true when the user has an open clock-in (time_entries.status = 'open'). */
