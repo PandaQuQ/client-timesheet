@@ -61,7 +61,7 @@ test("v111-37a: five native-name language chips, 自动 selected by default, aut
   await screen.findByRole("heading", { name: "个人账号" });
   const group = screen.getByRole("radiogroup", { name: "界面语言" });
   const chips = within(group).getAllByRole("radio");
-  assert.deepEqual(chips.map((c) => c.textContent), ["自动", "简体中文", "繁體中文", "English", "हिन्दी"]);
+  assert.deepEqual(chips.map((c) => c.textContent), ["自动", "简体中文", "繁體中文", "English", "हिन्दी", "اردو"]);
   assert.equal(chips[0].getAttribute("aria-checked"), "true");
   assert.equal(chips[2].getAttribute("lang"), "zh-HK");
   assert.equal(chips[4].getAttribute("lang"), "hi");

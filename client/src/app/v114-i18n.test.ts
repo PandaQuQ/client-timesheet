@@ -62,7 +62,7 @@ test("v1.14 dictionaries: 100% key parity across zh-CN, zh-HK, en-GB, hi with no
     }
   }
   assert.ok(total > 500, "dictionaries cover the whole site, got " + total);
-  assert.equal(Object.keys(AUDIT_ACTION_LABELS_BY_LOCALE["zh-CN"]).length, 55);
+  assert.equal(Object.keys(AUDIT_ACTION_LABELS_BY_LOCALE["zh-CN"]).length, 59);
 });
 
 test("v1.14 dictionaries: no middle dot, no 确定, no 二步, and zh-HK never says 二步", () => {
