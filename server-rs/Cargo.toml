@@ -1,0 +1,8 @@
+[package]
+name = "timesheet-server"
+version = "0.1.0"
+edition = "2021"
+description = "v2.0 Rust single-binary HTTP backend for client-timesheet backed by ledger-store"
+
+[dependencies]
+ledger-store = { git = "https://github.com/PandaQuQ/ledger-store.git", rev = "a2a34ee" }

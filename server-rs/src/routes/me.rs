@@ -1,0 +1,179 @@
+//! `/api/config`, `/api/me`, and `/api/me/preferences` routes.
+
+use ledger_store::Value;
+
+use crate::crypto::csrf_token_for;
+use crate::error::ApiError;
+use crate::http::{Request, Response};
+use crate::json::{parse_json, JsonValue};
+use crate::state::{
+    row_i64, row_str, session_ttl_secs, to_preferences_json, to_session_user_json,
+    user_mfa_methods, AppState,
+};
+use crate::time::{now_iso, now_unix_secs};
+
+const ALLOWED_LOCALES: &[&str] = &["zh-CN", "zh-HK", "en-GB", "hi"];
+
+pub fn get_config(state: &AppState) -> Response {
+    Response::json(
+        200,
+        &JsonValue::obj(vec![
+            ("turnstileSiteKey", JsonValue::from(state.config.turnstile_site_key.clone())),
+            ("appName", JsonValue::from(state.config.app_name.clone())),
+        ]),
+    )
+}
+
+pub fn get_me(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let authed = state.require_session(req, &["active"])?;
+    let store = state.store.lock().unwrap();
+    let uid = row_str(&authed.user, "id");
+    let (enrolled, methods) = user_mfa_methods(&store, uid);
+    let required = row_i64(&authed.user, "mfa_required").unwrap_or(0) == 1;
+    let has_clocked_in = store
+        .scan_index_range(
+            "time_entries",
+            "time_entries_user_start",
+            &[Value::Text(uid.to_string()), Value::Text(String::new())],
+            &[Value::Text(uid.to_string()), Value::Text("\u{10ffff}".into())],
+        )
+        .map(|v| !v.is_empty())
+        .unwrap_or(false);
+    let tz = store
+        .get_row("settings", &[Value::Text("ledger_timezone".into())])
+        .ok()
+        .flatten()
+        .map(|r| row_str(&r, "value").to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Europe/London".into());
+
+    let body = JsonValue::obj(vec![
+        ("user", to_session_user_json(&authed.user)),
+        (
+            "csrfToken",
+            JsonValue::from(csrf_token_for(
+                &state.config.csrf_hmac_key,
+                &authed.session_id_hash,
+            )),
+        ),
+        (
+            "mfa",
+            JsonValue::obj(vec![
+                ("required", JsonValue::Bool(required)),
+                ("enrolled", JsonValue::Bool(enrolled)),
+                ("methods", JsonValue::Array(methods)),
+            ]),
+        ),
+        (
+            "onboarding",
+            JsonValue::obj(vec![
+                ("mfaDone", JsonValue::Bool(enrolled || !required)),
+                ("hasClockedIn", JsonValue::Bool(has_clocked_in)),
+            ]),
+        ),
+        ("ledgerTimezone", JsonValue::from(tz)),
+        ("preferences", to_preferences_json(&authed.user)),
+    ]);
+    Ok(Response::json(200, &body))
+}
+
+pub fn patch_me_preferences(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let authed = state.require_session(req, &["active"])?;
+    let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
+    let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
+    let obj = json.as_object().ok_or_else(|| ApiError::validation("body"))?;
+
+    let timeout_field = obj.get("sessionTimeoutHours");
+    let locale_field = obj.get("locale");
+    if timeout_field.is_none() && locale_field.is_none() {
+        return Err(ApiError::validation("body"));
+    }
+
+    let mut next_user = authed.user.clone();
+    let mut timeout_changed = false;
+    let mut locale_changed = false;
+
+    if let Some(v) = timeout_field {
+        let next_val = if v.is_null() {
+            Value::Null
+        } else if let Some(h) = v.as_i64() {
+            if !(1..=720).contains(&h) {
+                return Err(ApiError::validation("sessionTimeoutHours"));
+            }
+            Value::Int(h)
+        } else {
+            return Err(ApiError::validation("sessionTimeoutHours"));
+        };
+        if next_user.get("session_timeout_hours") != Some(&next_val) {
+            next_user.insert("session_timeout_hours".into(), next_val);
+            timeout_changed = true;
+        }
+    }
+
+    if let Some(v) = locale_field {
+        let loc = v
+            .as_str()
+            .filter(|s| ALLOWED_LOCALES.contains(s))
+            .ok_or_else(|| ApiError::validation("locale"))?;
+        let next_val = Value::Text(loc.to_string());
+        if next_user.get("locale") != Some(&next_val) {
+            next_user.insert("locale".into(), next_val);
+            locale_changed = true;
+        }
+    }
+
+    if timeout_changed || locale_changed {
+        let mut store = state.store.lock().unwrap();
+        let uid = row_str(&next_user, "id").to_string();
+        next_user.insert("updated_at".into(), Value::Text(now_iso()));
+        let sessions = if timeout_changed {
+            store
+                .query_index_eq("sessions", "sessions_user_idx", &[Value::Text(uid.clone())])
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+
+        let mut tx = store.begin_write();
+        tx.put_row("users", next_user.clone())
+            .map_err(|_| ApiError::new("internal_error"))?;
+        if timeout_changed {
+            let now = now_unix_secs();
+            let ttl = session_ttl_secs(&next_user, "active");
+            for mut s in sessions {
+                if row_str(&s, "state") == "active" {
+                    let created = row_i64(&s, "created_at").unwrap_or(now);
+                    s.insert("expires_at".into(), Value::Int(created + ttl));
+                    let _ = tx.put_row("sessions", s);
+                }
+            }
+        }
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+
+        if timeout_changed {
+            state.append_audit(
+                &mut store,
+                Some(&uid),
+                "user.session_timeout_changed",
+                "user",
+                &uid,
+                to_preferences_json(&next_user),
+            );
+        }
+        if locale_changed {
+            state.append_audit(
+                &mut store,
+                Some(&uid),
+                "user.locale_changed",
+                "user",
+                &uid,
+                to_preferences_json(&next_user),
+            );
+        }
+    }
+
+    Ok(Response::json(
+        200,
+        &JsonValue::obj(vec![("preferences", to_preferences_json(&next_user))]),
+    ))
+}
