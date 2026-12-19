@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -136,6 +137,58 @@ jobs:
           DOCKER_BUILDKIT: "1"
         run: |
           if [ -f Dockerfile ]; then docker build --no-cache --ssh signal_dom="$HOME/.ssh/signal_dom_ro" -t client-timesheet:ci .; else echo "No Dockerfile yet; skipping image build."; fi
+
+  docker-rs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare read-only SSH keys for private deps
+        env:
+          LEDGER_STORE_DEPLOY_KEY: ${{ secrets.LEDGER_STORE_DEPLOY_KEY }}
+          SIGNAL_DOM_DEPLOY_KEY: ${{ secrets.SIGNAL_DOM_DEPLOY_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$LEDGER_STORE_DEPLOY_KEY" > ~/.ssh/ledger_store_ro
+          printf '%s\n' "$SIGNAL_DOM_DEPLOY_KEY" > ~/.ssh/signal_dom_ro
+          chmod 600 ~/.ssh/ledger_store_ro ~/.ssh/signal_dom_ro
+      - name: Build v2.0 server-rs single-container image
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: |
+          docker build             --ssh ledger_store="$HOME/.ssh/ledger_store_ro"             --ssh signal_dom="$HOME/.ssh/signal_dom_ro"             -f server-rs/Dockerfile             -t "client-timesheet-rs:${GITHUB_SHA::8}"             .
+      - name: Smoke-test v2.0 container startup and endpoints
+        run: |
+          set -euo pipefail
+          CID=$(docker run -d --rm             -p 127.0.0.1:18787:8787             -e APP_ORIGIN=https://log.uksev.co.uk             -e CSRF_HMAC_KEY=ci-smoke-csrf-key-32-bytes-minimum!!             "client-timesheet-rs:${GITHUB_SHA::8}")
+          trap 'docker logs "$CID" || true; docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:18787/api/config >/tmp/cfg.json; then
+              break
+            fi
+            sleep 0.5
+          done
+          grep -q '"appName"' /tmp/cfg.json
+          curl -fsS http://127.0.0.1:18787/ | grep -qi '<!doctype html>'
+          docker exec "$CID" curl -fsS http://127.0.0.1:8787/api/config >/dev/null
+          echo "docker-rs smoke test passed: $(cat /tmp/cfg.json)"
+      - name: Export loadable image tarball for keyless lab deploy
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: |
+          mkdir -p dist-image
+          TAG="${GITHUB_SHA::8}"
+          docker save "client-timesheet-rs:${TAG}" | gzip -6 > "dist-image/client-timesheet-rs-${TAG}.tar.gz"
+          (cd dist-image && sha256sum "client-timesheet-rs-${TAG}.tar.gz" > "client-timesheet-rs-${TAG}.tar.gz.sha256")
+          ls -lh dist-image/
+      - name: Upload v2.0 image artifact
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-timesheet-rs-image-${{ github.sha }}
+          path: |
+            dist-image/*.tar.gz
+            dist-image/*.sha256
+          retention-days: 14
 
   pr-title:
     # Squash merges use the PR title as the commit message, so it must follow Conventional Commits.
