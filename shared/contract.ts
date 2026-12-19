@@ -886,6 +886,11 @@ export const AUDIT_ACTIONS = [
   "user.deleted",
   // v1.15: deletion of an expired or revoked registration / reset code; targetKind registration_code
   "regcode.deleted",
+  // v2.1: custom member positions; targetKind position
+  "position.created",
+  "position.updated",
+  "position.archived",
+  "position.restored",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
