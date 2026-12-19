@@ -6,7 +6,8 @@ import { APP_COPY, overlapText, CATEGORIES, CATEGORY_LABEL } from "./copy";
 import { useLocale } from "../locale";
 import { serverNowMs, useEnv } from "./env";
 import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "./errors";
-import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, toIsoMinute, zonedToUtcMs } from "./time";
+import { dayLabel, fmtMinutes, hm, localDate, rangeLabel, toIsoMinute } from "./time";
+import { DateTimeRangeFields, dateTimeToUtcMs } from "./DateTimeRangeFields";
 import { Diff, entryTag, FieldMessage, money, Notice, Sheet, Tag } from "./ui";
 
 let fldSeq = 0;
@@ -74,8 +75,10 @@ export function EntryChangeSheet({
 }) {
   const env = useEnv();
   const tz = env.tz;
-  const startDate = localDate(entry.startedAt, tz);
+  const startDay = localDate(entry.startedAt, tz);
+  const startDate = signal(startDay);
   const start = signal(hm(entry.startedAt, tz));
+  const endDate = signal(localDate(entry.endedAt ?? entry.startedAt, tz));
   const end = signal(entry.endedAt ? hm(entry.endedAt, tz) : "");
   const reason = signal("");
   const errors = signal<{ start?: Child; end?: Child; reason?: string; form?: string }>({});
@@ -83,15 +86,14 @@ export function EntryChangeSheet({
   const countdown = useCountdown(env.now);
 
   const calc = () => {
-    const s = start();
-    const e = end();
-    const startMs = /^\d\d:\d\d$/.test(s) ? zonedToUtcMs(startDate, s, tz) : NaN;
-    const endSameDay = /^\d\d:\d\d$/.test(e) ? zonedToUtcMs(startDate, e, tz) : NaN;
-    const endMs = endSameDay > startMs ? endSameDay : /^\d\d:\d\d$/.test(e) ? zonedToUtcMs(addDays(startDate, 1), e, tz) : NaN;
-    const nextDay = Number.isFinite(endMs) && localDate(endMs, tz) !== startDate;
-    const afterMinutes = Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.round((endMs - startMs) / 60000) : null;
-    return { startMs, endMs, nextDay, afterMinutes };
+    const startMs = dateTimeToUtcMs(startDate(), start(), tz);
+    const endMs = dateTimeToUtcMs(endDate(), end(), tz);
+    const rangeInvalid = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs <= startMs;
+    const afterMinutes = Number.isFinite(startMs) && Number.isFinite(endMs) && !rangeInvalid ? Math.round((endMs - startMs) / 60000) : null;
+    return { startMs, endMs, rangeInvalid, afterMinutes };
   };
+  const endError = () => (calc().rangeInvalid ? APP_COPY.endBeforeStart : errors().end);
+
   const before = entry.durationMinutes ?? 0;
 
   const openConflict = (id: string) => {
@@ -101,14 +103,14 @@ export function EntryChangeSheet({
 
   const submit = async (ev: Event) => {
     ev.preventDefault();
-    const { startMs, endMs } = calc();
+    const { startMs, endMs, rangeInvalid } = calc();
     const next: { start?: Child; end?: Child; reason?: string; form?: string } = {};
     const nowMinute = Math.floor(serverNowMs(env) / 60000) * 60000;
     if (!reason.peek().trim()) next.reason = APP_COPY.reasonRequired;
     if (!Number.isFinite(startMs)) next.start = APP_COPY.fieldInvalid;
     else if (startMs > nowMinute) next.start = APP_COPY.notInFuture;
     if (!Number.isFinite(endMs)) next.end = APP_COPY.fieldInvalid;
-    else if (endMs <= startMs) next.end = APP_COPY.endBeforeStart;
+    else if (rangeInvalid) next.end = APP_COPY.endBeforeStart;
     else if (endMs > nowMinute) next.end = APP_COPY.notInFuture;
     const diff: { startedAt?: string; endedAt?: string } = {};
     if (Number.isFinite(startMs) && toIsoMinute(startMs) !== entry.startedAt) diff.startedAt = toIsoMinute(startMs);
@@ -157,7 +159,7 @@ export function EntryChangeSheet({
     children: h(
       "form",
       { class: "sheet-form", onSubmit: (e: Event) => void submit(e), novalidate: true },
-      SheetHead({ title: () => APP_COPY.requestChange + " " + dayLabel(startDate), tag: entry.latestChangeRequest }),
+      SheetHead({ title: () => APP_COPY.requestChange + " " + dayLabel(startDay), tag: entry.latestChangeRequest }),
       h("p", { class: "hintline" }, () => {
         const activeLocale = useLocale();
         const r = rangeLabel(entry.startedAt, entry.endedAt, tz);
@@ -167,39 +169,17 @@ export function EntryChangeSheet({
         if (activeLocale === "zh-HK") return "現為 " + r + "，" + b + "。" + APP_COPY.crSubmitHint;
         return "现在是 " + r + "，" + b + "。" + APP_COPY.crSubmitHint;
       }),
-      h(
-        "div",
-        { class: "pair" },
-        Fld({
-          label: () => APP_COPY.startLabel,
-          error: () => errors().start,
-          children: (id, d) =>
-            h("input", {
-              id,
-              type: "time",
-              value: start,
-              onInput: (e: Event) => start.set((e.target as HTMLInputElement).value),
-              onChange: (e: Event) => start.set((e.target as HTMLInputElement).value),
-              "aria-describedby": d,
-              "aria-invalid": () => (errors().start ? "true" : null),
-            }),
-        }),
-        Fld({
-          label: () => APP_COPY.endLabel,
-          error: () => errors().end,
-          hint: () => (calc().nextDay ? APP_COPY.nextDayHint : undefined),
-          children: (id, d) =>
-            h("input", {
-              id,
-              type: "time",
-              value: end,
-              onInput: (e: Event) => end.set((e.target as HTMLInputElement).value),
-              onChange: (e: Event) => end.set((e.target as HTMLInputElement).value),
-              "aria-describedby": d,
-              "aria-invalid": () => (errors().end ? "true" : null),
-            }),
-        }),
-      ),
+      DateTimeRangeFields({
+        startLabel: () => APP_COPY.startLabel,
+        endLabel: () => APP_COPY.endLabel,
+        startDate,
+        startTime: start,
+        endDate,
+        endTime: end,
+        startError: () => errors().start,
+        endError,
+        onEdit: () => errors.set({}),
+      }),
       Fld({
         label: () => APP_COPY.reasonFieldLabel,
         error: () => errors().reason,
@@ -232,7 +212,7 @@ export function EntryChangeSheet({
         "div",
         { class: "actions end" },
         h("button", { type: "button", class: "btn ghost", onClick: onClose }, () => APP_COPY.cancel),
-        h("button", { type: "submit", class: "btn", disabled: () => busy() || countdown.locked }, () => APP_COPY.submitRequest),
+        h("button", { type: "submit", class: "btn", disabled: () => busy() || countdown.locked || calc().rangeInvalid }, () => APP_COPY.submitRequest),
       ),
     ),
   });
