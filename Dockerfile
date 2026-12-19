@@ -1,8 +1,15 @@
 # syntax=docker/dockerfile:1
 FROM node:24.24.0-bookworm-slim AS build
 WORKDIR /app
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git openssh-client ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && mkdir -p -m 0700 /root/.ssh \
+ && ssh-keyscan -t ed25519 github.com >> /root/.ssh/known_hosts \
+ && git config --global url."ssh://git@github.com/PandaQuQ/signal-dom.git".insteadOf "https://github.com/PandaQuQ/signal-dom.git"
 COPY package.json package-lock.json ./
-RUN npm config set fetch-retries 5 \
+RUN --mount=type=ssh,id=signal_dom \
+    npm config set fetch-retries 5 \
  && npm config set fetch-retry-mintimeout 20000 \
  && npm config set fetch-retry-maxtimeout 120000 \
  && npm ci
