@@ -1,16 +1,18 @@
 import { useId, type InputHTMLAttributes, type ReactNode } from "react";
 import { Icon } from "../components/Icon";
 import { LanguageSwitcher } from "../components/LanguageSwitcher";
-import { useLocalLocale } from "../locale";
+import { useLocalLocale, useLocale } from "../locale";
+import { stepOfThree, useAuthCopy } from "./copy";
 
 /** Header with the brand only (no navigation). When split is set (login), desktop renders the UKSEV 5/7 poster split. */
 export function AuthShell({ split, children }: { split?: boolean; children: ReactNode }) {
   const [locale, chooseLocale] = useLocalLocale();
+  const c = useAuthCopy();
   return (
     <>
       <header className="top">
         <div className="brand">
-          工时账本<small>团队版</small>
+          {c.brand}<small>{c.brandSub}</small>
         </div>
         <LanguageSwitcher locale={locale} onChoose={chooseLocale} />
       </header>
@@ -18,13 +20,13 @@ export function AuthShell({ split, children }: { split?: boolean; children: Reac
         <main className="login">
           <aside className="panel" aria-hidden="true">
             <div className="big-mark">
-              工时
+              {c.posterTop}
               <br />
-              账本
+              {c.posterBottom}
             </div>
             <div className="foot">
-              <span>团队版</span>
-              <span>伦敦时间</span>
+              <span>{c.brandSub}</span>
+              <span>{c.londonTime}</span>
             </div>
           </aside>
           <div className="form-col">
@@ -39,6 +41,7 @@ export function AuthShell({ split, children }: { split?: boolean; children: Reac
 }
 
 export function Steps({ step, label }: { step: 1 | 2 | 3; label: string }) {
+  const active = useLocale();
   return (
     <div className="steps">
       <div className="bars" aria-hidden="true">
@@ -47,7 +50,7 @@ export function Steps({ step, label }: { step: 1 | 2 | 3; label: string }) {
         ))}
       </div>
       <div className="lab">
-        <span>第 {step} 步，共 3 步</span>
+        <span>{stepOfThree(step, active)}</span>
         <b>{label}</b>
       </div>
     </div>
@@ -123,7 +126,7 @@ export function TextField({ label, value, onChange, hint, error, errorExtra, ...
 export function OtpField({
   value,
   onChange,
-  label = "6 位验证码",
+  label,
   error,
   autoFocus,
 }: {
@@ -133,6 +136,7 @@ export function OtpField({
   error?: ReactNode;
   autoFocus?: boolean;
 }) {
+  const c = useAuthCopy(); const resolvedLabel = label ?? c.otpLabel;
   const id = useId();
   return (
     <div className={error ? "fld err" : "fld"}>
@@ -149,7 +153,7 @@ export function OtpField({
           autoComplete="one-time-code"
           pattern="[0-9]*"
           maxLength={6}
-          aria-label={label}
+          aria-label={resolvedLabel}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? id : undefined}
           autoFocus={autoFocus}

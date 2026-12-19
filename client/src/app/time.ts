@@ -4,12 +4,34 @@
  * Day attribution and totals come from the server; splitByDay only labels a single entry's cross-midnight split,
  * because the entry JSON carries no per-day breakdown (see PR notes).
  */
-import type { DateString, IsoMinute } from "@shared/contract";
+import type { DateString, IsoMinute, ResolvedLocale } from "@shared/contract";
+import { getActiveLocale } from "../locale";
 
 export const DEFAULT_LEDGER_TZ = "Europe/London";
 export const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
 /** Monday-first single characters for the week chart. */
 export const WEEK_CHARS = ["一", "二", "三", "四", "五", "六", "日"] as const;
+
+const WEEKDAYS_BY_LOCALE: Record<ResolvedLocale, readonly string[]> = {
+  "zh-CN": WEEKDAYS,
+  "zh-HK": ["週日", "週一", "週二", "週三", "週四", "週五", "週六"],
+  "en-GB": ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+  hi: ["रवि", "सोम", "मंगल", "बुध", "गुरु", "शुक्र", "शनि"],
+};
+
+const WEEK_CHARS_BY_LOCALE: Record<ResolvedLocale, readonly string[]> = {
+  "zh-CN": WEEK_CHARS,
+  "zh-HK": ["一", "二", "三", "四", "五", "六", "日"],
+  "en-GB": ["M", "T", "W", "T", "F", "S", "S"],
+  hi: ["सो", "मं", "बु", "गु", "शु", "श", "र"],
+};
+
+const MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+const MONTHS_HI = ["जन", "फ़र", "मार्च", "अप्रै", "मई", "जून", "जुल", "अग", "सित", "अक्तू", "नवं", "दिसं"] as const;
+
+export function weekChars(locale: ResolvedLocale = getActiveLocale()): readonly string[] {
+  return WEEK_CHARS_BY_LOCALE[locale];
+}
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 function formatter(tz: string): Intl.DateTimeFormat {
@@ -87,15 +109,23 @@ export function mdLabel(date: DateString): string {
   return date.slice(5);
 }
 
-/** "2026-12-09" -> "12-09 周三" */
-export function dayLabel(date: DateString): string {
-  return mdLabel(date) + " " + WEEKDAYS[weekdayOf(date)];
+/** "2026-12-09" -> localized short day label */
+export function dayLabel(date: DateString, locale: ResolvedLocale = getActiveLocale()): string {
+  const wd = WEEKDAYS_BY_LOCALE[locale][weekdayOf(date)];
+  if (locale === "en-GB") {
+    const [, m, d] = dateParts(date);
+    return wd + " " + d + " " + MONTHS_EN[m - 1];
+  }
+  return mdLabel(date) + " " + wd;
 }
 
-/** "12 月 13 日 周日" */
-export function longDayLabel(date: DateString): string {
+/** "12 月 13 日 周日" / "Sun, 13 Dec" / "13 दिसं, रवि" */
+export function longDayLabel(date: DateString, locale: ResolvedLocale = getActiveLocale()): string {
   const [, m, d] = dateParts(date);
-  return m + " 月 " + d + " 日 " + WEEKDAYS[weekdayOf(date)];
+  const wd = WEEKDAYS_BY_LOCALE[locale][weekdayOf(date)];
+  if (locale === "en-GB") return wd + ", " + d + " " + MONTHS_EN[m - 1];
+  if (locale === "hi") return d + " " + MONTHS_HI[m - 1] + ", " + wd;
+  return m + " 月 " + d + " 日 " + wd;
 }
 
 /** "12-12 18:20" in tz. */
@@ -165,18 +195,28 @@ export function fmtHoursShort(minutes: number): string {
 /**
  * End time relative to the start day: same day "17:00", next day "次日 02:00", later "12-11 02:00".
  */
-export function endLabel(startIso: string, endIso: string, tz: string): string {
+export function endLabel(startIso: string, endIso: string, tz: string, locale: ResolvedLocale = getActiveLocale()): string {
   const sd = localDate(startIso, tz);
   const ed = localDate(endIso, tz);
   const t = hm(endIso, tz);
   if (ed === sd) return t;
-  if (ed === addDays(sd, 1)) return "次日 " + t;
+  if (ed === addDays(sd, 1)) {
+    if (locale === "en-GB") return t + " (+1d)";
+    if (locale === "hi") return "अगले दिन " + t;
+    return "次日 " + t;
+  }
   return mdLabel(ed) + " " + t;
 }
 
-/** "09:00 至 17:00", "18:00 至次日 02:00". */
-export function rangeLabel(startIso: string, endIso: string | null, tz: string): string {
-  if (!endIso) return hm(startIso, tz) + " 开始，进行中";
-  const end = endLabel(startIso, endIso, tz);
+/** "09:00 至 17:00", "09:00–17:00", etc. */
+export function rangeLabel(startIso: string, endIso: string | null, tz: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (!endIso) {
+    if (locale === "zh-HK") return hm(startIso, tz) + " 開始，進行中";
+    if (locale === "en-GB") return "Started " + hm(startIso, tz) + ", in progress";
+    if (locale === "hi") return hm(startIso, tz) + " से शुरू, जारी";
+    return hm(startIso, tz) + " 开始，进行中";
+  }
+  const end = endLabel(startIso, endIso, tz, locale);
+  if (locale === "en-GB" || locale === "hi") return hm(startIso, tz) + "–" + end;
   return hm(startIso, tz) + " 至" + (end.startsWith("次日") ? end : " " + end);
 }

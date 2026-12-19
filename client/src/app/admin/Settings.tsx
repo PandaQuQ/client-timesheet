@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { getActiveLocale } from "../../locale";
 import type { AuditRow, UserSummary } from "@shared/contract";
 import { useEnv, serverNowMs, serverToday } from "../env";
 import { failedField, pageErrorText } from "../errors";
@@ -6,7 +7,7 @@ import { addDays, fmtHoursShort, fmtMinutes, mdLabel, rangeLabel, splitByDay, st
 import { DEFAULT_TZ, matchTimezone, orderTimezones, tzDisplayName, tzOffset, tzTimeLabel } from "../tz";
 import { Arrow, Back, FieldMessage, LoadError, Loading, Notice, Sheet, Tag } from "../ui";
 import { auditTzLine } from "./copy";
-import { confirmTzTitle, M3_COPY, splitByLabel, tzNowLine, tzSaved, whatIfShift } from "./m3copy";
+import { confirmTzTitle, M3_COPY, splitByLabel, tzNowLine, tzSaved, whatIfShift , useM3Copy} from "./m3copy";
 import { Check, ChevD, ConfirmSheet, Lines, SearchIcon, TzLines } from "./m3ui";
 
 /** Audit target of the ledger timezone (PM 2026-12-13, contract v1.8). */
@@ -34,6 +35,7 @@ export function tzChangeIanaLine(row: Pick<AuditRow, "before" | "after">): strin
 
 /** 29a-29e: ledger settings. Options only from GET /api/admin/settings/timezones; the stored value is sent as is. */
 export function SettingsPage() {
+    useM3Copy();
   const env = useEnv();
   const [zones, setZones] = useState<string[] | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
@@ -272,7 +274,7 @@ function splitLines(startMs: number, endMs: number, tz: string) {
   return splitByDay(new Date(startMs).toISOString(), new Date(endMs).toISOString(), tz).map((p, i) => (
     <span key={p.date}>
       {i > 0 && <br />}
-      {mdLabel(p.date) + " 记 " + fmtHoursShort(p.minutes)}
+      {mdLabel(p.date) + (getActiveLocale() === "zh-HK" ? " 記 " : getActiveLocale() === "zh-CN" ? " 记 " : " ") + fmtHoursShort(p.minutes)}
     </span>
   ));
 }

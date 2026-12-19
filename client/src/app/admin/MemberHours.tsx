@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Project, TimeEntry, UserSummary } from "@shared/contract";
 import { ApiError } from "../../api/errors";
-import { APP_COPY, splitNote } from "../copy";
+import { APP_COPY, splitNote, totalPrefix, weekRangeText } from "../copy";
 import { serverToday, useEnv } from "../env";
 import { pageErrorText } from "../errors";
 import { entrySplit } from "../RecordsPage";
@@ -9,7 +9,8 @@ import { dayLabel, fmtMinutes, hm, localDate, rangeLabel } from "../time";
 import { Back, entryTag, LoadError, Loading, Notice, Tag } from "../ui";
 import { CustomRangeFields } from "../CustomRangeFields";
 import { presetRange, RANGE_COPY, validateRange, type DateRange, type HistoryRange } from "../historyRange";
-import { ADMIN_COPY } from "./copy";
+import { ADMIN_COPY, memberHoursTitle, useAdminCopy } from "./copy";
+import { getActiveLocale } from "../../locale";
 import { M3_COPY } from "./m3copy";
 import { Chips } from "./m3ui";
 import { memberEntryHref } from "./ReviewPage";
@@ -23,6 +24,7 @@ const byNewest = (a: TimeEntry, b: TimeEntry) => (a.startedAt < b.startedAt ? 1 
 
 /** 24a: one member's hours, every closed entry editable (25a). Void entries are hidden (contract v1.4 list default). */
 export function MemberHours({ userId }: { userId: string }) {
+  useAdminCopy();
   const env = useEnv();
   const [range, setRange] = useState<Range>("week");
   /** Applied range: preset of the selected chip, or the last valid custom range. */
@@ -130,7 +132,7 @@ export function MemberHours({ userId }: { userId: string }) {
       <Back href="#/members">{ADMIN_COPY.membersTitle}</Back>
       <div className="head">
         <h1 className="title-tags">
-          {name ? name + " 的工时" : "工时"}
+          {memberHoursTitle(name)}
           {off && <Tag tone="warn">{M3_COPY.disabledTag}</Tag>}
         </h1>
         <p className="lede">{ADMIN_COPY.hoursLede}</p>
@@ -219,9 +221,9 @@ export function MemberHours({ userId }: { userId: string }) {
         <div className="card">
           <div className="sec-head">
             <h2>
-              {data.from.slice(5)} 至 {data.to.slice(5)}
+              {weekRangeText(data.from.slice(5), data.to.slice(5))}
             </h2>
-            <span className="muted small">共 {fmtMinutes(data.total)}</span>
+            <span className="muted small">{totalPrefix(fmtMinutes(data.total))}</span>
           </div>
           {data.entries.length === 0 ? (
             <p className="hintline">{ADMIN_COPY.noEntries}</p>
@@ -239,8 +241,8 @@ export function MemberHours({ userId }: { userId: string }) {
                         {open ? <Tag tone="warn">{ADMIN_COPY.running}</Tag> : <Tag tone={tag.tone}>{tag.text}</Tag>}
                       </span>
                       <span className="s">
-                        {open && off ? hm(e.startedAt, env.tz) + " 至 " + M3_COPY.notOff : rangeLabel(e.startedAt, e.endedAt, env.tz)}
-                        {e.durationMinutes != null ? "，" + fmtMinutes(e.durationMinutes) : ""}
+                        {open && off ? hm(e.startedAt, env.tz) + (getActiveLocale() === "en-GB" || getActiveLocale() === "hi" ? " – " : " 至 ") + M3_COPY.notOff : rangeLabel(e.startedAt, e.endedAt, env.tz)}
+                        {e.durationMinutes != null ? (getActiveLocale() === "en-GB" || getActiveLocale() === "hi" ? ", " : "，") + fmtMinutes(e.durationMinutes) : ""}
                       </span>
                       {split && <span className="s">{splitNote(split, env.tz)}</span>}
                       <span className="proj-badges">

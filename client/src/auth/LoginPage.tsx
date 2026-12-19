@@ -3,7 +3,7 @@ import type { MfaMethod } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { nextFromSearch } from "../api/routes";
 import { Icon } from "../components/Icon";
-import { COPY } from "./copy";
+import { COPY, useAuthCopy } from "./copy";
 import { useCountdown } from "./countdown";
 import type { AuthEnv } from "./env";
 import { EnrollSecurity } from "./EnrollSecurity";
@@ -22,6 +22,7 @@ function stepFromSearch(search: string): Step {
  * After success the browser goes to `next` (same-origin paths only, see safeNext) or "/".
  */
 export function LoginPage({ env }: { env: AuthEnv }) {
+  useAuthCopy();
   const [step, setStep] = useState<Step>(() => stepFromSearch(env.location.search));
   // Set when this page moved to the mfa step itself (04d); false when a 403 mfa_required sent the user here (04f).
   const [fromLogin, setFromLogin] = useState(false);
@@ -116,6 +117,7 @@ function Credentials({
   resetDone: boolean;
   onState(state: "active" | "mfa_pending" | "enroll_required", methods: MfaMethod[]): void;
 }) {
+  const c = useAuthCopy();
   const { Turnstile } = env;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -150,9 +152,9 @@ function Credentials({
   return (
     <>
       {expired ? (
-        <Head title="重新登录" lede="为了安全，登录一段时间后会过期。重新登录后回到刚才的页面。" />
+        <Head title={c.reloginTitle} lede={c.reloginLede} />
       ) : (
-        <Head title="登录" lede="用邮箱和密码登录。" />
+        <Head title={c.loginTitle} lede={c.loginLede} />
       )}
       <form
         className="form"
@@ -190,17 +192,17 @@ function Credentials({
             <b>{COPY.signedOut}</b>
           </Notice>
         )}
-        <TextField label="邮箱" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} value={email} onChange={setEmail} />
-        <TextField label="密码" type="password" autoComplete="current-password" value={password} onChange={setPassword} />
+        <TextField label={c.emailLabel} type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} value={email} onChange={setEmail} />
+        <TextField label={c.passwordLabel} type="password" autoComplete="current-password" value={password} onChange={setPassword} />
         <Turnstile onToken={setToken} resetSignal={resetSignal} />
         <button type="submit" className="btn big block" disabled={!ready} aria-busy={busy || undefined}>
-          登录
+          {c.loginBtn}
         </button>
         <p className="hintline">
-          忘记密码？找管理员要一个重置码，<a href="/redeem">在这里输入</a>。
+          {c.forgotPrefix}<a href="/redeem">{c.forgotLink}</a>{c.forgotSuffix}
         </p>
         <p className="hintline">
-          有注册码？<a href="/redeem">去注册</a>
+          {c.haveCodePrefix}<a href="/redeem">{c.haveCodeLink}</a>
         </p>
       </form>
     </>
@@ -220,6 +222,7 @@ function SecondStep({
   onDone(): void;
   backHref: string;
 }) {
+  useAuthCopy();
   const [mode, setMode] = useState<"choose" | "recovery">("choose");
   const [code, setCode] = useState("");
   const [recovery, setRecovery] = useState("");
@@ -302,7 +305,7 @@ function SecondStep({
   if (mode === "recovery") {
     return (
       <>
-        <Head title="用恢复码" lede="输入保存好的恢复码里的一个。每个只能用一次。" />
+        <Head title={COPY.recoveryTitle} lede={COPY.recoveryLede} />
         <form
           className="card"
           noValidate
@@ -313,7 +316,7 @@ function SecondStep({
         >
           {notices}
           <TextField
-            label="恢复码"
+            label={COPY.recoveryLabel}
             className="code"
             autoComplete="off"
             autoCapitalize="characters"
@@ -324,11 +327,11 @@ function SecondStep({
             placeholder="XXXX-XXXX"
           />
           <button type="submit" className="btn block" disabled={recovery.trim() === "" || busy || lock}>
-            验证
+            {COPY.verifyBtn}
           </button>
           <p className="hintline">
             <button type="button" className="link small" onClick={() => setMode("choose")}>
-              返回
+              {COPY.backBtn}
             </button>
           </p>
         </form>
@@ -339,18 +342,18 @@ function SecondStep({
   const totpPrimary = totp && !passkey;
   return (
     <>
-      <Head title="两步验证" lede="再验证一次，才能继续。" />
+      <Head title={COPY.mfaTitle} lede={COPY.mfaLede} />
       <div className="card">
         {notices}
         {passkey && (
           <div className="opt primary">
             <div className="oh">
-              <b>通行密钥</b>
-              <span className="tag ok">推荐</span>
+              <b>{COPY.passkeyTitle}</b>
+              <span className="tag ok">{COPY.recommendedTag}</span>
             </div>
             <button type="button" className="btn block" disabled={busy || lock} onClick={() => void verifyPasskey()}>
               <Icon name="key" size={16} />
-              用通行密钥验证
+              {COPY.verifyPasskeyBtn}
             </button>
           </div>
         )}
@@ -363,11 +366,11 @@ function SecondStep({
             }}
           >
             <div className="oh">
-              <b>验证器 App 的 6 位码</b>
+              <b>{COPY.totpCardTitle}</b>
             </div>
             <OtpField value={code} onChange={setCode} error={fieldError} />
             <button type="submit" className={totpPrimary ? "btn block" : "btn ghost block"} disabled={code.length !== 6 || busy || lock}>
-              验证
+              {COPY.verifyBtn}
             </button>
           </form>
         )}
@@ -375,15 +378,15 @@ function SecondStep({
           {recoveryOk && (
             <>
               <button type="button" className="link small" onClick={() => { setFieldError(null); setError(null); setMode("recovery"); }}>
-                用恢复码
+                {COPY.useRecoveryBtn}
               </button>
-              ，设备都不在手边时用。
+              {COPY.useRecoveryHint}
             </>
           )}
           {fromLogin && (
             <>
               {recoveryOk ? " " : ""}
-              <a href={backHref}>返回登录</a>
+              <a href={backHref}>{COPY.backToLogin}</a>
             </>
           )}
         </p>

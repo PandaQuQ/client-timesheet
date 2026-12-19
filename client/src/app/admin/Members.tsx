@@ -25,8 +25,9 @@ import {
   resetCodeTitle,
   ROLE_LABEL,
   signoutTitle,
-  validUntil,
-} from "./m3copy";
+  validUntil, useM3Copy} from "./m3copy";
+import { PROJECTS_ENTRY_SUB } from "./copy";
+import { useLocale } from "../../locale";
 import { ChevR, Chips, ConfirmSheet, CopyButton, Lines, OnceCode, PanelSheet, Seg } from "./m3ui";
 
 export const manageHref = (userId: string) => "#/members/" + encodeURIComponent(userId) + "/manage";
@@ -43,7 +44,7 @@ export function RoleTag({ role }: { role: UserSummary["role"] }) {
 }
 
 type Filter = "all" | "employee" | "admin" | "disabled";
-const FILTERS = [
+const filterOptions = () => [
   ["all", M3_COPY.filterAll],
   ["employee", M3_COPY.filterEmployee],
   ["admin", M3_COPY.filterAdmin],
@@ -58,6 +59,7 @@ function keep(u: UserSummary, f: Filter): boolean {
 
 /** 20a: member list. Tapping a row opens the member's hours (24a); 「管理」 opens member management (20d). */
 export function MembersPage() {
+  useM3Copy();
   const env = useEnv();
   const [users, setUsers] = useState<UserSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -83,7 +85,7 @@ export function MembersPage() {
           {M3_COPY.addMember}
         </button>
       </div>
-      <Chips<Filter> label={M3_COPY.membersTitle} value={filter} options={FILTERS} onChange={setFilter} />
+      <Chips<Filter> label={M3_COPY.membersTitle} value={filter} options={filterOptions()} onChange={setFilter} />
       {error ? (
         <LoadError text={error} onRetry={load} />
       ) : !users ? (
@@ -147,8 +149,8 @@ export function MembersPage() {
           <li>
             <a className="row-link" href={projectsHref}>
               <span className="main">
-                <span className="t">项目管理</span>
-                <span className="s">新建项目、归档或指派成员</span>
+                <span className="t">{M3_COPY.projectsTitle}</span>
+                <span className="s">{PROJECTS_ENTRY_SUB[useLocale()]}</span>
               </span>
               <span className="go">
                 <ChevR />
@@ -189,6 +191,7 @@ function SetRow({ title, line, muted, children }: { title: string; line: string;
 
 /** 20d (+ 20b, 20e, 20c): one member's profile, role, sign-in and account status. */
 export function MemberDetail({ userId }: { userId: string }) {
+  useM3Copy();
   const env = useEnv();
   const [users, setUsers] = useState<UserSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);

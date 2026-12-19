@@ -273,3 +273,15 @@
 @media (max-width: 719px) {
   .dialog.share-edit-sheet { max-height: 100dvh; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
 }
+
+/* v1.14: on narrow screens a long total such as "55h 30m" squeezed the label column to 0px.
+   Let the banner wrap so the label and sub line drop below the total instead of collapsing. */
+@media (max-width: 560px) {
+  .totals .inv {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+  }
+  .totals .inv .lbl { grid-column: 1 / -1; grid-row: 1; }
+  .totals .inv .grand { grid-column: 1 / -1; grid-row: 2; justify-self: start; white-space: nowrap; max-width: 100%; }
+  .totals .inv .sub { grid-column: 1 / -1; grid-row: 3; }
+}

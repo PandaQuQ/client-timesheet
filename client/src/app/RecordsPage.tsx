@@ -2,7 +2,8 @@ import { Chips } from "./admin/m3ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeRequest, MyProjectsResponse, TimeEntry, UserTotals } from "@shared/contract";
 import { ApiError } from "../api/errors";
-import { APP_COPY, selfVoidClosedBody, selfVoidDeadlineLine, splitDetail, splitNote, submittedAtLine, withdrawnLine } from "./copy";
+import { APP_COPY, reasonLine, selfVoidClosedBody, selfVoidDeadlineLine, splitDetail, splitNote, submittedAtLine, submittedStamp, totalPrefix, useAppCopy, weekRangeText, withdrawnLine } from "./copy";
+import { useLocale } from "../locale";
 import { PhotoGalleryCard } from "./PhotoProofs";
 import { EntryChangeSheet } from "./ChangeRequestSheet";
 import { serverNowMs, useEnv, useTick } from "./env";
@@ -37,6 +38,8 @@ export function entrySplit(e: TimeEntry, tz: string): { date: string; label: str
 
 /** 12a: my records grouped by ledger week. Tag only from latestChangeRequest; open entries untagged; void hidden. */
 export function RecordsPage() {
+  useAppCopy();
+  const activeLocale = useLocale();
   const env = useEnv();
   const isAdmin = env.me.user.role === "admin";
   const [entries, setEntries] = useState<TimeEntry[] | null>(null);
@@ -271,11 +274,11 @@ export function RecordsPage() {
       {rangePicker}
       {!isAdmin && (
         <Chips<Filter>
-          label="筛选"
+          label={APP_COPY.filterLabel}
           value={filter}
           onChange={setFilter}
           options={[
-            ["all", "全部"] as const,
+            ["all", APP_COPY.filterAll] as const,
             ...(pendingN > 0 ? ([["pending", `${APP_COPY.crPendingTag} ${pendingN}`]] as const) : []),
             ...(rejectedN > 0 ? ([["rejected", `${APP_COPY.rejectedTag} ${rejectedN}`]] as const) : []),
           ]}
@@ -293,9 +296,9 @@ export function RecordsPage() {
           <div className="card" key={ws}>
             <div className="sec-head">
               <h2>
-                {ws.slice(5)} 至 {addDays(ws, 6).slice(5)}
+                {weekRangeText(ws.slice(5), addDays(ws, 6).slice(5), activeLocale)}
               </h2>
-              {total !== null && <span className="muted small">共 {fmtMinutes(total)}</span>}
+              {total !== null && <span className="muted small">{totalPrefix(fmtMinutes(total), activeLocale)}</span>}
             </div>
             <ul className="list">
               {list.map((e) => {
@@ -312,7 +315,7 @@ export function RecordsPage() {
                         </span>
                       </div>
                       <div className="end">
-                        <span className="hours">{e.durationMinutes !== null ? fmtMinutes(e.durationMinutes) : "进行中"}</span>
+                        <span className="hours">{e.durationMinutes !== null ? fmtMinutes(e.durationMinutes) : APP_COPY.runningTag}</span>
                         {tag && <Tag tone={tag.tone}>{tag.text}</Tag>}
                       </div>
                       {split && (
@@ -349,8 +352,8 @@ export function RecordsPage() {
 function crTimeDiffs(cr: ChangeRequest, entry: TimeEntry, tz: string) {
   const d = cr.proposedDiff as { startedAt?: string; endedAt?: string };
   const rows: { k: string; before: string; after: string }[] = [];
-  if (d.startedAt) rows.push({ k: "上班", before: hm(entry.startedAt, tz), after: hm(d.startedAt, tz) });
-  if (d.endedAt) rows.push({ k: "下班", before: entry.endedAt ? hm(entry.endedAt, tz) : "—", after: hm(d.endedAt, tz) });
+  if (d.startedAt) rows.push({ k: APP_COPY.startLabel, before: hm(entry.startedAt, tz), after: hm(d.startedAt, tz) });
+  if (d.endedAt) rows.push({ k: APP_COPY.endLabel, before: entry.endedAt ? hm(entry.endedAt, tz) : "—", after: hm(d.endedAt, tz) });
   return rows;
 }
 
@@ -360,6 +363,8 @@ function crTimeDiffs(cr: ChangeRequest, entry: TimeEntry, tz: string) {
  * GET /api/change-requests/:id of latestChangeRequest.id.
  */
 export function RecordDetail({ id }: { id: string }) {
+  useAppCopy();
+  const activeLocale = useLocale();
   const env = useEnv();
   const [entry, setEntry] = useState<TimeEntry | null>(null);
   const [cr, setCr] = useState<ChangeRequest | null>(null);
@@ -459,8 +464,8 @@ export function RecordDetail({ id }: { id: string }) {
     !voidExpired;
   const reqCardHead = cr && (
     <div className="sec-head">
-      <h2>我的修改申请</h2>
-      <span className="muted small">{stampLabel(cr.createdAt, tz)} 提交</span>
+      <h2>{APP_COPY.myChangeRequest}</h2>
+      <span className="muted small">{submittedStamp(stampLabel(cr.createdAt, tz), activeLocale)}</span>
     </div>
   );
   const diffs = cr && (
@@ -484,7 +489,7 @@ export function RecordDetail({ id }: { id: string }) {
           <h1>{dayLabel(date)}</h1>
           <p className="lede">
             {rangeLabel(entry.startedAt, entry.endedAt, tz)}
-            {entry.durationMinutes !== null && "，共 " + fmtMinutes(entry.durationMinutes)}
+            {entry.durationMinutes !== null && (activeLocale === "en-GB" || activeLocale === "hi" ? ", " : "，") + totalPrefix(fmtMinutes(entry.durationMinutes), activeLocale)}
           </p>
           <div className="proj-badges">
             <span className={entry.projectName ? "ptag" : "ptag none"}>{entry.projectName ?? APP_COPY.noProjectRecord}</span>
@@ -550,7 +555,7 @@ export function RecordDetail({ id }: { id: string }) {
           {cr && <div className="quote">{cr.reason}</div>}
           <Notice tone="bad">
             <b>{APP_COPY.rejectedTitle}</b>
-            {cr?.reviewNote && <span>理由：{cr.reviewNote}</span>}
+            {cr?.reviewNote && <span>{reasonLine(cr.reviewNote, activeLocale)}</span>}
           </Notice>
           {canSelfVoid && <p className="hintline">{selfVoidDeadlineLine(deadlineMs, tz)}</p>}
           {notice && <Notice tone="bad">{notice}</Notice>}

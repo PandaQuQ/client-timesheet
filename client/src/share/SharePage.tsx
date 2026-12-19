@@ -5,9 +5,9 @@ import { tzDisplayName } from "../app/tz";
 import { PhotoLightbox, type LightboxItem } from "../components/PhotoLightbox";
 import { useSlidingIndicator } from "../components/useSlidingIndicator";
 import { LanguageSwitcher } from "../components/LanguageSwitcher";
-import { useLocalLocale } from "../locale";
+import { useLocalLocale, useLocale } from "../locale";
 import { fetchShare, sharePhotoUrl, tokenFromPath, type ShareResult } from "./api";
-import { generatedLine, rateLimitedMinutes, rangeLine, SHARE_COPY as C, sharePhotoCap, tzLine } from "./copy";
+import { generatedLine, rateLimitedMinutes, rangeLine, SHARE_COPY as C, sharePeopleRange, sharePhotoCap, sharePhotoLabel, sharePhotoViewAria, shareSplitNote, tzLine } from "./copy";
 
 type View = { kind: "loading" } | ShareResult;
 type PublicPhoto = { id: string; mime: "image/jpeg" | "image/png" | "image/webp" };
@@ -89,16 +89,16 @@ function SharePhotoStrip({
   const items: LightboxItem[] = photos.map((p, idx) => ({
     id: p.id,
     src: sharePhotoUrl(token, p.id),
-    label: `照片 ${idx + 1}`,
+    label: sharePhotoLabel(idx),
   }));
   return (
-    <div className="share-photos" aria-label="打卡照片凭证">
+    <div className="share-photos" aria-label={C.photoStripLabel}>
       {items.map((item, idx) => (
         <button
           key={item.id}
           type="button"
           className="share-thumb"
-          aria-label={`查看照片 ${idx + 1}`}
+          aria-label={sharePhotoViewAria(idx)}
           onClick={() => onOpen(items, idx)}
         >
           <img src={item.src} alt={item.label} loading="lazy" />
@@ -185,7 +185,7 @@ function Totals({
           <span className="lbl">{C.grandTotal}</span>
           <span className="grand num">{fmtMinutes(totals.grandTotalMinutes)}</span>
           <span className="sub">
-            {users.length} 人，{range}
+            {sharePeopleRange(users.length, range)}
           </span>
         </div>
         <ul className="list people">
@@ -354,7 +354,7 @@ function UserTab({
       </ul>
       {split && (
         <div className="split-note">
-          <span>{"跨过午夜，按" + tzDisplayName(tz).city + "时间拆到两天。"}</span>
+          <span>{shareSplitNote(tzDisplayName(tz).city)}</span>
         </div>
       )}
     </section>
@@ -381,6 +381,7 @@ function ShareTabs({ users, activeKey, onSelect }: { users: ShareUser[]; activeK
 
 /** Anonymous, read-only share page at /s/<token> (screens 30-33 + v112-40a). */
 export function SharePage({ pathname = window.location.pathname, f }: { pathname?: string; f?: typeof fetch }) {
+  useLocale();
   const token = tokenFromPath(pathname);
   const [view, setView] = useState<View>(token ? { kind: "loading" } : { kind: "invalid" });
   const [tab, setTab] = useState<string>(() => window.location.hash.replace(/^#/, ""));

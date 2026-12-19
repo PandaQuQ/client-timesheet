@@ -1,3 +1,5 @@
+import type { ResolvedLocale } from "@shared/contract";
+import { createLocaleProxy, useLocale } from "../locale";
 import { addDays, weekStart } from "./time";
 
 /** Same bound as server/http/ranges.ts (MAX_RANGE_DAYS, inclusive). */
@@ -5,7 +7,7 @@ export const MAX_RANGE_DAYS = 366;
 
 export type HistoryRange = "all" | "week" | "lastWeek" | "month" | "lastMonth" | "custom";
 
-export const RANGE_COPY = {
+const RANGE_ZH_CN = {
   all: "全部",
   week: "本周",
   lastWeek: "上周",
@@ -21,6 +23,66 @@ export const RANGE_COPY = {
   loadMore: "加载更多",
   rangeLabel: "时间范围",
 } as const;
+
+export type HistoryRangeCopy = { [K in keyof typeof RANGE_ZH_CN]: string };
+
+export const HISTORY_RANGE_COPY_BY_LOCALE: Record<ResolvedLocale, HistoryRangeCopy> = {
+  "zh-CN": RANGE_ZH_CN,
+  "zh-HK": {
+    all: "全部",
+    week: "本週",
+    lastWeek: "上週",
+    month: "本月",
+    lastMonth: "上月",
+    custom: "自訂",
+    from: "開始日期",
+    to: "結束日期",
+    apply: "查詢",
+    order: "結束日期不能早於開始日期。",
+    tooLong: "單次查詢最多 366 日。",
+    incomplete: "請選擇開始日期和結束日期。",
+    loadMore: "載入更多",
+    rangeLabel: "時間範圍",
+  },
+  "en-GB": {
+    all: "All",
+    week: "This week",
+    lastWeek: "Last week",
+    month: "This month",
+    lastMonth: "Last month",
+    custom: "Custom",
+    from: "From",
+    to: "To",
+    apply: "Apply",
+    order: "End date cannot be before start date.",
+    tooLong: "Maximum range is 366 days.",
+    incomplete: "Please select both start and end dates.",
+    loadMore: "Load more",
+    rangeLabel: "Date range",
+  },
+  hi: {
+    all: "सभी",
+    week: "इस हफ़्ते",
+    lastWeek: "पिछले हफ़्ते",
+    month: "इस महीने",
+    lastMonth: "पिछले महीने",
+    custom: "अपनी पसंद",
+    from: "शुरुआती तारीख",
+    to: "अंतिम तारीख",
+    apply: "खोजें",
+    order: "अंतिम तारीख शुरुआती तारीख से पहले नहीं हो सकती।",
+    tooLong: "एक बार में अधिकतम 366 दिन चुने जा सकते हैं।",
+    incomplete: "कृपया शुरुआती और अंतिम दोनों तारीखें चुनें।",
+    loadMore: "और लोड करें",
+    rangeLabel: "समय अवधि",
+  },
+};
+
+export const RANGE_COPY: HistoryRangeCopy = createLocaleProxy(HISTORY_RANGE_COPY_BY_LOCALE);
+export const HISTORY_RANGE_COPY = RANGE_COPY;
+export function useHistoryRangeCopy(): HistoryRangeCopy {
+  return HISTORY_RANGE_COPY_BY_LOCALE[useLocale()];
+}
 
 export interface DateRange {
   from: string;

@@ -4,13 +4,14 @@ import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
 import { Toast, type ToastState } from "../components/Toast";
 import { ChevR } from "./admin/m3ui";
-import { APP_COPY, selfVoidOpenBody } from "./copy";
+import { APP_COPY, selfVoidOpenBody, totalPrefix, useAppCopy, weekRangeText } from "./copy";
+import { useLocale } from "../locale";
 import { tzTimeLabel } from "./tz";
 import { serverNowMs, serverToday, useEnv, useTick } from "./env";
 import { isRedirecting, pageErrorText } from "./errors";
 import { ManualEntrySheet, type EntrySheetMode } from "./ManualEntrySheet";
 import { PhotoUploader, type PendingPhoto } from "./PhotoProofs";
-import { addDays, fmtHoursShort, fmtMinutes, hm, longDayLabel, rangeLabel, WEEK_CHARS, weekStart, zonedToUtcMs } from "./time";
+import { addDays, fmtHoursShort, fmtMinutes, hm, longDayLabel, rangeLabel, weekChars, weekStart, zonedToUtcMs } from "./time";
 import { entryTag, LoadError, Loading, Notice, Sheet, Tag } from "./ui";
 import { InstallBanner } from "./PwaInstall";
 import { useChangePulse } from "./motion";
@@ -48,7 +49,7 @@ function Timeline({ entries, date, nowMs, tz }: { entries: TimeEntry[]; date: st
   const span = dayEnd - dayStart;
   return (
     <div className="tl">
-      <div className="tl-track" role="img" aria-label="今天的时段">
+      <div className="tl-track" role="img" aria-label={APP_COPY.todaySegments}>
         {entries.map((e) => {
           const s = Math.max(dayStart, Date.parse(e.startedAt));
           const end = Math.min(dayEnd, e.endedAt ? Date.parse(e.endedAt) : Math.max(nowMs, s));
@@ -87,9 +88,9 @@ function Week({ totals, today, totalRef }: { totals: UserTotals | null; today: s
   return (
     <section className="card">
       <div className="sec-head">
-        <h2>本周</h2>
+        <h2>{APP_COPY.thisWeekHeading}</h2>
         <span className="muted small">
-          {start.slice(5)} 至 {addDays(start, 6).slice(5)}
+          {weekRangeText(start.slice(5), addDays(start, 6).slice(5))}
         </span>
       </div>
       <div className="week">
@@ -97,12 +98,12 @@ function Week({ totals, today, totalRef }: { totals: UserTotals | null; today: s
           <div key={d.date} className={d.date === today ? "d now" : "d"}>
             <span className="v">{fmtHoursShort(d.minutes)}</span>
             <div className={d.minutes > 0 ? "b" : "b zero"} style={{ height: (d.minutes > 0 ? Math.max(4, Math.round((Math.min(d.minutes, 720) / 480) * 62)) : 3) + "px" }} />
-            <span>{WEEK_CHARS[i]}</span>
+            <span>{weekChars()[i]}</span>
           </div>
         ))}
       </div>
       <div className="sumline">
-        <span className="muted">本周已记</span>
+        <span className="muted">{APP_COPY.thisWeekLogged}</span>
         <span ref={totalRef} className="big">{fmtMinutes(totals?.grandTotalMinutes ?? 0)}</span>
       </div>
     </section>
@@ -114,6 +115,8 @@ function Week({ totals, today, totalRef }: { totals: UserTotals | null; today: s
  * 10e the admin's own punch page, plus v1.12 optional photo proofs & custom-time/manual-entry sheet (38a/38b).
  */
 export function ClockPage() {
+  const activeLocale = useLocale();
+  const c = useAppCopy();
   const env = useEnv();
   useTick(1000);
   const isAdmin = env.me.user.role === "admin";
@@ -247,7 +250,7 @@ export function ClockPage() {
   useChangePulse(stampRef, punchKey, "is-stamp", 260);
   useChangePulse(weekTotalRef, data?.week?.grandTotalMinutes ?? null, "is-roll", 220);
 
-  const title = isAdmin ? "打卡" : "今天";
+  const title = isAdmin ? c.navClock : c.navToday;
   if (!data) {
     return (
       <main className="shell">
@@ -296,31 +299,30 @@ export function ClockPage() {
             <div className="clock">
               <div className="clock-top">
                 <span className="k">
-                  {tzLabel(env.tz)}，{longDayLabel(today)}
+                  {tzLabel(env.tz)}{activeLocale === "en-GB" || activeLocale === "hi" ? ", " : "，"}{longDayLabel(today)}
                 </span>
                 {open && (
                   <span className="live">
-                    <i aria-hidden="true" />
-                    进行中
-                  </span>
+                    <i aria-hidden="true" />{c.runningTag}</span>
                 )}
               </div>
-              <div className="time" aria-label="现在时间">
+              <div className="time" aria-label={c.currentTimeAria}>
                 {hm(nowMs, env.tz)}
               </div>
               <div ref={stampRef} key={phase} className="state clock-fade clock-stamp" data-testid="clock-state">
                 {open ? (
                   <>
-                    从 <b>{hm(open.startedAt, env.tz)}</b> 开始，已上班 <b>{elapsed < 60 ? APP_COPY.underAMinute : fmtMinutes(Math.floor(elapsed / 60))}</b>
+                    {activeLocale === "en-GB" ? (<>Started at <b>{hm(open.startedAt, env.tz)}</b>, elapsed <b>{elapsed < 60 ? c.underAMinute : fmtMinutes(Math.floor(elapsed / 60))}</b></>) : activeLocale === "hi" ? (<><b>{hm(open.startedAt, env.tz)}</b> से शुरू, बीता समय <b>{elapsed < 60 ? c.underAMinute : fmtMinutes(Math.floor(elapsed / 60))}</b></>) : activeLocale === "zh-HK" ? (<>由 <b>{hm(open.startedAt, env.tz)}</b> 開始，已上班 <b>{elapsed < 60 ? c.underAMinute : fmtMinutes(Math.floor(elapsed / 60))}</b></>) : (<>从 <b>{hm(open.startedAt, env.tz)}</b> 开始，已上班 <b>{elapsed < 60 ? c.underAMinute : fmtMinutes(Math.floor(elapsed / 60))}</b></>)}
                   </>
                 ) : last ? (
                   <>
-                    <b>今天已下班。</b>
-                    {rangeLabel(last.startedAt, last.endedAt, env.tz)}，共 {fmtMinutes(last.durationMinutes ?? 0)}，已提交。
+                    <b>{c.clockedOutTodayBold}</b>
+                    {activeLocale === "en-GB" ? rangeLabel(last.startedAt, last.endedAt, env.tz) + ", " + totalPrefix(fmtMinutes(last.durationMinutes ?? 0), activeLocale) + ", " + c.submitted + "." : activeLocale === "hi" ? rangeLabel(last.startedAt, last.endedAt, env.tz) + ", " + totalPrefix(fmtMinutes(last.durationMinutes ?? 0), activeLocale) + ", " + c.submitted + "।" : rangeLabel(last.startedAt, last.endedAt, env.tz) + "，" + totalPrefix(fmtMinutes(last.durationMinutes ?? 0), activeLocale) + "，" + c.submitted + "。"}
                   </>
                 ) : (
                   <>
                     <b>{APP_COPY.notClockedYet}</b>
+                    {activeLocale === "en-GB" || activeLocale === "hi" ? " " : ""}
                     {APP_COPY.systemTime}
                   </>
                 )}
@@ -397,7 +399,7 @@ export function ClockPage() {
               {notice && <Notice tone="bad">{notice}</Notice>}
             </div>
             <div className="note">
-              <label htmlFor="clock-note">备注（可选）</label>
+              <label htmlFor="clock-note">{c.noteOptionalLabel}</label>
               <input id="clock-note" type="text" value={note} maxLength={500} placeholder={APP_COPY.notePlaceholder} onChange={(e) => setNote(e.target.value)} />
             </div>
             <PhotoUploader
@@ -410,7 +412,7 @@ export function ClockPage() {
             />
           </section>
           <section className="card">
-            <h2 className="sub">今天的时段</h2>
+            <h2 className="sub">{c.todaySegments}</h2>
             <Timeline entries={data.today} date={today} nowMs={nowMs} tz={env.tz} />
             {data.today.length === 0 && <p className="hintline">{APP_COPY.noSegmentsToday}</p>}
             {!open && closedToday.length > 0 && (
@@ -436,7 +438,7 @@ export function ClockPage() {
                 <b>{APP_COPY.adminSelfTitle}</b>
                 <span>{APP_COPY.adminSelfBody}</span>
               </Notice>
-              <section className="card entries mine" aria-label="我的">
+              <section className="card entries mine" aria-label={c.mySectionAria}>
                 <ul className="list">
                   <li>
                     <a className="row-link" href="#/records">

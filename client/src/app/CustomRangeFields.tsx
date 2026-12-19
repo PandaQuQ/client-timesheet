@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { RANGE_COPY } from "./historyRange";
+import { useHistoryRangeCopy } from "./historyRange";
 
 /** UKSEV custom range: two 0px-corner hairline date inputs (pre-filled) plus a 查询 button; calm inline hint on invalid input. */
 export function CustomRangeFields({
@@ -17,6 +17,7 @@ export function CustomRangeFields({
   onTo(v: string): void;
   onApply(): void;
 }) {
+  const RANGE_COPY = useHistoryRangeCopy();
   const id = useId();
   const hintId = id + "-hint";
   return (

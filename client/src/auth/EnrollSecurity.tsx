@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { TotpEnrollResponse } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { Icon } from "../components/Icon";
-import { COPY } from "./copy";
+import { COPY, useAuthCopy } from "./copy";
 import { isServerTrouble } from "./errors";
 import { useCountdown } from "./countdown";
 import type { AuthEnv } from "./env";
@@ -27,6 +27,7 @@ export function EnrollSecurity({
   stepper: boolean;
   onDone(): void;
 }) {
+  useAuthCopy();
   const [view, setView] = useState<View>("choose");
   const [codes, setCodes] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -69,7 +70,7 @@ export function EnrollSecurity({
   if (view === "codes" && codes) {
     return (
       <>
-        {stepper && <Steps step={3} label="保护账号" />}
+        {stepper && <Steps step={3} label={COPY.stepProtectLabel} />}
         <RecoveryCodes
           codes={codes}
           env={env}
@@ -85,7 +86,7 @@ export function EnrollSecurity({
   if (view === "totp") {
     return (
       <>
-        {stepper && <Steps step={3} label="保护账号" />}
+        {stepper && <Steps step={3} label={COPY.stepProtectLabel} />}
         <TotpSetup
           env={env}
           stepper={stepper}
@@ -101,10 +102,10 @@ export function EnrollSecurity({
 
   return (
     <>
-      {stepper && <Steps step={3} label="保护账号" />}
+      {stepper && <Steps step={3} label={COPY.stepProtectLabel} />}
       <Head
-        title={stepper ? "保护管理员账号" : "先开两步验证"}
-        lede={stepper ? "管理员账号必须开两步验证。选一种，开好才能进后台。" : "管理员账号要先开两步验证，才能继续。"}
+        title={stepper ? COPY.protectAdminTitle : COPY.enableMfaFirstTitle}
+        lede={stepper ? COPY.protectAdminLede : COPY.enableMfaFirstLede}
       />
       <div className="card">
         {!stepper && (
@@ -128,21 +129,21 @@ export function EnrollSecurity({
         {passkeyOk && (
           <div className="opt primary">
             <div className="oh">
-              <b>通行密钥</b>
-              <span className="tag ok">推荐</span>
+              <b>{COPY.passkeyTitle}</b>
+              <span className="tag ok">{COPY.recommendedTag}</span>
             </div>
-            <p className="hintline">密码之后，用指纹、面容或设备锁屏验证一次，不用输验证码，也不怕钓鱼。</p>
+            <p className="hintline">{COPY.passkeyDesc}</p>
             <button type="button" className="btn block" disabled={busy || countdown.locked} onClick={() => void addPasskey()}>
               <Icon name="key" size={16} />
-              添加通行密钥
+              {COPY.addPasskeyBtn}
             </button>
           </div>
         )}
         <div className={passkeyOk ? "opt" : "opt primary"}>
           <div className="oh">
-            <b>验证器 App（TOTP）</b>
+            <b>{COPY.totpTitle}</b>
           </div>
-          <p className="hintline">{stepper ? "用验证器生成 6 位数字码。设备不支持通行密钥时用这个。" : "用验证器生成 6 位数字码。"}</p>
+          <p className="hintline">{stepper ? COPY.totpDescStepper : COPY.totpDescSimple}</p>
           <button
             type="button"
             className={passkeyOk ? "btn ghost block" : "btn block"}
@@ -152,12 +153,12 @@ export function EnrollSecurity({
               setView("totp");
             }}
           >
-            {passkeyOk ? "改用验证器 App" : "用验证器 App"}
+            {passkeyOk ? COPY.switchToTotpBtn : COPY.useTotpBtn}
           </button>
         </div>
         {stepper && (
           <p className="hintline">
-            <Icon name="lock" size={14} /> 这一步不能跳过。
+            <Icon name="lock" size={14} /> {COPY.cannotSkipHint}
           </p>
         )}
       </div>
@@ -221,8 +222,8 @@ function TotpSetup({
   return (
     <>
       <Head
-        title={stepper ? "保护管理员账号" : "先开两步验证"}
-        lede={stepper ? "管理员账号必须开两步验证。选一种，开好才能进后台。" : "管理员账号要先开两步验证，才能继续。"}
+        title={stepper ? COPY.protectAdminTitle : COPY.enableMfaFirstTitle}
+        lede={stepper ? COPY.protectAdminLede : COPY.enableMfaFirstLede}
       />
       <div className="card">
         <form
@@ -233,14 +234,14 @@ function TotpSetup({
           }}
         >
           <div className="oh">
-            <b>验证器 App（TOTP）</b>
+            <b>{COPY.totpTitle}</b>
             <button type="button" className="link small" onClick={onSwitch}>
-              改用通行密钥
+              {COPY.switchToPasskeyBtn}
             </button>
           </div>
           <ol className="hintline" style={{ margin: 0, paddingLeft: 20, display: "grid", gap: 4 }}>
-            <li>用验证器 App 扫下面的码。</li>
-            <li>输入 App 里显示的 6 位数字。</li>
+            <li>{COPY.totpStep1}</li>
+            <li>{COPY.totpStep2}</li>
           </ol>
           {loadFailed && (
             <Notice tone="bad">
@@ -249,9 +250,9 @@ function TotpSetup({
           )}
           {enroll && (
             <div className="actions">
-              <QrCode value={enroll.otpauthUri} label="验证器 App 二维码" />
+              <QrCode value={enroll.otpauthUri} label={COPY.qrAlt} />
               <div className="fld">
-                <span className="lab">扫不了？手动输入密钥</span>
+                <span className="lab">{COPY.manualSecretLabel}</span>
                 <span className="secret">{groupSecret(enroll.secret)}</span>
               </div>
             </div>
@@ -270,16 +271,16 @@ function TotpSetup({
             </Notice>
           )}
           <div className="fld">
-            <span className="lab">6 位验证码</span>
+            <span className="lab">{COPY.otpLabel}</span>
             <OtpField value={code} onChange={setCode} />
           </div>
           <button type="submit" className="btn block" disabled={!enroll || code.length !== 6 || busy || countdown.locked}>
-            验证并开启
+            {COPY.verifyAndEnableBtn}
           </button>
         </form>
         {stepper && (
           <p className="hintline">
-            <Icon name="lock" size={14} /> 这一步不能跳过。
+            <Icon name="lock" size={14} /> {COPY.cannotSkipHint}
           </p>
         )}
       </div>

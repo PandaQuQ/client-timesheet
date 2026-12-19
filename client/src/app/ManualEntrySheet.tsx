@@ -2,7 +2,8 @@ import { useState, type FormEvent } from "react";
 import { MANUAL_ENTRY_LOOKBACK_DAYS, MANUAL_ENTRY_MAX_MINUTES, type MyProjectsResponse, type TimeEntry } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
-import { APP_COPY } from "./copy";
+import { APP_COPY, totalPrefix, useAppCopy } from "./copy";
+import { useLocale } from "../locale";
 import { serverNowMs, useEnv } from "./env";
 import { failedField, isRedirecting, pageErrorText, v112TimeErrorText } from "./errors";
 import { PhotoUploader, type PendingPhoto } from "./PhotoProofs";
@@ -38,6 +39,8 @@ export function ManualEntrySheet({
   onClose(): void;
   onSaved(): void;
 }) {
+  const activeLocale = useLocale();
+  useAppCopy();
   const env = useEnv();
   const tz = env.tz;
   const nowInit = serverNowMs(env);
@@ -243,7 +246,7 @@ export function ManualEntrySheet({
 
           {isCustomClockOut && (
             <p className="hint">
-              当前班次从 {localDate(openEntry.startedAt, tz)} {hm(openEntry.startedAt, tz)} 开始。
+              {activeLocale === "en-GB" ? "Current shift started " + localDate(openEntry.startedAt, tz) + " " + hm(openEntry.startedAt, tz) + "." : activeLocale === "hi" ? "वर्तमान शिफ़्ट " + localDate(openEntry.startedAt, tz) + " " + hm(openEntry.startedAt, tz) + " को शुरू हुई।" : activeLocale === "zh-HK" ? "目前班次由 " + localDate(openEntry.startedAt, tz) + " " + hm(openEntry.startedAt, tz) + " 開始。" : "当前班次从 " + localDate(openEntry.startedAt, tz) + " " + hm(openEntry.startedAt, tz) + " 开始。"}
             </p>
           )}
 
@@ -279,7 +282,7 @@ export function ManualEntrySheet({
           {!isCustomClockIn && (
             <div className="dur-summary">
               <span className="lbl">{APP_COPY.estimatedDuration}</span>
-              <span className="val">{durationMinutes !== null ? "共 " + fmtMinutes(durationMinutes) : "—"}</span>
+              <span className="val">{durationMinutes !== null ? totalPrefix(fmtMinutes(durationMinutes), activeLocale) : "—"}</span>
             </div>
           )}
 
@@ -325,7 +328,7 @@ export function ManualEntrySheet({
           )}
 
           <div className="fld">
-            <label htmlFor="m-note">备注（可选）</label>
+            <label htmlFor="m-note">{APP_COPY.noteOptionalLabel}</label>
             <input
               id="m-note"
               type="text"

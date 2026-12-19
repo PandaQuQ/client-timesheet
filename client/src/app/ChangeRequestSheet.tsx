@@ -2,7 +2,8 @@ import { useId, useState, type FormEvent } from "react";
 import type { ChangeRequest, LatestChangeRequest, Reimbursement, TimeEntry, ReimbursementCategory } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
-import { APP_COPY, overlapText, CATEGORIES, CATEGORY_LABEL } from "./copy";
+import { APP_COPY, overlapText, CATEGORIES, CATEGORY_LABEL, useAppCopy } from "./copy";
+import { useLocale } from "../locale";
 import { serverNowMs, useEnv } from "./env";
 import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "./errors";
 import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, toIsoMinute, zonedToUtcMs } from "./time";
@@ -71,6 +72,8 @@ export function EntryChangeSheet({
   onClose(): void;
   onSubmitted(cr: ChangeRequest | null): void;
 }) {
+  const activeLocale = useLocale();
+  useAppCopy();
   const env = useEnv();
   const tz = env.tz;
   const startDate = localDate(entry.startedAt, tz);
@@ -149,20 +152,20 @@ export function EntryChangeSheet({
       <form className="sheet-form" onSubmit={(e) => void submit(e)} noValidate>
         <SheetHead title={title} tag={entry.latestChangeRequest} />
         <p className="hintline">
-          现在是 {rangeLabel(entry.startedAt, entry.endedAt, tz)}，{fmtMinutes(before)}。提交后等管理员处理，处理前可以撤回。
+          {activeLocale === "en-GB" ? "Currently " + rangeLabel(entry.startedAt, entry.endedAt, tz) + " (" + fmtMinutes(before) + "). " + APP_COPY.crSubmitHint : activeLocale === "hi" ? "वर्तमान: " + rangeLabel(entry.startedAt, entry.endedAt, tz) + " (" + fmtMinutes(before) + ")। " + APP_COPY.crSubmitHint : activeLocale === "zh-HK" ? "現為 " + rangeLabel(entry.startedAt, entry.endedAt, tz) + "，" + fmtMinutes(before) + "。" + APP_COPY.crSubmitHint : "现在是 " + rangeLabel(entry.startedAt, entry.endedAt, tz) + "，" + fmtMinutes(before) + "。" + APP_COPY.crSubmitHint}
         </p>
         <div className="pair">
-          <Fld label="上班" error={errors.start}>
+          <Fld label={APP_COPY.startLabel} error={errors.start}>
             {(id, d) => <input id={id} type="time" value={start} onChange={(e) => setStart(e.target.value)} aria-describedby={d} aria-invalid={errors.start ? true : undefined} />}
           </Fld>
-          <Fld label="下班" error={errors.end} hint={nextDay ? "次日" : undefined}>
+          <Fld label={APP_COPY.endLabel} error={errors.end} hint={nextDay ? APP_COPY.nextDayHint : undefined}>
             {(id, d) => <input id={id} type="time" value={end} onChange={(e) => setEnd(e.target.value)} aria-describedby={d} aria-invalid={errors.end ? true : undefined} />}
           </Fld>
         </div>
-        <Fld label="原因（必填）" error={errors.reason}>
+        <Fld label={APP_COPY.reasonFieldLabel} error={errors.reason}>
           {(id, d) => <textarea id={id} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} aria-describedby={d} />}
         </Fld>
-        <Diff beforeLabel="改前时长" before={fmtMinutes(before)} afterLabel="改后时长" after={afterMinutes !== null && afterMinutes > 0 ? fmtMinutes(afterMinutes) : "—"} />
+        <Diff beforeLabel={APP_COPY.beforeDuration} before={fmtMinutes(before)} afterLabel={APP_COPY.afterDuration} after={afterMinutes !== null && afterMinutes > 0 ? fmtMinutes(afterMinutes) : "—"} />
         {errors.form && <Notice tone="bad">{errors.form}</Notice>}
         {countdown.locked && (
           <Notice tone="bad">
@@ -201,6 +204,7 @@ export function ReimbursementChangeSheet({
   onClose(): void;
   onSubmitted(cr: ChangeRequest | null): void;
 }) {
+  const activeLocale = useLocale(); useAppCopy();
   const env = useEnv();
   const [amount, setAmount] = useState((item.amountMinor / 100).toFixed(2));
   const [date, setDate] = useState(item.expenseDate);
@@ -251,13 +255,13 @@ export function ReimbursementChangeSheet({
   return (
     <Sheet label={APP_COPY.requestChange} onClose={onClose}>
       <form className="sheet-form" onSubmit={(e) => void submit(e)} noValidate>
-        <SheetHead title={APP_COPY.requestChange + " " + (item.description || "报销") + "，" + money(item.amountMinor, item.currency)} tag={null} />
-        <p className="hintline">提交后等管理员处理，处理前可以撤回。</p>
+        <SheetHead title={APP_COPY.requestChange + " " + (item.description || APP_COPY.reimbursementDefaultTitle) + (activeLocale === "en-GB" || activeLocale === "hi" ? ", " : "，") + money(item.amountMinor, item.currency)} tag={null} />
+        <p className="hintline">{APP_COPY.crSubmitHint}</p>
         <div className="pair">
-          <Fld label="日期" error={errors.date}>
+          <Fld label={APP_COPY.dateLabel} error={errors.date}>
             {(id, d) => <input id={id} type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-describedby={d} />}
           </Fld>
-          <Fld label="金额" error={errors.amount}>
+          <Fld label={APP_COPY.amountLabel} error={errors.amount}>
             {(id, d) => (
               <div className="pre">
                 <span>£</span>
@@ -277,13 +281,13 @@ export function ReimbursementChangeSheet({
             </select>
           )}
         </Fld>
-        <Fld label="说明" error={errors.text}>
+        <Fld label={APP_COPY.descriptionLabel} error={errors.text}>
           {(id, d) => <textarea id={id} value={text} maxLength={280} onChange={(e) => setText(e.target.value)} aria-describedby={d} />}
         </Fld>
-        <Fld label="原因（必填）" error={errors.reason}>
+        <Fld label={APP_COPY.reasonFieldLabel} error={errors.reason}>
           {(id, d) => <textarea id={id} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} aria-describedby={d} />}
         </Fld>
-        <Diff beforeLabel="金额 改前" before={money(item.amountMinor, item.currency)} afterLabel="金额 改后" after={minor !== null ? money(minor, item.currency) : "—"} />
+        <Diff beforeLabel={APP_COPY.amountBefore} before={money(item.amountMinor, item.currency)} afterLabel={APP_COPY.amountAfter} after={minor !== null ? money(minor, item.currency) : "—"} />
         {errors.form && <Notice tone="bad">{errors.form}</Notice>}
         {countdown.locked && (
           <Notice tone="bad">

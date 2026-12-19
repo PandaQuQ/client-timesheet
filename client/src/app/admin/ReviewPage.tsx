@@ -3,12 +3,12 @@ import type { ChangeRequest, Reimbursement, TimeEntry, UserSummary } from "@shar
 import { ApiError } from "../../api/errors";
 import { useCountdown } from "../../auth/countdown";
 import { Fld } from "../ChangeRequestSheet";
-import { APP_COPY, CATEGORY_LABEL, receiptLine } from "../copy";
+import { APP_COPY, CATEGORY_LABEL, receiptLine, submittedStamp } from "../copy";
 import { useEnv } from "../env";
 import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "../errors";
 import { dayLabel, fmtMinutes, hm, localDate, mdLabel, rangeLabel, stampLabel } from "../time";
 import { Diff, LoadError, Loading, money, Notice, Tag } from "../ui";
-import { ADMIN_COPY, notApprovedOverlap } from "./copy";
+import { ADMIN_COPY, diffAfterLabel, diffBeforeLabel, notApprovedOverlap, notApprovedReason, rejectHintFor, reviewEntryTitle, reviewExpenseTitle, reviewFallbackTitle, useAdminCopy } from "./copy";
 import { pendingCount } from "./pending";
 
 type Target = { kind: "time_entry"; entry: TimeEntry } | { kind: "reimbursement"; reimbursement: Reimbursement } | null;
@@ -34,34 +34,34 @@ function diffRows(cr: ChangeRequest, target: Target, tz: string): { k: string; b
   const rows: { k: string; before: string; after: string }[] = [];
   if (target?.kind === "time_entry") {
     const e = target.entry;
-    if (cr.op === "void") return [{ k: "记录", before: rangeLabel(e.startedAt, e.endedAt, tz), after: ADMIN_COPY.voidAfter }];
+    if (cr.op === "void") return [{ k: ADMIN_COPY.entryKind, before: rangeLabel(e.startedAt, e.endedAt, tz), after: ADMIN_COPY.voidAfter }];
     const start = typeof d.startedAt === "string" ? d.startedAt : e.startedAt;
     const end = typeof d.endedAt === "string" ? d.endedAt : e.endedAt;
     if (typeof d.startedAt === "string") rows.push({ k: ADMIN_COPY.start, before: hm(e.startedAt, tz), after: hm(d.startedAt, tz) });
     if (typeof d.endedAt === "string") rows.push({ k: ADMIN_COPY.end, before: e.endedAt ? hm(e.endedAt, tz) : "—", after: hm(d.endedAt, tz) });
     if ("note" in d) rows.push({ k: ADMIN_COPY.note, before: e.note || "—", after: typeof d.note === "string" && d.note ? d.note : "—" });
     if (("startedAt" in d || "endedAt" in d) && end)
-      rows.push({ k: "时长", before: fmtMinutes(e.durationMinutes ?? 0), after: fmtMinutes(minutesBetween(start, end)) });
+      rows.push({ k: ADMIN_COPY.duration, before: fmtMinutes(e.durationMinutes ?? 0), after: fmtMinutes(minutesBetween(start, end)) });
     return rows;
   }
   if (target?.kind === "reimbursement") {
     const r = target.reimbursement;
-    if (cr.op === "void") return [{ k: "报销", before: money(r.amountMinor, r.currency), after: ADMIN_COPY.voidAfter }];
+    if (cr.op === "void") return [{ k: ADMIN_COPY.reimbursementKind, before: money(r.amountMinor, r.currency), after: ADMIN_COPY.voidAfter }];
     if (typeof d.category === "string" && d.category !== r.category && d.category in CATEGORY_LABEL)
-      rows.push({ k: "类别", before: CATEGORY_LABEL[r.category], after: CATEGORY_LABEL[d.category as keyof typeof CATEGORY_LABEL] });
-    if (typeof d.amountMinor === "number") rows.push({ k: "金额", before: money(r.amountMinor, r.currency), after: money(d.amountMinor, typeof d.currency === "string" ? d.currency : r.currency) });
-    if (typeof d.expenseDate === "string") rows.push({ k: "日期", before: mdLabel(r.expenseDate), after: mdLabel(d.expenseDate) });
-    if (typeof d.description === "string") rows.push({ k: "说明", before: r.description, after: d.description });
-    if ("receiptFileId" in d) rows.push({ k: "凭证", before: r.receipt ? receiptLine(r.receipt) : r.receiptFileId ? APP_COPY.receiptAttached : APP_COPY.noReceipt, after: d.receiptFileId ? APP_COPY.receiptAttached : APP_COPY.noReceipt });
+      rows.push({ k: ADMIN_COPY.categoryLabel, before: CATEGORY_LABEL[r.category], after: CATEGORY_LABEL[d.category as keyof typeof CATEGORY_LABEL] });
+    if (typeof d.amountMinor === "number") rows.push({ k: ADMIN_COPY.amountLabel, before: money(r.amountMinor, r.currency), after: money(d.amountMinor, typeof d.currency === "string" ? d.currency : r.currency) });
+    if (typeof d.expenseDate === "string") rows.push({ k: ADMIN_COPY.dateLabel, before: mdLabel(r.expenseDate), after: mdLabel(d.expenseDate) });
+    if (typeof d.description === "string") rows.push({ k: ADMIN_COPY.descriptionLabel, before: r.description, after: d.description });
+    if ("receiptFileId" in d) rows.push({ k: ADMIN_COPY.receiptLabel, before: r.receipt ? receiptLine(r.receipt) : r.receiptFileId ? APP_COPY.receiptAttached : APP_COPY.noReceipt, after: d.receiptFileId ? APP_COPY.receiptAttached : APP_COPY.noReceipt });
   }
   return rows;
 }
 
 function titleOf(item: Item, who: string, tz: string): string {
   const t = item.target;
-  if (t?.kind === "time_entry") return who + "，" + dayLabel(localDate(t.entry.startedAt, tz)) + "的班次";
-  if (t?.kind === "reimbursement") return who + "，" + mdLabel(t.reimbursement.expenseDate) + " 的报销";
-  return who + (item.cr.targetKind === "time_entry" ? " 的班次" : " 的报销");
+  if (t?.kind === "time_entry") return reviewEntryTitle(who, dayLabel(localDate(t.entry.startedAt, tz)));
+  if (t?.kind === "reimbursement") return reviewExpenseTitle(who, mdLabel(t.reimbursement.expenseDate));
+  return reviewFallbackTitle(who, item.cr.targetKind === "time_entry");
 }
 
 type CardNotice =
@@ -96,7 +96,7 @@ function RequestCard({ item, users, onDone, onRefresh }: { item: Item; users: Ma
     else if (e instanceof ApiError && e.is("self_approval_forbidden")) setSelfRefused(true);
     else if (e instanceof ApiError && e.is("too_many_attempts")) countdown.start(e.retryAfterSeconds);
     else if (field === "startedAt" || field === "endedAt")
-      setNotice({ kind: "text", text: "没批准：" + timeErrorText(e) });
+      setNotice({ kind: "text", text: notApprovedReason(timeErrorText(e)) });
     else setNotice({ kind: "text", text: pageErrorText(e) ?? APP_COPY.generic });
   };
 
@@ -140,7 +140,7 @@ function RequestCard({ item, users, onDone, onRefresh }: { item: Item; users: Ma
       <div className="meta">
         <div className="who2">
           <h2>{titleOf(item, who, env.tz)}</h2>
-          <span className="muted small">{stampLabel(cr.createdAt, env.tz)} 提交</span>
+          <span className="muted small">{submittedStamp(stampLabel(cr.createdAt, env.tz))}</span>
           {target?.kind === "reimbursement" && (
             <span className="muted small">
               {CATEGORY_LABEL[target.reimbursement.category]}<span className="gap-sep">{target.reimbursement.receipt ? receiptLine(target.reimbursement.receipt) : APP_COPY.noReceipt}</span>
@@ -152,7 +152,7 @@ function RequestCard({ item, users, onDone, onRefresh }: { item: Item; users: Ma
       {rows.length > 0 && (
         <div className="diffs">
           {rows.map((r) => (
-            <Diff key={r.k} beforeLabel={r.k + "改前"} before={r.before} afterLabel={r.k + "改后"} after={r.after} />
+            <Diff key={r.k} beforeLabel={diffBeforeLabel(r.k)} before={r.before} afterLabel={diffAfterLabel(r.k)} after={r.after} />
           ))}
         </div>
       )}
@@ -194,7 +194,7 @@ function RequestCard({ item, users, onDone, onRefresh }: { item: Item; users: Ma
         <div className="last-hint">{ADMIN_COPY.selfApproval}</div>
       ) : rejecting ? (
         <form className="sheet-form" onSubmit={(e) => void reject(e)} noValidate>
-          <Fld label={ADMIN_COPY.rejectNoteLabel} error={noteError} hint={"会显示给 " + nameOf(users, cr.requesterId) + "。"}>
+          <Fld label={ADMIN_COPY.rejectNoteLabel} error={noteError} hint={rejectHintFor(nameOf(users, cr.requesterId))}>
             {(id, d) => <textarea id={id} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} aria-describedby={d} aria-invalid={noteError ? true : undefined} />}
           </Fld>
           <div className="actions end">
@@ -234,6 +234,7 @@ function RequestCard({ item, users, onDone, onRefresh }: { item: Item; users: Ma
 
 /** 23a-23d: the admin's review queue. The nav badge count is the length of this list. */
 export function ReviewPage() {
+  useAdminCopy();
   const env = useEnv();
   const [items, setItems] = useState<Item[] | null>(null);
   const [users, setUsers] = useState<Map<string, UserSummary>>(new Map());
