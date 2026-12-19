@@ -5,7 +5,7 @@
 import { createLocaleProxy, getActiveLocale, useLocale, type ResolvedLocale } from "../locale";
 
 const ZH_CN = {
-  brand: "工时账本",
+  brand: "MKPM 账本",
   totalsTab: "总计",
   perUser: "每人合计",
   byDay: "按天明细",
@@ -93,7 +93,7 @@ const ZH_CN = {
 export type ShareCopy = { [K in keyof typeof ZH_CN]: string };
 
 const ZH_HK: ShareCopy = {
-  brand: "工時帳本",
+  brand: "MKPM 账本",
   totalsTab: "總計",
   perUser: "每人合計",
   byDay: "按日明細",
@@ -177,7 +177,7 @@ const ZH_HK: ShareCopy = {
 };
 
 const EN_GB: ShareCopy = {
-  brand: "Timesheet",
+  brand: "MKPM 账本",
   totalsTab: "Totals",
   perUser: "Totals by person",
   byDay: "Daily breakdown",
@@ -261,7 +261,7 @@ const EN_GB: ShareCopy = {
 };
 
 const HI: ShareCopy = {
-  brand: "कार्य समय बही",
+  brand: "MKPM 账本",
   totalsTab: "कुल",
   perUser: "प्रत्येक सदस्य का कुल",
   byDay: "दैनिक विवरण",
@@ -345,7 +345,7 @@ const HI: ShareCopy = {
 };
 
 const UR: ShareCopy = {
-  brand: "ٹائم شیٹ",
+  brand: "MKPM 账本",
   totalsTab: "کل اوقات",
   perUser: "فی فرد کل اوقات",
   byDay: "روزانہ تفصیل",
@@ -370,7 +370,7 @@ const UR: ShareCopy = {
   entryLine: "کلائنٹس کے لیے صرف پڑھنے کے لنکس: بنائیں، دیکھیں اور منسوخ کریں۔",
   listTitle: "شیئر صفحات",
   create: "نیا شیئر صفحہ",
-  listLine: "بیرونی ناظرین کے لیے صرف پڑھنے کے ٹائم شیٹ لنکس بنائیں۔ فعال لنکس کسی بھی وقت کاپی یا پیش منظر دیکھے جا سکتے ہیں۔",
+  listLine: "بیرونی ناظرین کے لیے صرف پڑھنے کے MKPM 账本 لنکس بنائیں۔ فعال لنکس کسی بھی وقت کاپی یا پیش منظر دیکھے جا سکتے ہیں۔",
   all: "سب",
   active: "فعال",
   expired: "زائد المیعاد",

@@ -36,11 +36,11 @@ export const AUTO_LABELS: Record<ResolvedLocale, string> = {
 
 /** Localized product title for document.title (GLOSSARY #1). */
 export const BRAND_TITLES: Record<ResolvedLocale, string> = {
-  "zh-CN": "工时账本",
-  "zh-HK": "工時帳本",
-  "en-GB": "Timesheet",
-  hi: "कार्य समय बही",
-  ur: "ٹائم شیٹ",
+  "zh-CN": "MKPM 账本",
+  "zh-HK": "MKPM 账本",
+  "en-GB": "MKPM 账本",
+  hi: "MKPM 账本",
+  ur: "MKPM 账本",
 };
 
 /** Text direction for a resolved locale: RTL for Urdu (ur), LTR for all other locales. */
