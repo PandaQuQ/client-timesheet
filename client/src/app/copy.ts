@@ -878,10 +878,10 @@ export function overlapText(conflicting: { startedAt: string; endedAt?: string |
 }
 
 const CATEGORY_LABELS_BY_LOCALE: Record<ResolvedLocale, Record<ReimbursementCategory, string>> = {
-  "zh-CN": { transport: "交通", meals: "餐饮", lodging: "住宿", supplies: "办公用品", other: "其他", charging_fuel: "充电 / 加油" },
-  "zh-HK": { transport: "交通", meals: "餐飲", lodging: "住宿", supplies: "辦公用品", other: "其他", charging_fuel: "充電 / 入油" },
-  "en-GB": { transport: "Transport", meals: "Meals", lodging: "Lodging", supplies: "Office supplies", other: "Other", charging_fuel: "Charging / Fuel" },
-  hi: { transport: "यात्रा", meals: "भोजन", lodging: "आवास", supplies: "ऑफ़िस सामग्री", other: "अन्य", charging_fuel: "चार्जिंग / ईंधन" },
+  "zh-CN": { transport: "交通", meals: "餐饮", lodging: "住宿", supplies: "办公用品", other: "其他", charging: "充电", fuel: "加油" },
+  "zh-HK": { transport: "交通", meals: "餐飲", lodging: "住宿", supplies: "辦公用品", other: "其他", charging: "充電", fuel: "入油" },
+  "en-GB": { transport: "Transport", meals: "Meals", lodging: "Lodging", supplies: "Office supplies", other: "Other", charging: "EV Charging", fuel: "Fuel" },
+  hi: { transport: "यात्रा", meals: "भोजन", lodging: "आवास", supplies: "ऑफ़िस सामग्री", other: "अन्य", charging: "चार्जिंग", fuel: "ईंधन" },
 };
 
 export const CATEGORY_LABEL: Record<ReimbursementCategory, string> = createLocaleProxy(CATEGORY_LABELS_BY_LOCALE);

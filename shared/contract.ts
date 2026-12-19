@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v2.1 (docs/contract.md, sha256 prefix b8c32e820d25).
+ * TypeScript types for the backend contract v2.1 (docs/contract.md, sha256 prefix 658ee1ca223b).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -63,11 +63,11 @@ export const ERROR_STATUS = {
   user_deleted: 409,
   /** v1.15: DELETE /api/registration-codes/:id on an active or used code. */
   code_not_deletable: 409,
-  /** v2.1: position name already used (including archived positions). */
+  /** v2.1: position name already used (case-insensitive, including archived). */
   position_name_taken: 409,
-  /** v2.1: assigning an archived position to a user or new signup code. */
+  /** v2.1: assigning an archived position to a user or registration code. */
   position_archived: 409,
-  /** v2.1: submitting or changing a reimbursement to charging_fuel without an eligible position. */
+  /** v2.1: charging/fuel reimbursement when member position has allowChargingFuel=false. */
   position_reimbursement_not_allowed: 403,
   file_too_large: 413,
   unsupported_file_type: 415,
@@ -145,10 +145,6 @@ export interface SessionUser {
   displayName: string;
   role: Role;
   timezone: string;
-  /** v2.1: assigned position id (nullable). Optional during transition. */
-  positionId?: Id | null;
-  /** v2.1: assigned position summary (nullable). Optional during transition. */
-  position?: PositionBrief | null;
 }
 
 /** v1.1/v1.2: the newest change request (any status) for an entry or reimbursement. updatedAt = decided_at, or created_at while pending. */
@@ -203,7 +199,7 @@ export interface TimeEntry {
 }
 
 /** v1.5: reimbursement category. Labels: transport 交通, meals 餐饮, lodging 住宿, supplies 办公用品, other 其他. */
-export type ReimbursementCategory = "transport" | "meals" | "lodging" | "supplies" | "other" | "charging_fuel";
+export type ReimbursementCategory = "transport" | "meals" | "lodging" | "supplies" | "other" | "charging" | "fuel";
 
 /** v1.5: metadata of the attached receipt file; mime and sizeBytes as in UploadedFile (POST /api/files). */
 export type ReceiptMeta = Pick<UploadedFile, "mime" | "sizeBytes">;
@@ -422,7 +418,10 @@ export interface MeResponse {
 
 // ---------- v1.11 user preferences (session timeout + locale) ----------
 /** v1.11: users.locale. 'auto' follows the browser language (resolved in v1.12). */
-export const USER_LOCALES = ["auto", "zh-CN", "zh-HK", "en-GB", "hi"] as const;
+export const USER_LOCALES = ["auto", "zh-CN", "zh-HK", "en-GB", "hi", "ur"] as const;
+/** v2.1: all 5 contract locales including RTL Urdu (ur). */
+export const CONTRACT_LOCALES = ["zh-CN", "zh-HK", "en-GB", "hi", "ur"] as const;
+export type ContractLocale = (typeof CONTRACT_LOCALES)[number];
 export type UserLocale = (typeof USER_LOCALES)[number];
 export const DEFAULT_USER_LOCALE: UserLocale = "auto";
 /** v1.12: the languages the UI is rendered in, after resolving 'auto'. */
@@ -469,17 +468,11 @@ export interface UserSummary {
   hasOpenEntry: boolean;
   /** v1.15: deletion time when status is 'deleted', otherwise null. Optional until the v1.15 backend lands. */
   deletedAt?: IsoTimestamp | null;
-  /** v2.1: assigned position id (nullable). Optional during transition. */
-  positionId?: Id | null;
-  /** v2.1: assigned position summary (nullable). Optional during transition. */
-  position?: PositionBrief | null;
 }
 export interface PatchUserRequest {
   role?: Role;
   status?: UserStatus;
   displayName?: string;
-  /** v2.1: assign or clear member position. */
-  positionId?: Id | null;
 }
 export interface CreateRegistrationCodeRequest {
   presetRole?: Role;
@@ -487,8 +480,6 @@ export interface CreateRegistrationCodeRequest {
   /** Default 72, max 720. */
   expiresInHours?: number;
   note?: string;
-  /** v2.1: optional preset position for signup codes. */
-  presetPositionId?: Id | null;
 }
 /** `code` is plaintext and appears only in this response. */
 export interface CreateRegistrationCodeResponse {
@@ -531,10 +522,6 @@ export interface RegistrationCodeItem {
   usedByStatus?: UserStatus | null;
   /** v1.15: current display name of the user who redeemed the code; null when unused. */
   usedByDisplayName?: string | null;
-  /** v2.1: preset position id for signup codes; null if unset or password_reset. */
-  presetPositionId?: Id | null;
-  /** v2.1: current display name of the preset position; null if unset. */
-  presetPositionName?: string | null;
 }
 
 // ---------- 5.3 clock ----------
@@ -899,11 +886,6 @@ export const AUDIT_ACTIONS = [
   "user.deleted",
   // v1.15: deletion of an expired or revoked registration / reset code; targetKind registration_code
   "regcode.deleted",
-  // v2.1: custom member positions; targetKind position
-  "position.created",
-  "position.updated",
-  "position.archived",
-  "position.restored",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -950,35 +932,32 @@ export interface MyProjectsResponse {
   defaultProjectId: Id | null;
 }
 
-// ---------- v2.1 member positions ----------
-export type PositionStatus = "active" | "archived";
-export type PositionI18n = Partial<Record<ResolvedLocale, string>>;
+// ---------- v2.1 custom member positions + charging/fuel reimbursement ----------
+export type PositionI18n = Partial<Record<ContractLocale, string>>;
+
 export interface PositionBrief {
-  id: Id;
-  name: string;
-  nameI18n: PositionI18n | null;
-  allowChargingFuel: boolean;
-}
-export interface Position extends PositionBrief {
+  id: string;
   code: string | null;
-  status: PositionStatus;
-  createdAt: IsoTimestamp;
-  updatedAt: IsoTimestamp;
+  name: string;
+  nameI18n?: PositionI18n;
+  allowChargingFuel: boolean;
+  archivedAt: IsoMinute | null;
 }
-export interface AdminPositionsResponse {
-  positions: Position[];
+
+export interface Position extends PositionBrief {
+  createdAt: IsoMinute;
+  updatedAt: IsoMinute;
 }
-export interface PositionResponse {
-  position: Position;
-}
+
 export interface CreatePositionRequest {
   name: string;
-  nameI18n?: PositionI18n | null;
+  nameI18n?: PositionI18n;
   allowChargingFuel?: boolean;
 }
+
 export interface PatchPositionRequest {
   name?: string;
-  nameI18n?: PositionI18n | null;
+  nameI18n?: PositionI18n;
   allowChargingFuel?: boolean;
-  status?: PositionStatus;
+  archived?: boolean;
 }
