@@ -9,6 +9,7 @@ import {
   dismissBanner,
   entryStage,
   getPwaSnapshot,
+  nativeDownloadUrl,
   runWebInstall,
   subscribePwa,
   type InstallStage,
@@ -169,6 +170,7 @@ function stageInput(s: PwaSnapshot) {
     platform: s.platform,
     standalone: s.standalone,
     appDownloadUrl: s.appDownloadUrl,
+    harmonyDownloadUrl: s.harmonyDownloadUrl,
     nativeDeclined: s.nativeDeclined,
     installed: s.installed,
   };
@@ -197,7 +199,8 @@ export function InstallBanner() {
     const s = pwa();
     const stage: InstallStage = bannerStage({ ...stageInput(s), dismissed: s.dismissed });
     if (stage === "hidden") return null;
-    const native = stage === "native" && !!s.appDownloadUrl;
+    const downloadUrl = nativeDownloadUrl(s);
+    const native = stage === "native" && !!downloadUrl;
     return h(
       "aside",
       { class: "notice pwa-notice", role: "region", "aria-label": PWA_COPY.addToDesktop, "data-stage": stage },
@@ -213,7 +216,7 @@ export function InstallBanner() {
         { class: "pwa-notice-act" },
         native
           ? [
-              NativeDownloadLink({ url: s.appDownloadUrl!, small: true }),
+              NativeDownloadLink({ url: downloadUrl!, small: true }),
               h("button", { type: "button", class: "btn ghost sm", onClick: declineNative }, PWA_COPY.skipNative),
             ]
           : [
@@ -232,7 +235,8 @@ export function DesktopAppRow() {
     useLocale();
     const s = pwa();
     const stage = entryStage(stageInput(s));
-    const native = stage === "native" && !!s.appDownloadUrl;
+    const downloadUrl = nativeDownloadUrl(s);
+    const native = stage === "native" && !!downloadUrl;
     return h(
       "div",
       { class: "setrow pwa-row", "data-stage": s.standalone ? "standalone" : stage },
@@ -250,7 +254,7 @@ export function DesktopAppRow() {
             { class: "act pwa-row-act" },
             native
               ? [
-                  NativeDownloadLink({ url: s.appDownloadUrl! }),
+                  NativeDownloadLink({ url: downloadUrl! }),
                   h("button", { type: "button", class: "btn ghost sm", onClick: declineNative }, PWA_COPY.skipNative),
                 ]
               : h("button", { type: "button", class: "btn ghost sm", onClick: () => void runWebInstall() }, PWA_COPY.addToDesktop),

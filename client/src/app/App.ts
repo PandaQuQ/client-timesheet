@@ -26,7 +26,7 @@ import { ReimbursementDetail, ReimbursementNew, ReimbursementsPage } from "./Rei
 import { DEFAULT_LEDGER_TZ } from "./time";
 import { LoadError, Loading } from "./ui";
 import { InstallGuide } from "./PwaInstallUi";
-import { initPwa, setAppDownloadUrl } from "./pwaInstall";
+import { initPwa, setAppDownloadUrl, setHarmonyDownloadUrl } from "./pwaInstall";
 import { applyDocumentLang, noteHash, resolveLocale, useLocale } from "../locale";
 import { useGlobalMotion } from "./motion";
 import type { LiveText } from "./errors";
@@ -191,12 +191,16 @@ export interface AppDeps {
 export function App({ deps }: { deps: AppDeps }) {
   initPwa();
 
-  // Non-blocking: wire optional HTTPS appDownloadUrl from GET /api/config into PWA_CONFIG.
+  // Non-blocking: wire optional HTTPS appDownloadUrl (APK) and harmonyDownloadUrl (HarmonyOS NEXT HAP)
+  // from GET /api/config into PWA_CONFIG.
   void deps.api
     .get<unknown>("/api/config")
     .then((raw) => {
       if (raw && typeof raw === "object" && "appDownloadUrl" in raw) {
         setAppDownloadUrl(parseAppDownloadUrl((raw as { appDownloadUrl?: unknown }).appDownloadUrl));
+      }
+      if (raw && typeof raw === "object" && "harmonyDownloadUrl" in raw) {
+        setHarmonyDownloadUrl(parseAppDownloadUrl((raw as { harmonyDownloadUrl?: unknown }).harmonyDownloadUrl));
       }
     })
     .catch(() => undefined);
