@@ -422,13 +422,13 @@ function ShareCopyButton({ text }: { text: string }) {
     <span className="copywrap">
       <button
         type="button"
-        className="btn"
+        className={state === "done" ? "btn is-copied" : "btn"}
         onClick={() => {
           void env.copyText(text).then(
             () => {
               setState("done");
               if (timer.current) clearTimeout(timer.current);
-              timer.current = setTimeout(() => setState("idle"), 2000);
+              timer.current = setTimeout(() => setState("idle"), 1500);
             },
             () => setState("failed"),
           );

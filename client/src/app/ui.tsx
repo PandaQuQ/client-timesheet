@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { LatestChangeRequest } from "@shared/contract";
 import { Icon } from "../components/Icon";
 import { Notice } from "../auth/ui";
 import { APP_COPY } from "./copy";
+import { prefersReducedMotion } from "./motion";
 
 export { Notice, FieldMessage } from "../auth/ui";
 
@@ -162,6 +163,7 @@ export function Loading({ variant = "list", delayMs = 200 }: { variant?: "clock"
  */
 export function Sheet({ label, onClose, children }: { label: string; onClose(): void; children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const layerRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const scrimRef = useRef<HTMLDivElement | null>(null);
   const drag = useRef({ active: false, startY: 0, dy: 0 });
@@ -174,6 +176,38 @@ export function Sheet({ label, onClose, children }: { label: string; onClose(): 
       window.cancelAnimationFrame(raf);
       document.body.classList.remove("sheet-open");
       if (prev && document.contains(prev)) prev.focus();
+    };
+  }, []);
+
+  // Exit animation when the sheet leaves the tree. Parents unmount <Sheet> directly (and existing tests expect the
+  // dialog to be gone and onClose to fire synchronously), so the leaving layer is cloned into a non-interactive,
+  // aria-hidden ghost that plays the exit transition and removes itself afterwards. React.StrictMode's dry-run
+  // unmount happens before the enter frame, while the layer is not yet .open, so it never leaves a ghost.
+  useLayoutEffect(() => {
+    const layer = layerRef.current;
+    return () => {
+      if (!layer || !layer.isConnected || !layer.classList.contains("open")) return;
+      if (prefersReducedMotion() || typeof window.matchMedia !== "function") return;
+      const ghost = layer.cloneNode(true) as HTMLElement;
+      const mobile = window.matchMedia("(max-width: 719px)").matches;
+      // keep .open on the clone until it is in the document and styled, so the exit transition starts from the open state
+      ghost.classList.add("sheet-ghost");
+      ghost.setAttribute("aria-hidden", "true");
+      ghost.setAttribute("inert", "");
+      ghost.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
+      ghost.querySelectorAll("[role]").forEach((el) => el.removeAttribute("role"));
+      const dlg = ghost.querySelector<HTMLElement>(".dialog");
+      const src = layer.querySelector<HTMLElement>(".dialog");
+      if (dlg && src) {
+        // continue from a drag-down position instead of jumping back up
+        if (src.style.transform) dlg.style.transform = src.style.transform;
+        dlg.style.transition = "";
+      }
+      document.body.appendChild(ghost);
+      void ghost.offsetWidth;
+      ghost.classList.remove("open");
+      ghost.classList.add("closing");
+      window.setTimeout(() => ghost.remove(), mobile ? 240 : 200);
     };
   }, []);
 
@@ -227,7 +261,7 @@ export function Sheet({ label, onClose, children }: { label: string; onClose(): 
   };
 
   return (
-    <div className={open ? "layer open" : "layer"}>
+    <div ref={layerRef} className={open ? "layer open" : "layer"}>
       <div ref={scrimRef} className="scrim" onClick={onClose} />
       <div ref={dialogRef} className="dialog" role="dialog" aria-modal="true" aria-label={label}>
         <div
