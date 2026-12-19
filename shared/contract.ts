@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v1.13 (docs/contract.md, sha256 prefix 42ade3988dc0).
+ * TypeScript types for the backend contract v1.15 (docs/contract.md, sha256 prefix 611e816b5e32).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -18,7 +18,7 @@ export type IsoMillis = string;
 /** Plain local date in the ledger timezone: YYYY-MM-DD. */
 export type DateString = string;
 export type Role = "admin" | "employee";
-export type UserStatus = "active" | "disabled";
+export type UserStatus = "active" | "disabled" | "deleted";
 export type SessionState = "mfa_pending" | "enroll_required" | "active";
 export type MfaMethod = "totp" | "webauthn" | "recovery";
 
@@ -57,6 +57,12 @@ export const ERROR_STATUS = {
   project_archived: 409,
   /** v1.13: project name already used (including archived projects). */
   project_name_taken: 409,
+  /** v1.15: DELETE /api/users/:id on the caller's own account. */
+  cannot_delete_self: 409,
+  /** v1.15: operation on a soft-deleted account (delete again, re-enable, edit, issue reset code). */
+  user_deleted: 409,
+  /** v1.15: DELETE /api/registration-codes/:id on an active or used code. */
+  code_not_deletable: 409,
   file_too_large: 413,
   unsupported_file_type: 415,
   weak_password: 422,
@@ -449,6 +455,8 @@ export interface UserSummary {
   createdAt: IsoMinute;
   /** v1.7 (B5): true when the member currently has an open clock-in (status 'open'). */
   hasOpenEntry: boolean;
+  /** v1.15: deletion time when status is 'deleted', otherwise null. Optional until the v1.15 backend lands. */
+  deletedAt?: IsoTimestamp | null;
 }
 export interface PatchUserRequest {
   role?: Role;
@@ -495,6 +503,14 @@ export interface RegistrationCodeItem {
   usedBy: Id | null;
   revokedAt: IsoTimestamp | null;
   revokedBy: Id | null;
+  /** v1.15: current status of the reset code's target user; null for signup codes. Optional until the v1.15 backend lands. */
+  targetUserStatus?: UserStatus | null;
+  /** v1.15: current display name of the reset code's target user; null for signup codes. */
+  targetUserDisplayName?: string | null;
+  /** v1.15: current status of the user who redeemed the code; null when unused. */
+  usedByStatus?: UserStatus | null;
+  /** v1.15: current display name of the user who redeemed the code; null when unused. */
+  usedByDisplayName?: string | null;
 }
 
 // ---------- 5.3 clock ----------
@@ -855,6 +871,10 @@ export const AUDIT_ACTIONS = [
   "project.archived",
   "project.restored",
   "project.members_updated",
+  // v1.15: soft delete of an account; targetKind user
+  "user.deleted",
+  // v1.15: deletion of an expired or revoked registration / reset code; targetKind registration_code
+  "regcode.deleted",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
