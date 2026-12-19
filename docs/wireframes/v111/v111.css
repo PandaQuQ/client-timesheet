@@ -1,0 +1,72 @@
+/* Hallmark · v2.0.0 · shape: app screen · copy: PM final lock v1.11 (single sessionTimeoutHours), gaps listed in README · theme: custom (by request: the shipped UKSEV x postmodern client of PandaQuQ/client-timesheet, every colour from client/src/styles.css) · posture: restrained · nav: the client's own nav · footer: none · hero: settled · surface: absolute */
+/* critique: incremental wireframes inside the shipped UKSEV system; nothing is re-themed. New controls reuse the client's 0px corners, 1px ink borders and inverted selected state. */
+/* Hallmark · answered · 15: the client's own CSS (client.css) is copied untouched and carries no stamp; this file holds the stamp. */
+/* Hallmark · waive · 24b: spacing follows the shipped client's own rhythm; wireframes must match the client. */
+
+/* local self-hosted fonts: the same Syne and Sora variable fonts the client ships via @fontsource-variable (no CDN) */
+@font-face { font-family: "Sora Variable"; src: url("../../../node_modules/@fontsource-variable/sora/files/sora-latin-wght-normal.woff2") format("woff2-variations"); font-weight: 100 800; font-display: block; }
+@font-face { font-family: "Syne Variable"; src: url("../../../node_modules/@fontsource-variable/syne/files/syne-latin-wght-normal.woff2") format("woff2-variations"); font-weight: 400 800; font-display: block; }
+@font-face { font-family: "Noto Sans Devanagari"; src: url("/usr/share/fonts/truetype/sand-box/google/Noto Sans Devanagari/NotoSansDevanagari-VariableFont_wdth,wght.ttf") format("truetype"); font-weight: 100 900; font-display: block; }
+:root { --font-deva: "Noto Sans Devanagari", "Nirmala UI", "Kohinoor Devanagari", sans-serif; }
+[lang="hi"], .deva { font-family: var(--font-deva); line-height: 1.6; }
+
+/* header: the display name becomes the entry to the personal account page; visible on phones too */
+.who a.nm { color: var(--ink); text-decoration: none; font-weight: 600; display: inline-flex; align-items: center; min-height: 44px; padding: 0 2px; border-bottom: var(--u-hair) solid var(--ink); }
+.who a.nm.on { border-bottom: var(--u-edge) solid var(--amber); }
+@media (max-width: 719px) { .who .nm { display: inline-flex; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+
+.acct-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--muted); font-size: 14px; }
+
+/* preferences */
+.pref { display: grid; gap: 10px; padding-top: 14px; border-top: var(--u-hair) solid var(--line); }
+.card > h2 + .pref, .card > h2 + .setrow { padding-top: 0; border-top: 0; }
+.pref h3, .setrow h3 { font-size: 14px; font-weight: 600; }
+.pref .note, .setrow .txt .note { font-size: 13px; color: var(--muted); line-height: 1.55; }
+.opts { display: flex; flex-wrap: wrap; gap: 8px; }
+.opts > button {
+  min-height: 44px; padding: 6px 14px; border: var(--u-hair) solid var(--ink); border-radius: var(--u-radius);
+  background: transparent; color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; line-height: 1.5;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.opts > button:hover { background: var(--soft); }
+.opts > button[aria-pressed="true"], .opts > button[aria-checked="true"] { background: var(--navy); color: var(--on-navy); font-weight: 600; }
+.opts > button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.setrow .val { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* duration sheet */
+.dur-group { display: grid; gap: 10px; }
+.dur-group > .lab { font-size: 13px; font-weight: 500; color: var(--ink-2); }
+.custom { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: stretch; }
+.custom input {
+  width: 100%; min-width: 0; min-height: 48px; border: var(--u-hair) solid var(--ink); border-radius: var(--u-radius);
+  padding: 0 12px; background: var(--field); color: var(--ink); font-size: 16px; font-variant-numeric: tabular-nums;
+}
+.custom .seg { min-width: 132px; }
+.custom .seg > button { min-height: 46px; }
+.fld .msg { font-size: 13px; color: var(--danger); }
+.effect { font-size: 13px; color: var(--muted); line-height: 1.55; }
+.dialog h2 { font-size: 22px; }
+
+/* login language switcher */
+.top .lang { margin-left: auto; position: relative; }
+.langbtn {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px;
+  border: var(--u-hair) solid var(--ink); border-radius: var(--u-radius); background: transparent; color: var(--ink);
+  font: inherit; font-size: 14px; font-weight: 500; cursor: pointer;
+}
+.langbtn[aria-expanded="true"] { background: var(--navy); color: var(--on-navy); }
+.langmenu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 25; min-width: 220px;
+  background: var(--paper); border: var(--u-hair) solid var(--line-strong); border-radius: var(--u-radius);
+  display: grid; padding: 0;
+}
+.langmenu button {
+  display: grid; gap: 1px; text-align: left; min-height: 44px; padding: 8px 14px; border: 0; background: transparent;
+  color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; line-height: 1.5;
+}
+.langmenu button + button { border-top: var(--u-hair) solid var(--line); }
+.langmenu button:hover { background: var(--soft); }
+.langmenu button[aria-checked="true"] { font-weight: 600; box-shadow: inset var(--u-edge) 0 0 var(--amber); }
+.langmenu button small { font-size: 12px; color: var(--muted); font-weight: 400; }
+.langmenu button:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.langbtn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
