@@ -9,6 +9,7 @@ import type { AuthEnv } from "./env";
 import { EnrollSecurity } from "./EnrollSecurity";
 import { AuthShell, Head, Notice, OtpField, TextField } from "./ui";
 import { PasskeyCancelled } from "./webauthn";
+import { authErrorText, type AuthErrorKey } from "./errors";
 
 type Step = "credentials" | "mfa" | "enroll";
 
@@ -109,7 +110,7 @@ function Credentials({
   const token = signal<string | null>(null);
   const resetSignal = signal(0);
   const busy = signal(false);
-  const error = signal<string | null>(null);
+  const error = signal<AuthErrorKey | null>(null);
   const countdown = useCountdown(env.now);
 
   const ready = () => email().trim() !== "" && password() !== "" && token() !== null && !busy() && !countdown.locked;
@@ -124,11 +125,11 @@ function Credentials({
       const res = await env.auth.login({ email: email.peek().trim(), password: password.peek(), turnstileToken: tk });
       onState(res.state, res.methods);
     } catch (e) {
-      if (e instanceof ApiError && e.code === "invalid_credentials") error.set(COPY.invalidCredentials);
-      else if (e instanceof ApiError && e.code === "turnstile_failed") error.set(COPY.turnstileFailed);
+      if (e instanceof ApiError && e.code === "invalid_credentials") error.set("invalidCredentials");
+      else if (e instanceof ApiError && e.code === "turnstile_failed") error.set("turnstileFailed");
       else if (e instanceof ApiError && e.code === "too_many_attempts") countdown.start(e.retryAfterSeconds);
       else if (e instanceof ApiError && (e.code === "unauthenticated" || e.code === "mfa_required")) return;
-      else error.set(COPY.generic);
+      else error.set("generic");
     } finally {
       busy.set(false);
       token.set(null);
@@ -152,7 +153,7 @@ function Credentials({
       },
       Show({
         when: () => error(),
-        children: (err) => Notice({ tone: "bad", children: h("b", err) }),
+        children: (err) => Notice({ tone: "bad", children: h("b", () => authErrorText(err)) }),
       }),
       Show({
         when: () => countdown.text !== "",
@@ -228,8 +229,8 @@ function SecondStep({
   const code = signal("");
   const recovery = signal("");
   const busy = signal(false);
-  const error = signal<string | null>(null);
-  const fieldError = signal<string | null>(null);
+  const error = signal<AuthErrorKey | null>(null);
+  const fieldError = signal<AuthErrorKey | null>(null);
   const countdown = useCountdown(env.now);
 
   const has = (m: MfaMethod) => methods === null || methods.includes(m);
@@ -261,26 +262,27 @@ function SecondStep({
         const credential = await env.webauthn.get(options);
         await env.auth.webauthnAuthenticateVerify(credential);
       },
-      (c) => error.set(c === "invalid_mfa_code" ? COPY.passkeyFailed : COPY.generic),
+      // The Rust backend answers a failed passkey verification with mfa_invalid; both codes mean the passkey was rejected.
+      (c) => error.set(c === "invalid_mfa_code" || c === "mfa_invalid" ? "passkeyFailed" : "generic"),
     );
   const verifyTotp = () =>
     run(
       () => env.auth.mfaTotp(code.peek()),
       (c) => {
-        if (c === "invalid_mfa_code") fieldError.set(COPY.invalidMfaCode);
-        else error.set(COPY.generic);
+        if (c === "invalid_mfa_code") fieldError.set("invalidMfaCode");
+        else error.set("generic");
         code.set("");
       },
     );
   const verifyRecovery = () =>
     run(
       () => env.auth.mfaRecovery(recovery.peek().trim()),
-      (c) => (c === "invalid_mfa_code" ? fieldError.set(COPY.invalidRecoveryCode) : error.set(COPY.generic)),
+      (c) => (c === "invalid_mfa_code" ? fieldError.set("invalidRecoveryCode") : error.set("generic")),
     );
 
   const renderNotices = () => [
     !fromLogin ? Notice({ tone: "info", children: h("b", () => COPY.mfaRequired) }) : null,
-    Show({ when: () => error(), children: (err) => Notice({ tone: "bad", children: h("b", err) }) }),
+    Show({ when: () => error(), children: (err) => Notice({ tone: "bad", children: h("b", () => authErrorText(err)) }) }),
     Show({
       when: () => countdown.text !== "",
       children: () =>
@@ -318,7 +320,7 @@ function SecondStep({
             spellCheck: false,
             value: recovery,
             onChange: (v) => recovery.set(v),
-            error: () => fieldError(),
+            error: () => authErrorText(fieldError()),
             placeholder: "XXXX-XXXX",
           }),
           h(
@@ -387,7 +389,7 @@ function SecondStep({
                 },
               },
               h("div", { class: "oh" }, h("b", () => COPY.totpCardTitle)),
-              OtpField({ value: code, onChange: (v) => code.set(v), error: () => fieldError() }),
+              OtpField({ value: code, onChange: (v) => code.set(v), error: () => authErrorText(fieldError()) }),
               h(
                 "button",
                 {

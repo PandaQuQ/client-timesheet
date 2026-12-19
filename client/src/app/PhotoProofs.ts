@@ -5,6 +5,7 @@ import { PhotoLightbox, type LightboxItem } from "../components/PhotoLightbox";
 import { APP_COPY, photoCountLine } from "./copy";
 import { useLocale } from "../locale";
 import { isRedirecting } from "./errors";
+import type { LiveText } from "./errors";
 
 const PHOTO_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
@@ -13,7 +14,7 @@ export interface PendingPhoto {
   key: string;
   fileId?: string;
   status: "uploading" | "ready" | "error";
-  error?: string;
+  error?: LiveText;
   file?: File;
 }
 
@@ -77,7 +78,7 @@ export function PhotoUploader({
   inputId?: string;
 }) {
   let inputEl: HTMLInputElement | null = null;
-  const inlineErr = signal<string | null>(null);
+  const inlineErr = signal<LiveText | null>(null);
   const getExisting = typeof existingPhotos === "function" ? existingPhotos : () => existingPhotos;
   const isDisabled = typeof disabled === "function" ? disabled : () => Boolean(disabled);
   const totalCount = () => getExisting().length + photos().length;
@@ -87,13 +88,13 @@ export function PhotoUploader({
     try {
       const res = await uploadFile(file, file.name || "photo.jpg");
       if (!PHOTO_MIMES.has(res.mime)) {
-        onChange((cur) => cur.map((p) => (p.key === key ? { ...p, status: "error", error: APP_COPY.photoBadType } : p)));
+        onChange((cur) => cur.map((p) => (p.key === key ? { ...p, status: "error", error: () => APP_COPY.photoBadType } : p)));
         return;
       }
       onChange((cur) => cur.map((p) => (p.key === key ? { ...p, fileId: res.id, status: "ready", error: undefined } : p)));
     } catch (err) {
       if (isRedirecting(err)) return;
-      onChange((cur) => cur.map((p) => (p.key === key ? { ...p, status: "error", error: mapUploadError(err) } : p)));
+      onChange((cur) => cur.map((p) => (p.key === key ? { ...p, status: "error", error: () => mapUploadError(err) } : p)));
     }
   };
 
@@ -102,16 +103,16 @@ export function PhotoUploader({
     inlineErr.set(null);
     const chosen = Array.from(fileList);
     const rem = remaining();
-    if (chosen.length > rem) inlineErr.set(APP_COPY.photoTooMany);
+    if (chosen.length > rem) inlineErr.set(() => APP_COPY.photoTooMany);
     const accepted = chosen.slice(0, rem);
     const toUpload: { key: string; file: File }[] = [];
     for (const file of accepted) {
       if (file.type && !PHOTO_MIMES.has(file.type)) {
-        inlineErr.set(APP_COPY.photoBadType);
+        inlineErr.set(() => APP_COPY.photoBadType);
         continue;
       }
       if (file.size > MAX_PHOTO_BYTES) {
-        inlineErr.set(APP_COPY.photoTooLarge);
+        inlineErr.set(() => APP_COPY.photoTooLarge);
         continue;
       }
       const key = "ph-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);

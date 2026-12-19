@@ -1,10 +1,11 @@
 import { effect, onCleanup, signal } from "signal-dom";
 import { formatMmSs, rateLimitText, remainingTimeLabel } from "./copy";
+import { useLocale } from "../locale";
 
 export interface Countdown {
   /** True while a 429 lock is running; submit buttons are disabled for this long. */
   readonly locked: boolean;
-  /** "尝试太频繁，请 N 分钟后再试。" fixed at the moment of the 429 (N does not tick down). */
+  /** "尝试太频繁，请 N 分钟后再试。" with N fixed at the moment of the 429 (N does not tick down); translated in the current language. */
   readonly text: string;
   /** "还剩 m:ss", ticks every second. */
   readonly remainingLabel: string;
@@ -16,16 +17,16 @@ export interface Countdown {
  * 429 too_many_attempts: the server's retryAfterSeconds is the truth, the page only counts it down.
  */
 export function useCountdown(now: () => number): Countdown {
-  const lock = signal<{ until: number; text: string } | null>(null);
+  const lock = signal<{ until: number; secs: number | undefined } | null>(null);
   const remaining = signal(0);
 
   const start = (secs: number | undefined) => {
     if (secs === undefined || !Number.isFinite(secs) || secs < 1) {
-      lock.set({ until: 0, text: rateLimitText(undefined) });
+      lock.set({ until: 0, secs: undefined });
       remaining.set(0);
       return;
     }
-    lock.set({ until: now() + secs * 1000, text: rateLimitText(secs) });
+    lock.set({ until: now() + secs * 1000, secs });
     remaining.set(Math.ceil(secs));
   };
 
@@ -60,10 +61,12 @@ export function useCountdown(now: () => number): Countdown {
       return isActive();
     },
     get text() {
-      return lock()?.text ?? "";
+      const l = lock();
+      // useLocale() subscribes the reader, so the sentence follows a later language switch.
+      return l ? rateLimitText(l.secs, useLocale()) : "";
     },
     get remainingLabel() {
-      return isActive() ? remainingTimeLabel(formatMmSs(remaining())) : "";
+      return isActive() ? remainingTimeLabel(formatMmSs(remaining()), useLocale()) : "";
     },
     start,
     clear,

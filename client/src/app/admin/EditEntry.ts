@@ -26,6 +26,7 @@ import {
 import { memberHref } from "./MemberHours";
 import { memberEntryHref, nameOf } from "./ReviewPage";
 import { auditActionLabel, isRecordTimelineAction } from "./auditActions";
+import type { LiveText } from "../errors";
 
 function getTimeKeys(): [keyof TimeEntry, string][] {
   return [
@@ -92,7 +93,7 @@ export function EditEntry({
   const entry = signal<TimeEntry | null>(null);
   const users = signal<Map<string, UserSummary>>(new Map());
   const audit = signal<AuditRow[]>([]);
-  const loadError = signal<string | null>(null);
+  const loadError = signal<LiveText | null>(null);
   const projects = signal<Project[]>([]);
   const startDate = signal("");
   const start = signal("");
@@ -100,8 +101,8 @@ export function EditEntry({
   const end = signal("");
   const projectId = signal("");
   const reason = signal("");
-  const errors = signal<{ start?: Child; end?: Child; reason?: string }>({});
-  const notice = signal<{ tone: "warn" | "bad" | "info"; text: string; refresh?: boolean } | null>(null);
+  const errors = signal<{ start?: Child; end?: Child; reason?: LiveText }>({});
+  const notice = signal<{ tone: "warn" | "bad" | "info"; text: LiveText; refresh?: boolean } | null>(null);
   const voided = signal(false);
   const busy = signal(false);
   const countdown = useCountdown(env.now);
@@ -136,7 +137,7 @@ export function EditEntry({
     } catch (err) {
       if (disposed) return;
       const t = pageErrorText(err);
-      if (t) loadError.set(t);
+      if (t) loadError.set(() => pageErrorText(err) ?? "");
     }
   };
   void load();
@@ -174,14 +175,14 @@ export function EditEntry({
     const save = async (ev: Event) => {
       ev.preventDefault();
       const { startMs, endMs, diff, changed, rangeInvalid } = calc();
-      const next: { start?: Child; end?: Child; reason?: string } = {};
+      const next: { start?: Child; end?: Child; reason?: LiveText } = {};
       const nowMinute = Math.floor(serverNowMs(env) / 60000) * 60000;
-      if (!reason.peek().trim()) next.reason = ADMIN_COPY.reasonRequired;
-      if (!Number.isFinite(startMs)) next.start = APP_COPY.fieldInvalid;
-      else if (startMs > nowMinute) next.start = APP_COPY.notInFuture;
-      if (!Number.isFinite(endMs)) next.end = APP_COPY.fieldInvalid;
-      else if (rangeInvalid) next.end = APP_COPY.endBeforeStart;
-      else if (endMs > nowMinute) next.end = APP_COPY.notInFuture;
+      if (!reason.peek().trim()) next.reason = () => ADMIN_COPY.reasonRequired;
+      if (!Number.isFinite(startMs)) next.start = () => APP_COPY.fieldInvalid;
+      else if (startMs > nowMinute) next.start = () => APP_COPY.notInFuture;
+      if (!Number.isFinite(endMs)) next.end = () => APP_COPY.fieldInvalid;
+      else if (rangeInvalid) next.end = () => APP_COPY.endBeforeStart;
+      else if (endMs > nowMinute) next.end = () => APP_COPY.notInFuture;
       errors.set(next);
       notice.set(null);
       if (Object.keys(next).length || !changed) return;
@@ -193,7 +194,7 @@ export function EditEntry({
         reason.set("");
         const log = await env.admin.auditLog({ targetKind: "time_entry", targetId: e.id, limit: 50 });
         audit.set(log.items.filter((r) => isRecordTimelineAction(r.action)));
-        notice.set({ tone: "info", text: ADMIN_COPY.saved });
+        notice.set({ tone: "info", text: () => ADMIN_COPY.saved });
       } catch (err) {
         if (isRedirecting(err)) return;
         const conflict = overlapOf(err);
@@ -201,7 +202,7 @@ export function EditEntry({
         if (conflict) {
           errors.set({
             end: [
-              overlapText(conflict, tz),
+              () => overlapText(conflict, tz, useLocale()),
               h(
                 "a",
                 {
@@ -218,18 +219,17 @@ export function EditEntry({
         } else if (field === "status") {
           voided.set(true);
         } else if (field === "startedAt" || field === "endedAt") {
-          const text = timeErrorText(err);
-          errors.set(field === "startedAt" ? { start: text } : { end: text });
+          errors.set(field === "startedAt" ? { start: () => timeErrorText(err) } : { end: () => timeErrorText(err) });
         } else if (field === "reason") {
-          errors.set({ reason: ADMIN_COPY.reasonRequired });
+          errors.set({ reason: () => ADMIN_COPY.reasonRequired });
         } else if (field === "body") {
-          notice.set({ tone: "warn", text: ADMIN_COPY.noChange });
+          notice.set({ tone: "warn", text: () => ADMIN_COPY.noChange });
         } else if (err instanceof ApiError && err.is("version_conflict")) {
-          notice.set({ tone: "warn", text: ADMIN_COPY.versionConflict, refresh: true });
+          notice.set({ tone: "warn", text: () => ADMIN_COPY.versionConflict, refresh: true });
         } else if (err instanceof ApiError && err.is("too_many_attempts")) {
           countdown.start(err.retryAfterSeconds);
         } else {
-          notice.set({ tone: "bad", text: pageErrorText(err) ?? APP_COPY.generic });
+          notice.set({ tone: "bad", text: () => pageErrorText(err) ?? APP_COPY.generic });
         }
       } finally {
         busy.set(false);

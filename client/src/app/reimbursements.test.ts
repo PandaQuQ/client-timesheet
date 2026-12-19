@@ -158,3 +158,22 @@ test("17a: a category change shows 类别 before/after; the request sends catego
   assert.match(card.textContent!, /类别 改后餐饮/);
   assert.doesNotMatch(card.textContent!, /金额 改前/);
 });
+
+test("15a: field errors on the reimbursement form follow a later language change", async () => {
+  const { setActiveLocale } = await import("../locale");
+  const { APP_COPY_BY_LOCALE: C } = await import("./copy");
+  try {
+    renderApp("15a");
+    await screen.findByRole("heading", { name: "提交报销" });
+    fireEvent.click(button("提交报销"));
+    await screen.findByText(C["zh-CN"].amountInvalid);
+    setActiveLocale("en-GB");
+    await screen.findByText(C["en-GB"].amountInvalid);
+    assert.equal(screen.queryByText(C["zh-CN"].amountInvalid), null);
+    setActiveLocale("zh-HK");
+    await screen.findByText(C["zh-HK"].amountInvalid);
+    assert.equal(screen.queryByText(C["en-GB"].amountInvalid), null);
+  } finally {
+    setActiveLocale("zh-CN");
+  }
+});

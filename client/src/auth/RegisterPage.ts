@@ -13,6 +13,7 @@ import { clearSignup, loadSignup, type SignupHandoff } from "./handoff";
 import { RecoveryCodes } from "./RecoveryCodes";
 import { AuthShell, Head, Notice, Steps, TextField } from "./ui";
 import { PasskeyCancelled } from "./webauthn";
+import { authErrorText, type AuthErrorKey } from "./errors";
 
 const LEDGER_TZ = "Europe/London";
 
@@ -138,17 +139,17 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
   const token = signal<string | null>(null);
   const resetSignal = signal(0);
   const busy = signal(false);
-  const errors = signal<{ email?: string; displayName?: string; password?: string; password2?: string }>({});
-  const notice = signal<{ text: string; relink?: boolean } | null>(null);
+  const errors = signal<{ email?: AuthErrorKey; displayName?: AuthErrorKey; password?: AuthErrorKey; password2?: AuthErrorKey }>({});
+  const notice = signal<{ text: AuthErrorKey; relink?: boolean } | null>(null);
   const nameTaken = signal(false);
   const countdown = useCountdown(env.now);
 
   const submit = async () => {
     const tk = token.peek();
     if (!tk) return;
-    const next: { email?: string; displayName?: string; password?: string; password2?: string } = {};
-    if (password.peek().length < 12) next.password = COPY.weakPassword;
-    if (password2.peek() !== password.peek()) next.password2 = COPY.passwordMismatch;
+    const next: { email?: AuthErrorKey; displayName?: AuthErrorKey; password?: AuthErrorKey; password2?: AuthErrorKey } = {};
+    if (password.peek().length < 12) next.password = "weakPassword";
+    if (password2.peek() !== password.peek()) next.password2 = "passwordMismatch";
     notice.set(null);
     nameTaken.set(false);
     countdown.clear();
@@ -171,24 +172,24 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
       onCreated(res);
       return;
     } catch (e) {
-      if (!(e instanceof ApiError)) notice.set({ text: COPY.generic });
-      else if (e.code === "email_taken") errors.set({ email: COPY.emailTaken });
+      if (!(e instanceof ApiError)) notice.set({ text: "generic" });
+      else if (e.code === "email_taken") errors.set({ email: "emailTaken" });
       else if (e.code === "display_name_taken") {
-        errors.set({ displayName: COPY.displayNameTaken });
+        errors.set({ displayName: "displayNameTaken" });
         nameTaken.set(true);
-      } else if (e.code === "weak_password") errors.set({ password: COPY.weakPassword });
+      } else if (e.code === "weak_password") errors.set({ password: "weakPassword" });
       else if (e.code === "validation_failed") {
         const f = (e.details as { field?: string } | undefined)?.field;
-        if (f === "email") errors.set({ email: COPY.fieldInvalid });
-        else if (f === "displayName") errors.set({ displayName: COPY.fieldInvalid });
-        else if (f === "password") errors.set({ password: COPY.weakPassword });
-        else notice.set({ text: COPY.fieldInvalid });
+        if (f === "email") errors.set({ email: "fieldInvalid" });
+        else if (f === "displayName") errors.set({ displayName: "fieldInvalid" });
+        else if (f === "password") errors.set({ password: "weakPassword" });
+        else notice.set({ text: "fieldInvalid" });
       } else if (e.code === "invalid_code") {
         clearSignup(env.storage);
-        notice.set({ text: COPY.invalidCode, relink: true });
-      } else if (e.code === "turnstile_failed") notice.set({ text: COPY.turnstileFailed });
+        notice.set({ text: "invalidCode", relink: true });
+      } else if (e.code === "turnstile_failed") notice.set({ text: "turnstileFailed" });
       else if (e.code === "too_many_attempts") countdown.start(e.retryAfterSeconds);
-      else notice.set({ text: COPY.generic });
+      else notice.set({ text: "generic" });
     } finally {
       busy.set(false);
       token.set(null);
@@ -223,7 +224,7 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
           Notice({
             tone: "bad",
             children: [
-              h("b", n.text),
+              h("b", () => authErrorText(n.text)),
               n.relink ? h("span", " ", h("a", { href: "/redeem" }, () => COPY.reenterCodeLink)) : null,
             ],
           }),
@@ -257,7 +258,7 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
           clear("email");
         },
         hint: () => COPY.emailLoginHint,
-        error: () => errors().email,
+        error: () => authErrorText(errors().email),
       }),
       TextField({
         label: () => COPY.displayNameLabel,
@@ -269,7 +270,7 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
           nameTaken.set(false);
         },
         hint: () => COPY.displayNameHint,
-        error: () => errors().displayName,
+        error: () => authErrorText(errors().displayName),
       }),
       TextField({
         label: () => COPY.passwordLabel,
@@ -281,7 +282,7 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
           clear("password");
         },
         hint: () => COPY.passwordMinHint,
-        error: () => errors().password,
+        error: () => authErrorText(errors().password),
       }),
       TextField({
         label: () => COPY.passwordAgainLabel,
@@ -292,7 +293,7 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
           password2.set(v);
           clear("password2");
         },
-        error: () => errors().password2,
+        error: () => authErrorText(errors().password2),
       }),
       h(
         "div",
@@ -324,11 +325,11 @@ export function londonClockFace(ms: number, tz: string = LEDGER_TZ): { day: stri
 function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
   const tick = signal(0);
   const busy = signal(false);
-  const error = signal<string | null>(null);
+  const error = signal<AuthErrorKey | null>(null);
   const offerPasskey = signal(env.webauthn.supported());
   const added = signal(false);
   const codes = signal<string[] | null>(null);
-  const passkeyError = signal<string | null>(null);
+  const passkeyError = signal<AuthErrorKey | null>(null);
   const ledgerTz = signal<string | null>(env.ledgerTimezone ? null : LEDGER_TZ);
   const ledgerTzFailed = signal(false);
 
@@ -356,7 +357,7 @@ function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
     } catch (e) {
       if (e instanceof ApiError && e.code === "already_clocked_in") env.navigate("/");
       else if (e instanceof ApiError && (e.code === "unauthenticated" || e.code === "mfa_required")) return;
-      else error.set(COPY.generic);
+      else error.set("generic");
     } finally {
       busy.set(false);
     }
@@ -374,7 +375,7 @@ function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
     } catch (e) {
       if (e instanceof PasskeyCancelled) return;
       if (e instanceof ApiError && (e.code === "unauthenticated" || e.code === "mfa_required")) return;
-      passkeyError.set(isServerTrouble(e) ? COPY.generic : COPY.passkeyAddFailed);
+      passkeyError.set(isServerTrouble(e) ? "generic" : "passkeyAddFailed");
     } finally {
       busy.set(false);
     }
@@ -418,7 +419,7 @@ function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
             () => (useLocale() === "en-GB" || useLocale() === "hi" ? " " : ""),
             () => COPY.systemTimeText,
           ),
-          Show({ when: () => error(), children: (err) => Notice({ tone: "bad", children: h("b", err) }) }),
+          Show({ when: () => error(), children: (err) => Notice({ tone: "bad", children: h("b", () => authErrorText(err)) }) }),
           h("button", { type: "button", class: "btn big", disabled: () => busy(), onClick: () => void clockIn() }, () => COPY.clockInBtn),
         ),
         h(
@@ -436,7 +437,7 @@ function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
           children: () => [
             h("div", { class: "rule" }),
             h("div", h("h2", { class: "sub" }, () => COPY.extraProtectTitle), h("p", { class: "hintline" }, () => COPY.extraProtectHint)),
-            Show({ when: () => passkeyError(), children: (err) => Notice({ tone: "bad", children: h("b", err) }) }),
+            Show({ when: () => passkeyError(), children: (err) => Notice({ tone: "bad", children: h("b", () => authErrorText(err)) }) }),
             h(
               "div",
               { class: "actions" },
