@@ -8,6 +8,7 @@ import { body, requireAdmin, requireSession } from "../http/guards";
 import { decodeCursor, page, parseLimit } from "../http/pagination";
 import { parseQuery } from "../http/validate";
 import type { Services } from "../services";
+import { assertAssignablePosition } from "../positions/positions";
 import { cleanDisplayName, displayNameTaken } from "../users/users";
 import { audit } from "./shared";
 
@@ -20,9 +21,10 @@ export function registrationCodeRoutes(s: Services): Router {
   const admin = [requireSession(s), requireAdmin()];
 
   r.post("/registration-codes", ...admin, h((req, res) => {
-    const b = body<{ presetRole?: Role; presetDisplayName?: string; expiresInHours?: number; note?: string }>(req, res, {
+    const b = body<{ presetRole?: Role; presetDisplayName?: string; presetPositionId?: string | null; expiresInHours?: number; note?: string }>(req, res, {
       presetRole: { type: "enum", values: ["admin", "employee"], optional: true },
       presetDisplayName: { type: "string", max: 200, optional: true },
+      presetPositionId: { type: "string", min: 1, max: 64, optional: true, nullable: true },
       expiresInHours: { type: "int", min: 1, max: 720, optional: true },
       note: { type: "string", max: 200, optional: true, trim: true },
     });
@@ -30,10 +32,12 @@ export function registrationCodeRoutes(s: Services): Router {
     const { user } = authed(res);
     const out = tx(s.db, () => {
       if (preset && displayNameTaken(s.db, preset)) throw new ApiError("display_name_taken");
+      assertAssignablePosition(s.db, b.presetPositionId);
       const c = createCode(s.db, s.now(), {
         kind: "signup",
         presetRole: b.presetRole ?? null,
         presetDisplayName: preset,
+        presetPositionId: b.presetPositionId ?? null,
         note: b.note || null,
         expiresInHours: b.expiresInHours ?? 72,
         createdBy: user.id,
@@ -52,7 +56,7 @@ export function registrationCodeRoutes(s: Services): Router {
     const now = s.now();
     const rows = listCodes(s.db, now, { status: q.status as RegistrationCodeStatus | undefined, kind: q.kind as CodeKind | undefined }, limit, decodeCursor(q.cursor));
     const p = page(rows, limit, (c) => [c.created_at, c.id]);
-    res.json({ items: p.items.map((c) => toCodeItem(c, now)), nextCursor: p.nextCursor });
+    res.json({ items: p.items.map((c) => toCodeItem(c, now, s.db)), nextCursor: p.nextCursor });
   }));
 
   r.post("/registration-codes/:id/revoke", ...admin, h((req, res) => {

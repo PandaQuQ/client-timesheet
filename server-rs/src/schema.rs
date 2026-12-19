@@ -155,6 +155,17 @@ pub fn register_all_tables(store: &mut LedgerStore) -> Result<()> {
         ),
     )?;
 
+    // 15b. positions (v2.1: admin-defined member positions + 3 built-in codes)
+    store.register_table(
+        TableSchema::new("positions", vec!["id".into()])
+            .with_unique_index("positions_name_norm_uniq", vec!["name_norm".into()], None)
+            .with_unique_index(
+                "positions_code_uniq",
+                vec!["code".into()],
+                Some(Predicate::IsNotNull("code".into())),
+            ),
+    )?;
+
     // 16. idempotency_keys
     store.register_table(TableSchema::new(
         "idempotency_keys",

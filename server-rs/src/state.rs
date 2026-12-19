@@ -38,6 +38,7 @@ impl AppState {
     pub fn open(config: AppConfig) -> Result<Self, String> {
         let mut store = LedgerStore::open(&config.data_dir).map_err(|e| e.to_string())?;
         register_all_tables(&mut store).map_err(|e| e.to_string())?;
+        crate::routes::positions::seed_builtin_positions(&mut store)?;
         let wal_len = Self::disk_wal_len(&config.data_dir);
         Ok(Self {
             config,
@@ -356,6 +357,10 @@ pub fn row_i64(row: &Row, col: &str) -> Option<i64> {
 }
 
 pub fn to_session_user_json(user: &Row) -> JsonValue {
+    to_session_user_json_with_store(None, user)
+}
+
+pub fn to_session_user_json_with_store(store: Option<&LedgerStore>, user: &Row) -> JsonValue {
     let mut m = BTreeMap::new();
     m.insert("id".into(), JsonValue::from(row_str(user, "id")));
     m.insert("email".into(), JsonValue::from(row_str(user, "email")));
@@ -365,6 +370,22 @@ pub fn to_session_user_json(user: &Row) -> JsonValue {
     );
     m.insert("role".into(), JsonValue::from(row_str(user, "role")));
     m.insert("timezone".into(), JsonValue::from(row_str(user, "timezone")));
+    let pos_id = row_str(user, "position_id");
+    m.insert(
+        "positionId".into(),
+        if pos_id.is_empty() {
+            JsonValue::Null
+        } else {
+            JsonValue::from(pos_id)
+        },
+    );
+    m.insert(
+        "position".into(),
+        match store {
+            Some(s) => crate::routes::positions::lookup_position_brief(s, pos_id),
+            None => JsonValue::Null,
+        },
+    );
     JsonValue::Object(m)
 }
 

@@ -47,7 +47,7 @@ export function meRoutes(s: Services): Router {
     const enrolled = hasSecondFactor(st);
     const required = user.mfa_required === 1;
     const out: MeResponse = {
-      user: toSessionUser(user),
+      user: toSessionUser(user, s.db),
       csrfToken: csrfTokenFor(s.config.csrfHmacKey, session.id_hash),
       mfa: { required, enrolled, methods: methodsOf(st) },
       onboarding: { mfaDone: enrolled || !required, hasClockedIn: hasClockedIn(s.db, user.id) },
@@ -80,7 +80,7 @@ export function meRoutes(s: Services): Router {
       });
       return after;
     });
-    const out: SessionUser = toSessionUser(updated);
+    const out: SessionUser = toSessionUser(updated, s.db);
     res.json(out);
   }));
 

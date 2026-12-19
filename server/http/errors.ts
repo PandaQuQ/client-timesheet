@@ -43,6 +43,9 @@ const MESSAGES: Partial<Record<ServerErrorCode, string>> = {
   cannot_delete_self: "不能删除自己的账号",
   user_deleted: "这个账号已删除",
   code_not_deletable: "可用的码要先撤销，已用的码不能删除",
+  position_name_taken: "职位名已被使用，换一个吧",
+  position_archived: "该职位已归档，无法分配",
+  position_reimbursement_not_allowed: "当前职位不支持充电或加油报销",
 };
 
 

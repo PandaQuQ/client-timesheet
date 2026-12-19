@@ -4,6 +4,7 @@ pub mod admin;
 pub mod auth;
 pub mod files;
 pub mod me;
+pub mod positions;
 pub mod projects;
 pub mod shares;
 pub mod webauthn;
@@ -133,6 +134,10 @@ fn dispatch_api(state: &AppState, req: &Request) -> Result<Response, ApiError> {
         // Users
         ("GET", "/api/users") => admin::get_users(state, req),
 
+        // Positions (v2.1)
+        ("GET", "/api/admin/positions") => positions::get_admin_positions(state, req),
+        ("POST", "/api/admin/positions") => positions::post_admin_position(state, req),
+
         // Projects
         ("POST", "/api/admin/projects") => projects::post_admin_project(state, req),
         ("GET", "/api/projects") => projects::get_projects(state, req),
@@ -214,12 +219,28 @@ fn dispatch_dynamic(
         }
     }
 
-    // /api/admin/reimbursements/:id/decision
+    // PATCH /api/admin/positions/:id
+    if let Some(id) = path.strip_prefix("/api/admin/positions/") {
+        if method == "PATCH" && !id.contains('/') {
+            return positions::patch_admin_position(state, req, id);
+        }
+    }
+
+    // PATCH /api/reimbursements/:id (admin edit alias)
+    if let Some(id) = path.strip_prefix("/api/reimbursements/") {
+        if method == "PATCH" && !id.contains('/') {
+            return work::patch_reimbursement(state, req, id);
+        }
+    }
+
+    // /api/admin/reimbursements/:id/decision & PATCH /api/admin/reimbursements/:id
     if let Some(rest) = path.strip_prefix("/api/admin/reimbursements/") {
         if let Some(id) = rest.strip_suffix("/decision") {
             if method == "POST" && !id.contains('/') {
                 return work::post_reimbursement_decision(state, req, id);
             }
+        } else if method == "PATCH" && !rest.contains('/') {
+            return work::patch_reimbursement(state, req, rest);
         }
     }
 

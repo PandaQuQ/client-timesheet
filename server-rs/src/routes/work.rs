@@ -6,6 +6,7 @@ use crate::crypto::{new_id, sha256_hex};
 use crate::error::ApiError;
 use crate::http::{Request, Response};
 use crate::json::{parse_json, JsonValue};
+use crate::routes::positions::assert_charging_fuel_allowed;
 use crate::state::{row_i64, row_str, AppState};
 use crate::time::{now_iso, parse_iso_unix};
 
@@ -188,18 +189,26 @@ pub fn post_reimbursement(state: &AppState, req: &Request) -> Result<Response, A
         .get("category")
         .and_then(JsonValue::as_str)
         .unwrap_or("other");
+    if !matches!(
+        category,
+        "transport" | "meals" | "lodging" | "supplies" | "other" | "charging" | "fuel"
+    ) {
+        return Err(ApiError::validation("category"));
+    }
     let description = json
         .get("description")
         .and_then(JsonValue::as_str)
         .unwrap_or("");
     let incurred_on = json
         .get("incurredOn")
+        .or_else(|| json.get("expenseDate"))
         .and_then(JsonValue::as_str)
         .unwrap_or("");
     let receipt_file_id = json
         .get("receiptFileId")
         .and_then(JsonValue::as_str)
         .filter(|s| !s.is_empty());
+    assert_charging_fuel_allowed(&store, uid, category, receipt_file_id)?;
 
     let id = new_id();
     let now = now_iso();
@@ -312,6 +321,116 @@ pub fn post_reimbursement_decision(
     ))
 }
 
+pub fn patch_reimbursement(
+    state: &AppState,
+    req: &Request,
+    id: &str,
+) -> Result<Response, ApiError> {
+    let authed = state.require_admin(req)?;
+    let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
+    let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
+
+    let mut store = state.lock_store();
+    let mut row = store
+        .get_row("reimbursements", &[Value::Text(id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("not_found"))?;
+
+    let mut changed = false;
+    if let Some(v) = json.get("amountMinor") {
+        let amt = v
+            .as_i64()
+            .filter(|&n| n > 0)
+            .ok_or_else(|| ApiError::validation("amountMinor"))?;
+        row.insert("amount_minor".into(), Value::Int(amt));
+        changed = true;
+    }
+    if let Some(v) = json.get("currency") {
+        let cur = v
+            .as_str()
+            .filter(|s| s.len() == 3)
+            .ok_or_else(|| ApiError::validation("currency"))?;
+        row.insert("currency".into(), Value::Text(cur.into()));
+        changed = true;
+    }
+    if let Some(v) = json.get("category") {
+        let cat = v
+            .as_str()
+            .filter(|c| {
+                matches!(
+                    *c,
+                    "transport" | "meals" | "lodging" | "supplies" | "other" | "charging" | "fuel"
+                )
+            })
+            .ok_or_else(|| ApiError::validation("category"))?;
+        row.insert("category".into(), Value::Text(cat.into()));
+        changed = true;
+    }
+    if let Some(v) = json.get("description") {
+        let d = v
+            .as_str()
+            .ok_or_else(|| ApiError::validation("description"))?;
+        row.insert("description".into(), Value::Text(d.into()));
+        changed = true;
+    }
+    if let Some(v) = json.get("incurredOn").or_else(|| json.get("expenseDate")) {
+        let dt = v
+            .as_str()
+            .ok_or_else(|| ApiError::validation("expenseDate"))?;
+        row.insert("incurred_on".into(), Value::Text(dt.into()));
+        changed = true;
+    }
+    if let Some(v) = json.get("receiptFileId") {
+        match v {
+            JsonValue::Null => {
+                row.insert("receipt_file_id".into(), Value::Null);
+            }
+            JsonValue::String(s) if !s.is_empty() => {
+                row.insert("receipt_file_id".into(), Value::Text(s.clone()));
+            }
+            _ => return Err(ApiError::validation("receiptFileId")),
+        }
+        changed = true;
+    }
+    if !changed {
+        return Err(ApiError::validation("body"));
+    }
+
+    let owner_uid = row_str(&row, "user_id").to_string();
+    let eff_cat = row_str(&row, "category").to_string();
+    let eff_receipt = {
+        let r = row_str(&row, "receipt_file_id");
+        if r.is_empty() {
+            None
+        } else {
+            Some(r.to_string())
+        }
+    };
+    assert_charging_fuel_allowed(&store, &owner_uid, &eff_cat, eff_receipt.as_deref())?;
+
+    row.insert("updated_at".into(), Value::Text(now_iso()));
+    let updated = row.clone();
+    {
+        let mut tx = store.begin_write();
+        tx.put_row("reimbursements", row)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+    state.append_audit(
+        &mut store,
+        Some(row_str(&authed.user, "id")),
+        "reimbursement.updated",
+        "reimbursement",
+        id,
+        reimbursement_json(&updated),
+    );
+    Ok(Response::json(
+        200,
+        &JsonValue::obj(vec![("reimbursement", reimbursement_json(&updated))]),
+    ))
+}
+
 pub fn post_change_request(state: &AppState, req: &Request) -> Result<Response, ApiError> {
     let authed = state.require_session(req, &["active"])?;
     let uid = row_str(&authed.user, "id");
@@ -335,16 +454,46 @@ pub fn post_change_request(state: &AppState, req: &Request) -> Result<Response, 
         .cloned()
         .unwrap_or_else(|| JsonValue::obj(vec![]));
 
+    let target_kind = json
+        .get("targetKind")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("time_entry");
     let mut store = state.lock_store();
-    let _entry = store
-        .get_row("time_entries", &[Value::Text(entry_id.into())])
-        .map_err(|_| ApiError::new("internal_error"))?
-        .ok_or_else(|| ApiError::new("not_found"))?;
+    if target_kind == "reimbursement" {
+        let reimb = store
+            .get_row("reimbursements", &[Value::Text(entry_id.into())])
+            .map_err(|_| ApiError::new("internal_error"))?
+            .ok_or_else(|| ApiError::new("not_found"))?;
+        let eff_cat = diff
+            .get("category")
+            .and_then(JsonValue::as_str)
+            .unwrap_or_else(|| row_str(&reimb, "category"));
+        let eff_receipt: Option<String> = match diff.get("receiptFileId") {
+            Some(JsonValue::Null) => None,
+            Some(JsonValue::String(s)) if !s.is_empty() => Some(s.clone()),
+            Some(_) => return Err(ApiError::validation("receiptFileId")),
+            None => {
+                let cur = row_str(&reimb, "receipt_file_id");
+                if cur.is_empty() {
+                    None
+                } else {
+                    Some(cur.to_string())
+                }
+            }
+        };
+        assert_charging_fuel_allowed(&store, row_str(&reimb, "user_id"), eff_cat, eff_receipt.as_deref())?;
+    } else {
+        let _entry = store
+            .get_row("time_entries", &[Value::Text(entry_id.into())])
+            .map_err(|_| ApiError::new("internal_error"))?
+            .ok_or_else(|| ApiError::new("not_found"))?;
+    }
 
     let id = new_id();
     let now = now_iso();
     let mut row = Row::new();
     row.insert("id".into(), Value::Text(id.clone()));
+    row.insert("target_kind".into(), Value::Text(target_kind.into()));
     row.insert("time_entry_id".into(), Value::Text(entry_id.into()));
     row.insert("requester_user_id".into(), Value::Text(uid.into()));
     row.insert("reason".into(), Value::Text(reason.into()));
@@ -388,29 +537,77 @@ pub fn post_approve_change_request(
         .ok_or_else(|| ApiError::new("not_found"))?;
 
     let entry_id = row_str(&cr, "time_entry_id").to_string();
+    let target_kind = {
+        let tk = row_str(&cr, "target_kind");
+        if tk.is_empty() { "time_entry" } else { tk }
+    }
+    .to_string();
     let diff = parse_json(row_str(&cr, "proposed_diff_json")).unwrap_or(JsonValue::Null);
-
-    let mut entry = store
-        .get_row("time_entries", &[Value::Text(entry_id.clone())])
-        .map_err(|_| ApiError::new("internal_error"))?
-        .ok_or_else(|| ApiError::new("not_found"))?;
-
-    if let Some(note) = diff.get("note").and_then(JsonValue::as_str) {
-        entry.insert("note".into(), Value::Text(note.into()));
-    }
-    if let Some(s) = diff.get("startedAt").and_then(JsonValue::as_str) {
-        entry.insert("started_at".into(), Value::Text(s.into()));
-    }
-    if let Some(e) = diff.get("endedAt").and_then(JsonValue::as_str) {
-        entry.insert("ended_at".into(), Value::Text(e.into()));
-    }
     let now = now_iso();
-    entry.insert("updated_at".into(), Value::Text(now.clone()));
-    cr.insert("status".into(), Value::Text("approved".into()));
-    cr.insert("updated_at".into(), Value::Text(now));
-    let updated_cr = cr.clone();
 
-    {
+    let updated_cr = if target_kind == "reimbursement" {
+        let mut reimb = store
+            .get_row("reimbursements", &[Value::Text(entry_id.clone())])
+            .map_err(|_| ApiError::new("internal_error"))?
+            .ok_or_else(|| ApiError::new("not_found"))?;
+        if let Some(cat) = diff.get("category").and_then(JsonValue::as_str) {
+            reimb.insert("category".into(), Value::Text(cat.into()));
+        }
+        if let Some(v) = diff.get("receiptFileId") {
+            match v {
+                JsonValue::Null => {
+                    reimb.insert("receipt_file_id".into(), Value::Null);
+                }
+                JsonValue::String(s) if !s.is_empty() => {
+                    reimb.insert("receipt_file_id".into(), Value::Text(s.clone()));
+                }
+                _ => return Err(ApiError::validation("receiptFileId")),
+            }
+        }
+        if let Some(amt) = diff.get("amountMinor").and_then(JsonValue::as_i64) {
+            reimb.insert("amount_minor".into(), Value::Int(amt));
+        }
+        if let Some(desc) = diff.get("description").and_then(JsonValue::as_str) {
+            reimb.insert("description".into(), Value::Text(desc.into()));
+        }
+        let owner_uid = row_str(&reimb, "user_id").to_string();
+        let eff_cat = row_str(&reimb, "category").to_string();
+        let eff_receipt = {
+            let r = row_str(&reimb, "receipt_file_id");
+            if r.is_empty() { None } else { Some(r.to_string()) }
+        };
+        assert_charging_fuel_allowed(&store, &owner_uid, &eff_cat, eff_receipt.as_deref())?;
+        reimb.insert("updated_at".into(), Value::Text(now.clone()));
+        cr.insert("status".into(), Value::Text("approved".into()));
+        cr.insert("updated_at".into(), Value::Text(now));
+        let u = cr.clone();
+        let mut tx = store.begin_write();
+        tx.put_row("reimbursements", reimb)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.put_row("change_requests", cr)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+        u
+    } else {
+        let mut entry = store
+            .get_row("time_entries", &[Value::Text(entry_id.clone())])
+            .map_err(|_| ApiError::new("internal_error"))?
+            .ok_or_else(|| ApiError::new("not_found"))?;
+
+        if let Some(note) = diff.get("note").and_then(JsonValue::as_str) {
+            entry.insert("note".into(), Value::Text(note.into()));
+        }
+        if let Some(s) = diff.get("startedAt").and_then(JsonValue::as_str) {
+            entry.insert("started_at".into(), Value::Text(s.into()));
+        }
+        if let Some(e) = diff.get("endedAt").and_then(JsonValue::as_str) {
+            entry.insert("ended_at".into(), Value::Text(e.into()));
+        }
+        entry.insert("updated_at".into(), Value::Text(now.clone()));
+        cr.insert("status".into(), Value::Text("approved".into()));
+        cr.insert("updated_at".into(), Value::Text(now));
+        let u = cr.clone();
         let mut tx = store.begin_write();
         tx.put_row("time_entries", entry)
             .map_err(|_| ApiError::new("internal_error"))?;
@@ -418,7 +615,8 @@ pub fn post_approve_change_request(
             .map_err(|_| ApiError::new("internal_error"))?;
         tx.commit().map_err(|_| ApiError::new("internal_error"))?;
         state.sync_wal_len();
-    }
+        u
+    };
     state.append_audit(
         &mut store,
         Some(row_str(&authed.user, "id")),

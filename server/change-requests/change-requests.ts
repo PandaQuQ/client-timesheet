@@ -5,6 +5,7 @@ import { decodeCursor } from "../http/pagination";
 import { ulid } from "../lib/ids";
 import { isoSeconds } from "../lib/time";
 import {
+  assertChargingFuelAllowed,
   assertReceiptOwned,
   findReimbursement,
   parseReimbursementFields,
@@ -111,6 +112,9 @@ function validateDiff(db: Db, nowMs: number, kind: TargetKind, targetId: string,
   const diff = parseReimbursementFields(raw, true, "proposedDiff");
   if (!reimbursementDiffChanges(row, diff)) throw validationFailed("proposedDiff");
   assertReceiptOwned(db, diff.receiptFileId, row.user_id);
+  const nextCategory = diff.category ?? row.category;
+  const nextReceipt = diff.receiptFileId !== undefined ? diff.receiptFileId : row.receipt_file_id;
+  assertChargingFuelAllowed(db, row.user_id, nextCategory, nextReceipt);
   return diff;
 }
 
@@ -218,6 +222,12 @@ export function approveChangeRequest(db: Db, nowMs: number, adminId: string, id:
     } else {
       const d = parseReimbursementFields(diff, true, "proposedDiff");
       assertReceiptOwned(db, d.receiptFileId, row.user_id);
+      assertChargingFuelAllowed(
+        db,
+        row.user_id,
+        d.category ?? row.category,
+        d.receiptFileId !== undefined ? d.receiptFileId : row.receipt_file_id,
+      );
       after = reimbursementSnapshot(writeReimbursementFields(db, nowMs, row, d));
     }
   }
