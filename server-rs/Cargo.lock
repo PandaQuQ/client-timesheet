@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "ledger-store"
 version = "0.1.0"
-source = "git+https://github.com/PandaQuQ/ledger-store.git?rev=a2a34ee#a2a34ee24e000b3344c3f19c7870c71404e5e452"
+source = "git+https://github.com/PandaQuQ/ledger-store.git?rev=5c64f508931bddce34a85b870c8410be8d5445f8#5c64f508931bddce34a85b870c8410be8d5445f8"
 
 [[package]]
 name = "timesheet-server"

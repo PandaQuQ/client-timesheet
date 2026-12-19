@@ -105,3 +105,72 @@ fn http_smuggling_oversized_alloc_and_header_flood_are_blocked() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn static_assets_serve_cleanly_and_block_path_traversal() {
+    use std::fs;
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::sync::Arc;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let n = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("ct-static-sec-{n}"));
+    let data_dir = root.join("ledger");
+    let files_dir = root.join("files");
+    let static_dir = root.join("dist");
+    fs::create_dir_all(static_dir.join("assets")).unwrap();
+    fs::write(static_dir.join("assets/app-abc123.js"), b"console.log(1);").unwrap();
+    fs::write(static_dir.join("manifest.webmanifest"), b"{\"name\":\"test\"}").unwrap();
+    fs::write(root.join("secret.txt"), b"top-secret").unwrap();
+
+    let cfg = timesheet_server::config::AppConfig {
+        production: false,
+        host: "127.0.0.1".into(),
+        port: 0,
+        app_name: "test".into(),
+        app_origin: "http://127.0.0.1".into(),
+        csrf_hmac_key: b"0123456789abcdef0123456789abcdef".to_vec(),
+        turnstile_site_key: String::new(),
+        app_download_url: None,
+        data_dir,
+        files_dir,
+        static_dir,
+    };
+    let state = Arc::new(timesheet_server::state::AppState::open(cfg).unwrap());
+    let state_clone = Arc::clone(&state);
+    let handle = timesheet_server::http::spawn_server(
+        "127.0.0.1:0",
+        Arc::new(move |req: &timesheet_server::http::Request| timesheet_server::routes::dispatch(&state_clone, req)),
+    )
+    .unwrap();
+    let addr = handle.addr;
+
+    let send_raw = |raw: &str| -> String {
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.write_all(raw.as_bytes()).unwrap();
+        let mut out = String::new();
+        let _ = s.read_to_string(&mut out);
+        out
+    };
+
+    let js = send_raw("GET /assets/app-abc123.js HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    assert!(js.starts_with("HTTP/1.1 200"), "asset js failed: {js}");
+    assert!(js.contains("application/javascript; charset=utf-8"));
+    assert!(js.contains("immutable"));
+    assert!(js.contains("console.log(1);"));
+
+    let manifest = send_raw("GET /manifest.webmanifest HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    assert!(manifest.starts_with("HTTP/1.1 200"));
+    assert!(manifest.contains("application/manifest+json"));
+
+    let trav = send_raw("GET /../secret.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    assert!(trav.starts_with("HTTP/1.1 404"), "traversal must 404: {trav}");
+    assert!(!trav.contains("top-secret"));
+
+    let _ = handle;
+    let _ = fs::remove_dir_all(&root);
+}

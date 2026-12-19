@@ -39,9 +39,64 @@ pub fn dispatch(state: &AppState, req: &Request) -> Response {
             Ok(bytes) => Response::html(200, bytes, html_headers(entry)),
             Err(_) => Response::text(404, "Not Found", html_headers(entry)),
         }
+    } else if matches!(req.method.as_str(), "GET" | "HEAD") {
+        serve_static_asset(state, &req.path)
     } else {
         Response::text(404, "Not Found", base_headers())
     }
+}
+
+fn serve_static_asset(state: &AppState, req_path: &str) -> Response {
+    let rel = req_path.trim_start_matches('/');
+    if rel.is_empty()
+        || rel.contains("..")
+        || rel.contains('\\')
+        || rel.contains('\0')
+        || rel.starts_with('/')
+    {
+        return Response::text(404, "Not Found", base_headers());
+    }
+    let Ok(base) = fs::canonicalize(&state.config.static_dir) else {
+        return Response::text(404, "Not Found", base_headers());
+    };
+    let candidate = base.join(rel);
+    let Ok(resolved) = fs::canonicalize(&candidate) else {
+        return Response::text(404, "Not Found", base_headers());
+    };
+    if !resolved.starts_with(&base) || !resolved.is_file() {
+        return Response::text(404, "Not Found", base_headers());
+    }
+    let Ok(bytes) = fs::read(&resolved) else {
+        return Response::text(404, "Not Found", base_headers());
+    };
+    let content_type = match resolved.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "js" | "mjs" => "application/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "webmanifest" => "application/manifest+json; charset=utf-8",
+        "json" => "application/json; charset=utf-8",
+        "woff2" => "font/woff2",
+        "txt" => "text/plain; charset=utf-8",
+        "html" => "text/html; charset=utf-8",
+        _ => "application/octet-stream",
+    };
+    let cache = if rel.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else if rel == "sw.js" || rel == "manifest.webmanifest" {
+        "no-cache"
+    } else {
+        "public, max-age=3600"
+    };
+    let mut resp = Response::bytes(200, content_type, bytes)
+        .with_header("Cache-Control", cache.to_string());
+    for (k, v) in base_headers() {
+        resp = resp.with_header(&k, v);
+    }
+    resp
 }
 
 fn dispatch_api(state: &AppState, req: &Request) -> Result<Response, ApiError> {
