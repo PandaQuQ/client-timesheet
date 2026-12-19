@@ -1,0 +1,169 @@
+/* Hallmark · v2.0.0 · shape: app screen · copy: PM lock v1.15 (expired/revoked codes regenerate & delete, code-to-account disabled/deleted linkage) · theme: custom (by request: the shipped UKSEV x postmodern client of PandaQuQ/client-timesheet, every colour from client/src/styles.css) · posture: restrained · nav: the client's own nav · footer: none · hero: settled · surface: absolute */
+/* critique: incremental wireframes inside the shipped UKSEV system; nothing is re-themed. Code row actions, inline delete confirmation, account-status badges and member filters reuse 0px corners, 1px hairline ink borders, tabular numerals and calm notices. */
+/* Hallmark · answered · 15: the client's own CSS (client.css) is copied untouched and carries no stamp; this file holds the stamp. */
+
+@font-face { font-family: "Sora Variable"; src: url("../../../node_modules/@fontsource-variable/sora/files/sora-latin-wght-normal.woff2") format("woff2-variations"); font-weight: 100 800; font-display: block; }
+@font-face { font-family: "Syne Variable"; src: url("../../../node_modules/@fontsource-variable/syne/files/syne-latin-wght-normal.woff2") format("woff2-variations"); font-weight: 400 800; font-display: block; }
+
+:root {
+  --inv-line: color-mix(in srgb, var(--on-navy) 18%, transparent);
+  --inv-soft: color-mix(in srgb, var(--on-navy) 8%, transparent);
+  --v115-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+html, body { overflow-x: clip; }
+
+/* header display name entry (shipped in v1.11) */
+.who a.nm { color: var(--ink); text-decoration: none; font-weight: 600; display: inline-flex; align-items: center; min-height: 44px; padding: 0 2px; border-bottom: var(--u-hair) solid var(--ink); }
+@media (max-width: 719px) { .who .nm { display: inline-flex; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+
+/* ---------- v1.15 code & member linkage pieces ---------- */
+.code-list { display: grid; border-top: var(--u-hair) solid var(--ink); }
+.code-row {
+  display: grid;
+  gap: 8px;
+  padding: 16px 0;
+  border-bottom: var(--u-hair) solid var(--line);
+}
+.code-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.code-id {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.code-name {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+.code-name.deleted { color: var(--muted); text-decoration: line-through; }
+.code-meta {
+  font-size: 13px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.code-actions .btn { min-height: 36px; padding: 0 12px; font-size: 13px; }
+
+/* status badges for linked account states */
+.tag.warn { border-color: var(--amber); color: var(--amber); }
+.tag.deleted { border-color: var(--muted); border-style: dashed; color: var(--muted); }
+
+/* inline delete confirmation box inside a code row */
+.inline-confirm {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border: var(--u-hair) solid var(--line);
+  border-left: var(--u-edge) solid var(--danger);
+  border-radius: var(--u-radius);
+  background: var(--soft);
+}
+.inline-confirm p { margin: 0; font-size: 13px; color: var(--ink); }
+.inline-confirm .confirm-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.inline-confirm .btn { min-height: 36px; padding: 0 12px; font-size: 13px; }
+
+/* member rows with quick actions */
+.member-row {
+  display: grid;
+  gap: 8px;
+  padding: 16px 0;
+  border-bottom: var(--u-hair) solid var(--line);
+}
+.member-row.is-deleted { opacity: 0.78; }
+.member-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.member-left { display: grid; gap: 4px; min-width: 0; }
+.member-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.member-sub { font-size: 13px; color: var(--ink-2); }
+
+/* once-code inverted box inside regenerate sheet */
+.once-box {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  background: var(--navy);
+  color: var(--on-navy);
+  border-left: var(--u-edge) solid var(--amber);
+  border-radius: var(--u-radius);
+}
+.once-k { font-size: 12px; color: var(--on-navy); opacity: 0.74; }
+.once-val {
+  font-family: var(--v115-mono);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--on-navy);
+  overflow-wrap: anywhere;
+}
+.once-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.once-btns .btn {
+  min-height: 40px;
+  padding: 0 16px;
+  font-size: 14px;
+  background: transparent;
+  color: var(--on-navy);
+  border: var(--u-hair) solid var(--on-navy);
+}
+.once-btns .btn.pri {
+  background: var(--on-navy);
+  color: var(--navy);
+}
+.once-btns .btn:active { opacity: 0.85; }
+.once-btns .btn:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+
+.sheet-lede { margin: 0; font-size: 14px; color: var(--ink-2); }
+.sheet-note { margin: 0; font-size: 13px; color: var(--muted); }
+.sheet-foot { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
+.sheet-foot .btn { min-height: 44px; padding: 0 20px; }
+
+/* bottom entry group on members page */
+.entry-group {
+  display: grid;
+  margin-top: 24px;
+  border-top: var(--u-hair) solid var(--ink);
+}
+.entry-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 12px 0;
+  border-bottom: var(--u-hair) solid var(--line);
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 15px;
+  font-weight: 600;
+}
+.entry-link:active { opacity: 0.85; }
+.entry-link:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+.entry-link .entry-sub { font-size: 13px; font-weight: 400; color: var(--muted); margin-left: auto; margin-right: 4px; }
+
+@media (max-width: 719px) {
+  .once-val { font-size: 18px; }
+  .once-btns .btn { flex: 1 1 auto; }
+  .sheet-foot .btn { width: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.001ms !important; animation-duration: 0.001ms !important; }
+}
