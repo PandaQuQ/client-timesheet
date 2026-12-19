@@ -80,11 +80,22 @@ impl AppConfig {
             env::var("TRUSTED_PROXIES").unwrap_or_else(|_| "127.0.0.1,::1".into());
         let trusted_proxies = TrustedProxies::parse(&trusted_proxies_raw)?;
 
-        let default_rp_id = origin_hostname(&app_origin).unwrap_or_else(|| "localhost".into());
         let webauthn_rp_id = match env::var("WEBAUTHN_RP_ID") {
             Ok(v) if !v.trim().is_empty() => v.trim().to_string(),
-            _ if production => return Err("WEBAUTHN_RP_ID is required in production".into()),
-            _ => default_rp_id,
+            _ => match origin_hostname(&app_origin) {
+                Some(host) => {
+                    if production {
+                        eprintln!(
+                            "[timesheet-server] warning: WEBAUTHN_RP_ID not set; deriving {host} from APP_ORIGIN"
+                        );
+                    }
+                    host
+                }
+                None if production => {
+                    return Err("WEBAUTHN_RP_ID is required when APP_ORIGIN has no hostname".into());
+                }
+                None => "localhost".into(),
+            },
         };
         let webauthn_rp_name = env::var("WEBAUTHN_RP_NAME")
             .ok()
