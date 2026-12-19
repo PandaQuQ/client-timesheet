@@ -31,6 +31,43 @@ jobs:
       - if: steps.node.outputs.present == 'true'
         run: npm run build
 
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect Rust backend
+        id: rust
+        run: |
+          if [ -f server-rs/Cargo.toml ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.rust.outputs.present == 'true'
+        with:
+          components: clippy
+      - name: Configure read-only SSH access to ledger-store
+        if: steps.rust.outputs.present == 'true'
+        env:
+          LEDGER_STORE_DEPLOY_KEY: ${{ secrets.LEDGER_STORE_DEPLOY_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts
+          printf '%s\n' "$LEDGER_STORE_DEPLOY_KEY" > ~/.ssh/ledger_store_ro
+          chmod 600 ~/.ssh/ledger_store_ro
+          git config --global core.sshCommand "ssh -i $HOME/.ssh/ledger_store_ro -o IdentitiesOnly=yes"
+          git config --global url."ssh://git@github.com/PandaQuQ/ledger-store.git".insteadOf "https://github.com/PandaQuQ/ledger-store.git"
+      - name: Run server-rs cargo test
+        if: steps.rust.outputs.present == 'true'
+        working-directory: server-rs
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+        run: cargo test --locked
+      - name: Run server-rs cargo clippy
+        if: steps.rust.outputs.present == 'true'
+        working-directory: server-rs
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+        run: cargo clippy --all-targets -- -D warnings
+
   docker:
     runs-on: ubuntu-latest
     steps:
