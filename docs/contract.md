@@ -978,7 +978,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 
 ## v2.1 增补：安装包下载地址
 
-`GET /api/config` 的响应可包含以下两个可选下载地址，只放公开值：
+`GET /api/config` 的响应可包含以下三个可选下载地址，只放公开值：
 
 | 字段 | 类型 | 来源环境变量 | 用途 |
 |---|---|---|---|
