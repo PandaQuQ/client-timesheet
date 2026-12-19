@@ -4,8 +4,10 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
 use crate::headers::{base_headers, set_header};
 use crate::json::JsonValue;
@@ -111,18 +113,72 @@ pub struct ServerHandle {
     pub addr: SocketAddr,
 }
 
+const MAX_CONCURRENT_CONNS: usize = 256;
+const MAX_LINE_BYTES: usize = 8 * 1024;
+const MAX_HEADER_COUNT: usize = 64;
+const MAX_TOTAL_HEADER_BYTES: usize = 32 * 1024;
+const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+const IO_TIMEOUT: Duration = Duration::from_secs(10);
+
+struct ConnGuard(Arc<AtomicUsize>);
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn spawn_limited<F>(active: &Arc<AtomicUsize>, mut stream: TcpStream, handler: Arc<F>)
+where
+    F: Fn(&Request) -> Response + Send + Sync + 'static,
+{
+    if active.fetch_add(1, Ordering::AcqRel) >= MAX_CONCURRENT_CONNS {
+        active.fetch_sub(1, Ordering::AcqRel);
+        let _ = write_simple_error(&mut stream, 503, "Service Unavailable");
+        return;
+    }
+    let guard = ConnGuard(Arc::clone(active));
+    thread::spawn(move || {
+        let _guard = guard;
+        let _ = handle_connection(stream, &*handler);
+    });
+}
+
+fn read_line_limited<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<Option<String>> {
+    let mut buf = Vec::with_capacity(128);
+    let mut limited = reader.take((max_bytes + 1) as u64);
+    let n = limited.read_until(b'\n', &mut buf)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if buf.len() > max_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "line_too_long",
+        ));
+    }
+    String::from_utf8(buf)
+        .map(Some)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid_utf8"))
+}
+
+fn write_simple_error(stream: &mut TcpStream, status: u16, msg: &str) -> std::io::Result<()> {
+    let resp = Response::text(status, msg, Vec::new());
+    write_response(stream, "GET", &resp)
+}
+
 pub fn spawn_server<F>(addr: &str, handler: Arc<F>) -> std::io::Result<ServerHandle>
 where
     F: Fn(&Request) -> Response + Send + Sync + 'static,
 {
     let listener = TcpListener::bind(addr)?;
     let local_addr = listener.local_addr()?;
+    let active = Arc::new(AtomicUsize::new(0));
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let h = Arc::clone(&handler);
-            thread::spawn(move || {
-                let _ = handle_connection(stream, &*h);
-            });
+            spawn_limited(&active, stream, Arc::clone(&handler));
         }
     });
     Ok(ServerHandle { addr: local_addr })
@@ -133,11 +189,9 @@ where
     F: Fn(&Request) -> Response + Send + Sync + 'static,
 {
     let listener = TcpListener::bind(addr)?;
+    let active = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming().flatten() {
-        let h = Arc::clone(&handler);
-        thread::spawn(move || {
-            let _ = handle_connection(stream, &*h);
-        });
+        spawn_limited(&active, stream, Arc::clone(&handler));
     }
     Ok(())
 }
@@ -193,31 +247,61 @@ fn handle_connection<F>(mut stream: TcpStream, handler: &F) -> std::io::Result<(
 where
     F: Fn(&Request) -> Response,
 {
+    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+
     let mut reader = BufReader::new(stream.try_clone()?);
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line)? == 0 {
-        return Ok(());
-    }
+    let request_line = match read_line_limited(&mut reader, MAX_LINE_BYTES) {
+        Ok(Some(line)) => line,
+        Ok(None) => return Ok(()),
+        Err(_) => return write_simple_error(&mut stream, 414, "URI Too Long"),
+    };
     let parts: Vec<&str> = request_line.split_whitespace().collect();
     if parts.len() < 2 {
-        return Ok(());
+        return write_simple_error(&mut stream, 400, "Bad Request");
     }
     let method = parts[0].to_ascii_uppercase();
     let (path, query) = split_target(parts[1]);
 
     let mut headers = BTreeMap::new();
+    let mut total_header_bytes: usize = 0;
+    let mut content_length_seen = false;
     loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 {
-            break;
+        let line = match read_line_limited(&mut reader, MAX_LINE_BYTES) {
+            Ok(Some(l)) => l,
+            Ok(None) => break,
+            Err(_) => return write_simple_error(&mut stream, 431, "Request Header Fields Too Large"),
+        };
+        total_header_bytes = total_header_bytes.saturating_add(line.len());
+        if total_header_bytes > MAX_TOTAL_HEADER_BYTES {
+            return write_simple_error(&mut stream, 431, "Request Header Fields Too Large");
         }
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
             break;
         }
-        if let Some((k, v)) = trimmed.split_once(':') {
-            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+        if headers.len() >= MAX_HEADER_COUNT {
+            return write_simple_error(&mut stream, 431, "Request Header Fields Too Large");
         }
+        let Some((k, v)) = trimmed.split_once(':') else {
+            return write_simple_error(&mut stream, 400, "Bad Request");
+        };
+        let key = k.trim().to_ascii_lowercase();
+        let val = v.trim().to_string();
+        if key == "content-length" {
+            if content_length_seen {
+                // Reject duplicate Content-Length (RFC 9112 smuggling defense).
+                return write_simple_error(&mut stream, 400, "Bad Request");
+            }
+            content_length_seen = true;
+        }
+        headers.insert(key, val);
+    }
+
+    let has_te = headers.contains_key("transfer-encoding");
+    if has_te && content_length_seen {
+        // Reject CL.TE / TE.CL request smuggling attempts.
+        return write_simple_error(&mut stream, 400, "Bad Request");
     }
 
     let cookies = headers
@@ -232,29 +316,38 @@ where
     let mut body = Vec::new();
     if is_chunked {
         loop {
-            let mut size_line = String::new();
-            if reader.read_line(&mut size_line)? == 0 {
-                break;
-            }
-            let hex = size_line.trim().split(';').next().unwrap_or("0");
-            let chunk_size = usize::from_str_radix(hex, 16).unwrap_or(0);
+            let size_line = match read_line_limited(&mut reader, 256) {
+                Ok(Some(l)) => l,
+                Ok(None) => return write_simple_error(&mut stream, 400, "Bad Request"),
+                Err(_) => return write_simple_error(&mut stream, 400, "Bad Request"),
+            };
+            let hex = size_line.trim().split(';').next().unwrap_or("");
+            let Ok(chunk_size) = usize::from_str_radix(hex, 16) else {
+                return write_simple_error(&mut stream, 400, "Bad Request");
+            };
             if chunk_size == 0 {
-                let mut trailer = String::new();
-                let _ = reader.read_line(&mut trailer);
+                let _ = read_line_limited(&mut reader, 256);
                 break;
             }
-            let mut chunk = vec![0u8; chunk_size];
-            reader.read_exact(&mut chunk)?;
-            body.extend_from_slice(&chunk);
+            if body.len().saturating_add(chunk_size) > MAX_BODY_BYTES {
+                return write_simple_error(&mut stream, 413, "Payload Too Large");
+            }
+            let start = body.len();
+            body.resize(start + chunk_size, 0);
+            reader.read_exact(&mut body[start..])?;
             let mut crlf = [0u8; 2];
-            let _ = reader.read_exact(&mut crlf);
+            reader.read_exact(&mut crlf)?;
+            if &crlf != b"\r\n" {
+                return write_simple_error(&mut stream, 400, "Bad Request");
+            }
         }
-    } else {
-        let content_len = headers
-            .get("content-length")
-            .and_then(|s| s.parse::<usize>().ok())
-            .unwrap_or(0)
-            .min(8 * 1024 * 1024);
+    } else if let Some(cl_raw) = headers.get("content-length") {
+        let Ok(content_len) = cl_raw.parse::<usize>() else {
+            return write_simple_error(&mut stream, 400, "Bad Request");
+        };
+        if content_len > MAX_BODY_BYTES {
+            return write_simple_error(&mut stream, 413, "Payload Too Large");
+        }
         if content_len > 0 {
             body.resize(content_len, 0);
             reader.read_exact(&mut body)?;
@@ -279,10 +372,14 @@ fn write_response(stream: &mut TcpStream, req_method: &str, resp: &Response) -> 
     head.push_str(&format!("Content-Length: {}\r\n", resp.body.len()));
     head.push_str("Connection: close\r\n");
     for (k, v) in &resp.headers {
-        head.push_str(&format!("{k}: {v}\r\n"));
+        if !k.contains(['\r', '\n']) && !v.contains(['\r', '\n']) {
+            head.push_str(&format!("{k}: {v}\r\n"));
+        }
     }
     for c in &resp.cookies {
-        head.push_str(&format!("Set-Cookie: {c}\r\n"));
+        if !c.contains(['\r', '\n']) {
+            head.push_str(&format!("Set-Cookie: {c}\r\n"));
+        }
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;

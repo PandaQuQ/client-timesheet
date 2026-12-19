@@ -72,7 +72,18 @@ pub fn post_file(state: &AppState, req: &Request) -> Result<Response, ApiError> 
     Ok(Response::json(201, &body))
 }
 
+fn is_safe_file_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 pub fn get_file(state: &AppState, req: &Request, id: &str) -> Result<Response, ApiError> {
+    if !is_safe_file_id(id) {
+        return Err(ApiError::new("not_found"));
+    }
     let authed = state.require_session(req, &["active"])?;
     let store = state.lock_store();
     let row = store
