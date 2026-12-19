@@ -1,6 +1,6 @@
 import { Show, effect, h, signal, type ReadonlySignal } from "signal-dom";
-import type { ResolvedLocale, UserLocale } from "@shared/contract";
-import { browserLocale, localeChoiceLabel, LOCALE_NAMES, optionLang, resolveLocale, useLocale, USER_LOCALES } from "../locale";
+import type { UserLocale } from "@shared/contract";
+import { browserLocale, localeChoiceLabel, LOCALE_NAMES, optionLang, resolveLocale, useLocale, USER_LOCALES, type ResolvedLocale } from "../locale";
 
 const SWITCHER_COPY: Record<ResolvedLocale, { label: string; aria(cur: string): string; follow(b: string): string }> = {
   "zh-CN": {
@@ -22,6 +22,11 @@ const SWITCHER_COPY: Record<ResolvedLocale, { label: string; aria(cur: string): 
     label: "भाषा",
     aria: (cur) => "भाषा: " + cur,
     follow: (b) => "ब्राउज़र के अनुसार (अभी: " + b + ")",
+  },
+  ur: {
+    label: "زبان",
+    aria: (cur) => "زبان: " + cur,
+    follow: (b) => "براؤزر کے مطابق (فی الحال: " + b + ")",
   },
 };
 

@@ -6,7 +6,6 @@ import {
   USER_LOCALES,
   type PatchMePreferencesRequest,
   type UserLocale,
-  type ResolvedLocale,
   type UserPreferences,
 } from "@shared/contract";
 import { ApiError } from "../api/errors";
@@ -20,6 +19,7 @@ import {
   optionLang,
   resolveLocale,
   useLocale,
+  type ResolvedLocale,
 } from "../locale";
 import { APP_COPY } from "./copy";
 import { useEnv } from "./env";
@@ -242,11 +242,65 @@ const V111_HI: V111Copy = {
   passwordMismatch: "दोनों पासवर्ड मेल नहीं खाते।",
 };
 
+const V111_UR: V111Copy = {
+  title: "آپ کا اکاؤنٹ",
+  back: "واپس",
+  email: "ای میل",
+  roleEmployee: "رکن",
+  roleAdmin: "ایڈمن",
+  profile: "پروفائل",
+  displayName: "ظاہری نام",
+  edit: "تبدیل کریں",
+  preferences: "ترجیحات",
+  language: "زبان",
+  timeout: "سیشن کی مدت",
+  timeoutNote: "بغیر سرگرمی کے اتنی مدت بعد دوبارہ لاگ ان کرنا ہوگا۔ یہ نئے سیشن پر فوراً اور فعال سیشن پر اگلے عمل پر لاگو ہوتا ہے۔",
+  defaultSuffix: " (ڈیفالٹ)",
+  editTimeoutTitle: "سیشن کی مدت تبدیل کریں",
+  presets: "عام مدتیں",
+  custom: "مخصوص",
+  unit: "اکائی",
+  hours: "گھنٹے",
+  days: "دن",
+  rangeHint: "1 گھنٹے سے 30 دن کے درمیان مکمل عدد۔",
+  rangeError: "براہِ کرم 1 گھنٹے سے 30 دن کے درمیان مکمل عدد درج کریں۔",
+  cancel: "منسوخ",
+  save: "ترتیبات محفوظ کریں",
+  timeoutSaved: "سیشن کی مدت اپ ڈیٹ ہو گئی۔",
+  localeSaved: "زبان اپ ڈیٹ ہو گئی۔",
+  localeAllDevices: "محفوظ کرنے کے بعد یہ آپ کے تمام آلات پر لاگو ہوگی۔",
+  security: "لاگ ان اور سیکیورٹی",
+  password: "پاس ورڈ",
+  passwordNote: "پاس ورڈ تبدیل کرنے کے بعد دیگر آلات سے لاگ آؤٹ ہو جائے گا۔",
+  changePassword: "پاس ورڈ تبدیل کریں",
+  currentPassword: "موجودہ پاس ورڈ",
+  newPassword: "نیا پاس ورڈ",
+  newPasswordAgain: "نیا پاس ورڈ دوبارہ لکھیں",
+  savePassword: "پاس ورڈ محفوظ کریں",
+  passwordSaved: "پاس ورڈ اپ ڈیٹ ہو گیا۔ دیگر آلات سے لاگ آؤٹ کر دیا گیا۔",
+  wrongPassword: "موجودہ پاس ورڈ غلط ہے۔",
+  mfa: "دو مرحلہ تصدیق",
+  mfaOn: "دو مرحلہ تصدیق فعال ہے",
+  mfaOff: "دو مرحلہ تصدیق بند ہے",
+  signOut: "لاگ آؤٹ",
+  signOutNote: "اس آلے سے لاگ آؤٹ کریں۔",
+  signOutAll: "تمام آلات سے لاگ آؤٹ کریں",
+  signOutAllNote: "ہر آلے پر دوبارہ لاگ ان کرنا ہوگا۔",
+  editNameTitle: "ظاہری نام تبدیل کریں",
+  saveName: "نام محفوظ کریں",
+  nameSaved: "ظاہری نام اپ ڈیٹ ہو گیا۔",
+  nameInvalid: "ظاہری نام 1 سے 60 حروف پر مشتمل ہونا چاہیے۔",
+  nameTaken: "یہ نام پہلے سے زیرِ استعمال ہے، کوئی دوسرا نام منتخب کریں۔",
+  weakPassword: "یہ پاس ورڈ بہت مختصر یا عام ہے۔ کم از کم 12 حروف کا نیا پاس ورڈ منتخب کریں۔",
+  passwordMismatch: "دونوں پاس ورڈ مماثل نہیں ہیں۔",
+};
+
 export const V111_COPY_BY_LOCALE: Record<ResolvedLocale, V111Copy> = {
   "zh-CN": V111_ZH_CN,
   "zh-HK": V111_ZH_HK,
   "en-GB": V111_EN_GB,
   hi: V111_HI,
+  ur: V111_UR,
 };
 
 export const V111_COPY: V111Copy = createLocaleProxy(V111_COPY_BY_LOCALE);
@@ -255,6 +309,7 @@ function autoLocaleNote(browserName: string, active: ResolvedLocale): string {
   if (active === "zh-HK") return "跟隨瀏覽器語言（目前：" + browserName + "），儲存後在所有裝置生效。";
   if (active === "en-GB") return "Follow browser language (current: " + browserName + "). Applies across all your devices once saved.";
   if (active === "hi") return "ब्राउज़र की भाषा के अनुसार (अभी: " + browserName + "), सहेजने के बाद सभी डिवाइस पर लागू होगा।";
+  if (active === "ur") return "براؤزر کی زبان کے مطابق (فی الحال: " + browserName + ")، محفوظ کرنے پر تمام آلات پر لاگو ہوگا۔";
   return "跟随浏览器语言（当前：" + browserName + "），保存后在所有设备生效。";
 }
 

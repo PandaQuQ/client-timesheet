@@ -57,7 +57,16 @@ export function pageErrorText(err: unknown): string | null {
       return APP_COPY.userDeleted;
     case "code_not_deletable":
       return APP_COPY.codeNotDeletable;
+    case "position_reimbursement_not_allowed":
+      return APP_COPY.positionReimbursementNotAllowed;
+    case "position_name_taken":
+      return APP_COPY.positionNameTaken;
+    case "position_archived":
+      return APP_COPY.positionArchivedError;
     case "validation_failed":
+      if (err.details && (err.details as { field?: unknown }).field === "receiptFileId") {
+        return APP_COPY.chargingFuelPhotoRequired;
+      }
       return APP_COPY.fieldInvalid;
     default:
       return APP_COPY.generic;

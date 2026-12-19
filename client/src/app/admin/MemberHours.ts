@@ -230,7 +230,7 @@ export function MemberHours({ userId }: { userId: string }) {
           h(
             "div",
             { class: "sec-head" },
-            h("h2", weekRangeText(d.from.slice(5), d.to.slice(5))),
+            h("h2", { dir: "ltr", class: "ltr-iso" }, weekRangeText(d.from.slice(5), d.to.slice(5))),
             h("span", { class: "muted small" }, totalPrefix(fmtMinutes(d.total))),
           ),
           d.entries.length === 0

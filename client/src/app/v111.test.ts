@@ -249,7 +249,7 @@ test("v111-37d: /login header switcher lists 自动 + 4 native names, saves to l
   fireEvent.click(btn);
   const menu = screen.getByRole("menu", { name: "界面语言" });
   const items = within(menu).getAllByRole("menuitemradio");
-  assert.deepEqual(items.map((i) => i.querySelector("span")!.textContent), ["自动", "简体中文", "繁體中文", "English", "हिन्दी"]);
+  assert.deepEqual(items.map((i) => i.querySelector("span")!.textContent), ["自动", "简体中文", "繁體中文", "English", "हिन्दी", "اردو"]);
   assert.equal(items[0].getAttribute("aria-checked"), "true");
   assert.match(items[0].querySelector("small")!.textContent!, /^跟随浏览器（当前：.+）$/);
   fireEvent.click(items[4]);

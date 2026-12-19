@@ -1,6 +1,6 @@
 import { h, onCleanup, signal, type ReadonlySignal } from "signal-dom";
-import type { ResolvedLocale } from "@shared/contract";
-import { createLocaleProxy, useLocale } from "../locale";
+
+import { createLocaleProxy, useLocale, type ResolvedLocale } from "../locale";
 import { Sheet } from "./ui";
 import {
   bannerStage,
@@ -121,11 +121,38 @@ const PWA_HI: PwaCopy = {
   menuBody: "ब्राउज़र मेनू खोलें और Install app या Add to Home Screen चुनें।",
 };
 
+const PWA_UR: PwaCopy = {
+  bannerTitle: "فوری رسائی کے لیے ہوم اسکرین پر شامل کریں",
+  bannerBody: "براہِ راست حاضری کے صفحے پر کھلنے والی آزاد ایپ کے طور پر چلائیں۔",
+  install: "ایپ انسٹال کریں",
+  never: "بعد میں",
+  nativeTitle: "موبائل ایپ ڈاؤن لوڈ کریں",
+  nativeBody: "موبائل ایپ انسٹال کریں یا ویب ایپ کو ہوم اسکرین پر شامل کریں۔",
+  download: "ایپ ڈاؤن لوڈ کریں",
+  skipNative: "ابھی نہیں",
+  rowTitle: "ایپ انسٹالیشن",
+  rowNote: "ٹائم شیٹ کو ہوم اسکرین پر شامل کریں اور ایپ کی طرح کھولیں۔",
+  rowNativeNote: "موبائل ایپ ڈاؤن لوڈ کریں یا ہوم اسکرین پر شامل کریں۔",
+  addToDesktop: "ہوم اسکرین پر شامل کریں",
+  running: "انسٹال شدہ ایپ کے طور پر جاری ہے",
+  guideTitle: "ہوم اسکرین پر شامل کریں",
+  guideLede: "Safari میں دو آسان مراحل سے ٹائم شیٹ کو ہوم اسکرین پر شامل کریں۔",
+  step1n: "مرحلہ 1",
+  step1: "نیچے شیئر بٹن پر ٹیپ کریں",
+  step2n: "مرحلہ 2",
+  step2: "Add to Home Screen منتخب کریں",
+  mac: "macOS Safari: File ← Add to Dock",
+  gotIt: "سمجھ گیا",
+  menuTitle: "ہوم اسکرین پر شامل کریں",
+  menuBody: "براؤزر مینو کھولیں اور Install app یا Add to Home Screen منتخب کریں۔",
+};
+
 export const PWA_COPY_BY_LOCALE: Record<ResolvedLocale, PwaCopy> = {
   "zh-CN": PWA_ZH_CN,
   "zh-HK": PWA_ZH_HK,
   "en-GB": PWA_EN_GB,
   hi: PWA_HI,
+  ur: PWA_UR,
 };
 
 export const PWA_COPY: PwaCopy = createLocaleProxy(PWA_COPY_BY_LOCALE);

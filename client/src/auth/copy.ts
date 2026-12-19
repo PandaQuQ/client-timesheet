@@ -1,6 +1,5 @@
 /** User-facing strings of the M1 auth pages in 4 languages (zh-CN, zh-HK, en-GB, hi). */
-import type { ResolvedLocale } from "@shared/contract";
-import { createLocaleProxy, getActiveLocale, useLocale } from "../locale";
+import { createLocaleProxy, getActiveLocale, useLocale, type ResolvedLocale } from "../locale";
 
 const ZH_CN = {
   // Errors & notices
@@ -491,11 +490,132 @@ const HI: AuthCopy = {
   savedBtn: "मैंने सहेज लिए हैं",
 };
 
+const UR: AuthCopy = {
+  invalidCode: "یہ کوڈ غلط یا زائد المیعاد ہو چکا ہے۔ چیک کر کے دوبارہ کوشش کریں یا ایڈمن سے نیا کوڈ مانگیں۔",
+  invalidCredentials: "ای میل یا پاس ورڈ غلط ہے۔",
+  turnstileFailed: "انسانی تصدیق ناکام ہو گئی۔ صفحہ تازہ کر کے دوبارہ کوشش کریں۔",
+  turnstileUnavailable: "انسانی تصدیق عارضی طور پر دستیاب نہیں ہے۔ کچھ دیر بعد صفحہ تازہ کر کے دوبارہ کوشش کریں۔",
+  emailTaken: "یہ ای میل پہلے سے رجسٹرڈ ہے۔",
+  weakPassword: "یہ پاس ورڈ بہت مختصر یا عام ہے۔ کم از کم 12 حروف کا پاس ورڈ منتخب کریں۔",
+  passwordMismatch: "دونوں پاس ورڈ مماثل نہیں ہیں۔",
+  displayNameTaken: "یہ ظاہری نام پہلے سے زیرِ استعمال ہے۔ کوئی دوسرا نام منتخب کریں۔",
+  invalidMfaCode: "تصدیقی کوڈ غلط ہے۔",
+  invalidRecoveryCode: "یہ بحالی کوڈ غلط یا پہلے استعمال ہو چکا ہے۔",
+  generic: "کچھ غلط ہو گیا۔ کچھ دیر بعد دوبارہ کوشش کریں۔",
+  mfaRequired: "جاری رکھنے کے لیے دو مرحلہ تصدیق مکمل کریں۔",
+  expired: "آپ کا سیشن ختم ہو گیا ہے۔ براہِ کرم دوبارہ لاگ ان کریں۔",
+  signedOut: "آپ لاگ آؤٹ ہو چکے ہیں۔",
+  passwordResetDone: "پاس ورڈ اپ ڈیٹ ہو گیا اور تمام آلات سے لاگ آؤٹ کر دیا گیا۔ نئے پاس ورڈ سے لاگ ان کریں۔",
+  resetCodeNotice: "یہ پاس ورڈ ری سیٹ کوڈ ہے۔ نیچے نیا پاس ورڈ مقرر کریں۔",
+  codeKept: "آپ کا کوڈ ابھی تک کارآمد ہے اور محفوظ رکھا گیا ہے۔",
+  inviteLink: "دعوتی لنک سے رجسٹریشن کوڈ خود بخود بھر دیا گیا",
+  enrollRequired: "جاری رکھنے کے لیے دو مرحلہ تصدیق لازمی ہے۔",
+  fieldInvalid: "براہِ کرم اس خانے کا فارمیٹ چیک کریں۔",
+  passkeyFailed: "پاس کی تصدیق ناکام رہی۔ دوبارہ کوشش کریں۔",
+  passkeyAddFailed: "پاس کی شامل نہ ہو سکی۔ دوبارہ کوشش کریں۔",
+  copied: "کاپی ہو گیا",
+  copyFailed: "خودکار کاپی نہ ہو سکی۔ براہِ کرم دستی طور پر منتخب کر کے کاپی کریں۔",
+  brand: "ٹائم شیٹ",
+  brandSub: "ٹیم",
+  posterTop: "ٹائم",
+  posterBottom: "شیٹ",
+  londonTime: "لندن وقت",
+  otpLabel: "6 ہندسوں کا کوڈ",
+  reloginTitle: "دوبارہ لاگ ان کریں",
+  reloginLede: "سیکیورٹی کے لیے سیشن کچھ دیر بعد ختم ہو جاتا ہے۔ جہاں تھے وہیں واپس جانے کے لیے لاگ ان کریں۔",
+  loginTitle: "لاگ ان",
+  loginLede: "اپنے ای میل اور پاس ورڈ سے لاگ ان کریں۔",
+  emailLabel: "ای میل",
+  passwordLabel: "پاس ورڈ",
+  loginBtn: "لاگ ان کریں",
+  forgotPrefix: "پاس ورڈ بھول گئے؟ ایڈمن سے ری سیٹ کوڈ لیں اور ",
+  forgotLink: "یہاں درج کریں",
+  forgotSuffix: "۔",
+  haveCodePrefix: "رجسٹریشن کوڈ ہے؟ ",
+  haveCodeLink: "رجسٹر کریں",
+  recoveryTitle: "بحالی کوڈ استعمال کریں",
+  recoveryLede: "اپنا محفوظ کردہ بحالی کوڈ درج کریں۔ ہر کوڈ صرف ایک بار کام کرتا ہے۔",
+  recoveryLabel: "بحالی کوڈ",
+  verifyBtn: "تصدیق کریں",
+  backBtn: "واپس",
+  mfaTitle: "دو مرحلہ تصدیق",
+  mfaLede: "جاری رکھنے کے لیے اپنی شناخت کی تصدیق کریں۔",
+  passkeyTitle: "پاس کی",
+  recommendedTag: "تجویز کردہ",
+  verifyPasskeyBtn: "پاس کی سے تصدیق کریں",
+  totpCardTitle: "تصدیق کنندہ ایپ کا 6 ہندسوں کا کوڈ",
+  useRecoveryBtn: "بحالی کوڈ استعمال کریں",
+  useRecoveryHint: " اگر آپ کے آلات دستیاب نہ ہوں۔",
+  backToLogin: "لاگ ان پر واپس",
+  stepCodeLabel: "رجسٹریشن کوڈ",
+  redeemTitle: "کوڈ درج کریں",
+  redeemLedeShort: "یہاں رجسٹریشن کوڈ یا پاس ورڈ ری سیٹ کوڈ درج کریں۔",
+  redeemLedeFull: "ایڈمن کی جانب سے دیے گئے کوڈ ایک بار استعمال ہوتے ہیں۔ یہاں رجسٹریشن یا ری سیٹ کوڈ درج کریں۔",
+  codeLabel: "کوڈ",
+  newPasswordLabel: "نیا پاس ورڈ",
+  passwordMinHint: "کم از کم 12 حروف۔",
+  newPasswordAgainLabel: "نیا پاس ورڈ دوبارہ لکھیں",
+  resetPasswordBtn: "پاس ورڈ ری سیٹ کریں",
+  nextStepBtn: "جاری رکھیں",
+  alreadyRegisteredPrefix: "پہلے سے رجسٹرڈ ہیں؟ ",
+  goLoginLink: "لاگ ان کریں",
+  roleAdmin: "ایڈمن",
+  roleEmployee: "رکن",
+  stepAccountLabel: "اکاؤنٹ سیٹ اپ",
+  setupAccountTitle: "اپنا اکاؤنٹ بنائیں",
+  setupAdminNote: "ایڈمن کے لیے داخل ہونے سے پہلے دو مرحلہ تصدیق فعال کرنا لازمی ہے۔",
+  setupEmployeeNote: "لاگ ان کے لیے استعمال ہوگا؛ آپ کا ای میل دوسروں کو نظر نہیں آئے گا۔",
+  reenterCodeLink: "دوسرا کوڈ درج کریں",
+  emailLoginHint: "لاگ ان کے لیے استعمال ہوگا۔",
+  displayNameLabel: "ظاہری نام",
+  displayNameHint: "ٹائم شیٹ اندراجات اور شیئر صفحات پر نظر آتا ہے۔",
+  passwordAgainLabel: "پاس ورڈ دوبارہ لکھیں",
+  tzLabel: "ٹائم زون",
+  tzHint: "صرف آپ کے نظارے پر اثر ڈالتا ہے؛ تمام درج اوقات کھاتے کے ٹائم زون میں ہوتے ہیں۔",
+  stepFirstClockLabel: "پہلی حاضری",
+  ledgerTimeLabel: "کھاتے کا وقت",
+  notClockedYetBold: "ابھی حاضری شروع نہیں ہوئی۔",
+  systemTimeText: "وقت سسٹم کے ذریعے منٹ کے مطابق درج ہوتا ہے۔",
+  clockInBtn: "حاضری شروع کریں",
+  passkeyAddedNotice: "پاس کی شامل ہو گئی۔",
+  extraProtectTitle: "اضافی تحفظ شامل کریں (اختیاری)",
+  extraProtectHint: "پاس کی: لاگ ان پر فنگر پرنٹ یا چہرے سے تصدیق کریں، فشنگ کے خلاف زیادہ محفوظ۔",
+  addPasskeyBtn: "پاس کی شامل کریں",
+  laterInSettingsBtn: "بعد میں ترتیبات میں کریں",
+  stepProtectLabel: "اکاؤنٹ کا تحفظ",
+  protectAdminTitle: "اپنے ایڈمن اکاؤنٹ کو محفوظ بنائیں",
+  enableMfaFirstTitle: "دو مرحلہ تصدیق فعال کریں",
+  protectAdminLede: "ایڈمن اکاؤنٹس کے لیے دو مرحلہ تصدیق لازمی ہے۔ جاری رکھنے کے لیے ایک طریقہ منتخب کریں۔",
+  enableMfaFirstLede: "جاری رکھنے سے پہلے ایڈمن اکاؤنٹ پر دو مرحلہ تصدیق فعال کرنا لازمی ہے۔",
+  passkeyDesc: "پاس ورڈ کے بعد فنگر پرنٹ، چہرے یا اسکرین لاک سے تصدیق کریں۔ کوڈ ٹائپ کرنے کی ضرورت نہیں۔",
+  totpTitle: "تصدیق کنندہ ایپ (TOTP)",
+  totpDescStepper: "تصدیق کنندہ ایپ سے 6 ہندسوں کے کوڈ بنائیں۔ اگر آپ کا آلہ پاس کی سپورٹ نہ کرے تو یہ استعمال کریں۔",
+  totpDescSimple: "تصدیق کنندہ ایپ سے 6 ہندسوں کے کوڈ بنائیں۔",
+  switchToTotpBtn: "اس کے بجائے تصدیق کنندہ ایپ استعمال کریں",
+  useTotpBtn: "تصدیق کنندہ ایپ استعمال کریں",
+  cannotSkipHint: "اس مرحلے کو چھوڑا نہیں جا سکتا۔",
+  switchToPasskeyBtn: "اس کے بجائے پاس کی استعمال کریں",
+  totpStep1: "اپنی تصدیق کنندہ ایپ سے نیچے دیا گیا QR کوڈ اسکین کریں۔",
+  totpStep2: "ایپ میں نظر آنے والا 6 ہندسوں کا کوڈ درج کریں۔",
+  qrAlt: "تصدیق کنندہ ایپ QR کوڈ",
+  manualSecretLabel: "اسکین نہیں ہو رہا؟ کلید دستی طور پر درج کریں",
+  verifyAndEnableBtn: "تصدیق کر کے فعال کریں",
+  saveRecoveryTitle: "اپنے بحالی کوڈ محفوظ کریں",
+  saveRecoveryLede: "آلات دستیاب نہ ہونے پر لاگ ان کے لیے استعمال کریں۔ ہر کوڈ ایک بار کام کرتا ہے۔",
+  shownOnceBold: "صرف اسی بار دکھایا جا رہا ہے",
+  shownOnceDesc: "انہیں پاس ورڈ مینیجر میں محفوظ کریں یا پرنٹ کریں۔ بند کرنے کے بعد دوبارہ نہیں دیکھے جا سکتے۔",
+  copyAllBtn: "سب کاپی کریں",
+  downloadTxtBtn: ".txt ڈاؤن لوڈ کریں",
+  downloadHeader: "ٹائم شیٹ بحالی کوڈ (ایک بار استعمال)",
+  savedBtn: "میں نے محفوظ کر لیے",
+};
+
 export const AUTH_COPY_BY_LOCALE: Record<ResolvedLocale, AuthCopy> = {
   "zh-CN": ZH_CN,
   "zh-HK": ZH_HK,
   "en-GB": EN_GB,
   hi: HI,
+  ur: UR,
 };
 
 export const COPY: AuthCopy = createLocaleProxy(AUTH_COPY_BY_LOCALE);
@@ -508,6 +628,7 @@ export function stepOfThree(step: 1 | 2 | 3, locale: ResolvedLocale = getActiveL
   if (locale === "zh-HK") return "第 " + step + " 步，共 3 步";
   if (locale === "en-GB") return "Step " + step + " of 3";
   if (locale === "hi") return "चरण " + step + " / 3";
+  if (locale === "ur") return "مرحلہ " + step + " از 3";
   return "第 " + step + " 步，共 3 步";
 }
 
@@ -515,6 +636,7 @@ export function remainingTimeLabel(mmss: string, locale: ResolvedLocale = getAct
   if (locale === "zh-HK") return "還剩 " + mmss;
   if (locale === "en-GB") return mmss + " remaining";
   if (locale === "hi") return mmss + " शेष";
+  if (locale === "ur") return mmss + " باقی";
   return "还剩 " + mmss;
 }
 
@@ -522,6 +644,7 @@ export function joinRoleLede(roleText: string, note: string, locale: ResolvedLoc
   if (locale === "zh-HK") return "以註冊碼加入：身分為 " + roleText + "。" + note;
   if (locale === "en-GB") return "Joining with sign-up code as " + roleText + ". " + note;
   if (locale === "hi") return "साइन-अप कोड से भूमिका " + roleText + " के रूप में जुड़ रहे हैं। " + note;
+  if (locale === "ur") return "رجسٹریشن کوڈ کے ساتھ بطور " + roleText + " شامل ہو رہے ہیں۔ " + note;
   return "用注册码加入：身份是 " + roleText + "。" + note;
 }
 
@@ -529,6 +652,7 @@ export function welcomeTitle(name: string, locale: ResolvedLocale = getActiveLoc
   if (locale === "zh-HK") return "歡迎，" + name;
   if (locale === "en-GB") return "Welcome, " + name;
   if (locale === "hi") return "स्वागत है, " + name;
+  if (locale === "ur") return "خوش آمدید، " + name;
   return "欢迎，" + name;
 }
 
@@ -536,6 +660,7 @@ export function welcomeLede(tzLabel: string, locale: ResolvedLocale = getActiveL
   if (locale === "zh-HK") return "打卡按" + tzLabel + "記錄。下班打卡後紀錄即已提交，不能自行修改；如需修改請發送修改申請。";
   if (locale === "en-GB") return "Hours are recorded in " + tzLabel + ". Once you clock out, entries are locked; submit a change request if you need an edit.";
   if (locale === "hi") return "हाज़िरी " + tzLabel + " के अनुसार दर्ज होती है। शिफ़्ट समाप्त होने के बाद रिकॉर्ड लॉक हो जाता है; बदलाव के लिए अनुरोध भेजें।";
+  if (locale === "ur") return "اوقات " + tzLabel + " کے مطابق درج ہوتے ہیں۔ شفٹ ختم ہونے کے بعد اندراج لاک ہو جاتا ہے؛ تبدیلی کے لیے درخواست جمع کرائیں۔";
   return "打卡按" + tzLabel + "记。下班打卡后记录就提交了，不能自己改；要改就发修改申请。";
 }
 
@@ -545,12 +670,14 @@ export function rateLimitText(retryAfterSeconds: number | undefined, locale: Res
     if (locale === "zh-HK") return "嘗試太頻繁，請稍後再試。";
     if (locale === "en-GB") return "Too many attempts. Please try again shortly.";
     if (locale === "hi") return "बहुत अधिक प्रयास हो गए हैं, कृपया थोड़ी देर बाद फिर कोशिश करें।";
+    if (locale === "ur") return "بہت زیادہ کوششیں ہو گئیں۔ کچھ دیر بعد دوبارہ کوشش کریں۔";
     return "尝试太频繁，请稍后再试。";
   }
   const m = Math.ceil(retryAfterSeconds / 60);
   if (locale === "zh-HK") return "嘗試太頻繁，請 " + m + " 分鐘後再試。";
   if (locale === "en-GB") return "Too many attempts. Please try again in " + m + " minute" + (m === 1 ? "" : "s") + ".";
   if (locale === "hi") return "बहुत अधिक प्रयास हो गए हैं, कृपया " + m + " मिनट बाद फिर कोशिश करें।";
+  if (locale === "ur") return "بہت زیادہ کوششیں ہو گئیں۔ براہِ کرم " + m + " منٹ بعد دوبارہ کوشش کریں۔";
   return "尝试太频繁，请 " + m + " 分钟后再试。";
 }
 

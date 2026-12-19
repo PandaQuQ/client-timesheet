@@ -4,9 +4,9 @@
  * Day attribution and totals come from the server; splitByDay only labels a single entry's cross-midnight split,
  * because the entry JSON carries no per-day breakdown (see PR notes).
  */
-import type { DateString, IsoMinute, ResolvedLocale } from "@shared/contract";
+import type { DateString, IsoMinute } from "@shared/contract";
 import { h } from "signal-dom";
-import { getActiveLocale, useLocale } from "../locale";
+import { getActiveLocale, useLocale, type ResolvedLocale } from "../locale";
 
 export const DEFAULT_LEDGER_TZ = "Europe/London";
 export const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
@@ -18,6 +18,7 @@ const WEEKDAYS_BY_LOCALE: Record<ResolvedLocale, readonly string[]> = {
   "zh-HK": ["週日", "週一", "週二", "週三", "週四", "週五", "週六"],
   "en-GB": ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
   hi: ["रवि", "सोम", "मंगल", "बुध", "गुरु", "शुक्र", "शनि"],
+  ur: ["اتوار", "پیر", "منگل", "بدھ", "جمعرات", "جمعہ", "ہفتہ"],
 };
 
 const WEEK_CHARS_BY_LOCALE: Record<ResolvedLocale, readonly string[]> = {
@@ -25,10 +26,12 @@ const WEEK_CHARS_BY_LOCALE: Record<ResolvedLocale, readonly string[]> = {
   "zh-HK": ["一", "二", "三", "四", "五", "六", "日"],
   "en-GB": ["M", "T", "W", "T", "F", "S", "S"],
   hi: ["सो", "मं", "बु", "गु", "शु", "श", "र"],
+  ur: ["پ", "م", "ب", "ج", "جمع", "ہ", "ا"],
 };
 
 const MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
 const MONTHS_HI = ["जन", "फ़र", "मार्च", "अप्रै", "मई", "जून", "जुल", "अग", "सित", "अक्तू", "नवं", "दिसं"] as const;
+const MONTHS_UR = ["جنوری", "فروری", "مارچ", "اپریل", "مئی", "جون", "جولائی", "اگست", "ستمبر", "اکتوبر", "نومبر", "دسمبر"] as const;
 
 export function weekChars(locale: ResolvedLocale = getActiveLocale()): readonly string[] {
   return WEEK_CHARS_BY_LOCALE[locale];
@@ -126,6 +129,7 @@ export function longDayLabel(date: DateString, locale: ResolvedLocale = getActiv
   const wd = WEEKDAYS_BY_LOCALE[locale][weekdayOf(date)];
   if (locale === "en-GB") return wd + ", " + d + " " + MONTHS_EN[m - 1];
   if (locale === "hi") return d + " " + MONTHS_HI[m - 1] + ", " + wd;
+  if (locale === "ur") return d + " " + MONTHS_UR[m - 1] + "، " + wd;
   return m + " 月 " + d + " 日 " + wd;
 }
 
@@ -183,6 +187,7 @@ const DURATION_UNITS: Record<ResolvedLocale, { h: string; m: string }> = {
   "zh-HK": { h: "時", m: "分" },
   "en-GB": { h: "h", m: "m" },
   hi: { h: "घं", m: "मि" },
+  ur: { h: "گھنٹے", m: "منٹ" },
 };
 
 export type DurationPart = { text: string; unit: boolean };
@@ -228,6 +233,7 @@ export function endLabel(startIso: string, endIso: string, tz: string, locale: R
   if (ed === addDays(sd, 1)) {
     if (locale === "en-GB") return t + " (+1d)";
     if (locale === "hi") return "अगले दिन " + t;
+    if (locale === "ur") return "اگلا دن " + t;
     return "次日 " + t;
   }
   return mdLabel(ed) + " " + t;
@@ -239,9 +245,10 @@ export function rangeLabel(startIso: string, endIso: string | null, tz: string, 
     if (locale === "zh-HK") return hm(startIso, tz) + " 開始，進行中";
     if (locale === "en-GB") return "Started " + hm(startIso, tz) + ", in progress";
     if (locale === "hi") return hm(startIso, tz) + " से शुरू, जारी";
+    if (locale === "ur") return hm(startIso, tz) + " سے جاری";
     return hm(startIso, tz) + " 开始，进行中";
   }
   const end = endLabel(startIso, endIso, tz, locale);
-  if (locale === "en-GB" || locale === "hi") return hm(startIso, tz) + "–" + end;
+  if (locale === "en-GB" || locale === "hi" || locale === "ur") return hm(startIso, tz) + "–" + end;
   return hm(startIso, tz) + " 至" + (end.startsWith("次日") ? end : " " + end);
 }

@@ -77,7 +77,7 @@
 .dayrow:first-child { padding-top: 4px; }
 .dayrow:last-child { border-bottom: 0; padding-bottom: 4px; }
 .dayrow .dd { grid-column: 1; grid-row: 1; font-weight: 600; }
-.dayrow .dt { grid-column: 2; grid-row: 1; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.dayrow .dt { grid-column: 2; grid-row: 1; font-weight: 600; text-align: end; font-variant-numeric: tabular-nums; }
 .dayrow .ucs { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; gap: 0 16px; font-size: 13px; color: var(--muted); }
 .dayrow .uc.z { display: none; }
 .dayrow .uc b { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
@@ -97,7 +97,7 @@
     font-size: 13px;
     color: var(--muted);
   }
-  .dayhead .hc, .dayrow .uc, .dayrow .dt { text-align: right; }
+  .dayhead .hc, .dayrow .uc, .dayrow .dt { text-align: end; }
   .dayrow .ucs { display: contents; }
   .dayrow .dd, .dayrow .dt { grid-column: auto; grid-row: auto; }
   .dayrow .uc { font-size: 14px; color: var(--ink); white-space: nowrap; }
@@ -139,13 +139,21 @@
 }
 .chk.on { border-color: var(--ink); background: var(--soft); }
 .chk.on .box { background: var(--navy); border-color: var(--navy); }
-.chk .tag { margin-left: auto; }
+.chk .tag { margin-inline-start: auto; }
 .fld .chk { margin-top: 2px; }
 .url-code { font-size: 15px; font-weight: 600; color: var(--ink); line-height: 1.5; }
 .lede { max-width: 52ch; text-wrap: balance; }
 .list .s.meta + .s.meta { margin-top: 0; }
 .dialog .actions.end .copywrap { align-items: stretch; }
-.tag.cont { margin-left: 6px; padding: 0 7px; }
+.tag.cont { margin-inline-start: 6px; padding: 0 7px; }
+
+/* v2.1 Urdu RTL safety on /s/ share pages */
+.dayrow .d,
+.dayrow .u,
+.dayrow .dt,
+.dayrow .uc {
+  unicode-bidi: isolate;
+}
 
 .dialog:has(> .share-form) { display: flex; flex-direction: column; overflow: hidden; }
 .dialog:has(> .share-form) > .share-form { display: flex; flex-direction: column; overflow: hidden; min-height: 0; }

@@ -1,14 +1,17 @@
 /**
- * v1.11 + v1.14 interface language (zh-CN, zh-HK, en-GB, hi).
+ * v1.11 + v1.14 + v2.1 interface language (zh-CN, zh-HK, en-GB, hi, ur + RTL).
  * Signal-backed reactive locale store (zero runtime @shared/contract dependency so /s/ stays lean).
  */
 import { effect, signal, type ReadonlySignal } from "signal-dom";
 // Type-only import: the /s/ share bundle must not pull runtime values from the contract module (client/build.test.ts).
-import type { ResolvedLocale, UserLocale } from "@shared/contract";
+import type { ContractLocale, UserLocale } from "@shared/contract";
 
-/** Same values as shared/contract.ts USER_LOCALES / DEFAULT_USER_LOCALE / FALLBACK_LOCALE (v1.11). */
-export const USER_LOCALES: readonly UserLocale[] = ["auto", "zh-CN", "zh-HK", "en-GB", "hi"];
-export const RESOLVED_LOCALES: readonly ResolvedLocale[] = ["zh-CN", "zh-HK", "en-GB", "hi"];
+/** v2.1: all 5 resolved UI locales including RTL Urdu (ur). */
+export type ResolvedLocale = ContractLocale;
+
+/** Same values as shared/contract.ts USER_LOCALES / CONTRACT_LOCALES (v2.1). */
+export const USER_LOCALES: readonly UserLocale[] = ["auto", "zh-CN", "zh-HK", "en-GB", "hi", "ur"];
+export const RESOLVED_LOCALES: readonly ResolvedLocale[] = ["zh-CN", "zh-HK", "en-GB", "hi", "ur"];
 const DEFAULT_USER_LOCALE: UserLocale = "auto";
 const FALLBACK_LOCALE: ResolvedLocale = "zh-CN";
 
@@ -28,6 +31,7 @@ export const AUTO_LABELS: Record<ResolvedLocale, string> = {
   "zh-HK": "自動",
   "en-GB": "Automatic",
   hi: "अपने आप",
+  ur: "خودکار",
 };
 
 /** Localized product title for document.title (GLOSSARY #1). */
@@ -36,13 +40,19 @@ export const BRAND_TITLES: Record<ResolvedLocale, string> = {
   "zh-HK": "工時帳本",
   "en-GB": "Timesheet",
   hi: "कार्य समय बही",
+  ur: "ٹائم شیٹ",
 };
+
+/** Text direction for a resolved locale: RTL for Urdu (ur), LTR for all other locales. */
+export function localeDir(locale: ResolvedLocale): "rtl" | "ltr" {
+  return locale === "ur" ? "rtl" : "ltr";
+}
 
 export function localeChoiceLabel(choice: UserLocale, active: ResolvedLocale): string {
   return choice === "auto" ? AUTO_LABELS[active] : LOCALE_NAMES[choice];
 }
 
-/** lang attribute for an option, so Devanagari and traditional glyphs render correctly. */
+/** lang attribute for an option, so Devanagari, Urdu, and traditional glyphs render correctly. */
 export function optionLang(locale: UserLocale): string | undefined {
   return locale === "auto" ? undefined : locale;
 }
@@ -62,6 +72,7 @@ export function mapLanguageTag(tag: string): ResolvedLocale | null {
   }
   if (parts[0] === "en") return "en-GB";
   if (parts[0] === "hi") return "hi";
+  if (parts[0] === "ur") return "ur";
   return null;
 }
 
@@ -121,6 +132,7 @@ export function subscribeLocale(listener: () => void): () => void {
 export function applyDocumentLang(locale: ResolvedLocale): void {
   if (typeof document !== "undefined") {
     document.documentElement.lang = locale;
+    document.documentElement.dir = localeDir(locale);
     document.title = BRAND_TITLES[locale];
   }
   if (activeLocaleSig.peek() !== locale) {
@@ -139,7 +151,7 @@ export function useLocale(): ResolvedLocale {
 }
 
 /**
- * Live proxy over a 4-language dictionary: reading any key returns the string for the currently active locale
+ * Live proxy over a 5-language dictionary: reading any key returns the string for the currently active locale
  * and subscribes any active signal-dom computation/effect to locale changes.
  */
 export function createLocaleProxy<T extends Record<string, unknown>>(byLocale: Record<ResolvedLocale, T>): T {
@@ -156,7 +168,7 @@ export function createLocaleProxy<T extends Record<string, unknown>>(byLocale: R
   });
 }
 
-/** Signed-out pages: the locally stored choice as a reactive signal, applied immediately to <html lang>. */
+/** Signed-out pages: the locally stored choice as a reactive signal, applied immediately to <html lang dir>. */
 export function useLocalLocale(): [ReadonlySignal<UserLocale>, (l: UserLocale) => void] {
   const initial = readLocalLocale();
   applyDocumentLang(resolveLocale(initial));

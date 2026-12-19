@@ -11,6 +11,7 @@ import { CodesPage, codesKind } from "./admin/Codes";
 import { MemberHours } from "./admin/MemberHours";
 import { MemberDetail, MembersPage } from "./admin/Members";
 import { SettingsPage } from "./admin/Settings";
+import { PositionsPage } from "./admin/Positions";
 import { ProjectsPage } from "./admin/Projects";
 import { SharePagesPage } from "./admin/SharePages";
 import { pendingCount, usePendingCount } from "./admin/pending";
@@ -44,6 +45,7 @@ export type Route =
   | { name: "codes"; kind: "signup" | "password_reset" }
   | { name: "settings" }
   | { name: "projects" }
+  | { name: "positions" }
   | { name: "sharePages" }
   | { name: "account" };
 
@@ -59,6 +61,7 @@ export function parseRoute(hash: string): Route {
   if (parts[0] === "codes") return { name: "codes", kind: codesKind(hash) };
   if (parts[0] === "settings") return { name: "settings" };
   if (parts[0] === "projects") return { name: "projects" };
+  if (parts[0] === "positions") return { name: "positions" };
   if (parts[0] === "share-pages") return { name: "sharePages" };
   if (parts[0] === "members") {
     if (parts[1] && parts[2] === "entries" && parts[3]) return { name: "memberEntry", userId: parts[1], entryId: parts[3] };
@@ -68,7 +71,7 @@ export function parseRoute(hash: string): Route {
   return { name: "clock" };
 }
 
-const ADMIN_ROUTES = new Set<Route["name"]>(["review", "members", "member", "memberEntry", "memberManage", "codes", "settings", "projects", "sharePages"]);
+const ADMIN_ROUTES = new Set<Route["name"]>(["review", "members", "member", "memberEntry", "memberManage", "codes", "settings", "projects", "positions", "sharePages"]);
 
 function getEmployeeNav() {
   return [
@@ -80,7 +83,7 @@ function getEmployeeNav() {
 function getAdminNav() {
   return [
     { href: "#/", label: APP_COPY.navClock, match: ["clock", "records", "record", "reimbursements", "reimbursementNew", "reimbursement"], badge: false },
-    { href: "#/members", label: APP_COPY.navMembers, match: ["members", "member", "memberEntry", "memberManage", "codes", "settings", "projects", "sharePages"], badge: false },
+    { href: "#/members", label: APP_COPY.navMembers, match: ["members", "member", "memberEntry", "memberManage", "codes", "settings", "projects", "positions", "sharePages"], badge: false },
     { href: "#/review", label: APP_COPY.navApprovals, match: ["review"], badge: true },
   ];
 }
@@ -108,6 +111,7 @@ export function Shell({ env, route }: { env: AppEnv; route: Route | (() => Route
     if (admin && r.name === "codes") return CodesPage({ kind: r.kind });
     if (admin && r.name === "settings") return SettingsPage();
     if (admin && r.name === "projects") return ProjectsPage();
+    if (admin && r.name === "positions") return PositionsPage();
     if (admin && r.name === "sharePages") return SharePagesPage();
     if (admin && r.name === "memberEntry") return EditEntry({ userId: r.userId, entryId: r.entryId });
     if (r.name === "account") return AccountPage();

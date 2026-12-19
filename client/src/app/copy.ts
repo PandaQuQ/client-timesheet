@@ -1,5 +1,5 @@
-import type { DateString, ReceiptMeta, ReimbursementCategory, ResolvedLocale } from "@shared/contract";
-import { createLocaleProxy, getActiveLocale, useLocale } from "../locale";
+import type { DateString, ReceiptMeta, ReimbursementCategory } from "@shared/contract";
+import { createLocaleProxy, getActiveLocale, useLocale, type ResolvedLocale } from "../locale";
 import { tzTimeLabel } from "./tz";
 import { hm, localDate, addDays, mdLabel } from "./time";
 
@@ -114,6 +114,13 @@ const ZH_CN = {
   descriptionLabel: "说明",
   receiptLabel: "凭证",
   receiptHint: "JPG、PNG、WebP 或 PDF，不超过 5 MB。",
+  receiptPhotoRequiredLabel: "图片凭证（必填）",
+  addPhotoReceipt: "上传图片凭证",
+  receiptPhotoHint: "仅支持 JPG、PNG 或 WebP 图片，不超过 5 MB。",
+  chargingFuelPhotoRequired: "充电和加油报销必须上传图片凭证。",
+  positionReimbursementNotAllowed: "当前职位未开启充电与加油报销权限。",
+  positionNameTaken: "已有同名职位，请换一个名称。",
+  positionArchivedError: "该职位已归档，无法分配。",
   reimbursementDefaultTitle: "报销",
   idempotencyRequired: "没保存成功，请再试一次。",
   idempotencyReuse: "没保存成功，请刷新后再试。",
@@ -315,6 +322,13 @@ const ZH_HK: AppCopy = {
   descriptionLabel: "說明",
   receiptLabel: "憑證",
   receiptHint: "JPG、PNG、WebP 或 PDF，不超過 5 MB。",
+  receiptPhotoRequiredLabel: "圖片憑證（必填）",
+  addPhotoReceipt: "上傳圖片憑證",
+  receiptPhotoHint: "僅支援 JPG、PNG 或 WebP 圖片，不超過 5 MB。",
+  chargingFuelPhotoRequired: "充電及入油報銷必須上傳圖片憑證。",
+  positionReimbursementNotAllowed: "目前職位未開啟充電及入油報銷權限。",
+  positionNameTaken: "已有同名職位，請換一個名稱。",
+  positionArchivedError: "此職位已歸檔，無法指派。",
   reimbursementDefaultTitle: "報銷",
   idempotencyRequired: "未能儲存，請再試一次。",
   idempotencyReuse: "未能儲存，請重新整理後再試。",
@@ -510,6 +524,13 @@ const EN_GB: AppCopy = {
   descriptionLabel: "Description",
   receiptLabel: "Receipt",
   receiptHint: "JPG, PNG, WebP or PDF, up to 5 MB.",
+  receiptPhotoRequiredLabel: "Photo receipt (required)",
+  addPhotoReceipt: "Add photo receipt",
+  receiptPhotoHint: "JPG, PNG or WebP images only, up to 5 MB.",
+  chargingFuelPhotoRequired: "A photo receipt is required for charging and fuel expenses.",
+  positionReimbursementNotAllowed: "Your current position does not include charging or fuel expenses.",
+  positionNameTaken: "A position with this name already exists.",
+  positionArchivedError: "This position is archived and cannot be assigned.",
   reimbursementDefaultTitle: "Expense",
   idempotencyRequired: "Could not save. Please try again.",
   idempotencyReuse: "Could not save. Please refresh and try again.",
@@ -705,6 +726,13 @@ const HI: AppCopy = {
   descriptionLabel: "विवरण",
   receiptLabel: "रसीद",
   receiptHint: "JPG, PNG, WebP या PDF, अधिकतम 5 MB।",
+  receiptPhotoRequiredLabel: "फ़ोटो रसीद (अनिवार्य)",
+  addPhotoReceipt: "फ़ोटो रसीद जोड़ें",
+  receiptPhotoHint: "केवल JPG, PNG या WebP फ़ोटो, अधिकतम 5 MB।",
+  chargingFuelPhotoRequired: "चार्जिंग और ईंधन खर्च के लिए फ़ोटो रसीद अपलोड करना अनिवार्य है।",
+  positionReimbursementNotAllowed: "आपके वर्तमान पद के लिए चार्जिंग और ईंधन ख़र्च की अनुमति नहीं है।",
+  positionNameTaken: "इस नाम का पद पहले से मौजूद है।",
+  positionArchivedError: "यह पद संग्रहीत है और सौंपा नहीं जा सकता।",
   reimbursementDefaultTitle: "ख़र्च दावा",
   idempotencyRequired: "सहेजा नहीं जा सका, कृपया फिर कोशिश करें।",
   idempotencyReuse: "सहेजा नहीं जा सका, कृपया रीफ़्रेश करके फिर कोशिश करें।",
@@ -795,11 +823,214 @@ const HI: AppCopy = {
   pwaGotIt: "समझ गया",
 };
 
+const UR: AppCopy = {
+  brand: "ٹائم شیٹ",
+  brandSub: "ٹیم",
+  mainNavLabel: "مرکزی نیویگیشن",
+  navToday: "آج",
+  navClock: "حاضری",
+  navRecords: "ریکارڈز",
+  navExpenses: "اخراجات",
+  navMembers: "ارکان",
+  navApprovals: "منظوریاں",
+  accountTitle: "آپ کا اکاؤنٹ",
+
+  generic: "کچھ غلط ہو گیا۔ کچھ دیر بعد دوبارہ کوشش کریں۔",
+  notFound: "یہ اندراج نہیں ملا یا آپ کو اسے دیکھنے کی اجازت نہیں ہے۔",
+  loading: "لوڈ ہو رہا ہے…",
+  retry: "دوبارہ کوشش کریں",
+
+  notClockedYet: "ابھی حاضری شروع نہیں ہوئی۔",
+  systemTime: "وقت سسٹم کے ذریعے منٹ کے مطابق درج ہوتا ہے۔",
+  clockIn: "حاضری شروع",
+  clockOut: "حاضری ختم",
+  clockAgain: "دوبارہ حاضری شروع",
+  tooShort: "1 منٹ سے کم؛ کوئی ریکارڈ محفوظ نہیں ہوا۔",
+  alreadyClockedIn: "آپ پہلے ہی حاضری لگا چکے ہیں۔",
+  notClockedIn: "آپ فی الحال حاضری پر نہیں ہیں۔",
+  underAMinute: "1 منٹ سے کم",
+  notePlaceholder: "مثلاً سائٹ معائنہ",
+  noteOptionalLabel: "نوٹ (اختیاری)",
+  hintIdle: "جمع ہونے کے بعد اندراج لاک ہو جاتا ہے۔ تبدیلی کے لیے ریکارڈز میں درخواست بھیجیں۔",
+  hintRunning: "حاضری ختم کرنے پر یہ شفٹ لاک ہو جائے گی۔ بعد میں تبدیلی کے لیے درخواست جمع کرائیں۔",
+  adminSelfTitle: "ایڈمن اپنے اندراجات براہِ راست تبدیل کر سکتے ہیں۔",
+  adminSelfBody: "تبدیلی کی درخواست کی ضرورت نہیں۔ ہر ترمیم آڈٹ لاگ میں درج ہوتی ہے۔",
+  noSegmentsToday: "آج ابھی تک کوئی اندراج نہیں ہے۔",
+  todaySegments: "آج کی شفٹیں",
+  thisWeekHeading: "اس ہفتے",
+  thisWeekLogged: "اس ہفتے درج اوقات",
+  runningTag: "جاری ہے",
+  currentTimeAria: "موجودہ وقت",
+  clockedOutTodayBold: "فی الحال حاضری ختم ہے۔",
+  mySectionAria: "ذاتی",
+
+  recordsLede: "صرف آپ کے اپنے اندراجات۔ تفصیل دیکھنے یا تبدیلی کی درخواست کے لیے کسی پر کلک کریں۔",
+  filterLabel: "فلٹر",
+  filterAll: "سب",
+  submitted: "جمع شدہ",
+  crPendingTag: "تبدیلی زیرِ التوا",
+  approvedTag: "منظور شدہ",
+  rejectedTag: "مسترد",
+  inReview: "جائزہ جاری",
+  requestChange: "تبدیلی کی درخواست",
+  requestAgain: "دوبارہ درخواست دیں",
+  withdraw: "درخواست واپس لیں",
+  submitRequest: "درخواست جمع کرائیں",
+  cancel: "منسوخ",
+  crWaitRecord: "ایڈمن کے جائزے کا انتظار ہے۔ جائزے سے پہلے آپ درخواست واپس لے سکتے ہیں اور اندراج بدستور رہے گا۔",
+  crWaitReimbursement: "ایڈمن کے جائزے کا انتظار ہے۔ جائزے سے پہلے آپ درخواست واپس لے سکتے ہیں اور یہ دعویٰ بدستور رہے گا۔",
+  recordLocked: "جمع ہونے کے بعد لاک ہے۔ اگر کچھ غلط ہو تو ایڈمن کو تبدیلی کی درخواست بھیجیں۔",
+  rejectedTitle: "ایڈمن نے یہ درخواست مسترد کر دی",
+  lastRejected: "آخری تبدیلی کی درخواست مسترد ہوئی",
+  myChangeRequest: "میری تبدیلی کی درخواست",
+  endBeforeStart: "رخصت کا وقت آمد کے وقت کے بعد ہونا چاہیے۔",
+  notInFuture: "آئندہ کا وقت منتخب نہیں کیا جا سکتا۔",
+  crNotPending: "اس درخواست پر پہلے ہی کارروائی ہو چکی ہے۔ براہِ کرم صفحہ تازہ کریں۔",
+  viewConflict: "متصادم اندراج دیکھیں",
+  splitTitle: "دن کے مطابق تقسیم",
+  openRecord: "یہ شفٹ ابھی جاری ہے۔ تبدیلی کی درخواست سے پہلے حاضری ختم کریں۔",
+  reasonRequired: "براہِ کرم وجہ درج کریں۔",
+  noChange: "کوئی تبدیلی نہیں کی گئی۔ جمع کرانے سے پہلے اوقات تبدیل کریں۔",
+  noRecords: "ابھی تک کوئی ریکارڈ نہیں ہے۔",
+  startLabel: "آمد",
+  endLabel: "رخصت",
+  nextDayHint: "اگلا دن",
+  reasonFieldLabel: "وجہ (لازمی)",
+  beforeDuration: "پہلے",
+  afterDuration: "بعد میں",
+  amountBefore: "پہلے رقم",
+  amountAfter: "بعد میں رقم",
+  crSubmitHint: "جمع کرانے کے بعد ایڈمن کے جائزے کا انتظار رہے گا؛ پہلے واپس لیا جا سکتا ہے۔",
+
+  reimbursementsLede: "صرف آپ کو نظر آتا ہے۔",
+  newReimbursement: "خرچ جمع کرائیں",
+  newReimbursementLede: "جمع ہونے کے بعد لاک ہو جاتا ہے؛ تبدیلی کے لیے درخواست بھیجیں۔",
+  reimbursementLocked: "جمع ہونے کے بعد لاک ہے۔ تبدیلی کے لیے ایڈمن کو درخواست بھیجیں۔",
+  statusLegend: "پہلا لیبل اس خرچ پر ایڈمن کا فیصلہ دکھاتا ہے؛ دوسرا آپ کی تبدیلی کی درخواست کا حال دکھاتا ہے۔",
+  reimbursementApproved: "منظور شدہ",
+  addReceipt: "تصویر یا PDF شامل کریں",
+  remove: "ہٹائیں",
+  receiptAttached: "رسید منسلک ہے",
+  noReceipt: "کوئی رسید نہیں",
+  fileTooLarge: "فائل 5 MB سے بڑی ہے۔ براہِ کرم چھوٹی فائل منتخب کریں۔",
+  unsupportedFileType: "صرف JPG، PNG، WebP یا PDF فائلیں سپورٹ ہیں۔",
+  uploading: "اپ لوڈ ہو رہا ہے…",
+  amountInvalid: "0 سے بڑی رقم درج کریں، زیادہ سے زیادہ دو اعشاریہ ہندسوں کے ساتھ۔",
+  dateRequired: "براہِ کرم تاریخ منتخب کریں۔",
+  descriptionRequired: "براہِ کرم تفصیل درج کریں۔",
+  noReimbursements: "ابھی تک کوئی خرچ درج نہیں ہے۔",
+  fieldInvalid: "براہِ کرم اس خانے کا فارمیٹ چیک کریں۔",
+  category: "زمرہ",
+  categoryPick: "زمرہ منتخب کریں",
+  categoryRequired: "براہِ کرم زمرہ منتخب کریں۔",
+  dateLabel: "تاریخ",
+  amountLabel: "رقم",
+  descriptionLabel: "تفصیل",
+  receiptLabel: "رسید",
+  receiptHint: "JPG، PNG، WebP یا PDF، زیادہ سے زیادہ 5 MB۔",
+  receiptPhotoRequiredLabel: "تصویر کی رسید (لازمی)",
+  addPhotoReceipt: "تصویر کی رسید اپ لوڈ کریں",
+  receiptPhotoHint: "صرف JPG، PNG یا WebP تصاویر، زیادہ سے زیادہ 5 MB۔",
+  chargingFuelPhotoRequired: "چارجنگ اور ایندھن کے اخراجات کے لیے تصویر کی رسید لازمی ہے۔",
+  positionReimbursementNotAllowed: "آپ کے موجودہ عہدے میں چارجنگ اور ایندھن کے اخراجات کی اجازت نہیں ہے۔",
+  positionNameTaken: "اس نام کا عہدہ پہلے سے موجود ہے۔",
+  positionArchivedError: "یہ عہدہ محفوظ ہو چکا ہے اور مقرر نہیں کیا جا سکتا۔",
+  reimbursementDefaultTitle: "خرچ",
+  idempotencyRequired: "محفوظ نہ ہو سکا۔ دوبارہ کوشش کریں۔",
+  idempotencyReuse: "محفوظ نہ ہو سکا۔ صفحہ تازہ کر کے دوبارہ کوشش کریں۔",
+
+  backToClock: "حاضری",
+  myRecords: "میرے ریکارڈز",
+  myRecordsSub: "اپنے اوقات دیکھیں اور تبدیل کریں",
+  myReimbursements: "میرے اخراجات",
+  myReimbursementsSub: "اپنے اخراجات جمع کرائیں اور دیکھیں",
+  adminRecordsLede: "براہِ راست تبدیلی کے لیے کوئی بھی اندراج منتخب کریں۔",
+  adminReimbursementLocked: "جمع ہونے کے بعد لاک ہے؛ تبدیلی کسی دوسرے ایڈمن کو کرنی ہوگی۔",
+  adminSelfReimbursementNotice: "آپ اپنا خرچ خود منظور نہیں کر سکتے؛ کسی دوسرے ایڈمن کو جائزہ لینا ہوگا۔",
+  selfVoidOpen: "یہ حاضری واپس لیں",
+  selfVoidOpenTitle: "یہ حاضری واپس لیں؟",
+  selfVoidAction: "حاضری واپس لیں",
+  selfVoidDone: "حاضری واپس لے لی گئی۔",
+  selfVoidClosedTitle: "یہ اندراج واپس لیں؟",
+  voidWindowExpired: "15 منٹ سے زیادہ گزر چکے ہیں۔ اس اندراج کو منسوخ کرنے کے لیے تبدیلی کی درخواست دیں۔",
+  versionConflict: "یہ اندراج ابھی اپ ڈیٹ ہوا ہے اور تازہ کر دیا گیا ہے۔",
+
+  manualEntryBtn: "گزشتہ اوقات شامل کریں",
+  customTimeBtn: "مخصوص وقت",
+  manualSheetTitle: "گزشتہ اوقات شامل کریں",
+  customClockTitle: "مخصوص وقت حاضری",
+  modeCustomClockIn: "مخصوص وقت آمد",
+  modeCustomClockOut: "مخصوص وقت رخصت",
+  modeManualRange: "گزشتہ اوقات شامل کریں",
+  entryModeLabel: "اندراج کا طریقہ",
+  startDate: "شروع کی تاریخ",
+  startTime: "شروع کا وقت",
+  endDate: "آخری تاریخ",
+  endTime: "آخری وقت",
+  estimatedDuration: "دورانیہ (رات بھر جائز، زیادہ سے زیادہ 24 گھنٹے)",
+  manualRuleHint: "گزشتہ 30 دن کے اندر اوقات درج کریں۔ آئندہ وقت اور متصادم شفٹیں جائز نہیں۔",
+  photoProofTitle: "تصویری شہادت (اختیاری، زیادہ سے زیادہ 3)",
+  addPhoto: "تصویر شامل کریں",
+  photoHint: "حاضری روکے بغیر JPEG، PNG یا WebP تصاویر شامل کریں۔",
+  photoUploading: "اپ لوڈ ہو رہا ہے…",
+  photoTooMany: "فی اندراج زیادہ سے زیادہ 3 تصاویر۔",
+  photoBadType: "صرف JPEG، PNG یا WebP تصاویر سپورٹ ہیں۔",
+  photoTooLarge: "تصویر حد سے بڑی ہے۔ براہِ کرم چھوٹی تصویر منتخب کریں۔",
+  photoUploadFailed: "تصویر اپ لوڈ ناکام رہی۔ جمع کرانے سے پہلے دوبارہ کوشش کریں یا ہٹائیں۔",
+  saveRecord: "اندراج محفوظ کریں",
+  recordSaved: "ٹائم شیٹ اندراج محفوظ ہو گیا۔",
+  manualSourceMeta: "مخصوص وقت اندراج",
+  photoSectionTitle: "تصویری شہادت",
+  photoPrivacyHint: "صرف آپ اور ایڈمن کو نظر آتی ہے؛ شیئر صفحات پر بطورِ ڈیفالٹ پوشیدہ ہے۔",
+  noteSectionTitle: "نوٹ",
+  futureTime: "آئندہ کا وقت منتخب نہیں کیا جا سکتا۔ موجودہ یا گزشتہ وقت منتخب کریں۔",
+  endBeforeStartV112: "رخصت کا وقت آمد کے وقت کے بعد ہونا چاہیے۔",
+  entryTooLong: "ایک اندراج 24 گھنٹوں سے زیادہ نہیں ہو سکتا۔ براہِ کرم اسے تقسیم کریں۔",
+  beforeLookback: "صرف گزشتہ 30 دن کے اوقات شامل کیے جا سکتے ہیں۔ پرانی تاریخوں کے لیے ایڈمن سے رابطہ کریں۔",
+  entryOverlap: "یہ وقت کسی موجودہ اندراج سے متصادم ہے۔ شروع اور آخری وقت چیک کریں۔",
+
+  currentProject: "موجودہ پروجیکٹ",
+  autoSelectedProject: "آخری استعمال شدہ پروجیکٹ خود بخود منتخب ہوا",
+  switchProject: "پروجیکٹ بدلیں",
+  noAssignedProjects: "ابھی کوئی پروجیکٹ مقرر نہیں ہوا۔ ایڈمن سے پروجیکٹ مقرر کروائیں۔",
+  projectArchivedError: "یہ پروجیکٹ محفوظ ہو چکا ہے۔ کوئی دوسرا پروجیکٹ منتخب کریں۔",
+  projectNameTaken: "اس نام کا پروجیکٹ پہلے سے موجود ہے۔",
+  cannotDeleteSelf: "آپ اپنا اکاؤنٹ خود حذف نہیں کر سکتے۔",
+  userDeleted: "یہ اکاؤنٹ حذف ہو چکا ہے۔",
+  codeNotDeletable: "پہلے فعال کوڈ منسوخ کریں۔ استعمال شدہ کوڈ محفوظ رہتے ہیں اور حذف نہیں ہو سکتے۔",
+  projectNameInvalid: "پروجیکٹ کا نام درج کریں (زیادہ سے زیادہ 80 حروف)۔",
+  allProjects: "تمام پروجیکٹس",
+  noProjectRecord: "بغیر پروجیکٹ",
+  recordsProjectHint: "جب کوئی پروجیکٹ فلٹر نہ ہو تو بغیر پروجیکٹ اندراجات سمیت سب نظر آتے ہیں۔",
+  dateFilterLabel: "تاریخ",
+  projectFilterLabel: "پروجیکٹ",
+  projectRowLabel: "پروجیکٹ",
+  projectLockedHint: "رخصت پر آمد والا پروجیکٹ ہی استعمال ہوتا ہے",
+
+  pwaClose: "بند کریں",
+  pwaInstallApp: "ایپ انسٹال کریں",
+  pwaAddHome: "ہوم اسکرین پر شامل کریں",
+  pwaBannerTitle: "ٹائم شیٹ انسٹال کریں",
+  pwaBannerSub: "ہوم اسکرین سے فوری رسائی، کم جگہ کے ساتھ۔",
+  pwaDismiss: "ابھی نہیں",
+  pwaNativeTitle: "موبائل ایپ ڈاؤن لوڈ کریں",
+  pwaNativeSub: "تیز تر حاضری کا تجربہ۔",
+  pwaDownloadApp: "انسٹالر ڈاؤن لوڈ کریں",
+  pwaUseWeb: "اس کے بجائے ویب ایپ ہوم اسکرین پر شامل کریں",
+  pwaWebkitTitle: "ہوم اسکرین پر شامل کریں",
+  pwaWebkitStep1: "اپنے براؤزر ٹول بار میں شیئر بٹن پر ٹیپ کریں۔",
+  pwaWebkitStep2: "نیچے سکرول کریں، Add to Home Screen پر ٹیپ کریں، پھر Add دبائیں۔",
+  pwaMenuTitle: "ہوم اسکرین پر شامل کریں",
+  pwaMenuBody: "براؤزر مینو کھولیں اور Install app یا Add to Home Screen منتخب کریں۔",
+  pwaGotIt: "سمجھ گیا",
+};
+
 export const APP_COPY_BY_LOCALE: Record<ResolvedLocale, AppCopy> = {
   "zh-CN": ZH_CN,
   "zh-HK": ZH_HK,
   "en-GB": EN_GB,
   hi: HI,
+  ur: UR,
 };
 
 export const APP_COPY: AppCopy = createLocaleProxy(APP_COPY_BY_LOCALE);
@@ -812,6 +1043,7 @@ export function accountAriaLabel(name: string, locale: ResolvedLocale = getActiv
   if (locale === "zh-HK") return "個人帳戶：" + name;
   if (locale === "en-GB") return "Your account: " + name;
   if (locale === "hi") return "आपका खाता: " + name;
+  if (locale === "ur") return "آپ کا اکاؤنٹ: " + name;
   return "个人账号：" + name;
 }
 
@@ -837,6 +1069,11 @@ export function withdrawnLine(
       ? "आपने " + when + " को यह बदलाव अनुरोध वापस ले लिया, रिकॉर्ड वैसा ही है।"
       : "आपने " + when + " को यह बदलाव अनुरोध वापस ले लिया, ख़र्च दावा वैसा ही है।";
   }
+  if (locale === "ur") {
+    return kind === "time_entry"
+      ? "آپ نے " + when + " کو یہ تبدیلی کی درخواست واپس لے لی۔ اندراج بدستور ہے۔"
+      : "آپ نے " + when + " کو یہ تبدیلی کی درخواست واپس لے لی۔ خرچ دعویٰ بدستور ہے۔";
+  }
   return kind === "time_entry"
     ? "你在 " + when + " 撤回了这条记录的修改申请，记录保持原样。"
     : "你在 " + when + " 撤回了这笔报销的修改申请，报销保持原样。";
@@ -847,6 +1084,7 @@ export function splitDetail(tz: string, locale: ResolvedLocale = getActiveLocale
   if (locale === "zh-HK") return "跨過午夜，按" + tzLabel + "拆成兩日。";
   if (locale === "en-GB") return "Crosses midnight; split across two days in " + tzLabel + ".";
   if (locale === "hi") return "आधी रात पार करने पर " + tzLabel + " के अनुसार दो दिनों में विभाजित।";
+  if (locale === "ur") return "آدھی رات پار؛ " + tzLabel + " کے مطابق دو دنوں میں تقسیم۔";
   return "跨过午夜，按" + tzLabel + "拆到两天。";
 }
 
@@ -855,6 +1093,7 @@ export function splitNote(parts: { date: DateString; label: string }[], tz: stri
   if (locale === "zh-HK") return "跨過午夜：按" + tzLabel + "，" + parts.map((p) => mdLabel(p.date) + " 記 " + p.label).join("，") + "。";
   if (locale === "en-GB") return "Crosses midnight (" + tzLabel + "): " + parts.map((p) => mdLabel(p.date) + " " + p.label).join(", ") + ".";
   if (locale === "hi") return "आधी रात पार (" + tzLabel + "): " + parts.map((p) => mdLabel(p.date) + " " + p.label).join(", ") + "।";
+  if (locale === "ur") return "آدھی رات پار (" + tzLabel + "): " + parts.map((p) => mdLabel(p.date) + " " + p.label).join("، ") + "۔";
   return "跨过午夜：按" + tzLabel + "，" + parts.map((p) => mdLabel(p.date) + " 记 " + p.label).join("，") + "。";
 }
 
@@ -865,15 +1104,17 @@ export function overlapText(conflicting: { startedAt: string; endedAt?: string |
     if (locale === "zh-HK") return "與 " + start + " 開始、仍在進行的那條紀錄重疊。";
     if (locale === "en-GB") return "Overlaps with the shift started at " + start + " (still in progress).";
     if (locale === "hi") return start + " पर शुरू हुई जारी शिफ़्ट से टकरा रहा है।";
+    if (locale === "ur") return start + " پر شروع ہونے والی جاری شفٹ سے متصادم ہے۔";
     return "和 " + start + " 开始、还在进行的那条记录重叠。";
   }
   const sd = localDate(conflicting.startedAt, tz);
   const ed = localDate(endIso, tz);
-  const nextPrefix = locale === "en-GB" ? "(+1d) " : locale === "hi" ? "अगले दिन " : "次日 ";
+  const nextPrefix = locale === "en-GB" ? "(+1d) " : locale === "hi" ? "अगले दिन " : locale === "ur" ? "اگلا دن " : "次日 ";
   const end = ed === sd ? hm(endIso, tz) : ed === addDays(sd, 1) ? nextPrefix + hm(endIso, tz) : mdLabel(ed) + " " + hm(endIso, tz);
   if (locale === "zh-HK") return "與 " + start + "–" + end + " 那條紀錄重疊。";
   if (locale === "en-GB") return "Overlaps with the entry from " + start + "–" + end + ".";
   if (locale === "hi") return start + "–" + end + " वाले रिकॉर्ड से टकरा रहा है।";
+  if (locale === "ur") return start + "–" + end + " والے اندراج سے متصادم ہے۔";
   return "和 " + start + "–" + end + " 那条记录重叠。";
 }
 
@@ -882,6 +1123,7 @@ const CATEGORY_LABELS_BY_LOCALE: Record<ResolvedLocale, Record<ReimbursementCate
   "zh-HK": { transport: "交通", meals: "餐飲", lodging: "住宿", supplies: "辦公用品", other: "其他", charging: "充電", fuel: "入油" },
   "en-GB": { transport: "Transport", meals: "Meals", lodging: "Lodging", supplies: "Office supplies", other: "Other", charging: "EV Charging", fuel: "Fuel" },
   hi: { transport: "यात्रा", meals: "भोजन", lodging: "आवास", supplies: "ऑफ़िस सामग्री", other: "अन्य", charging: "चार्जिंग", fuel: "ईंधन" },
+  ur: { transport: "سفر", meals: "کھانا", lodging: "قیام", supplies: "دفتری سامان", other: "دیگر", charging: "ای وی چارجنگ", fuel: "ایندھن" },
 };
 
 export const CATEGORY_LABEL: Record<ReimbursementCategory, string> = createLocaleProxy(CATEGORY_LABELS_BY_LOCALE);
@@ -897,11 +1139,12 @@ export function sizeLabel(bytes: number): string {
 }
 
 export function receiptLine(receipt: ReceiptMeta, locale: ResolvedLocale = getActiveLocale()): string {
-  const kind = MIME_LABEL[receipt.mime] ?? (locale === "en-GB" ? "File" : locale === "hi" ? "फ़ाइल" : locale === "zh-HK" ? "檔案" : "文件");
+  const kind = MIME_LABEL[receipt.mime] ?? (locale === "en-GB" ? "File" : locale === "hi" ? "फ़ाइल" : locale === "ur" ? "فائل" : locale === "zh-HK" ? "檔案" : "文件");
   const sz = sizeLabel(receipt.sizeBytes);
   if (locale === "zh-HK") return "已附憑證（" + kind + "，" + sz + "）";
   if (locale === "en-GB") return "Receipt attached (" + kind + ", " + sz + ")";
   if (locale === "hi") return "रसीद संलग्न (" + kind + ", " + sz + ")";
+  if (locale === "ur") return "رسید منسلک (" + kind + "، " + sz + ")";
   return "已附凭证（" + kind + "，" + sz + "）";
 }
 
@@ -910,6 +1153,7 @@ export function selfVoidOpenBody(startedAt: string, tz: string, locale: Resolved
   if (locale === "zh-HK") return t + " 開始的打卡會被作廢，不計入工時。之後可重新上班打卡。";
   if (locale === "en-GB") return "The clock-in started at " + t + " will be voided and excluded from hours. You can clock in again afterwards.";
   if (locale === "hi") return t + " पर शुरू हुई हाज़िरी रद्द हो जाएगी और घंटों में नहीं गिनी जाएगी। बाद में फिर से शिफ़्ट शुरू कर सकते हैं।";
+  if (locale === "ur") return t + " پر شروع کی گئی حاضری منسوخ ہو جائے گی اور اوقات میں شامل نہیں ہوگی۔ بعد میں دوبارہ حاضری لگا سکتے ہیں۔";
   return t + " 开始的打卡会被作废，不计入工时。之后可以重新上班打卡。";
 }
 
@@ -919,6 +1163,7 @@ export function selfVoidDeadlineLine(deadlineMs: number, tz: string, locale: Res
   if (locale === "zh-HK") return t + " 前可直接撤銷（" + tzLabel + "）";
   if (locale === "en-GB") return "Can be undone until " + t + " (" + tzLabel + ")";
   if (locale === "hi") return t + " तक सीधे पूर्ववत करें (" + tzLabel + ")";
+  if (locale === "ur") return t + " تک براہِ راست واپس لیں (" + tzLabel + ")";
   return t + " 前可直接撤销（" + tzLabel + "）";
 }
 
@@ -926,6 +1171,7 @@ export function selfVoidClosedBody(range: string, duration: string | null, local
   if (locale === "zh-HK") return range + (duration ? "，共 " + duration : "") + "，會被作廢，不計入工時。撤銷後不能恢復。";
   if (locale === "en-GB") return range + (duration ? " (" + duration + ")" : "") + " will be voided and excluded from hours. This cannot be undone.";
   if (locale === "hi") return range + (duration ? " (" + duration + ")" : "") + " रद्द हो जाएगा और घंटों में नहीं गिना जाएगा। इसे वापस नहीं किया जा सकता।";
+  if (locale === "ur") return range + (duration ? " (" + duration + ")" : "") + " منسوخ ہو جائے گا اور اوقات میں شامل نہیں ہوگا۔ یہ عمل واپس نہیں ہو سکتا۔";
   return range + (duration ? "，共 " + duration : "") + "，会被作废，不计入工时。撤销后不能恢复。";
 }
 
@@ -933,6 +1179,7 @@ export function photoCountLine(count: number, locale: ResolvedLocale = getActive
   if (locale === "zh-HK") return "共 " + count + " 張，點擊檢視大圖";
   if (locale === "en-GB") return count + " photo" + (count === 1 ? "" : "s") + ", tap to view";
   if (locale === "hi") return count + " फ़ोटो, बड़ा देखने के लिए टैप करें";
+  if (locale === "ur") return count + " تصاویر، بڑا دیکھنے کے لیے ٹیپ کریں";
   return "共 " + count + " 张，点击查看大图";
 }
 
@@ -940,6 +1187,7 @@ export function submittedAtLine(stamp: string, locale: ResolvedLocale = getActiv
   if (locale === "zh-HK") return "提交於 " + stamp;
   if (locale === "en-GB") return "Submitted " + stamp;
   if (locale === "hi") return stamp + " को जमा";
+  if (locale === "ur") return "جمع کردہ " + stamp;
   return "提交于 " + stamp;
 }
 
@@ -947,6 +1195,7 @@ export function totalPrefix(duration: string, locale: ResolvedLocale = getActive
   if (locale === "zh-HK") return "共 " + duration;
   if (locale === "en-GB") return "Total " + duration;
   if (locale === "hi") return "कुल " + duration;
+  if (locale === "ur") return "کل " + duration;
   return "共 " + duration;
 }
 
@@ -954,6 +1203,7 @@ export function submittedStamp(stamp: string, locale: ResolvedLocale = getActive
   if (locale === "zh-HK") return stamp + " 提交";
   if (locale === "en-GB") return "Submitted " + stamp;
   if (locale === "hi") return stamp + " को भेजा";
+  if (locale === "ur") return "جمع کردہ " + stamp;
   return stamp + " 提交";
 }
 
@@ -961,10 +1211,11 @@ export function reasonLine(note: string, locale: ResolvedLocale = getActiveLocal
   if (locale === "zh-HK") return "理由：" + note;
   if (locale === "en-GB") return "Reason: " + note;
   if (locale === "hi") return "कारण: " + note;
+  if (locale === "ur") return "وجہ: " + note;
   return "理由：" + note;
 }
 
 export function weekRangeText(startMd: string, endMd: string, locale: ResolvedLocale = getActiveLocale()): string {
-  if (locale === "en-GB" || locale === "hi") return startMd + " – " + endMd;
+  if (locale === "en-GB" || locale === "hi" || locale === "ur") return startMd + " – " + endMd;
   return startMd + " 至 " + endMd;
 }

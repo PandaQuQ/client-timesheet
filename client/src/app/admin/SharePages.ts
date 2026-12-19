@@ -277,7 +277,7 @@ export function SharePagesPage(): Node {
                               "span",
                               { class: "s meta" },
                               h("span", null, () => p.userIds.map((id) => names().get(id) ?? C.dash).join(listSep())),
-                              h("span", null, () => rangeLine(mdLabel(p.from), mdLabel(p.to))),
+                              h("span", { dir: "ltr", class: "ltr-iso" }, () => rangeLine(mdLabel(p.from), mdLabel(p.to))),
                             ),
                             h(
                               "span",

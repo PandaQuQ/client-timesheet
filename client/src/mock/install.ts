@@ -8,6 +8,11 @@ export function installMockBackend(): void {
   const id = new URLSearchParams(window.location.search).get("mock") ?? "10a";
   const sc = scenario(id);
   const backend = backendFor(sc);
+  // Screenshot helper: ?lang=ur seeds the signed-in user's saved locale (the app follows /api/me preferences).
+  const lang = new URLSearchParams(window.location.search).get("lang");
+  if (lang === "zh-CN" || lang === "zh-HK" || lang === "en-GB" || lang === "hi" || lang === "ur") {
+    backend.setPreferences(sc.meId, { sessionTimeoutHours: null, locale: lang });
+  }
   const real = window.fetch.bind(window);
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
