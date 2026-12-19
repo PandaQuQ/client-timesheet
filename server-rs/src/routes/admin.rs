@@ -528,24 +528,326 @@ pub fn get_audit_log(state: &AppState, req: &Request) -> Result<Response, ApiErr
 pub fn get_admin_settings(state: &AppState, req: &Request) -> Result<Response, ApiError> {
     let _authed = state.require_admin(req)?;
     let store = state.lock_store();
+    let tz = crate::routes::common::ledger_timezone(&store);
     let rows = store
         .scan_rows("app_settings")
         .map_err(|_| ApiError::new("internal_error"))?;
 
-    let mut pairs = Vec::with_capacity(rows.len());
+    let mut map = std::collections::BTreeMap::new();
     for r in rows {
-        pairs.push((
+        map.insert(
             row_str(&r, "key").to_string(),
             JsonValue::from(row_str(&r, "value")),
-        ));
-    }
-    let mut map = std::collections::BTreeMap::new();
-    for (k, v) in pairs {
-        map.insert(k, v);
+        );
     }
 
     Ok(Response::json(
         200,
-        &JsonValue::obj(vec![("settings", JsonValue::Object(map))]),
+        &JsonValue::obj(vec![
+            ("ledgerTimezone", JsonValue::from(tz)),
+            ("settings", JsonValue::Object(map)),
+        ]),
     ))
 }
+
+pub fn get_admin_settings_timezones(
+    state: &AppState,
+    req: &Request,
+) -> Result<Response, ApiError> {
+    let _authed = state.require_admin(req)?;
+    let list: Vec<JsonValue> = crate::time::supported_timezones()
+        .iter()
+        .map(|s| JsonValue::from(s.as_str()))
+        .collect();
+    Ok(Response::json(
+        200,
+        &JsonValue::obj(vec![("timezones", JsonValue::Array(list))]),
+    ))
+}
+
+pub fn patch_admin_settings(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let authed = state.require_admin(req)?;
+    let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
+    let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
+    let next_tz = json
+        .get("ledgerTimezone")
+        .and_then(JsonValue::as_str)
+        .filter(|s| crate::time::is_valid_iana_timezone(s))
+        .ok_or_else(|| ApiError::validation("ledgerTimezone"))?;
+
+    let mut store = state.lock_store();
+    let current = crate::routes::common::ledger_timezone(&store);
+    if next_tz != current {
+        let mut srow = Row::new();
+        srow.insert("key".into(), Value::Text("ledger_timezone".into()));
+        srow.insert("value".into(), Value::Text(next_tz.to_string()));
+        {
+            let mut tx = store.begin_write();
+            tx.put_row("settings", srow.clone())
+                .map_err(|_| ApiError::new("internal_error"))?;
+            let _ = tx.put_row("app_settings", srow);
+            tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+            state.sync_wal_len();
+        }
+        state.append_audit(
+            &mut store,
+            Some(row_str(&authed.user, "id")),
+            "settings.ledger_timezone_changed",
+            "settings",
+            "ledger_timezone",
+            JsonValue::obj(vec![("ledgerTimezone", JsonValue::from(next_tz))]),
+        );
+    }
+
+    Ok(Response::json(
+        200,
+        &JsonValue::obj(vec![("ledgerTimezone", JsonValue::from(next_tz))]),
+    ))
+}
+
+pub fn post_user_mfa_reset(
+    state: &AppState,
+    req: &Request,
+    user_id: &str,
+) -> Result<Response, ApiError> {
+    let authed = state.require_admin(req)?;
+    let mut store = state.lock_store();
+    let target = store
+        .get_row("users", &[Value::Text(user_id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("not_found"))?;
+    if row_str(&target, "status") == "deleted" {
+        return Err(ApiError::new("user_deleted"));
+    }
+
+    let totp = store
+        .get_row("user_totp", &[Value::Text(user_id.into())])
+        .ok()
+        .flatten();
+    let creds = store
+        .query_index_eq(
+            "webauthn_credentials",
+            "webauthn_user_idx",
+            &[Value::Text(user_id.into())],
+        )
+        .unwrap_or_default();
+    let recs: Vec<Row> = store
+        .scan_rows("recovery_codes")
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| row_str(r, "user_id") == user_id)
+        .collect();
+    let sessions = store
+        .query_index_eq("sessions", "sessions_user_idx", &[Value::Text(user_id.into())])
+        .unwrap_or_default();
+
+    let now = now_unix_secs();
+    let had_totp = totp.is_some();
+    let had_live_cred = creds.iter().any(|c| row_str(c, "revoked_at").is_empty());
+    let had_rec = recs.iter().any(|r| row_str(r, "used_at").is_empty());
+    let had_second_factor = had_totp || had_live_cred || had_rec;
+    let live_session_count = sessions
+        .iter()
+        .filter(|s| crate::state::row_i64(s, "expires_at").unwrap_or(0) > now)
+        .count();
+
+    {
+        let mut tx = store.begin_write();
+        if had_totp {
+            let _ = tx.delete_row("user_totp", &[Value::Text(user_id.into())]);
+        }
+        for c in creds {
+            let _ = tx.delete_row(
+                "webauthn_credentials",
+                &[Value::Text(row_str(&c, "id").into())],
+            );
+        }
+        for r in recs {
+            let _ = tx.delete_row("recovery_codes", &[Value::Text(row_str(&r, "id").into())]);
+        }
+        for s in sessions {
+            let _ = tx.delete_row("sessions", &[Value::Text(row_str(&s, "id_hash").into())]);
+        }
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+
+    let actor_id = row_str(&authed.user, "id").to_string();
+    if had_second_factor {
+        state.append_audit(
+            &mut store,
+            Some(&actor_id),
+            "mfa.reset_by_admin",
+            "user",
+            user_id,
+            JsonValue::obj(vec![("target_user_id", JsonValue::from(user_id))]),
+        );
+    }
+    if live_session_count > 0 {
+        state.append_audit(
+            &mut store,
+            Some(&actor_id),
+            "user.sessions_revoked",
+            "user",
+            user_id,
+            JsonValue::obj(vec![
+                ("count", JsonValue::Int(live_session_count as i64)),
+                ("reason", JsonValue::from("mfa_reset")),
+            ]),
+        );
+    }
+
+    Ok(Response::no_content())
+}
+
+pub fn post_user_sessions_revoke(
+    state: &AppState,
+    req: &Request,
+    user_id: &str,
+) -> Result<Response, ApiError> {
+    let authed = state.require_admin(req)?;
+    let mut store = state.lock_store();
+    let target = store
+        .get_row("users", &[Value::Text(user_id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("not_found"))?;
+    if row_str(&target, "status") == "deleted" {
+        return Err(ApiError::new("user_deleted"));
+    }
+
+    let sessions = store
+        .query_index_eq("sessions", "sessions_user_idx", &[Value::Text(user_id.into())])
+        .unwrap_or_default();
+    let now = now_unix_secs();
+    let live_count = sessions
+        .iter()
+        .filter(|s| crate::state::row_i64(s, "expires_at").unwrap_or(0) > now)
+        .count();
+
+    if !sessions.is_empty() {
+        let mut tx = store.begin_write();
+        for s in sessions {
+            let _ = tx.delete_row("sessions", &[Value::Text(row_str(&s, "id_hash").into())]);
+        }
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+
+    if live_count > 0 {
+        state.append_audit(
+            &mut store,
+            Some(row_str(&authed.user, "id")),
+            "user.sessions_revoked",
+            "user",
+            user_id,
+            JsonValue::obj(vec![
+                ("count", JsonValue::Int(live_count as i64)),
+                ("reason", JsonValue::from("admin")),
+            ]),
+        );
+    }
+    Ok(Response::no_content())
+}
+
+pub fn post_user_password_reset_code(
+    state: &AppState,
+    req: &Request,
+    user_id: &str,
+) -> Result<Response, ApiError> {
+    let authed = state.require_admin(req)?;
+    let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
+    let json = if body_str.trim().is_empty() {
+        JsonValue::obj(vec![])
+    } else {
+        parse_json(body_str).map_err(|_| ApiError::validation("body"))?
+    };
+
+    let expires_in_hours = match json.get("expiresInHours") {
+        None => 24i64,
+        Some(v) => v
+            .as_i64()
+            .filter(|h| (1..=168).contains(h))
+            .ok_or_else(|| ApiError::validation("expiresInHours"))?,
+    };
+
+    let mut store = state.lock_store();
+    let target = store
+        .get_row("users", &[Value::Text(user_id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("not_found"))?;
+    match row_str(&target, "status") {
+        "deleted" => return Err(ApiError::new("user_deleted")),
+        "disabled" => return Err(ApiError::validation("status")),
+        _ => {}
+    }
+
+    let now_secs = now_unix_secs();
+    let now_str = format_iso(now_secs);
+    let expires_at = format_iso(now_secs + expires_in_hours * 3600);
+    let actor_id = row_str(&authed.user, "id").to_string();
+
+    let existing_codes: Vec<Row> = store
+        .scan_rows("registration_codes")
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| {
+            row_str(r, "kind") == "password_reset"
+                && row_str(r, "target_user_id") == user_id
+                && row_str(r, "used_at").is_empty()
+                && row_str(r, "revoked_at").is_empty()
+                && row_str(r, "expires_at") > now_str.as_str()
+        })
+        .collect();
+
+    let id = new_id();
+    let raw_code = generate_human_code();
+    let code_hash = sha256_hex(normalize_code(&raw_code).as_bytes());
+
+    let mut row = Row::new();
+    row.insert("id".into(), Value::Text(id.clone()));
+    row.insert("code_hash".into(), Value::Text(code_hash));
+    row.insert("kind".into(), Value::Text("password_reset".into()));
+    row.insert("role".into(), Value::Text(row_str(&target, "role").into()));
+    row.insert("target_email".into(), Value::Null);
+    row.insert("target_user_id".into(), Value::Text(user_id.into()));
+    row.insert("created_by".into(), Value::Text(actor_id.clone()));
+    row.insert("created_at".into(), Value::Text(now_str.clone()));
+    row.insert("expires_at".into(), Value::Text(expires_at.clone()));
+    row.insert("used_at".into(), Value::Null);
+    row.insert("revoked_at".into(), Value::Null);
+
+    {
+        let mut tx = store.begin_write();
+        for mut old in existing_codes {
+            old.insert("revoked_at".into(), Value::Text(now_str.clone()));
+            old.insert("revoked_by".into(), Value::Text(actor_id.clone()));
+            let _ = tx.put_row("registration_codes", old);
+        }
+        tx.put_row("registration_codes", row)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+
+    state.append_audit(
+        &mut store,
+        Some(&actor_id),
+        "regcode.created",
+        "registration_code",
+        &id,
+        JsonValue::obj(vec![
+            ("kind", JsonValue::from("password_reset")),
+            ("target_user_id", JsonValue::from(user_id)),
+            ("expiresAt", JsonValue::from(expires_at.as_str())),
+        ]),
+    );
+
+    Ok(Response::json(
+        201,
+        &JsonValue::obj(vec![
+            ("code", JsonValue::from(raw_code)),
+            ("expiresAt", JsonValue::from(expires_at)),
+        ]),
+    ))
+}
+

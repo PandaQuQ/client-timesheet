@@ -185,3 +185,95 @@ pub fn patch_me_preferences(state: &AppState, req: &Request) -> Result<Response,
         &JsonValue::obj(vec![("preferences", to_preferences_json(&next_user))]),
     ))
 }
+
+pub fn patch_me(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let authed = state.require_session(req, &["active"])?;
+    let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
+    let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
+    let obj = json.as_object().ok_or_else(|| ApiError::validation("body"))?;
+
+    let display_name_field = obj.get("displayName");
+    let timezone_field = obj.get("timezone");
+    if display_name_field.is_none() && timezone_field.is_none() {
+        return Err(ApiError::validation("body"));
+    }
+
+    let next_name: Option<String> = if let Some(v) = display_name_field {
+        let s = v
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.chars().count() <= 200)
+            .ok_or_else(|| ApiError::validation("displayName"))?;
+        Some(s.to_string())
+    } else {
+        None
+    };
+
+    let next_tz: Option<String> = if let Some(v) = timezone_field {
+        let s = v
+            .as_str()
+            .filter(|s| crate::time::is_valid_user_timezone(s))
+            .ok_or_else(|| ApiError::validation("timezone"))?;
+        Some(s.to_string())
+    } else {
+        None
+    };
+
+    let mut store = state.lock_store();
+    let uid = row_str(&authed.user, "id").to_string();
+    let mut updated = authed.user.clone();
+    let now = now_iso();
+
+    if let Some(ref name) = next_name {
+        let norm = name.to_lowercase();
+        if norm != row_str(&authed.user, "display_name_norm") {
+            let users = store
+                .scan_rows("users")
+                .map_err(|_| ApiError::new("internal_error"))?;
+            for u in users {
+                if row_str(&u, "id") != uid
+                    && row_str(&u, "status") != "deleted"
+                    && (row_str(&u, "display_name_norm") == norm
+                        || row_str(&u, "display_name").trim().to_lowercase() == norm)
+                {
+                    return Err(ApiError::new("display_name_taken"));
+                }
+            }
+        }
+        updated.insert("display_name".into(), Value::Text(name.clone()));
+        updated.insert("display_name_norm".into(), Value::Text(norm));
+    }
+    if let Some(ref tz) = next_tz {
+        updated.insert("timezone".into(), Value::Text(tz.clone()));
+    }
+    updated.insert("updated_at".into(), Value::Text(now));
+
+    {
+        let mut tx = store.begin_write();
+        if let Err(e) = tx.put_row("users", updated.clone()) {
+            return match e {
+                ledger_store::Error::ConstraintViolation { .. } => {
+                    Err(ApiError::new("display_name_taken"))
+                }
+                _ => Err(ApiError::new("internal_error")),
+            };
+        }
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+
+    state.append_audit(
+        &mut store,
+        Some(&uid),
+        "user.profile_updated",
+        "user",
+        &uid,
+        JsonValue::obj(vec![
+            ("displayName", JsonValue::from(row_str(&updated, "display_name"))),
+            ("timezone", JsonValue::from(row_str(&updated, "timezone"))),
+        ]),
+    );
+
+    let out = to_session_user_json_with_store(Some(&store), &updated);
+    Ok(Response::json(200, &out))
+}

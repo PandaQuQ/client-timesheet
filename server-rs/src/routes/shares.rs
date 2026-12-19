@@ -359,3 +359,371 @@ fn parse_id_set(raw: &str) -> BTreeSet<String> {
     }
     set
 }
+
+pub fn get_share_pages(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let _authed = state.require_admin(req)?;
+    let status_filter = req.query.get("status").map(String::as_str);
+    if let Some(st) = status_filter {
+        if !matches!(st, "active" | "expired" | "revoked") {
+            return Err(ApiError::validation("status"));
+        }
+    }
+    let limit = crate::routes::common::parse_limit(req.query.get("limit").map(String::as_str))?;
+    let cursor = crate::routes::common::decode_cursor(req.query.get("cursor").map(String::as_str))?;
+    let now = now_iso();
+
+    let store = state.lock_store();
+    let projects_by_id: BTreeMap<String, String> = store
+        .scan_rows("projects")
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| (row_str(&p, "id").to_string(), row_str(&p, "name").to_string()))
+        .collect();
+
+    let mut rows: Vec<Row> = store
+        .scan_rows("share_pages")
+        .map_err(|_| ApiError::new("internal_error"))?
+        .into_iter()
+        .filter(|r| {
+            let st = share_page_status(r, &now);
+            if let Some(want) = status_filter {
+                if st != want {
+                    return false;
+                }
+            }
+            if let Some((ref ck, ref cid)) = cursor {
+                let rk = row_str(r, "created_at");
+                let rid = row_str(r, "id");
+                if !(rk < ck.as_str() || (rk == ck.as_str() && rid < cid.as_str())) {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+
+    rows.sort_by(|a, b| {
+        row_str(b, "created_at")
+            .cmp(row_str(a, "created_at"))
+            .then_with(|| row_str(b, "id").cmp(row_str(a, "id")))
+    });
+
+    let has_more = rows.len() > limit;
+    rows.truncate(limit);
+    let next_cursor = if has_more {
+        rows.last().map(|r| {
+            crate::routes::common::encode_cursor(row_str(r, "created_at"), row_str(r, "id"))
+        })
+    } else {
+        None
+    };
+
+    let items: Vec<JsonValue> = rows
+        .iter()
+        .map(|r| share_page_item_json(state, r, &now, &projects_by_id))
+        .collect();
+
+    Ok(Response::json(
+        200,
+        &JsonValue::obj(vec![
+            ("items", JsonValue::Array(items)),
+            (
+                "nextCursor",
+                next_cursor.map(JsonValue::from).unwrap_or(JsonValue::Null),
+            ),
+        ]),
+    ))
+}
+
+pub fn patch_share_page(
+    state: &AppState,
+    req: &Request,
+    share_id: &str,
+) -> Result<Response, ApiError> {
+    let authed = state.require_admin(req)?;
+    let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
+    let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
+    let obj = json.as_object().ok_or_else(|| ApiError::validation("body"))?;
+
+    let title_field = obj.get("title");
+    let expires_field = obj.get("expiresAt");
+    let show_photos_field = obj.get("showPhotos");
+    let project_ids_field = obj.get("projectIds");
+    if title_field.is_none()
+        && expires_field.is_none()
+        && show_photos_field.is_none()
+        && project_ids_field.is_none()
+    {
+        return Err(ApiError::validation("body"));
+    }
+    for k in obj.keys() {
+        if !matches!(k.as_str(), "title" | "expiresAt" | "showPhotos" | "projectIds") {
+            return Err(ApiError::validation(k));
+        }
+    }
+
+    let next_title: Option<String> = if let Some(v) = title_field {
+        let s = v
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.chars().count() <= 200)
+            .ok_or_else(|| ApiError::validation("title"))?;
+        Some(s.to_string())
+    } else {
+        None
+    };
+
+    let now = now_iso();
+    let next_expires: Option<Option<String>> = if let Some(v) = expires_field {
+        match v {
+            JsonValue::Null => Some(None),
+            JsonValue::String(s) => {
+                if parse_iso_unix(s).is_none() || s.as_str() <= now.as_str() {
+                    return Err(ApiError::validation("expiresAt"));
+                }
+                Some(Some(s.clone()))
+            }
+            _ => return Err(ApiError::validation("expiresAt")),
+        }
+    } else {
+        None
+    };
+
+    let next_show_photos: Option<bool> = if let Some(v) = show_photos_field {
+        match v {
+            JsonValue::Bool(b) => Some(*b),
+            _ => return Err(ApiError::validation("showPhotos")),
+        }
+    } else {
+        None
+    };
+
+    let next_project_ids: Option<Vec<String>> = if let Some(v) = project_ids_field {
+        match v {
+            JsonValue::Array(arr) => {
+                let mut seen = BTreeSet::new();
+                let mut ids = Vec::with_capacity(arr.len());
+                for item in arr {
+                    let s = item
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| ApiError::validation("projectIds"))?;
+                    if seen.insert(s.to_string()) {
+                        ids.push(s.to_string());
+                    }
+                }
+                Some(ids)
+            }
+            _ => return Err(ApiError::validation("projectIds")),
+        }
+    } else {
+        None
+    };
+
+    let mut store = state.lock_store();
+    let existing = store
+        .get_row("share_pages", &[Value::Text(share_id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("not_found"))?;
+
+    if let Some(ref pids) = next_project_ids {
+        for pid in pids {
+            if store
+                .get_row("projects", &[Value::Text(pid.clone())])
+                .map_err(|_| ApiError::new("internal_error"))?
+                .is_none()
+            {
+                return Err(ApiError::validation("projectIds"));
+            }
+        }
+    }
+
+    let mut next = existing.clone();
+    let mut changed = false;
+    if let Some(t) = next_title {
+        if t != row_str(&existing, "title") {
+            next.insert("title".into(), Value::Text(t));
+            changed = true;
+        }
+    }
+    if let Some(exp_opt) = next_expires {
+        let cur = {
+            let s = row_str(&existing, "expires_at");
+            if s.is_empty() { None } else { Some(s.to_string()) }
+        };
+        if exp_opt != cur {
+            next.insert("expires_at".into(), exp_opt.map(Value::Text).unwrap_or(Value::Null));
+            changed = true;
+        }
+    }
+    if let Some(sp) = next_show_photos {
+        let cur = row_i64(&existing, "show_photos").unwrap_or(0) != 0;
+        if sp != cur {
+            next.insert("show_photos".into(), Value::Int(if sp { 1 } else { 0 }));
+            changed = true;
+        }
+    }
+    if let Some(pids) = next_project_ids {
+        let cur = parse_id_vec(row_str(&existing, "project_ids_json"));
+        if pids != cur {
+            let json_str = JsonValue::Array(pids.into_iter().map(JsonValue::from).collect())
+                .to_json_string();
+            next.insert("project_ids_json".into(), Value::Text(json_str));
+            changed = true;
+        }
+    }
+
+    if changed {
+        {
+            let mut tx = store.begin_write();
+            tx.put_row("share_pages", next.clone())
+                .map_err(|_| ApiError::new("internal_error"))?;
+            tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+            state.sync_wal_len();
+        }
+        state.append_audit(
+            &mut store,
+            Some(row_str(&authed.user, "id")),
+            "share.updated",
+            "share_page",
+            share_id,
+            JsonValue::obj(vec![("title", JsonValue::from(row_str(&next, "title")))]),
+        );
+    }
+
+    let projects_by_id: BTreeMap<String, String> = store
+        .scan_rows("projects")
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| (row_str(&p, "id").to_string(), row_str(&p, "name").to_string()))
+        .collect();
+    let out = share_page_item_json(state, &next, &now, &projects_by_id);
+    Ok(Response::json(200, &out))
+}
+
+pub fn post_revoke_share_page(
+    state: &AppState,
+    req: &Request,
+    share_id: &str,
+) -> Result<Response, ApiError> {
+    let authed = state.require_admin(req)?;
+    let mut store = state.lock_store();
+    let existing = store
+        .get_row("share_pages", &[Value::Text(share_id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("not_found"))?;
+
+    if row_str(&existing, "revoked_at").is_empty() {
+        let now = now_iso();
+        let actor_id = row_str(&authed.user, "id").to_string();
+        let mut next = existing;
+        next.insert("revoked_at".into(), Value::Text(now));
+        next.insert("revoked_by".into(), Value::Text(actor_id.clone()));
+        {
+            let mut tx = store.begin_write();
+            tx.put_row("share_pages", next)
+                .map_err(|_| ApiError::new("internal_error"))?;
+            tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+            state.sync_wal_len();
+        }
+        state.append_audit(
+            &mut store,
+            Some(&actor_id),
+            "share.revoked",
+            "share_page",
+            share_id,
+            JsonValue::obj(vec![]),
+        );
+    }
+    Ok(Response::no_content())
+}
+
+fn share_page_status(row: &Row, now: &str) -> &'static str {
+    if !row_str(row, "revoked_at").is_empty() {
+        "revoked"
+    } else {
+        let exp = row_str(row, "expires_at");
+        if !exp.is_empty() && exp <= now {
+            "expired"
+        } else {
+            "active"
+        }
+    }
+}
+
+fn parse_id_vec(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(JsonValue::Array(arr)) = parse_json(raw) {
+        for v in arr {
+            if let Some(s) = v.as_str() {
+                if !s.is_empty() {
+                    out.push(s.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn opt_str_json(s: &str) -> JsonValue {
+    if s.is_empty() {
+        JsonValue::Null
+    } else {
+        JsonValue::from(s)
+    }
+}
+
+fn share_page_item_json(
+    state: &AppState,
+    row: &Row,
+    now: &str,
+    projects_by_id: &BTreeMap<String, String>,
+) -> JsonValue {
+    let from = {
+        let f = row_str(row, "from_date");
+        if f.is_empty() { row_str(row, "range_start") } else { f }
+    };
+    let to = {
+        let t = row_str(row, "to_date");
+        if t.is_empty() { row_str(row, "range_end") } else { t }
+    };
+    let user_ids = parse_id_vec(row_str(row, "user_ids_json"));
+    let project_ids = parse_id_vec(row_str(row, "project_ids_json"));
+    let projects: Vec<JsonValue> = project_ids
+        .iter()
+        .filter_map(|pid| {
+            projects_by_id.get(pid).map(|name| {
+                JsonValue::obj(vec![
+                    ("id", JsonValue::from(pid.as_str())),
+                    ("name", JsonValue::from(name.as_str())),
+                ])
+            })
+        })
+        .collect();
+    let raw_tok = row_str(row, "token");
+    let share_url = if raw_tok.is_empty() {
+        JsonValue::Null
+    } else {
+        JsonValue::from(format!("{}/s/{raw_tok}", state.config.app_origin))
+    };
+
+    JsonValue::obj(vec![
+        ("id", JsonValue::from(row_str(row, "id"))),
+        ("shareUrl", share_url),
+        ("showPhotos", JsonValue::Bool(row_i64(row, "show_photos").unwrap_or(0) != 0)),
+        ("projectIds", JsonValue::Array(project_ids.into_iter().map(JsonValue::from).collect())),
+        ("projects", JsonValue::Array(projects)),
+        ("title", JsonValue::from(row_str(row, "title"))),
+        ("status", JsonValue::from(share_page_status(row, now))),
+        ("userIds", JsonValue::Array(user_ids.into_iter().map(JsonValue::from).collect())),
+        ("from", JsonValue::from(from)),
+        ("to", JsonValue::from(to)),
+        ("expiresAt", opt_str_json(row_str(row, "expires_at"))),
+        ("revokedAt", opt_str_json(row_str(row, "revoked_at"))),
+        ("revokedBy", opt_str_json(row_str(row, "revoked_by"))),
+        ("createdBy", JsonValue::from(row_str(row, "created_by"))),
+        ("createdAt", JsonValue::from(row_str(row, "created_at"))),
+        ("lastAccessedAt", opt_str_json(row_str(row, "last_accessed_at"))),
+        ("accessCount", JsonValue::Int(row_i64(row, "access_count").unwrap_or(0))),
+    ])
+}

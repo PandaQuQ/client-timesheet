@@ -2,10 +2,13 @@
 
 pub mod admin;
 pub mod auth;
+pub mod clock;
+pub mod common;
 pub mod files;
 pub mod me;
 pub mod positions;
 pub mod projects;
+pub mod reports;
 pub mod shares;
 pub mod webauthn;
 pub mod work;
@@ -106,25 +109,46 @@ fn dispatch_api(state: &AppState, req: &Request) -> Result<Response, ApiError> {
     let path = req.path.as_str();
 
     match (method, path) {
+        // Config & profile
         ("GET", "/api/config") => Ok(me::get_config(state)),
-        ("GET", "/api/me") => me::get_me(state, req),
+        ("GET", "/api/me") | ("GET", "/api/auth/me") => me::get_me(state, req),
+        ("PATCH", "/api/me") => me::patch_me(state, req),
         ("PATCH", "/api/me/preferences") => me::patch_me_preferences(state, req),
+        ("GET", "/api/me/totals") => reports::get_me_totals(state, req),
 
+        // Auth & MFA
         ("GET", "/api/auth/session") => auth::get_session(state, req),
+        ("POST", "/api/auth/register/check") => auth::post_register_check(state, req),
         ("POST", "/api/auth/register") => auth::post_register(state, req),
         ("POST", "/api/auth/login") => auth::post_login(state, req),
         ("POST", "/api/auth/logout") => auth::post_logout(state, req),
+        ("POST", "/api/auth/logout-all") => auth::post_logout_all(state, req),
+        ("POST", "/api/auth/password") => auth::post_password(state, req),
+        ("POST", "/api/auth/password/reset") => auth::post_password_reset(state, req),
         ("POST", "/api/auth/totp/enroll") => auth::post_totp_enroll(state, req),
         ("POST", "/api/auth/totp/confirm") => auth::post_totp_confirm(state, req),
-        ("POST", "/api/auth/totp/verify") => auth::post_totp_verify(state, req),
+        ("POST", "/api/auth/totp/verify") | ("POST", "/api/auth/mfa/totp") => {
+            auth::post_totp_verify(state, req)
+        }
         ("DELETE", "/api/auth/totp") => auth::delete_totp(state, req),
         ("GET", "/api/auth/webauthn/credentials") => webauthn::get_credentials(state, req),
-        ("POST", "/api/auth/webauthn/register/options") => webauthn::post_register_options(state, req),
-        ("POST", "/api/auth/webauthn/register/verify") => webauthn::post_register_verify(state, req),
-        ("POST", "/api/auth/webauthn/authenticate/options") => webauthn::post_authenticate_options(state, req),
-        ("POST", "/api/auth/webauthn/authenticate/verify") => webauthn::post_authenticate_verify(state, req),
+        ("POST", "/api/auth/webauthn/register/options") => {
+            webauthn::post_register_options(state, req)
+        }
+        ("POST", "/api/auth/webauthn/register/verify") => {
+            webauthn::post_register_verify(state, req)
+        }
+        ("POST", "/api/auth/webauthn/authenticate/options") => {
+            webauthn::post_authenticate_options(state, req)
+        }
+        ("POST", "/api/auth/webauthn/authenticate/verify") => {
+            webauthn::post_authenticate_verify(state, req)
+        }
         ("POST", "/api/auth/recovery-code/verify") | ("POST", "/api/auth/mfa/recovery") => {
             auth::post_recovery_verify(state, req)
+        }
+        ("POST", "/api/auth/recovery-codes/regenerate") => {
+            auth::post_recovery_codes_regenerate(state, req)
         }
 
         // Registration codes
@@ -139,23 +163,37 @@ fn dispatch_api(state: &AppState, req: &Request) -> Result<Response, ApiError> {
         ("POST", "/api/admin/positions") => positions::post_admin_position(state, req),
 
         // Projects
-        ("POST", "/api/admin/projects") => projects::post_admin_project(state, req),
         ("GET", "/api/projects") => projects::get_projects(state, req),
+        ("GET", "/api/admin/projects") => projects::get_admin_projects(state, req),
+        ("POST", "/api/admin/projects") => projects::post_admin_project(state, req),
 
         // Files
         ("POST", "/api/files") => files::post_file(state, req),
 
+        // Clock
+        ("GET", "/api/clock/status") => clock::get_clock_status(state, req),
+        ("POST", "/api/clock/in") => clock::post_clock_in(state, req),
+        ("POST", "/api/clock/out") => clock::post_clock_out(state, req),
+
         // Time entries, reimbursements, change requests
+        ("GET", "/api/time-entries") => work::get_time_entries(state, req),
         ("POST", "/api/time-entries/manual") => work::post_manual_time_entry(state, req),
+        ("POST", "/api/admin/time-entries") => work::post_admin_time_entry(state, req),
+        ("GET", "/api/reimbursements") => work::get_reimbursements(state, req),
         ("POST", "/api/reimbursements") => work::post_reimbursement(state, req),
+        ("GET", "/api/change-requests") => work::get_change_requests(state, req),
         ("POST", "/api/change-requests") => work::post_change_request(state, req),
 
         // Share pages
+        ("GET", "/api/share-pages") => shares::get_share_pages(state, req),
         ("POST", "/api/share-pages") => shares::post_share_page(state, req),
 
-        // Admin audit & settings
+        // Admin reports, audit & settings
+        ("GET", "/api/admin/totals") => reports::get_admin_totals(state, req),
         ("GET", "/api/admin/audit-log") => admin::get_audit_log(state, req),
         ("GET", "/api/admin/settings") => admin::get_admin_settings(state, req),
+        ("GET", "/api/admin/settings/timezones") => admin::get_admin_settings_timezones(state, req),
+        ("PATCH", "/api/admin/settings") => admin::patch_admin_settings(state, req),
 
         _ => dispatch_dynamic(state, req, method, path),
     }
@@ -178,23 +216,37 @@ fn dispatch_dynamic(
         }
     }
 
-    // /api/users/:id
-    if let Some(id) = path.strip_prefix("/api/users/") {
-        if !id.contains('/') {
+    // /api/users/:id, /mfa/reset, /sessions/revoke, /password-reset-code
+    if let Some(rest) = path.strip_prefix("/api/users/") {
+        if let Some(id) = rest.strip_suffix("/mfa/reset") {
+            if method == "POST" && !id.contains('/') {
+                return admin::post_user_mfa_reset(state, req, id);
+            }
+        } else if let Some(id) = rest.strip_suffix("/sessions/revoke") {
+            if method == "POST" && !id.contains('/') {
+                return admin::post_user_sessions_revoke(state, req, id);
+            }
+        } else if let Some(id) = rest.strip_suffix("/password-reset-code") {
+            if method == "POST" && !id.contains('/') {
+                return admin::post_user_password_reset_code(state, req, id);
+            }
+        } else if !rest.contains('/') {
             return match method {
-                "PATCH" => admin::patch_user(state, req, id),
-                "DELETE" => admin::delete_user(state, req, id),
+                "PATCH" => admin::patch_user(state, req, rest),
+                "DELETE" => admin::delete_user(state, req, rest),
                 _ => Err(ApiError::new("not_found")),
             };
         }
     }
 
-    // /api/admin/projects/:id/members
+    // /api/admin/projects/:id and /api/admin/projects/:id/members
     if let Some(rest) = path.strip_prefix("/api/admin/projects/") {
         if let Some(id) = rest.strip_suffix("/members") {
             if method == "PUT" && !id.contains('/') {
                 return projects::put_project_members(state, req, id);
             }
+        } else if method == "PATCH" && !rest.contains('/') {
+            return projects::patch_admin_project(state, req, rest);
         }
     }
 
@@ -205,10 +257,29 @@ fn dispatch_dynamic(
         }
     }
 
-    // PATCH /api/time-entries/:id
-    if let Some(id) = path.strip_prefix("/api/time-entries/") {
-        if method == "PATCH" && !id.contains('/') {
-            return work::patch_time_entry(state, req, id);
+    // /api/time-entries/:id and /api/time-entries/:id/self-void
+    if let Some(rest) = path.strip_prefix("/api/time-entries/") {
+        if let Some(id) = rest.strip_suffix("/self-void") {
+            if method == "POST" && !id.contains('/') {
+                return work::post_self_void_time_entry(state, req, id);
+            }
+        } else if !rest.contains('/') {
+            return match method {
+                "GET" => work::get_time_entry(state, req, rest),
+                "PATCH" => work::patch_time_entry(state, req, rest),
+                _ => Err(ApiError::new("not_found")),
+            };
+        }
+    }
+
+    // /api/admin/time-entries/:id and /api/admin/time-entries/:id/void
+    if let Some(rest) = path.strip_prefix("/api/admin/time-entries/") {
+        if let Some(id) = rest.strip_suffix("/void") {
+            if method == "POST" && !id.contains('/') {
+                return work::post_admin_void_time_entry(state, req, id);
+            }
+        } else if method == "PATCH" && !rest.contains('/') {
+            return work::patch_admin_time_entry(state, req, rest);
         }
     }
 
@@ -226,10 +297,18 @@ fn dispatch_dynamic(
         }
     }
 
-    // PATCH /api/reimbursements/:id (admin edit alias)
-    if let Some(id) = path.strip_prefix("/api/reimbursements/") {
-        if method == "PATCH" && !id.contains('/') {
-            return work::patch_reimbursement(state, req, id);
+    // /api/reimbursements/:id and /api/reimbursements/:id/change-request
+    if let Some(rest) = path.strip_prefix("/api/reimbursements/") {
+        if let Some(id) = rest.strip_suffix("/change-request") {
+            if method == "POST" && !id.contains('/') {
+                return work::post_reimbursement_change_request(state, req, id);
+            }
+        } else if !rest.contains('/') {
+            return match method {
+                "GET" => work::get_reimbursement(state, req, rest),
+                "PATCH" => work::patch_reimbursement(state, req, rest),
+                _ => Err(ApiError::new("not_found")),
+            };
         }
     }
 
@@ -244,12 +323,33 @@ fn dispatch_dynamic(
         }
     }
 
-    // /api/change-requests/:id/approve
+    // /api/change-requests/:id, /approve, /reject, /withdraw
     if let Some(rest) = path.strip_prefix("/api/change-requests/") {
         if let Some(id) = rest.strip_suffix("/approve") {
             if method == "POST" && !id.contains('/') {
                 return work::post_approve_change_request(state, req, id);
             }
+        } else if let Some(id) = rest.strip_suffix("/reject") {
+            if method == "POST" && !id.contains('/') {
+                return work::post_reject_change_request(state, req, id);
+            }
+        } else if let Some(id) = rest.strip_suffix("/withdraw") {
+            if method == "POST" && !id.contains('/') {
+                return work::post_withdraw_change_request(state, req, id);
+            }
+        } else if method == "GET" && !rest.contains('/') {
+            return work::get_change_request(state, req, rest);
+        }
+    }
+
+    // /api/share-pages/:id and /api/share-pages/:id/revoke
+    if let Some(rest) = path.strip_prefix("/api/share-pages/") {
+        if let Some(id) = rest.strip_suffix("/revoke") {
+            if method == "POST" && !id.contains('/') {
+                return shares::post_revoke_share_page(state, req, id);
+            }
+        } else if method == "PATCH" && !rest.contains('/') {
+            return shares::patch_share_page(state, req, rest);
         }
     }
 
