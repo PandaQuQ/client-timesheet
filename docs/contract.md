@@ -1,4 +1,4 @@
-# client-timesheet 后端数据模型与 API 契约（v1.15）
+# client-timesheet 后端数据模型与 API 契约（v2.1）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
 状态：**v1.10**（v1.9 已随 #56 合入 main `7f55474`；v1.10 由 PM 2026-12-18 定，待 PM 审批。v1.9 起草时：待 PM 审批；在 v1.8 基础上为 M4 展示页只增不改补充审计 action、targetKind 和展示页规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
@@ -931,3 +931,45 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 8. 同一目标同时只能有一条 pending 申请；批准时目标版本变了就报 `target_changed`。
 9. 会话时长（管理员 12h/7d，员工 7d/30d）和限频阈值是建议值。
 10. 同一用户的记录不得时间重叠（`entry_overlap`）；服务端不自动关闭 open 记录。
+
+---
+
+## v2.1 增补：乌尔都语（`ur` + RTL）、自定义成员职位与充电 / 加油报销
+
+### 1. 五语支持（新增乌尔都语 `ur` + RTL）
+
+- 支持语言扩为 5 种：`zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur`（原生名 `اردو`）；用户偏好 `users.locale` 与 `PATCH /api/me/preferences` 枚举同步扩为 `auto` | `zh-CN` | `zh-HK` | `en-GB` | `hi` | `ur`。
+- `Accept-Language` 协商与浏览器 `navigator.languages` 映射放行 `ur` / `ur-*` → `ur`。
+- 客户端切到 `ur` 时设置 `<html lang="ur" dir="rtl">`（其余 4 语为 `dir="ltr"`）；时间段、日期、金额、注册码、邮箱、`/s/` 链接保持 `dir="ltr"` 与 `unicode-bidi: isolate` 防双向倒序；UI 字体优先 `Noto Naskh Arabic` / `Noto Sans Arabic`，`[lang="ur"]` 行高 `1.65`；时长单位沿用「空格 + `.dur-u`」为 `گھنٹے`（时）、`منٹ`（分）。全站文案与 `/s/` 公开展示页补齐自然乌尔都语翻译。
+
+### 2. 数据模型（迁移 v8）
+
+- 新增 `positions` 表（`server-rs` 在 `ledger-store` 建同构表，`sqlite-import` 兼容 v1.15 升级库并自动补建）：
+  - `id`（TEXT PK）、`code`（TEXT NULL UNIQUE，内置职位稳定标识，管理员自定义职位为 `NULL`）、`name`（TEXT NOT NULL，主名兜底）、`name_norm`（TEXT NOT NULL UNIQUE，trim 后小写唯一）、`name_i18n_json`（TEXT NULL，JSON 对象，键为 `zh-CN`/`zh-HK`/`en-GB`/`hi`/`ur` 子集，缺省回退 `name`）、`allow_charging_fuel`（INTEGER NOT NULL DEFAULT 0，是否开放 `charging` / `fuel` 报销）、`archived_at`（TEXT NULL，归档时间戳，未归档为 `NULL`）、`created_at`（TEXT NOT NULL）、`updated_at`（TEXT NOT NULL）。
+- 启动迁移自动幂等预置 3 条内置五语职位（按 `code` 判重，不覆盖管理员后续修改）：
+  - `driver_safety`（`allow_charging_fuel = 1`）：`zh-CN`: `司机 / 安全员`、`zh-HK`: `司機 / 安全員`、`en-GB`: `Driver / Safety Operator`、`hi`: `ड्राइवर / सेफ़्टी ऑपरेटर`、`ur`: `ڈرائیور / سیفٹی آپریٹر`
+  - `test_engineer`（`allow_charging_fuel = 0`）：`zh-CN`: `测试工程师`、`zh-HK`: `測試工程師`、`en-GB`: `Test Engineer`、`hi`: `टेस्ट इंजीनियर`、`ur`: `ٹیسٹ انجینئر`
+  - `field_app_engineer`（`allow_charging_fuel = 0`）：`zh-CN`: `前方应用工程师`、`zh-HK`: `現場應用工程師`、`en-GB`: `Field Application Engineer`、`hi`: `फ़ील्ड एप्लिकेशन इंजीनियर`、`ur`: `فیلڈ ایپلیکیشن انجینئر`
+- `users` 表新增可空列 `position_id TEXT NULL REFERENCES positions(id)`；现网老账号默认 `NULL`（视为 `allowChargingFuel = false`）。
+- `registration_codes` 表新增可空列 `preset_position_id TEXT NULL REFERENCES positions(id)`；成员凭该码注册时自动继承该职位（若注册时该职位已归档，仍保留其历史引用或由管理员后续改配，不阻断注册）。
+- `reimbursements.category` 允许值由 5 项扩为 7 项：`transport` | `meals` | `lodging` | `supplies` | `other` | `charging` | `fuel`。
+
+### 3. 职位接口与用户 / 注册码联动
+
+- `GET /api/admin/positions`（管理员）：返回 `{ positions: Position[] }`，默认含未归档与已归档职位（支持 `?includeArchived=0` 仅返回未归档），每项含 `id`、`code`、`name`、`nameI18n`（可选）、`allowChargingFuel`、`archivedAt`、`createdAt`、`updatedAt`。
+- `POST /api/admin/positions`（管理员）：请求 `{ name, nameI18n?, allowChargingFuel? }`（`name` 必填 1..60 字，`allowChargingFuel` 默认 `false`）；重名返 `409 position_name_taken`；成功返 `201 { position }` 并写审计 `position.created`。
+- `PATCH /api/admin/positions/:id`（管理员）：请求 `{ name?, nameI18n?, allowChargingFuel?, archived? }`（至少一项）；重名返 `409 position_name_taken`，改归档状态（`archived: true` 写 `archivedAt`，`archived: false` 清空为 `null`）分别写审计 `position.archived` / `position.restored`，其余写 `position.updated`；已归档职位保留现成员与历史展示，但不可再新分配给成员或注册码（`409 position_archived`）。
+- `PATCH /api/users/:id`（管理员）：允许传 `positionId?: string | null`（`null` 清空职位；指向不存在职位返 `404 not_found`，指向已归档职位返 `409 position_archived`）。
+- `POST /api/registration-codes`（管理员）：允许传 `presetPositionId?: string | null`（校验同上）；`RegistrationCodeItem` 返回 `presetPositionId: string | null` 与 `presetPosition: PositionBrief | null`。
+- `GET /api/auth/me` 与 `GET /api/users` 返回的 `SessionUser` / `UserSummary` 直接携带 `positionId: string | null` 与 `position: PositionBrief | null`（前端无需二次请求）。
+
+### 4. `charging` / `fuel` 报销强校验与公开页边界
+
+- 报销类别新增 `charging`（`充电` / `充電` / `EV Charging` / `चार्जिंग` / `ای وی چارجنگ`）与 `fuel`（`加油` / `入油` / `Fuel` / `ईंधन` / `ایندھن`）。
+- 以下 3 个写入入口当目标类别为 `charging` 或 `fuel` 时，服务端强制双校验（不依赖前端隐藏）：
+  1. `POST /api/reimbursements`（创建报销）
+  2. `POST /api/reimbursements/:id/change-request`（员工发起修改申请，目标 `category` 为 `charging`/`fuel`，或原单为 `charging`/`fuel` 且试图清空凭证）
+  3. `PATCH /api/reimbursements/:id`（管理员直接修改报销）
+- **职位权限校验**：校验报销归属成员当前职位 `allowChargingFuel === true`；未设职位或为 `false` 一律返 `403 position_reimbursement_not_allowed`。
+- **图片凭证强制校验**：必须提供已入库且归属有效的 `receiptFileId`，并按服务端实测 MIME 校验为 `image/jpeg`、`image/png` 或 `image/webp`（拒绝 `null`、空值与 `application/pdf`），不满足一律返 `422 validation_failed`（`details: { field: "receiptFileId" }`）。
+- `/s/:token` 公开展示页继续保持零金额、零报销，不暴露职位权限或报销凭证。

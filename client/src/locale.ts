@@ -19,6 +19,7 @@ export const LOCALE_NAMES: Record<UserLocale, string> = {
   "zh-HK": "繁體中文",
   "en-GB": "English",
   hi: "हिन्दी",
+  ur: "اردو",
 };
 
 /** Localized label for the "auto" choice (GLOSSARY #49). */
@@ -76,7 +77,8 @@ export function browserLocale(languages?: readonly string[]): ResolvedLocale {
 }
 
 export function resolveLocale(locale: UserLocale, languages?: readonly string[]): ResolvedLocale {
-  return locale === "auto" ? browserLocale(languages) : locale;
+  if (locale === "auto") return browserLocale(languages);
+  return (RESOLVED_LOCALES as readonly string[]).includes(locale) ? (locale as ResolvedLocale) : FALLBACK_LOCALE;
 }
 
 /** Signed-out choice lives in this browser only (wireframe 37d). */
