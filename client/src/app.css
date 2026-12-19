@@ -713,3 +713,23 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
 .effect { font-size: 13px; color: var(--muted); line-height: 1.55; }
 .effect.err { color: var(--danger); }
 .dialog h2 { font-size: 22px; }
+
+/* ---------- history date range filter + 加载更多 ---------- */
+.range-custom { display: grid; gap: 12px; margin: 12px 0 4px; max-width: 100%; }
+.range-custom .pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.range-custom input[type="date"] { min-width: 0; max-width: 100%; font-variant-numeric: tabular-nums; }
+.range-custom-act { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.range-custom-act .range-hint { margin: 0; }
+.load-more { display: flex; justify-content: center; margin-top: 4px; }
+@media (max-width: 419px) {
+  .range-custom .pair { grid-template-columns: minmax(0, 1fr); }
+}
+/* Six range chips (全部 … 自定义) must all fit on phones: tighter gaps below 480px and 420px so the row never scrolls and clips 全部. */
+@media (max-width: 479px) {
+  .range-chips .utabs > button { padding: 0 11px; }
+  .range-chips .utabs > :first-child { padding-left: 0; }
+}
+@media (max-width: 419px) {
+  .range-chips .utabs > button { padding: 0 8px; }
+  .range-chips .utabs > :first-child { padding-left: 0; }
+}
