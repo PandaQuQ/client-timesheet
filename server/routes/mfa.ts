@@ -35,8 +35,8 @@ const ENROLL_STATES: SessionState[] = ["enroll_required", "active"];
 function finishEnrolment(s: Services, res: Response): string {
   const { user, session } = authed(res);
   if (session.state !== "enroll_required") return csrfTokenFor(s.config.csrfHmacKey, session.id_hash);
-  const { token, idHash } = s.sessions.activate(session, user.role);
-  setRotatedCookie(res, token, user.role);
+  const { token, idHash } = s.sessions.activate(session, user.role, user.session_timeout_hours);
+  setRotatedCookie(res, token, user.role, user.session_timeout_hours);
   session.id_hash = idHash;
   session.state = "active";
   return csrfTokenFor(s.config.csrfHmacKey, idHash);

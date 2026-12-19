@@ -2,7 +2,7 @@ import type { Response } from "express";
 import type { Role, SessionState } from "../../shared/contract";
 import { writeAudit, type AuditEvent } from "../audit/audit";
 import { csrfTokenFor } from "../auth/csrf";
-import { LIFETIMES, PARTIAL_SESSION_MS, clearSessionCookie, sessionCookie } from "../auth/sessions";
+import { PARTIAL_SESSION_MS, clearSessionCookie, effectiveLifetime, sessionCookie } from "../auth/sessions";
 import { ctx } from "../http/context";
 import { ApiError } from "../http/errors";
 import type { Services } from "../services";
@@ -22,16 +22,23 @@ export function audit(s: Services, res: Response, e: Omit<AuditEvent, "actorKind
 }
 
 /** Starts a session, sets the cookie, returns the CSRF token for the response body. */
-export function startSession(s: Services, res: Response, userId: string, role: Role, state: SessionState): { csrfToken: string; idHash: string } {
+export function startSession(
+  s: Services,
+  res: Response,
+  userId: string,
+  role: Role,
+  state: SessionState,
+  sessionTimeoutHours: number | null = null,
+): { csrfToken: string; idHash: string } {
   const c = ctx(res);
-  const { token, idHash } = s.sessions.create(userId, role, state, c.ip, c.userAgent);
-  const maxAge = state === "active" ? LIFETIMES[role].absoluteMs : PARTIAL_SESSION_MS;
+  const { token, idHash } = s.sessions.create(userId, role, state, c.ip, c.userAgent, sessionTimeoutHours);
+  const maxAge = state === "active" ? effectiveLifetime(role, sessionTimeoutHours).absoluteMs : PARTIAL_SESSION_MS;
   res.setHeader("Set-Cookie", sessionCookie(token, maxAge / 1000));
   return { csrfToken: csrfTokenFor(s.config.csrfHmacKey, idHash), idHash };
 }
 
-export function setRotatedCookie(res: Response, token: string, role: Role): void {
-  res.setHeader("Set-Cookie", sessionCookie(token, LIFETIMES[role].absoluteMs / 1000));
+export function setRotatedCookie(res: Response, token: string, role: Role, sessionTimeoutHours: number | null = null): void {
+  res.setHeader("Set-Cookie", sessionCookie(token, effectiveLifetime(role, sessionTimeoutHours).absoluteMs / 1000));
 }
 
 export function clearCookie(res: Response): void {

@@ -66,8 +66,8 @@ export function mfaFailure(s: Services, res: Response, method: string): never {
 export function mfaSuccess(s: Services, res: Response, method: string): MfaResponse {
   const { user, session } = authed(res);
   s.throttle.reset(keys.mfaUser(user.id));
-  const { token, idHash } = s.sessions.activate(session, user.role);
-  setRotatedCookie(res, token, user.role);
+  const { token, idHash } = s.sessions.activate(session, user.role, user.session_timeout_hours);
+  setRotatedCookie(res, token, user.role, user.session_timeout_hours);
   audit(s, res, { action: "auth.mfa.success", targetKind: "user", targetId: user.id, meta: { method } });
   return { state: "active", csrfToken: csrfTokenFor(s.config.csrfHmacKey, idHash) };
 }
@@ -121,7 +121,7 @@ export function authRoutes(s: Services): Router {
     if (old) s.sessions.revoke(old.id_hash);
 
     const state = loginState(s, user);
-    const { csrfToken } = startSession(s, res, user.id, user.role, state);
+    const { csrfToken } = startSession(s, res, user.id, user.role, state, user.session_timeout_hours);
     audit(s, res, { action: "auth.login.success", actorUserId: user.id, targetKind: "user", targetId: user.id, meta: { state } });
     const out: LoginResponse = { state, methods: state === "mfa_pending" ? methodsOf(mfaState(s.db, user.id)) : [], csrfToken };
     res.json(out);
@@ -180,7 +180,7 @@ export function authRoutes(s: Services): Router {
       throw e;
     }
     const state: SessionState = user.role === "admin" ? "enroll_required" : "active";
-    const { csrfToken } = startSession(s, res, user.id, user.role, state);
+    const { csrfToken } = startSession(s, res, user.id, user.role, state, user.session_timeout_hours);
     const out: RegisterResponse = { user: toSessionUser(user), session: { state }, csrfToken };
     res.status(201).json(out);
   }));

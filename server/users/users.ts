@@ -4,7 +4,7 @@ import { ApiError, validationFailed } from "../http/errors";
 import { charLength } from "../http/validate";
 import { ulid } from "../lib/ids";
 import { isoSeconds } from "../lib/time";
-import type { Role, SessionUser, UserStatus, UserSummary } from "../../shared/contract";
+import type { Role, SessionUser, UserLocale, UserPreferences, UserStatus, UserSummary } from "../../shared/contract";
 
 export interface UserRow {
   id: string;
@@ -19,6 +19,8 @@ export interface UserRow {
   created_at: string;
   updated_at: string;
   created_via_code_id: string | null;
+  session_timeout_hours: number | null;
+  locale: UserLocale;
 }
 
 /** display_name_norm = NFKC(trim(name)).toLowerCase(), computed in the app (contract 1.1 v1.2), never SQLite lower(). */
@@ -93,6 +95,10 @@ export function updateDisplayName(db: Db, nowMs: number, userId: string, name: s
 
 export function toSessionUser(u: UserRow): SessionUser {
   return { id: u.id, email: u.email, displayName: u.display_name, role: u.role, timezone: u.timezone };
+}
+
+export function toUserPreferences(u: UserRow): UserPreferences {
+  return { sessionTimeoutHours: u.session_timeout_hours, locale: u.locale };
 }
 
 export function toUserSummary(u: UserRow, mfaEnrolled: boolean, hasOpenEntry: boolean): UserSummary {
