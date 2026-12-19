@@ -51,6 +51,8 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   "share.created": "新建展示页",
   "share.updated": "修改展示页",
   "share.revoked": "撤销展示页",
+  "user.session_timeout_changed": "修改登录超时",
+  "user.locale_changed": "切换界面语言",
 };
 
 const KNOWN = new Set<string>(AUDIT_ACTIONS);
