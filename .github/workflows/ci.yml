@@ -123,9 +123,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build image
+      - name: Prepare read-only SSH key for signal-dom
+        env:
+          SIGNAL_DOM_DEPLOY_KEY: ${{ secrets.SIGNAL_DOM_DEPLOY_KEY }}
         run: |
-          if [ -f Dockerfile ]; then docker build --no-cache -t client-timesheet:ci .; else echo "No Dockerfile yet; skipping image build."; fi
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SIGNAL_DOM_DEPLOY_KEY" > ~/.ssh/signal_dom_ro
+          chmod 600 ~/.ssh/signal_dom_ro
+      - name: Build image
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: |
+          if [ -f Dockerfile ]; then docker build --no-cache --ssh signal_dom="$HOME/.ssh/signal_dom_ro" -t client-timesheet:ci .; else echo "No Dockerfile yet; skipping image build."; fi
 
   pr-title:
     # Squash merges use the PR title as the commit message, so it must follow Conventional Commits.
