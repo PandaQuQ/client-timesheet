@@ -239,6 +239,8 @@ export interface ListQuery {
 export interface PublicConfig {
   turnstileSiteKey: string;
   appName: string;
+  /** Optional HTTPS URL for native mobile app download (v2.0); null falls back to PWA install. */
+  appDownloadUrl?: string | null;
 }
 
 export interface RegisterCheckRequest {

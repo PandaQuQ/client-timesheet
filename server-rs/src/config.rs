@@ -14,6 +14,7 @@ pub struct AppConfig {
     pub app_origin: String,
     pub csrf_hmac_key: Vec<u8>,
     pub turnstile_site_key: String,
+    pub app_download_url: Option<String>,
     pub data_dir: PathBuf,
     pub files_dir: PathBuf,
     pub static_dir: PathBuf,
@@ -64,6 +65,7 @@ impl AppConfig {
             app_origin,
             csrf_hmac_key: csrf_key,
             turnstile_site_key: env::var("TURNSTILE_SITE_KEY").unwrap_or_default(),
+            app_download_url: parse_app_download_url(env::var("APP_DOWNLOAD_URL").ok().as_deref()),
             data_dir,
             files_dir,
             static_dir,
@@ -76,5 +78,49 @@ impl AppConfig {
         } else {
             "sid"
         }
+    }
+}
+
+/// Allow only clean `https://` URLs with a non-empty host and no userinfo/whitespace/control chars.
+pub fn parse_app_download_url(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty()
+        || !trimmed.starts_with("https://")
+        || trimmed
+            .bytes()
+            .any(|b| b <= 0x20 || b == 0x7f || b == b'\\')
+    {
+        return None;
+    }
+    let rest = &trimmed["https://".len()..];
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let host = authority.split(':').next().unwrap_or("");
+    if host.is_empty() {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_app_download_url;
+
+    #[test]
+    fn validates_https_only_app_download_url() {
+        assert_eq!(parse_app_download_url(None), None);
+        assert_eq!(parse_app_download_url(Some("")), None);
+        assert_eq!(parse_app_download_url(Some("   ")), None);
+        assert_eq!(parse_app_download_url(Some("http://example.com/app.apk")), None);
+        assert_eq!(parse_app_download_url(Some("javascript:alert(1)")), None);
+        assert_eq!(parse_app_download_url(Some("https://user:pass@example.com/app.apk")), None);
+        assert_eq!(parse_app_download_url(Some("https://example.com/app.apk\nX")), None);
+        assert_eq!(parse_app_download_url(Some("https://")), None);
+        assert_eq!(
+            parse_app_download_url(Some("  https://github.com/PandaQuQ/client-timesheet/releases/latest/download/app.apk  ")),
+            Some("https://github.com/PandaQuQ/client-timesheet/releases/latest/download/app.apk".into())
+        );
     }
 }

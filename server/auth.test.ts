@@ -1,3 +1,4 @@
+import { parseAppDownloadUrl } from "./config.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Client, PASSWORD, auditActions, bootstrapAdmin, inviteEmployee, startHarness, totpNow, type Harness } from "./test-support";
@@ -20,7 +21,7 @@ test("GET /api/config returns only public values", () =>
   withHarness(async (h) => {
     const r = await new Client(h).get("/api/config");
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body, { turnstileSiteKey: "site-key-public", appName: "工时账本" });
+    assert.deepEqual(r.body, { turnstileSiteKey: "site-key-public", appName: "工时账本", appDownloadUrl: null });
     assert.ok(!JSON.stringify(r.body).includes("turnstile-secret-test"));
   }));
 
@@ -319,3 +320,16 @@ test("session cookie is __Host-sid with HttpOnly, Secure, SameSite=Lax, Path=/ a
     const token = /__Host-sid=([^;]+)/.exec(set)![1];
     assert.ok(stored.every((r) => r.id_hash !== token), "only the hash is stored");
   }));
+
+test("parseAppDownloadUrl allows only clean https:// URLs", () => {
+  assert.equal(parseAppDownloadUrl(undefined), null);
+  assert.equal(parseAppDownloadUrl(""), null);
+  assert.equal(parseAppDownloadUrl("http://example.com/app.apk"), null);
+  assert.equal(parseAppDownloadUrl("javascript:alert(1)"), null);
+  assert.equal(parseAppDownloadUrl("https://user:pass@example.com/app.apk"), null);
+  assert.equal(parseAppDownloadUrl("https://example.com/app.apk\nX"), null);
+  assert.equal(
+    parseAppDownloadUrl("  https://github.com/PandaQuQ/client-timesheet/releases/latest/download/app.apk  "),
+    "https://github.com/PandaQuQ/client-timesheet/releases/latest/download/app.apk",
+  );
+});
