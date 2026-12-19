@@ -187,6 +187,38 @@ const ZH_CN = {
   projectEditBtn: "编辑",
   projectArchiveBtn: "归档",
   projectRestoreBtn: "恢复",
+  // v1.15: code cleanup & account soft-delete linkage
+  filterDeleted: "已删除",
+  deletedTag: "已删除",
+  accountDisabledTag: "账号已停用",
+  accountDeletedTag: "账号已删除",
+  reEnable: "重新启用",
+  enableAccount: "启用账号",
+  goMembers: "去成员页",
+  deleteAccount: "删除账号",
+  regenerate: "重新生成",
+  deleteCode: "删除",
+  confirmDeleteRegion: "确认删除",
+  confirmDeleteBtn: "确认删除",
+  savedClose: "我已保存",
+  viewHoursFull: "查看工时",
+  deletedMemberLine: "账号已删除，历史工时与审计归属仍保留",
+  deletedMemberDetailLine: "这个账号已删除。不能登录、恢复、修改资料或发重置码；历史工时、报销、展示页与审计日志仍保留。",
+  deleteAccountLine: "删除后他不能登录，也不能恢复；原有邮箱和显示名可重新使用，历史工时与审计日志仍保留。",
+  deleteAccountBody: "删除后他会立即退出所有设备，未用的重置码会作废，且无法恢复。原邮箱和显示名将释放，历史工时、报销、展示页与审计日志仍保留。",
+  codeUsedDeletedLine: "原账号已删除，历史工时仍保留，审计日志不受影响",
+  resetDeletedLine: "关联账号已删除，无法重新生成重置码",
+  regeneratedSignupTitle: "已重新生成注册码",
+  regeneratedResetTitle: "已重新生成重置码",
+  regeneratedOnceNote: "只显示这一次。关闭后无法再次查看原文，如对方过期可随时在列表中重新生成。",
+  regeneratedSignupBoxK: "一次性注册码（72 小时内有效）",
+  regeneratedResetBoxK: "一次性重置码（24 小时内有效）",
+  cannotDeleteSelfNotice: "不能删除自己的账号。",
+  userDeletedNotice: "这个账号已删除。",
+  codeNotDeletableNotice: "可用的码要先撤销，已用的码保留，不能删除。",
+  resetDisabledNotice: "这个账号当前已停用，请先启用账号再生成重置码。",
+  emptyDeletedMembers: "没有已删除的成员。",
+  emptyCodes: "当前筛选下没有记录。",
 } as const;
 
 export type M3Copy = {
@@ -360,6 +392,38 @@ const ZH_HK: M3Copy = {
   projectEditBtn: "編輯",
   projectArchiveBtn: "歸檔",
   projectRestoreBtn: "恢復",
+  // v1.15: code cleanup & account soft-delete linkage
+  filterDeleted: "已刪除",
+  deletedTag: "已刪除",
+  accountDisabledTag: "帳戶已停用",
+  accountDeletedTag: "帳戶已刪除",
+  reEnable: "重新啟用",
+  enableAccount: "啟用帳戶",
+  goMembers: "去成員頁",
+  deleteAccount: "刪除帳戶",
+  regenerate: "重新產生",
+  deleteCode: "刪除",
+  confirmDeleteRegion: "確認刪除",
+  confirmDeleteBtn: "確認刪除",
+  savedClose: "我已儲存",
+  viewHoursFull: "查看工時",
+  deletedMemberLine: "帳戶已刪除，歷史工時與審計歸屬仍保留",
+  deletedMemberDetailLine: "此帳戶已刪除。不能登入、恢復、修改資料或發重設碼；歷史工時、報銷、展示頁與審計紀錄仍保留。",
+  deleteAccountLine: "刪除後他不能登入，亦不能恢復；原有電郵與顯示名稱可重新使用，歷史工時與審計紀錄仍保留。",
+  deleteAccountBody: "刪除後他會立即登出所有裝置，未用的重設碼會作廢，且無法恢復。原電郵與顯示名稱將釋放，歷史工時、報銷、展示頁與審計紀錄仍保留。",
+  codeUsedDeletedLine: "原帳戶已刪除，歷史工時仍保留，審計紀錄不受影響",
+  resetDeletedLine: "關聯帳戶已刪除，無法重新產生重設碼",
+  regeneratedSignupTitle: "已重新產生註冊碼",
+  regeneratedResetTitle: "已重新產生重設碼",
+  regeneratedOnceNote: "只顯示這一次。關閉後無法再次查看原文，如對方過期可隨時在列表中重新產生。",
+  regeneratedSignupBoxK: "一次性註冊碼（72 小時內有效）",
+  regeneratedResetBoxK: "一次性重設碼（24 小時內有效）",
+  cannotDeleteSelfNotice: "不能刪除自己的帳戶。",
+  userDeletedNotice: "此帳戶已刪除。",
+  codeNotDeletableNotice: "可用的碼須先撤銷，已用的碼保留，不能刪除。",
+  resetDisabledNotice: "此帳戶現已停用，請先啟用帳戶再產生重設碼。",
+  emptyDeletedMembers: "沒有已刪除的成員。",
+  emptyCodes: "此篩選下沒有紀錄。",
 };
 
 const EN_GB: M3Copy = {
@@ -525,6 +589,38 @@ const EN_GB: M3Copy = {
   projectEditBtn: "Edit",
   projectArchiveBtn: "Archive",
   projectRestoreBtn: "Restore",
+  // v1.15: code cleanup & account soft-delete linkage
+  filterDeleted: "Deleted",
+  deletedTag: "Deleted",
+  accountDisabledTag: "Account disabled",
+  accountDeletedTag: "Account deleted",
+  reEnable: "Re-enable",
+  enableAccount: "Enable account",
+  goMembers: "Members",
+  deleteAccount: "Delete account",
+  regenerate: "Regenerate",
+  deleteCode: "Delete",
+  confirmDeleteRegion: "Confirm deletion",
+  confirmDeleteBtn: "Delete record",
+  savedClose: "I have saved it",
+  viewHoursFull: "View hours",
+  deletedMemberLine: "Account deleted. Historical hours and audit attribution are preserved.",
+  deletedMemberDetailLine: "This account has been deleted. It cannot sign in, be restored, edited, or receive reset codes. Historical hours, expenses, share pages, and audit logs remain.",
+  deleteAccountLine: "Deleting signs them out permanently. Their email and display name are released for reuse; historical hours and audit logs remain.",
+  deleteAccountBody: "This signs them out of all devices, revokes unused reset codes, and cannot be undone. Their email and display name will be released for reuse, while historical hours, expenses, share pages, and audit logs remain.",
+  codeUsedDeletedLine: "Original account deleted. Historical hours and audit logs remain intact.",
+  resetDeletedLine: "Linked account deleted. Cannot regenerate a reset code.",
+  regeneratedSignupTitle: "Sign-up code regenerated",
+  regeneratedResetTitle: "Reset code regenerated",
+  regeneratedOnceNote: "Shown once only. You cannot view it again after closing; regenerate from the list anytime if it expires.",
+  regeneratedSignupBoxK: "One-time sign-up code (valid for 72 hours)",
+  regeneratedResetBoxK: "One-time reset code (valid for 24 hours)",
+  cannotDeleteSelfNotice: "You cannot delete your own account.",
+  userDeletedNotice: "This account has been deleted.",
+  codeNotDeletableNotice: "Revoke active codes first. Used codes are kept and cannot be deleted.",
+  resetDisabledNotice: "This account is disabled. Enable it before generating a reset code.",
+  emptyDeletedMembers: "No deleted members.",
+  emptyCodes: "No codes match this filter.",
 };
 
 const HI: M3Copy = {
@@ -690,6 +786,38 @@ const HI: M3Copy = {
   projectEditBtn: "बदलें",
   projectArchiveBtn: "संग्रहीत करें",
   projectRestoreBtn: "बहाल करें",
+  // v1.15: code cleanup & account soft-delete linkage
+  filterDeleted: "हटाए गए",
+  deletedTag: "हटाया गया",
+  accountDisabledTag: "खाता निष्क्रिय",
+  accountDeletedTag: "खाता हटाया गया",
+  reEnable: "पुनः सक्रिय करें",
+  enableAccount: "खाता सक्रिय करें",
+  goMembers: "सदस्य पृष्ठ",
+  deleteAccount: "खाता हटाएँ",
+  regenerate: "फिर से बनाएँ",
+  deleteCode: "हटाएँ",
+  confirmDeleteRegion: "हटाने की पुष्टि",
+  confirmDeleteBtn: "हटाने की पुष्टि करें",
+  savedClose: "मैंने सहेज लिया",
+  viewHoursFull: "घंटे देखें",
+  deletedMemberLine: "खाता हटाया गया, पुराने घंटे और ऑडिट रिकॉर्ड सुरक्षित हैं",
+  deletedMemberDetailLine: "यह खाता हटाया जा चुका है। इससे साइन इन, बहाल, बदलाव या रीसेट कोड जारी नहीं किया जा सकता; पुराने घंटे, खर्च, साझा पृष्ठ और ऑडिट लॉग सुरक्षित रहते हैं।",
+  deleteAccountLine: "हटाने के बाद वे साइन इन नहीं कर सकेंगे और इसे बहाल नहीं किया जा सकता; उनका ईमेल और नाम फिर से उपयोग हो सकेगा, पुराने घंटे और ऑडिट लॉग सुरक्षित रहेंगे।",
+  deleteAccountBody: "हटाने पर वे सभी डिवाइस से साइन आउट हो जाएँगे, अप्रयुक्त रीसेट कोड रद्द होंगे और इसे बहाल नहीं किया जा सकेगा। पुराना ईमेल और नाम मुक्त हो जाएँगे, जबकि पुराने घंटे, खर्च, साझा पृष्ठ और ऑडिट लॉग सुरक्षित रहेंगे।",
+  codeUsedDeletedLine: "मूल खाता हटाया गया, पुराने घंटे और ऑडिट लॉग सुरक्षित हैं",
+  resetDeletedLine: "जुड़ा हुआ खाता हटाया गया है, रीसेट कोड फिर से नहीं बनाया जा सकता",
+  regeneratedSignupTitle: "साइन-अप कोड फिर से बनाया गया",
+  regeneratedResetTitle: "रीसेट कोड फिर से बनाया गया",
+  regeneratedOnceNote: "यह केवल एक बार दिखेगा। बंद करने के बाद दोबारा नहीं दिखेगा; समय समाप्त होने पर सूची से कभी भी फिर से बना सकते हैं।",
+  regeneratedSignupBoxK: "एक बार उपयोग साइन-अप कोड (72 घंटे के लिए वैध)",
+  regeneratedResetBoxK: "एक बार उपयोग रीसेट कोड (24 घंटे के लिए वैध)",
+  cannotDeleteSelfNotice: "आप अपना खाता नहीं हटा सकते।",
+  userDeletedNotice: "यह खाता हटाया जा चुका है।",
+  codeNotDeletableNotice: "सक्रिय कोड पहले रद्द करें। उपयोग किए गए कोड रखे जाते हैं और हटाए नहीं जा सकते।",
+  resetDisabledNotice: "यह खाता अभी निष्क्रिय है। रीसेट कोड बनाने से पहले खाता सक्रिय करें।",
+  emptyDeletedMembers: "कोई हटाया गया सदस्य नहीं है।",
+  emptyCodes: "इस फ़िल्टर में कोई रिकॉर्ड नहीं है।",
 };
 
 export const M3_COPY_BY_LOCALE: Record<ResolvedLocale, M3Copy> = {
@@ -853,4 +981,106 @@ export function projectMemberCount(n: number, locale: ResolvedLocale = getActive
   if (locale === "en-GB") return n + (n === 1 ? " member" : " members");
   if (locale === "hi") return n + " सदस्य";
   return n + " 名成员";
+}
+
+// ---- v1.15 parameterized helpers ----
+export function codeExpiredUnused(stamp: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return stamp + " 已過期，尚未被註冊使用";
+  if (locale === "en-GB") return "Expired " + stamp + ", never redeemed";
+  if (locale === "hi") return stamp + " को समय समाप्त, उपयोग नहीं हुआ";
+  return stamp + " 已过期，尚未被注册使用";
+}
+
+export function codeExpiredAt(stamp: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return stamp + " 已過期";
+  if (locale === "en-GB") return "Expired " + stamp;
+  if (locale === "hi") return stamp + " को समय समाप्त";
+  return stamp + " 已过期";
+}
+
+export function codeRevokedAt(stamp: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return stamp + " 已撤銷";
+  if (locale === "en-GB") return "Revoked " + stamp;
+  if (locale === "hi") return stamp + " को रद्द किया गया";
+  return stamp + " 已撤销";
+}
+
+export function codeUsedAt(stamp: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return stamp + " 已使用";
+  if (locale === "en-GB") return "Used " + stamp;
+  if (locale === "hi") return stamp + " को उपयोग किया गया";
+  return stamp + " 已使用";
+}
+
+export function codeUsedDisabled(stamp: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return stamp + " 已註冊，關聯帳戶現正處於停用狀態";
+  if (locale === "en-GB") return "Registered " + stamp + "; linked account is currently disabled";
+  if (locale === "hi") return stamp + " को पंजीकृत, जुड़ा खाता अभी निष्क्रिय है";
+  return stamp + " 已注册，关联账号当前处于停用状态";
+}
+
+export function resetActiveDisabled(stamp: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return "有效期至 " + stamp + "，帳戶停用期間無法憑此碼登入";
+  if (locale === "en-GB") return "Valid until " + stamp + "; cannot sign in while account is disabled";
+  if (locale === "hi") return stamp + " तक वैध, खाता निष्क्रिय रहने तक इससे साइन इन नहीं हो सकता";
+  return "有效期至 " + stamp + "，账号停用期间无法凭此码登录";
+}
+
+export function confirmDeleteCodeBody(
+  kind: "signup" | "password_reset",
+  status: "expired" | "revoked",
+  locale: ResolvedLocale = getActiveLocale(),
+): string {
+  if (locale === "zh-HK") {
+    const k = kind === "signup" ? "註冊碼" : "重設碼";
+    const s = status === "expired" ? "已過期" : "已撤銷";
+    return "確認刪除這條" + s + "的" + k + "紀錄？刪除後僅從列表移除，審計紀錄仍會保留。";
+  }
+  if (locale === "en-GB") {
+    const k = kind === "signup" ? "sign-up code" : "reset code";
+    const s = status === "expired" ? "expired" : "revoked";
+    return "Delete this " + s + " " + k + " record? It will only be removed from the list; audit logs remain.";
+  }
+  if (locale === "hi") {
+    const k = kind === "signup" ? "साइन-अप कोड" : "रीसेट कोड";
+    const s = status === "expired" ? "समय-समाप्त" : "रद्द";
+    return "क्या यह " + s + " " + k + " रिकॉर्ड हटाएँ? यह केवल सूची से हटेगा, ऑडिट लॉग सुरक्षित रहेंगे।";
+  }
+  const k = kind === "signup" ? "注册码" : "重置码";
+  const s = status === "expired" ? "已过期" : "已撤销";
+  return "确认删除这条" + s + "的" + k + "记录？删除后仅从列表移除，审计日志仍会保留。";
+}
+
+export function regeneratedSignupLede(
+  name: string | null,
+  role: "employee" | "admin",
+  locale: ResolvedLocale = getActiveLocale(),
+): string {
+  const r = ROLE_LABELS_BY_LOCALE[locale][role];
+  const detail = name ? name + (locale === "en-GB" || locale === "hi" ? ", " : "，") + r : r;
+  if (locale === "zh-HK") return "已沿用原備註與角色（" + detail + "），原紀錄仍保留在列表中。";
+  if (locale === "en-GB") return "Reused original note and role (" + detail + "). The previous record remains in the list.";
+  if (locale === "hi") return "मूल टिप्पणी और भूमिका (" + detail + ") के साथ नया कोड बनाया गया। पुराना रिकॉर्ड सूची में बना रहेगा।";
+  return "已沿用原备注与角色（" + detail + "），原记录仍保留在列表中。";
+}
+
+export function regeneratedResetLede(name: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return "已為 " + name + " 重新產生重設碼，原過期或撤銷紀錄仍保留在列表中。";
+  if (locale === "en-GB") return "Generated a new reset code for " + name + ". The previous record remains in the list.";
+  if (locale === "hi") return name + " के लिए नया रीसेट कोड बनाया गया है। पुराना रिकॉर्ड सूची में बना रहेगा।";
+  return "已为 " + name + " 重新生成重置码，原过期或撤销记录仍保留在列表中。";
+}
+
+export function deleteUserTitle(name: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return "刪除 " + name + " 的帳戶？";
+  if (locale === "en-GB") return "Delete " + name + "'s account?";
+  if (locale === "hi") return name + " का खाता हटाएँ?";
+  return "删除 " + name + " 的账号？";
+}
+
+export function deletedOnLine(date: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return "已於 " + date + " 刪除";
+  if (locale === "en-GB") return "Deleted " + date;
+  if (locale === "hi") return date + " को हटाया गया";
+  return "已于 " + date + " 删除";
 }

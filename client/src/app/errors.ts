@@ -51,6 +51,12 @@ export function pageErrorText(err: unknown): string | null {
       return APP_COPY.projectArchivedError;
     case "project_name_taken":
       return APP_COPY.projectNameTaken;
+    case "cannot_delete_self":
+      return APP_COPY.cannotDeleteSelf;
+    case "user_deleted":
+      return APP_COPY.userDeleted;
+    case "code_not_deletable":
+      return APP_COPY.codeNotDeletable;
     case "validation_failed":
       return APP_COPY.fieldInvalid;
     default:

@@ -5,8 +5,25 @@ import { useEnv } from "../env";
 import { failedField, pageErrorText } from "../errors";
 import { stampLabel } from "../time";
 import { Back, FieldMessage, LoadError, Loading, Notice, Sheet, Tag, type Tone } from "../ui";
-import { RoleTag } from "./Members";
-import { M3_COPY, hoursOption, resetRowTitle, ROLE_LABEL, signupKindLine, validUntil } from "./m3copy";
+import { manageHref, RoleTag } from "./Members";
+import {
+  codeExpiredAt,
+  codeExpiredUnused,
+  codeRevokedAt,
+  codeUsedAt,
+  codeUsedDisabled,
+  confirmDeleteCodeBody,
+  hoursOption,
+  M3_COPY,
+  regeneratedResetLede,
+  regeneratedSignupLede,
+  resetActiveDisabled,
+  resetRowTitle,
+  ROLE_LABEL,
+  signupKindLine,
+  useM3Copy,
+  validUntil,
+} from "./m3copy";
 import { Chips, CopyButton, OnceCode, PanelSheet, Seg } from "./m3ui";
 
 type Kind = RegistrationCodeItem["kind"];
@@ -34,20 +51,31 @@ const statusTag = (): Record<RegistrationCodeStatus, { text: string; tone: Tone 
   revoked: { text: M3_COPY.statusRevoked, tone: "mute" },
 });
 
-/** 22a / 22b: registration codes and reset codes, two tabs (?kind=signup|password_reset). */
+type RegeneratedResult =
+  | { kind: "signup"; code: string; expiresAt: string; role: Role; name: string | null }
+  | { kind: "password_reset"; code: string; expiresAt: string; name: string };
+
+/** 22a / 22b / v1.15 45a / 45b: registration codes and reset codes, two tabs (?kind=signup|password_reset). */
 export function CodesPage({ kind }: { kind: Kind }) {
+  useM3Copy();
   const env = useEnv();
   const [status, setStatus] = useState<StatusFilter>("all");
   const [items, setItems] = useState<RegistrationCodeItem[] | null>(null);
   const [users, setUsers] = useState<Map<string, UserSummary>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const [rowNotice, setRowNotice] = useState<{ id: string; text: string } | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [regenerated, setRegenerated] = useState<RegeneratedResult | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
     try {
-      const [codes, us] = await Promise.all([env.admin.codes(kind, status === "all" ? undefined : status), env.admin.users()]);
+      const [codes, us] = await Promise.all([
+        env.admin.codes(kind, status === "all" ? undefined : status),
+        env.admin.users("all"),
+      ]);
       setItems(codes.items);
       setUsers(new Map(us.items.map((u) => [u.id, u])));
     } catch (e) {
@@ -58,11 +86,13 @@ export function CodesPage({ kind }: { kind: Kind }) {
   useEffect(() => {
     setItems(null);
     setRowNotice(null);
+    setConfirmDeleteId(null);
     void load();
   }, [load]);
 
   const revoke = async (c: RegistrationCodeItem) => {
     setRowNotice(null);
+    setBusyId(c.id);
     try {
       await env.admin.revokeCode(c.id);
       await load();
@@ -72,6 +102,85 @@ export function CodesPage({ kind }: { kind: Kind }) {
         const t = pageErrorText(e);
         if (t) setRowNotice({ id: c.id, text: t });
       }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const confirmDelete = async (c: RegistrationCodeItem) => {
+    setRowNotice(null);
+    setBusyId(c.id);
+    try {
+      await env.admin.deleteCode(c.id);
+      setConfirmDeleteId(null);
+      await load();
+    } catch (e) {
+      setConfirmDeleteId(null);
+      if (e instanceof ApiError && e.code === "code_not_deletable") {
+        setRowNotice({ id: c.id, text: M3_COPY.codeNotDeletableNotice });
+        await load();
+      } else if (e instanceof ApiError && e.code === "not_found") {
+        await load();
+      } else {
+        const t = pageErrorText(e);
+        if (t) setRowNotice({ id: c.id, text: t });
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const regenerate = async (c: RegistrationCodeItem, linkedName: string | null) => {
+    setRowNotice(null);
+    setBusyId(c.id);
+    try {
+      if (c.kind === "signup") {
+        const role: Role = c.presetRole ?? "employee";
+        const res = await env.admin.createCode({
+          presetRole: role,
+          presetDisplayName: c.presetDisplayName ?? undefined,
+          expiresInHours: 72,
+          note: c.note ?? undefined,
+        });
+        setRegenerated({ kind: "signup", code: res.code, expiresAt: res.expiresAt, role, name: c.presetDisplayName ?? linkedName });
+      } else if (c.targetUserId) {
+        const res = await env.admin.passwordResetCode(c.targetUserId, { expiresInHours: 24 });
+        setRegenerated({ kind: "password_reset", code: res.code, expiresAt: res.expiresAt, name: linkedName ?? M3_COPY.tabReset });
+      }
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "user_deleted") {
+        setRowNotice({ id: c.id, text: M3_COPY.userDeletedNotice });
+        await load();
+      } else if (e instanceof ApiError && e.code === "display_name_taken") {
+        setRowNotice({ id: c.id, text: M3_COPY.nameTaken });
+      } else if (failedField(e) === "status") {
+        setRowNotice({ id: c.id, text: M3_COPY.resetDisabledNotice });
+        await load();
+      } else {
+        const t = pageErrorText(e);
+        if (t) setRowNotice({ id: c.id, text: t });
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const enableAccount = async (codeId: string, userId: string) => {
+    setRowNotice(null);
+    setBusyId(codeId);
+    try {
+      await env.admin.patchUser(userId, { status: "active" });
+      await load();
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "user_deleted") {
+        setRowNotice({ id: codeId, text: M3_COPY.userDeletedNotice });
+        await load();
+      } else {
+        const t = pageErrorText(e);
+        if (t) setRowNotice({ id: codeId, text: t });
+      }
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -105,30 +214,120 @@ export function CodesPage({ kind }: { kind: Kind }) {
         <LoadError text={error} onRetry={() => void load()} />
       ) : !items ? (
         <Loading />
+      ) : items.length === 0 ? (
+        <section className="card">
+          <p className="muted">{M3_COPY.emptyCodes}</p>
+        </section>
       ) : (
         <section className="card">
           <ul className="list">
             {items.map((c) => {
               const tag = statusTag()[c.status];
-              // 22a row title: the preset name; a code without one shows 「注册码」 (not in SPEC or wireframes, see PR notes)
+              const linkedUserId = c.kind === "password_reset" ? c.targetUserId : c.usedBy;
+              const linkedUser = linkedUserId ? users.get(linkedUserId) : undefined;
+              const linkedStatus =
+                c.kind === "password_reset"
+                  ? (c.targetUserStatus ?? linkedUser?.status ?? null)
+                  : (c.usedByStatus ?? linkedUser?.status ?? null);
+              const linkedName =
+                c.kind === "password_reset"
+                  ? (c.targetUserDisplayName ?? linkedUser?.displayName ?? null)
+                  : (c.usedByDisplayName ?? linkedUser?.displayName ?? null);
+              const isDisabled = linkedStatus === "disabled";
+              const isDeleted = linkedStatus === "deleted";
               const title =
-                c.kind === "password_reset" ? resetRowTitle(users.get(c.targetUserId ?? "")?.displayName) : (c.presetDisplayName ?? M3_COPY.tabSignup);
+                c.kind === "password_reset"
+                  ? resetRowTitle(linkedName ?? undefined)
+                  : (c.presetDisplayName ?? linkedName ?? M3_COPY.tabSignup);
+
+              let metaLine: string | null = null;
+              if (c.kind === "signup") {
+                if (c.status === "active") metaLine = validUntil(stampLabel(c.expiresAt, env.tz), env.tz);
+                else if (c.status === "expired") metaLine = codeExpiredUnused(stampLabel(c.expiresAt, env.tz));
+                else if (c.status === "revoked") metaLine = codeRevokedAt(stampLabel(c.revokedAt ?? c.expiresAt, env.tz));
+                else if (c.status === "used") {
+                  if (isDeleted) metaLine = M3_COPY.codeUsedDeletedLine;
+                  else if (isDisabled) metaLine = codeUsedDisabled(stampLabel(c.usedAt ?? c.createdAt, env.tz));
+                  else if (c.usedAt) metaLine = codeUsedAt(stampLabel(c.usedAt, env.tz));
+                }
+              } else {
+                if (c.status === "active" && isDisabled) metaLine = resetActiveDisabled(stampLabel(c.expiresAt, env.tz));
+                else if (c.status === "active") metaLine = validUntil(stampLabel(c.expiresAt, env.tz), env.tz);
+                else if (isDeleted) metaLine = M3_COPY.resetDeletedLine;
+                else if (c.status === "expired") metaLine = codeExpiredAt(stampLabel(c.expiresAt, env.tz));
+                else if (c.status === "revoked") metaLine = codeRevokedAt(stampLabel(c.revokedAt ?? c.expiresAt, env.tz));
+                else if (c.status === "used" && c.usedAt) metaLine = codeUsedAt(stampLabel(c.usedAt, env.tz));
+              }
+
+              // PM ruling (SPEC §12.9): DELETE is only for expired/revoked codes, NEVER active or used (even used+deleted).
+              const canDelete = c.status === "expired" || c.status === "revoked";
+              const canRegenerate =
+                c.kind === "signup"
+                  ? c.status === "expired" || c.status === "revoked" || (c.status === "used" && isDeleted)
+                  : (c.status === "expired" || c.status === "revoked") && linkedStatus === "active" && Boolean(linkedUserId);
+              const canEnable =
+                isDisabled &&
+                Boolean(linkedUserId) &&
+                ((c.kind === "signup" && c.status === "used") || (c.kind === "password_reset" && c.status !== "used"));
+              const canGoMembers = c.kind === "signup" && c.status === "used" && isDisabled && Boolean(linkedUserId);
+              const canRevoke = c.status === "active";
+              const confirmingDelete = confirmDeleteId === c.id && canDelete;
+              const rowBusy = busyId === c.id;
+              const hasActions = canRevoke || canRegenerate || canEnable || canGoMembers || (canDelete && !confirmingDelete);
+
               return (
                 <li key={c.id} className="stack-m">
                   <div className="main">
                     <span className="t">
-                      {title}
+                      <span className={isDeleted ? "code-name deleted" : "code-name"}>{title}</span>
                       {c.kind === "signup" && <RoleTag role={c.presetRole ?? "employee"} />}
                       <Tag tone={tag.tone}>{tag.text}</Tag>
+                      {isDisabled && <Tag tone="warn">{M3_COPY.accountDisabledTag}</Tag>}
+                      {isDeleted && <Tag tone="deleted">{M3_COPY.accountDeletedTag}</Tag>}
                     </span>
-                    {c.status === "active" && <span className="s">{validUntil(stampLabel(c.expiresAt, env.tz), env.tz)}</span>}
+                    {metaLine && <span className="s">{metaLine}</span>}
                     {c.note && <span className="s">{c.note}</span>}
                   </div>
-                  {c.status === "active" && (
+                  {hasActions && (
                     <div className="row-act">
-                      <button type="button" className="btn ghost sm" onClick={() => void revoke(c)}>
-                        {M3_COPY.revoke}
-                      </button>
+                      {canGoMembers && linkedUserId && (
+                        <a className="btn ghost sm" href={manageHref(linkedUserId)}>
+                          {M3_COPY.goMembers}
+                        </a>
+                      )}
+                      {canEnable && linkedUserId && (
+                        <button type="button" className="btn ghost sm" disabled={rowBusy} onClick={() => void enableAccount(c.id, linkedUserId)}>
+                          {M3_COPY.enableAccount}
+                        </button>
+                      )}
+                      {canRegenerate && (
+                        <button type="button" className="btn ghost sm" disabled={rowBusy} onClick={() => void regenerate(c, linkedName)}>
+                          {M3_COPY.regenerate}
+                        </button>
+                      )}
+                      {canRevoke && (
+                        <button type="button" className="btn ghost sm" disabled={rowBusy} onClick={() => void revoke(c)}>
+                          {M3_COPY.revoke}
+                        </button>
+                      )}
+                      {canDelete && !confirmingDelete && (
+                        <button type="button" className="btn ghost danger sm" disabled={rowBusy} onClick={() => { setRowNotice(null); setConfirmDeleteId(c.id); }}>
+                          {M3_COPY.deleteCode}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {confirmingDelete && (
+                    <div className="inline-confirm" role="region" aria-label={M3_COPY.confirmDeleteRegion}>
+                      <p>{confirmDeleteCodeBody(c.kind, c.status as "expired" | "revoked")}</p>
+                      <div className="confirm-btns">
+                        <button type="button" className="btn ghost sm" disabled={rowBusy} onClick={() => setConfirmDeleteId(null)}>
+                          {M3_COPY.cancel}
+                        </button>
+                        <button type="button" className="btn danger sm" disabled={rowBusy} onClick={() => void confirmDelete(c)}>
+                          {M3_COPY.confirmDeleteBtn}
+                        </button>
+                      </div>
                     </div>
                   )}
                   {rowNotice?.id === c.id && (
@@ -152,7 +351,57 @@ export function CodesPage({ kind }: { kind: Kind }) {
           }}
         />
       )}
+      {regenerated && (
+        <RegeneratedCodeSheet
+          result={regenerated}
+          onClose={() => {
+            setRegenerated(null);
+            void load();
+          }}
+        />
+      )}
     </main>
+  );
+}
+
+/** v1.15 46b: one-time sheet after regenerating a signup or reset code. */
+function RegeneratedCodeSheet({ result, onClose }: { result: RegeneratedResult; onClose(): void }) {
+  useM3Copy();
+  const env = useEnv();
+  const title = result.kind === "signup" ? M3_COPY.regeneratedSignupTitle : M3_COPY.regeneratedResetTitle;
+  const lede =
+    result.kind === "signup"
+      ? regeneratedSignupLede(result.name, result.role)
+      : regeneratedResetLede(result.name);
+  const boxK = result.kind === "signup" ? M3_COPY.regeneratedSignupBoxK : M3_COPY.regeneratedResetBoxK;
+
+  return (
+    <PanelSheet title={title} onClose={onClose}>
+      <div className="sheet-form">
+        <p className="sheet-lede">{lede}</p>
+        <div className="once-box">
+          <span className="once-k">{boxK}</span>
+          <code className="once-val">{result.code}</code>
+          <span className="once-k">{validUntil(stampLabel(result.expiresAt, env.tz), env.tz)}</span>
+          <div className="once-btns">
+            {result.kind === "signup" ? (
+              <>
+                <CopyButton label={M3_COPY.copyInvite} text={inviteLink(env.origin, result.code)} copy={env.copyText} primary />
+                <CopyButton label={M3_COPY.copyCode} text={result.code} copy={env.copyText} />
+              </>
+            ) : (
+              <CopyButton label={M3_COPY.copyResetCode} text={result.code} copy={env.copyText} primary />
+            )}
+          </div>
+        </div>
+        <p className="sheet-note">{M3_COPY.regeneratedOnceNote}</p>
+        <div className="sheet-foot">
+          <button type="button" className="btn" onClick={onClose}>
+            {M3_COPY.savedClose}
+          </button>
+        </div>
+      </div>
+    </PanelSheet>
   );
 }
 
@@ -165,6 +414,7 @@ const expiryOptions = () => [
 
 /** 21a (form), 21c (name taken) and 21b (shown once). Opened from 20a 「添加成员」 and 22a 「生成注册码」. */
 export function CreateCodeSheet({ onClose }: { onClose(): void }) {
+  useM3Copy();
   const env = useEnv();
   const [role, setRole] = useState<Role>("employee");
   const [name, setName] = useState("");

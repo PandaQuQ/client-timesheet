@@ -48,7 +48,9 @@ export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 export type MockReimbursement = Reimbursement;
 
 export interface MockUser extends SessionUser {
-  status: "active" | "disabled";
+  status: "active" | "disabled" | "deleted";
+  /** v1.15: soft-delete timestamp when status === "deleted". */
+  deletedAt?: string | null;
   /** M3: defaults to true for admins, false for employees. */
   mfaEnrolled?: boolean;
   /** M3: admin promoted without a second step (enroll_required on next login). */
@@ -352,15 +354,25 @@ export function createMockBackend(opts: MockBackendOptions) {
     mfaEnrolled: u.mfaEnrolled ?? u.role === "admin",
     createdAt: u.createdAt ?? "2026-11-01T09:00:00Z",
     hasOpenEntry: state.entries.some((e) => e.userId === u.id && e.status === "open"),
+    deletedAt: u.status === "deleted" ? (u.deletedAt ?? null) : null,
   });
   const norm = (n: string) => n.trim().normalize("NFKC").toLowerCase();
-  const nameTaken = (name: string, exceptId?: Id) => state.users.some((u) => u.id !== exceptId && norm(u.displayName) === norm(name));
+  const nameTaken = (name: string, exceptId?: Id) => state.users.some((u) => u.status !== "deleted" && u.id !== exceptId && norm(u.displayName) === norm(name));
   const activeAdmins = () => state.users.filter((u) => u.role === "admin" && u.status === "active");
   const codeStatus = (c: MockCode): RegistrationCodeItem["status"] =>
     c.usedAt ? "used" : c.revokedAt ? "revoked" : Date.parse(c.expiresAt) <= opts.now() ? "expired" : "active";
   const codeOut = (c: MockCode): RegistrationCodeItem => {
     const { code: _plain, ...rest } = c;
-    return { ...rest, status: codeStatus(c) };
+    const target = c.targetUserId ? state.users.find((u) => u.id === c.targetUserId) : undefined;
+    const usedByUser = c.usedBy ? state.users.find((u) => u.id === c.usedBy) : undefined;
+    return {
+      ...rest,
+      status: codeStatus(c),
+      targetUserStatus: rest.targetUserStatus ?? (target ? target.status : null),
+      targetUserDisplayName: rest.targetUserDisplayName ?? (target ? target.displayName : null),
+      usedByStatus: rest.usedByStatus ?? (usedByUser ? usedByUser.status : null),
+      usedByDisplayName: rest.usedByDisplayName ?? (usedByUser ? usedByUser.displayName : null),
+    };
   };
   const plainCode = () => {
     const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -401,6 +413,7 @@ export function createMockBackend(opts: MockBackendOptions) {
     if (method === "PATCH" && (m = /^\/api\/users\/([^/]+)$/.exec(path))) {
       admin();
       const u = targetUser(m[1]);
+      if (u.status === "deleted") throw new HttpError("user_deleted");
       const b = (body ?? {}) as { role?: unknown; status?: unknown; displayName?: unknown };
       if (b.role === undefined && b.status === undefined && b.displayName === undefined) throw new HttpError("validation_failed", { field: "body" });
       if (b.role !== undefined && b.role !== "admin" && b.role !== "employee") throw new HttpError("validation_failed", { field: "role" });
@@ -434,9 +447,29 @@ export function createMockBackend(opts: MockBackendOptions) {
       if (nameChanged) audit("user.display_name_changed", "user", u.id, { displayName: before.displayName }, { displayName: u.displayName });
       return [200, userOut(u)];
     }
+    if (method === "DELETE" && (m = /^\/api\/users\/([^/]+)$/.exec(path))) {
+      admin();
+      const u = targetUser(m[1]);
+      if (u.id === meId) throw new HttpError("cannot_delete_self");
+      if (u.status === "deleted") throw new HttpError("user_deleted");
+      if (u.role === "admin" && u.status === "active" && activeAdmins().length <= 1) throw new HttpError("last_admin");
+      const at = nowStamp();
+      u.status = "deleted";
+      u.deletedAt = at;
+      for (const c of state.codes) {
+        if (c.kind === "password_reset" && c.targetUserId === u.id && codeStatus(c) === "active") {
+          c.revokedAt = at;
+          c.revokedBy = meId;
+          audit("regcode.revoked", "registration_code", c.id, null, null, { kind: "password_reset", target_user_id: u.id, reason: "user_deleted" });
+        }
+      }
+      audit("user.deleted", "user", u.id, null, { status: "deleted", deletedAt: at });
+      return [204, null];
+    }
     if (method === "POST" && (m = /^\/api\/users\/([^/]+)\/(mfa\/reset|sessions\/revoke|password-reset-code)$/.exec(path))) {
       admin();
       const u = targetUser(m[1]);
+      if (u.status === "deleted") throw new HttpError("user_deleted");
       if (m[2] === "mfa/reset") {
         // v1.7 B2: no second step at all -> 204 without mfa.reset_by_admin
         if (u.mfaEnrolled ?? u.role === "admin") audit("mfa.reset_by_admin", "user", u.id, null, null, { target_user_id: u.id });
@@ -503,6 +536,17 @@ export function createMockBackend(opts: MockBackendOptions) {
       c.revokedAt = nowStamp();
       c.revokedBy = meId;
       audit("regcode.revoked", "registration_code", c.id, null, null);
+      return [204, null];
+    }
+    if (method === "DELETE" && (m = /^\/api\/registration-codes\/([^/]+)$/.exec(path))) {
+      admin();
+      const idx = state.codes.findIndex((x) => x.id === decodeURIComponent(m![1]));
+      if (idx === -1) throw new HttpError("not_found");
+      const st = codeStatus(state.codes[idx]);
+      if (st !== "expired" && st !== "revoked") throw new HttpError("code_not_deletable");
+      const removed = state.codes[idx];
+      audit("regcode.deleted", "registration_code", removed.id, { kind: removed.kind, status: st }, null);
+      state.codes.splice(idx, 1);
       return [204, null];
     }
     if (path === "/api/admin/settings" && (method === "GET" || method === "PATCH")) {
@@ -1235,9 +1279,9 @@ export function createMockBackend(opts: MockBackendOptions) {
       if (!isAdmin()) throw new HttpError("not_found");
       const status = q.get("status");
       const role = q.get("role");
-      if (status !== null && status !== "active" && status !== "disabled") throw new HttpError("validation_failed", { field: "status" });
+      if (status !== null && status !== "active" && status !== "disabled" && status !== "deleted" && status !== "all") throw new HttpError("validation_failed", { field: "status" });
       if (role !== null && role !== "admin" && role !== "employee") throw new HttpError("validation_failed", { field: "role" });
-      const items = state.users.filter((u) => (!status || u.status === status) && (!role || u.role === role)).map(userOut);
+      const items = state.users.filter((u) => (status === null ? u.status !== "deleted" : status === "all" ? true : u.status === status) && (!role || u.role === role)).map(userOut);
       return [200, page(items, q)];
     }
     if (method === "GET" && path === "/api/admin/totals") {

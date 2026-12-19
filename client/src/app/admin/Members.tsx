@@ -12,6 +12,8 @@ import { sharePagesHref } from "./SharePages";
 import { SHARE_COPY } from "../../share/copy";
 import { memberHref } from "./MemberHours";
 import {
+  deletedOnLine,
+  deleteUserTitle,
   demoteTitle,
   disableTitle,
   emailLabel,
@@ -25,7 +27,9 @@ import {
   resetCodeTitle,
   ROLE_LABEL,
   signoutTitle,
-  validUntil, useM3Copy} from "./m3copy";
+  validUntil,
+  useM3Copy,
+} from "./m3copy";
 import { PROJECTS_ENTRY_SUB } from "./copy";
 import { useLocale } from "../../locale";
 import { ChevR, Chips, ConfirmSheet, CopyButton, Lines, OnceCode, PanelSheet, Seg } from "./m3ui";
@@ -43,39 +47,95 @@ export function RoleTag({ role }: { role: UserSummary["role"] }) {
   return <Tag tone={role === "admin" ? "" : "mute"}>{ROLE_LABEL[role]}</Tag>;
 }
 
-type Filter = "all" | "employee" | "admin" | "disabled";
+type Filter = "all" | "employee" | "admin" | "disabled" | "deleted";
 const filterOptions = () => [
   ["all", M3_COPY.filterAll],
   ["employee", M3_COPY.filterEmployee],
   ["admin", M3_COPY.filterAdmin],
   ["disabled", M3_COPY.filterDisabled],
+  ["deleted", M3_COPY.filterDeleted],
 ] as const;
 
 function keep(u: UserSummary, f: Filter): boolean {
+  if (f === "deleted") return u.status === "deleted";
+  if (u.status === "deleted") return false;
   if (f === "all") return true;
   if (f === "disabled") return u.status === "disabled";
   return u.status === "active" && u.role === f;
 }
 
-/** 20a: member list. Tapping a row opens the member's hours (24a); 「管理」 opens member management (20d). */
+/** 20a / v1.15 46a: member list with active, disabled, and deleted filters and linked actions. */
 export function MembersPage() {
   useM3Copy();
+  const locale = useLocale();
   const env = useEnv();
   const [users, setUsers] = useState<UserSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [adding, setAdding] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<UserSummary | null>(null);
+
+  const wantDeleted = filter === "deleted";
   const load = useCallback(() => {
     setError(null);
     env.admin
-      .users()
+      .users(wantDeleted ? "deleted" : undefined)
       .then((r) => setUsers(r.items))
       .catch((e: unknown) => {
         const t = pageErrorText(e);
         if (t) setError(t);
       });
-  }, [env]);
-  useEffect(load, [load]);
+  }, [env, wantDeleted]);
+  useEffect(() => {
+    setUsers(null);
+    setNotice(null);
+    load();
+  }, [load]);
+
+  const reEnable = async (u: UserSummary) => {
+    setBusyId(u.id);
+    setNotice(null);
+    try {
+      await env.admin.patchUser(u.id, { status: "active" });
+      load();
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "user_deleted") {
+        setNotice(M3_COPY.userDeletedNotice);
+        load();
+      } else {
+        const t = pageErrorText(e);
+        if (t) setNotice(t);
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const confirmDelete = async (u: UserSummary) => {
+    setBusyId(u.id);
+    setNotice(null);
+    try {
+      await env.admin.deleteUser(u.id);
+      setDeleteTarget(null);
+      load();
+    } catch (e) {
+      setDeleteTarget(null);
+      if (e instanceof ApiError && e.code === "cannot_delete_self") setNotice(M3_COPY.cannotDeleteSelfNotice);
+      else if (e instanceof ApiError && e.code === "last_admin") setNotice(M3_COPY.lastAdminNotice);
+      else if (e instanceof ApiError && e.code === "user_deleted") {
+        setNotice(M3_COPY.userDeletedNotice);
+        load();
+      } else {
+        const t = pageErrorText(e);
+        if (t) setNotice(t);
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const shown = users?.filter((u) => keep(u, filter)) ?? [];
   return (
     <main className="shell mid">
@@ -85,24 +145,58 @@ export function MembersPage() {
           {M3_COPY.addMember}
         </button>
       </div>
-      <Chips<Filter> label={M3_COPY.membersTitle} value={filter} options={filterOptions()} onChange={setFilter} />
+      <div className="member-filters"><Chips<Filter> label={M3_COPY.membersTitle} value={filter} options={filterOptions()} onChange={setFilter} /></div>
+      {notice && (
+        <Notice tone="warn" icon="warn">
+          <b>{notice}</b>
+        </Notice>
+      )}
       {error ? (
         <LoadError text={error} onRetry={load} />
       ) : !users ? (
         <Loading />
+      ) : shown.length === 0 && filter === "deleted" ? (
+        <section className="card">
+          <p className="muted">{M3_COPY.emptyDeletedMembers}</p>
+        </section>
       ) : (
         <section className="card">
           <ul className="list">
             {shown.map((u) => {
               const off = u.status === "disabled";
+              const deleted = u.status === "deleted";
+              const self = u.id === env.me.user.id;
+              const rowBusy = busyId === u.id;
+              if (deleted) {
+                return (
+                  <li key={u.id} className="is-deleted stack-m">
+                    <div className="main">
+                      <span className="t">
+                        <span className="code-name deleted">{u.displayName}</span>
+                        <RoleTag role={u.role} />
+                        <Tag tone="deleted">{M3_COPY.deletedTag}</Tag>
+                      </span>
+                      <span className="s meta">
+                        <span>{M3_COPY.deletedMemberLine}</span>
+                        {u.deletedAt && <span>{deletedOnLine(localDate(u.deletedAt, env.tz))}</span>}
+                      </span>
+                    </div>
+                    <div className="row-act">
+                      <a className="btn ghost sm" href={memberHref(u.id)}>
+                        {M3_COPY.viewHoursFull}
+                      </a>
+                    </div>
+                  </li>
+                );
+              }
               return (
-                <li key={u.id} className={off ? "click faded" : "click"} onClick={() => env.navigate(memberHref(u.id))}>
+                <li key={u.id} className={off ? "click faded stack-m" : "click"} onClick={() => env.navigate(memberHref(u.id))}>
                   <div className="main">
                     <span className="t">
                       <a className="row-link" href={memberHref(u.id)} onClick={(e) => e.stopPropagation()}>
                         {u.displayName}
                       </a>
-                      {u.id === env.me.user.id && <span className="you">{M3_COPY.you}</span>}
+                      {self && <span className="you">{M3_COPY.you}</span>}
                       <RoleTag role={u.role} />
                       {off && <Tag tone="warn">{M3_COPY.disabledTag}</Tag>}
                     </span>
@@ -111,11 +205,27 @@ export function MembersPage() {
                       <span>{joinedLabel(localDate(u.createdAt, env.tz))}</span>
                     </span>
                   </div>
-                  <div className="end">
-                    <a className="btn ghost sm" href={manageHref(u.id)} onClick={(e) => e.stopPropagation()} aria-label={M3_COPY.manage + " " + u.displayName}>
-                      {M3_COPY.manage}
-                    </a>
-                  </div>
+                  {off ? (
+                    <div className="row-act" onClick={(e) => e.stopPropagation()}>
+                      <button type="button" className="btn ghost sm" disabled={rowBusy} onClick={() => void reEnable(u)}>
+                        {M3_COPY.reEnable}
+                      </button>
+                      {!self && (
+                        <button type="button" className="btn ghost danger sm" disabled={rowBusy} onClick={() => setDeleteTarget(u)}>
+                          {M3_COPY.deleteAccount}
+                        </button>
+                      )}
+                      <a className="btn ghost sm" href={manageHref(u.id)} aria-label={M3_COPY.manage + " " + u.displayName}>
+                        {M3_COPY.manage}
+                      </a>
+                    </div>
+                  ) : (
+                    <div className="end">
+                      <a className="btn ghost sm" href={manageHref(u.id)} onClick={(e) => e.stopPropagation()} aria-label={M3_COPY.manage + " " + u.displayName}>
+                        {M3_COPY.manage}
+                      </a>
+                    </div>
+                  )}
                 </li>
               );
             })}
@@ -150,7 +260,7 @@ export function MembersPage() {
             <a className="row-link" href={projectsHref}>
               <span className="main">
                 <span className="t">{M3_COPY.projectsTitle}</span>
-                <span className="s">{PROJECTS_ENTRY_SUB[useLocale()]}</span>
+                <span className="s">{PROJECTS_ENTRY_SUB[locale]}</span>
               </span>
               <span className="go">
                 <ChevR />
@@ -171,11 +281,29 @@ export function MembersPage() {
         </ul>
       </section>
       {adding && <CreateCodeSheet onClose={() => setAdding(false)} />}
+      {deleteTarget && (
+        <ConfirmSheet
+          title={deleteUserTitle(deleteTarget.displayName)}
+          action={M3_COPY.deleteAccount}
+          danger
+          busy={busyId === deleteTarget.id}
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={() => void confirmDelete(deleteTarget)}
+        >
+          <Lines lines={[M3_COPY.deleteAccountBody]} />
+          {deleteTarget.hasOpenEntry && (
+            <Notice icon="warn">
+              <b>{M3_COPY.openEntry}</b>
+              <a href={memberHref(deleteTarget.id)}>{M3_COPY.viewHours}</a>
+            </Notice>
+          )}
+        </ConfirmSheet>
+      )}
     </main>
   );
 }
 
-type Dialog = "disable" | "mfa" | "signout" | "promote" | "demote" | "resetCode";
+type Dialog = "disable" | "delete" | "mfa" | "signout" | "promote" | "demote" | "resetCode";
 
 function SetRow({ title, line, muted, children }: { title: string; line: string; muted?: boolean; children?: ReactNode }) {
   return (
@@ -189,7 +317,7 @@ function SetRow({ title, line, muted, children }: { title: string; line: string;
   );
 }
 
-/** 20d (+ 20b, 20e, 20c): one member's profile, role, sign-in and account status. */
+/** 20d (+ 20b, 20e, 20c, v1.15 soft-delete): one member's profile, role, sign-in and account status. */
 export function MemberDetail({ userId }: { userId: string }) {
   useM3Copy();
   const env = useEnv();
@@ -204,7 +332,7 @@ export function MemberDetail({ userId }: { userId: string }) {
   const load = useCallback(async () => {
     setError(null);
     try {
-      const r = await env.admin.users();
+      const r = await env.admin.users("all");
       setUsers(r.items);
       const u = r.items.find((x) => x.id === userId);
       if (u) setName(u.displayName);
@@ -243,6 +371,35 @@ export function MemberDetail({ userId }: { userId: string }) {
       </main>
     );
 
+  // v1.15: read-only view for soft-deleted accounts
+  if (user.status === "deleted") {
+    return (
+      <main className="shell mid is-disabled">
+        {back}
+        <div className="head">
+          <h1 className="title-tags">
+            <span className="code-name deleted">{user.displayName}</span>
+            <RoleTag role={user.role} />
+            <Tag tone="deleted">{M3_COPY.deletedTag}</Tag>
+          </h1>
+          <p className="meta muted">
+            <span>{emailLabel(user.email)}</span>
+            <span>{joinedLabel(localDate(user.createdAt, env.tz))}</span>
+            {user.deletedAt && <span>{deletedOnLine(localDate(user.deletedAt, env.tz))}</span>}
+          </p>
+        </div>
+        <Notice tone="info">
+          <span>{M3_COPY.deletedMemberDetailLine}</span>
+        </Notice>
+        <div className="actions">
+          <a className="btn ghost sm" href={memberHref(user.id)}>
+            {M3_COPY.viewHoursFull}
+          </a>
+        </div>
+      </main>
+    );
+  }
+
   const self = user.id === env.me.user.id;
   const off = user.status === "disabled";
   const lastAdmin = user.role === "admin" && !off && users.filter((u) => u.role === "admin" && u.status === "active").length <= 1;
@@ -265,6 +422,15 @@ export function MemberDetail({ userId }: { userId: string }) {
       setDialog(null);
       if (e instanceof ApiError && e.code === "last_admin") {
         setNotice(M3_COPY.lastAdminNotice);
+        return;
+      }
+      if (e instanceof ApiError && e.code === "cannot_delete_self") {
+        setNotice(M3_COPY.cannotDeleteSelfNotice);
+        return;
+      }
+      if (e instanceof ApiError && e.code === "user_deleted") {
+        setNotice(M3_COPY.userDeletedNotice);
+        await load();
         return;
       }
       if (e instanceof ApiError && e.code === "not_found") {
@@ -293,7 +459,10 @@ export function MemberDetail({ userId }: { userId: string }) {
       setName(res.displayName);
     } catch (e) {
       if (e instanceof ApiError && e.code === "display_name_taken") setNameError(M3_COPY.nameTaken);
-      else if (failedField(e) === "displayName") setNameError(M3_COPY.nameInvalid);
+      else if (e instanceof ApiError && e.code === "user_deleted") {
+        setNotice(M3_COPY.userDeletedNotice);
+        await load();
+      } else if (failedField(e) === "displayName") setNameError(M3_COPY.nameInvalid);
       else {
         const t = pageErrorText(e);
         if (t) setNotice(t);
@@ -450,6 +619,14 @@ export function MemberDetail({ userId }: { userId: string }) {
                 </div>
               </>
             )}
+            {!self && (
+              <SetRow title={M3_COPY.deleteAccount} line={M3_COPY.deleteAccountLine}>
+                <button type="button" className="btn danger sm" disabled={busy || lastAdmin} onClick={() => setDialog("delete")}>
+                  {M3_COPY.deleteAccount}
+                </button>
+                {lastAdmin && <span className="aside">{M3_COPY.lastAdmin}</span>}
+              </SetRow>
+            )}
           </section>
         </div>
       </div>
@@ -464,6 +641,24 @@ export function MemberDetail({ userId }: { userId: string }) {
           onConfirm={() => patch({ status: "disabled" }, self)}
         >
           <Lines lines={self ? [M3_COPY.youSignOut, M3_COPY.disableSelfBody] : [M3_COPY.disableBody]} />
+          {user.hasOpenEntry && (
+            <Notice icon="warn">
+              <b>{M3_COPY.openEntry}</b>
+              <a href={memberHref(user.id)}>{M3_COPY.viewHours}</a>
+            </Notice>
+          )}
+        </ConfirmSheet>
+      )}
+      {dialog === "delete" && (
+        <ConfirmSheet
+          title={deleteUserTitle(n)}
+          action={M3_COPY.deleteAccount}
+          danger
+          busy={busy}
+          onClose={() => setDialog(null)}
+          onConfirm={() => void run(() => env.admin.deleteUser(user.id), false)}
+        >
+          <Lines lines={[M3_COPY.deleteAccountBody]} />
           {user.hasOpenEntry && (
             <Notice icon="warn">
               <b>{M3_COPY.openEntry}</b>
@@ -501,6 +696,7 @@ const RESET_HOURS = [24, 48, 72] as const;
 
 /** 20c: choose an expiry, generate, then show the code once. */
 function ResetCodeSheet({ user, onClose, onStale }: { user: UserSummary; onClose(): void; onStale(): void }) {
+  useM3Copy();
   const env = useEnv();
   const [hours, setHours] = useState<(typeof RESET_HOURS)[number]>(24);
   const [busy, setBusy] = useState(false);
@@ -512,8 +708,8 @@ function ResetCodeSheet({ user, onClose, onStale }: { user: UserSummary; onClose
     try {
       setMade(await env.admin.passwordResetCode(user.id, { expiresInHours: hours }));
     } catch (e) {
-      // 422 {field:'status'}: disabled meanwhile; the page reloads into 20d-disabled
-      if (failedField(e) === "status" || (e instanceof ApiError && e.code === "not_found")) {
+      // 422 {field:'status'} or 409 user_deleted: disabled/deleted meanwhile; reload into updated state
+      if (failedField(e) === "status" || (e instanceof ApiError && (e.code === "not_found" || e.code === "user_deleted"))) {
         onClose();
         onStale();
         return;

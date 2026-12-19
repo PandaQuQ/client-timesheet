@@ -28,6 +28,7 @@ import type {
   Paged,
   ReviewRequest,
   TimeEntry,
+  UserStatus,
   UserSummary,
   UserTotals,
 } from "@shared/contract";
@@ -48,10 +49,12 @@ const seg = (id: string) => encodeURIComponent(id);
 /** M2 admin endpoints: §5.5 approve / reject, §5.6 time-entry edit, audit log, admin totals, and GET /api/users for names. */
 export function createAdminApi(api: ApiClient) {
   return {
-    users: () => api.get<Paged<UserSummary>>("/api/users", { query: { limit: 200 } }),
+    users: (status?: UserStatus | "all") => api.get<Paged<UserSummary>>("/api/users", { query: { status, limit: 200 } }),
     // ---- M3 (contract v1.6 / v1.7, §5.2 and §5.6) ----
     /** v1.7 (B4): the response is the updated UserSummary. */
     patchUser: (id: Id, body: PatchUserRequest) => api.patch<UserSummary>("/api/users/" + seg(id), body),
+    /** v1.15: soft-delete a member account (204). */
+    deleteUser: (id: Id) => api.delete<void>("/api/users/" + seg(id)),
     /** 204. On yourself the session ends after the response (v1.7 B7). */
     resetMfa: (id: Id) => api.post<void>("/api/users/" + seg(id) + "/mfa/reset"),
     revokeSessions: (id: Id) => api.post<void>("/api/users/" + seg(id) + "/sessions/revoke"),
@@ -60,6 +63,8 @@ export function createAdminApi(api: ApiClient) {
     codes: (kind: RegistrationCodeItem["kind"], status?: RegistrationCodeStatus) =>
       api.get<Paged<RegistrationCodeItem>>("/api/registration-codes", { query: { kind, status, limit: 200 } }),
     revokeCode: (id: Id) => api.post<void>("/api/registration-codes/" + seg(id) + "/revoke"),
+    /** v1.15: delete an expired or revoked registration/reset code (204). */
+    deleteCode: (id: Id) => api.delete<void>("/api/registration-codes/" + seg(id)),
     settings: () => api.get<AdminSettings>("/api/admin/settings"),
     /** Sends the value as given; the response carries the stored (canonical) name, which the UI uses from then on. */
     patchSettings: (body: AdminSettings) => api.patch<AdminSettings>("/api/admin/settings", body),

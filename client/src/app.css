@@ -1384,3 +1384,74 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
   .flab { padding-top: 0; }
   .proj-v { font-size: 16px; }
 }
+
+/* ---------- v1.15: code cleanup & account soft-delete linkage ---------- */
+.tag.deleted { border-color: var(--muted); border-style: dashed; color: var(--muted); }
+.code-name.deleted { color: var(--muted); text-decoration: line-through; }
+.list > li.is-deleted { opacity: 0.78; }
+
+.inline-confirm {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  border: var(--u-hair) solid var(--line);
+  border-left: var(--u-edge) solid var(--danger);
+  border-radius: var(--u-radius);
+  background: var(--soft);
+}
+.inline-confirm p { margin: 0; font-size: 13px; color: var(--ink); }
+.inline-confirm .confirm-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.inline-confirm .btn { min-height: 36px; padding: 0 12px; font-size: 13px; }
+
+.once-box {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  background: var(--navy);
+  color: var(--on-navy);
+  border-left: var(--u-edge) solid var(--amber);
+  border-radius: var(--u-radius);
+}
+.once-k { font-size: 12px; color: var(--on-navy); opacity: 0.74; }
+.once-val {
+  font-family: var(--mono);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--on-navy);
+  overflow-wrap: anywhere;
+}
+.once-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.once-btns .btn {
+  min-height: 40px;
+  padding: 0 16px;
+  font-size: 14px;
+  background: transparent;
+  color: var(--on-navy);
+  border: var(--u-hair) solid var(--on-navy);
+}
+.once-btns .btn.pri {
+  background: var(--on-navy);
+  color: var(--navy);
+}
+.once-btns .btn:active { opacity: 0.85; }
+.once-btns .btn:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+
+.sheet-lede { margin: 0; font-size: 14px; color: var(--ink-2); }
+.sheet-note { margin: 0; font-size: 13px; color: var(--muted); }
+.sheet-foot { display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px; }
+.sheet-foot .btn { min-height: 44px; padding: 0 20px; }
+
+.btn.ghost.danger { color: var(--danger); border-color: var(--danger); }
+
+@media (max-width: 719px) {
+  .once-val { font-size: 18px; }
+  .once-btns .btn { flex: 1 1 auto; }
+  .sheet-foot .btn { width: 100%; }
+}
+
+/* v1.15: five member filters (incl. 已删除 / Deleted / हटाए गए) must all fit on 390px phones without clipping. */
+@media (max-width: 479px) {
+  .member-filters .utabs > button { padding: 0 10px; }
+  .member-filters .utabs > :first-child { padding-left: 0; }
+}
