@@ -7,7 +7,8 @@ import { APP_COPY, overlapText } from "../copy";
 import { PhotoGalleryCard } from "../PhotoProofs";
 import { serverNowMs, useEnv } from "../env";
 import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "../errors";
-import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, stampLabel, toIsoMinute, zonedToUtcMs } from "../time";
+import { dayLabel, fmtMinutes, hm, localDate, rangeLabel, stampLabel, toIsoMinute } from "../time";
+import { DateTimeRangeFields, dateTimeToUtcMs } from "../DateTimeRangeFields";
 import { Back, Diff, LoadError, Loading, Notice } from "../ui";
 import { useLocale } from "../../locale";
 import {
@@ -93,7 +94,9 @@ export function EditEntry({
   const audit = signal<AuditRow[]>([]);
   const loadError = signal<string | null>(null);
   const projects = signal<Project[]>([]);
+  const startDate = signal("");
   const start = signal("");
+  const endDate = signal("");
   const end = signal("");
   const projectId = signal("");
   const reason = signal("");
@@ -122,7 +125,9 @@ export function EditEntry({
       entry.set(e);
       projects.set(pr.projects);
       voided.set(e.status === "void");
+      startDate.set(localDate(e.startedAt, tz));
       start.set(hm(e.startedAt, tz));
+      endDate.set(localDate(e.endedAt ?? e.startedAt, tz));
       end.set(e.endedAt ? hm(e.endedAt, tz) : "");
       projectId.set(e.projectId ?? "");
       reason.set("");
@@ -148,35 +153,34 @@ export function EditEntry({
     if (!e) return Loading({});
 
     const tz = env.tz;
-    const startDate = localDate(e.startedAt, tz);
+    const startDay = localDate(e.startedAt, tz);
     const calc = () => {
-      const s = start();
-      const en = end();
-      const startMs = /^\d\d:\d\d$/.test(s) ? zonedToUtcMs(startDate, s, tz) : NaN;
-      const endSameDay = /^\d\d:\d\d$/.test(en) ? zonedToUtcMs(startDate, en, tz) : NaN;
-      const endMs = endSameDay > startMs ? endSameDay : /^\d\d:\d\d$/.test(en) ? zonedToUtcMs(addDays(startDate, 1), en, tz) : NaN;
-      const nextDay = Number.isFinite(endMs) && localDate(endMs, tz) !== startDate;
+      const startMs = dateTimeToUtcMs(startDate(), start(), tz);
+      const endMs = dateTimeToUtcMs(endDate(), end(), tz);
+      const rangeInvalid = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs <= startMs;
       const diff: { startedAt?: string; endedAt?: string; projectId?: string | null } = {};
       if (Number.isFinite(startMs) && toIsoMinute(startMs) !== e.startedAt) diff.startedAt = toIsoMinute(startMs);
       if (Number.isFinite(endMs) && toIsoMinute(endMs) !== e.endedAt) diff.endedAt = toIsoMinute(endMs);
       const nextProjectId = projectId() || null;
       if (nextProjectId !== (e.projectId ?? null)) diff.projectId = nextProjectId;
       const changed = Object.keys(diff).length > 0;
-      const afterMinutes = Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.round((endMs - startMs) / 60000) : null;
-      return { startMs, endMs, nextDay, diff, changed, afterMinutes };
+      const afterMinutes = Number.isFinite(startMs) && Number.isFinite(endMs) && !rangeInvalid ? Math.round((endMs - startMs) / 60000) : null;
+      return { startMs, endMs, rangeInvalid, diff, changed, afterMinutes };
     };
+    const endError = () => (calc().rangeInvalid ? APP_COPY.endBeforeStart : errors().end);
 
     const who = nameOf(users(), e.userId);
 
     const save = async (ev: Event) => {
       ev.preventDefault();
-      const { startMs, endMs, diff, changed } = calc();
+      const { startMs, endMs, diff, changed, rangeInvalid } = calc();
       const next: { start?: Child; end?: Child; reason?: string } = {};
       const nowMinute = Math.floor(serverNowMs(env) / 60000) * 60000;
       if (!reason.peek().trim()) next.reason = ADMIN_COPY.reasonRequired;
       if (!Number.isFinite(startMs)) next.start = APP_COPY.fieldInvalid;
       else if (startMs > nowMinute) next.start = APP_COPY.notInFuture;
       if (!Number.isFinite(endMs)) next.end = APP_COPY.fieldInvalid;
+      else if (rangeInvalid) next.end = APP_COPY.endBeforeStart;
       else if (endMs > nowMinute) next.end = APP_COPY.notInFuture;
       errors.set(next);
       notice.set(null);
@@ -236,7 +240,7 @@ export function EditEntry({
       h(
         "div",
         { class: "head" },
-        h("h1", dayLabel(startDate)),
+        h("h1", dayLabel(startDay)),
         h("p", { class: "lede" }, editEntryLede(who, rangeLabel(e.startedAt, e.endedAt, tz), e.durationMinutes != null ? fmtMinutes(e.durationMinutes) : null)),
       ),
       h(
@@ -258,39 +262,17 @@ export function EditEntry({
             return h(
               "form",
               { class: "sheet-form", onSubmit: (ev: Event) => void save(ev), novalidate: true },
-              h(
-                "div",
-                { class: "pair" },
-                Fld({
-                  label: () => ADMIN_COPY.start,
-                  error: () => errors().start,
-                  children: (id, d) =>
-                    h("input", {
-                      id,
-                      type: "time",
-                      value: start,
-                      onInput: (ev: Event) => start.set((ev.target as HTMLInputElement).value),
-                      onChange: (ev: Event) => start.set((ev.target as HTMLInputElement).value),
-                      "aria-describedby": d,
-                      "aria-invalid": () => (errors().start ? "true" : null),
-                    }),
-                }),
-                Fld({
-                  label: () => ADMIN_COPY.end,
-                  error: () => errors().end,
-                  hint: () => (calc().nextDay ? APP_COPY.nextDayHint : undefined),
-                  children: (id, d) =>
-                    h("input", {
-                      id,
-                      type: "time",
-                      value: end,
-                      onInput: (ev: Event) => end.set((ev.target as HTMLInputElement).value),
-                      onChange: (ev: Event) => end.set((ev.target as HTMLInputElement).value),
-                      "aria-describedby": d,
-                      "aria-invalid": () => (errors().end ? "true" : null),
-                    }),
-                }),
-              ),
+              DateTimeRangeFields({
+                startLabel: () => ADMIN_COPY.start,
+                endLabel: () => ADMIN_COPY.end,
+                startDate,
+                startTime: start,
+                endDate,
+                endTime: end,
+                startError: () => errors().start,
+                endError,
+                onEdit: () => errors.set({}),
+              }),
               Fld({
                 label: () => APP_COPY.projectRowLabel,
                 children: (id) =>
@@ -351,7 +333,7 @@ export function EditEntry({
                 "div",
                 { class: "actions end" },
                 h("a", { class: "btn ghost", href: returnHref }, () => APP_COPY.cancel),
-                h("button", { type: "submit", class: "btn", disabled: () => busy() || !calc().changed || countdown.locked }, () => ADMIN_COPY.save),
+                h("button", { type: "submit", class: "btn", disabled: () => busy() || !calc().changed || calc().rangeInvalid || countdown.locked }, () => ADMIN_COPY.save),
               ),
             );
           },

@@ -1461,3 +1461,10 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
 
 /* v2: duration units inside big display totals are smaller and regular weight, so "0 h" never reads as "oh". */
 .dur-u { font-size: 0.55em; font-weight: 400; letter-spacing: 0; }
+
+/* ---------- edit entry: two rows (clock-in, clock-out), each date (~60%) + time (~40%) ---------- */
+.dt-rows { display: grid; gap: 12px; min-width: 0; }
+.dt-row { min-width: 0; }
+.dt-label { display: block; font-size: 13px; font-weight: 500; color: var(--ink-2); margin-bottom: 6px; }
+.dt-pair { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 8px; min-width: 0; }
+.dt-pair > input { min-width: 0; max-width: 100%; font-variant-numeric: tabular-nums; }
