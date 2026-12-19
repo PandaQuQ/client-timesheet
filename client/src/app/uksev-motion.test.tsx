@@ -92,3 +92,157 @@ test("Notice renders inside .notice-curtain with correct ARIA role", () => {
   assert.ok(screen.getByRole("status"));
   assert.ok(screen.getByRole("alert"));
 });
+
+// ---------- UKSEV mechanical editorial motion upgrade ----------
+import { readFileSync } from "node:fs";
+import { waitFor } from "@testing-library/react";
+
+const stylesCss = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+const appCss = readFileSync(new URL("../app.css", import.meta.url), "utf8");
+
+function stubMotionMedia(reduced: boolean) {
+  const original = window.matchMedia;
+  (window as unknown as { matchMedia: unknown }).matchMedia = (q: string) => ({
+    matches: q.includes("prefers-reduced-motion") ? reduced : false,
+    media: q,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+  });
+  return () => {
+    (window as unknown as { matchMedia: unknown }).matchMedia = original;
+    document.querySelectorAll(".sheet-ghost").forEach((g) => g.remove());
+  };
+}
+
+test("motion: curve tokens --ease-snap, --ease-mech and --ease-exit are defined with the approved curves", () => {
+  assert.match(stylesCss, /--ease-snap:\s*cubic-bezier\(0\.16,\s*1,\s*0\.3,\s*1\)/);
+  assert.match(stylesCss, /--ease-mech:\s*cubic-bezier\(0\.2,\s*0\.9,\s*0\.3,\s*1\.08\)/);
+  assert.match(stylesCss, /--ease-exit:\s*cubic-bezier\(0\.55,\s*0,\s*1,\s*0\.45\)/);
+});
+
+test("motion: page switch, staggered entrance and sliding tab indicator use the snap curve and the spec timings", () => {
+  assert.match(appCss, /uksev-route-in 240ms var\(--ease-snap\)/);
+  assert.match(appCss, /uksev-rise 220ms var\(--ease-snap\)/);
+  assert.match(appCss, /\.list > li:nth-child\(n \+ 8\) \{ animation-delay: 196ms; \}/);
+  assert.match(appCss, /\.utabs > \.ind \{ transition: transform 220ms var\(--ease-snap\); \}/);
+  assert.match(appCss, /grid-template-rows 240ms var\(--ease-snap\)/);
+});
+
+test("motion: Sheet plays its exit on a non-interactive ghost after the parent unmounts it, then the ghost is removed", async () => {
+  const restore = stubMotionMedia(false);
+  try {
+    const view = render(
+      <Sheet label="测试弹层" onClose={() => {}}>
+        <h2>标题</h2>
+      </Sheet>,
+    );
+    await waitFor(() => assert.ok(document.querySelector(".layer.open")));
+    view.unmount();
+    assert.equal(screen.queryByRole("dialog"), null);
+    const ghost = document.querySelector<HTMLElement>(".sheet-ghost");
+    assert.ok(ghost, "exit ghost is mounted");
+    assert.ok(ghost.classList.contains("closing"));
+    assert.ok(ghost.classList.contains("closing"));
+    assert.equal(ghost.getAttribute("aria-hidden"), "true");
+    assert.equal(ghost.querySelector("[role=dialog]"), null);
+    await waitFor(() => assert.equal(document.querySelector(".sheet-ghost"), null), { timeout: 1000 });
+  } finally {
+    restore();
+  }
+});
+
+test("motion: reduced motion skips the Sheet exit ghost", async () => {
+  const restore = stubMotionMedia(true);
+  try {
+    const view = render(
+      <Sheet label="测试弹层" onClose={() => {}}>
+        <h2>标题</h2>
+      </Sheet>,
+    );
+    await waitFor(() => assert.ok(document.querySelector(".layer.open")));
+    view.unmount();
+    assert.equal(document.querySelector(".sheet-ghost"), null);
+  } finally {
+    restore();
+  }
+});
+
+test("motion: sheet enter/exit timings differ for the mobile drawer and the desktop dialog", () => {
+  assert.match(appCss, /transition: transform 300ms var\(--ease-snap\);/);
+  assert.match(appCss, /\.layer\.closing \.dialog \{ transform: translateY\(100%\); transition: transform 200ms var\(--ease-exit\); \}/);
+  assert.match(appCss, /transform 240ms var\(--ease-snap\)/);
+  assert.match(appCss, /\.layer\.closing \.scrim \{ opacity: 0; transition: opacity 160ms var\(--ease-exit\); \}/);
+});
+
+test("motion: a field turning aria-invalid gets the mechanical shake class", async () => {
+  const { useGlobalMotion } = await import("./motion");
+  function Host() {
+    useGlobalMotion();
+    const [bad, setBad] = useState(false);
+    return (
+      <div className={bad ? "fld err" : "fld"}>
+        <input aria-label="结束日期" aria-invalid={bad || undefined} />
+        <button type="button" onClick={() => setBad(true)}>
+          查询
+        </button>
+      </div>
+    );
+  }
+  const { container } = render(<Host />);
+  const fld = container.querySelector(".fld")!;
+  assert.ok(!fld.classList.contains("is-shake"));
+  fireEvent.click(screen.getByRole("button", { name: "查询" }));
+  await waitFor(() => assert.ok(container.querySelector(".fld")!.classList.contains("is-shake")));
+  assert.match(appCss, /@keyframes uksev-shake \{\s*0%, 100% \{ transform: translateX\(0\); \}\s*25% \{ transform: translateX\(-6px\); \}\s*50% \{ transform: translateX\(5px\); \}\s*75% \{ transform: translateX\(-3px\); \}/);
+});
+
+test("motion: a row inserted into a list already on screen flashes the amber highlight, initial rows do not", async () => {
+  const { useGlobalMotion } = await import("./motion");
+  function Host() {
+    useGlobalMotion();
+    const [rows, setRows] = useState(["a"]);
+    return (
+      <>
+        <ul className="list">
+          {rows.map((r) => (
+            <li key={r}>{r}</li>
+          ))}
+        </ul>
+        <button type="button" onClick={() => setRows((r) => ["b", ...r])}>
+          添加
+        </button>
+      </>
+    );
+  }
+  const { container } = render(<Host />);
+  assert.equal(container.querySelectorAll("li.is-new").length, 0);
+  fireEvent.click(screen.getByRole("button", { name: "添加" }));
+  await waitFor(() => assert.equal(container.querySelector("li.is-new")?.textContent, "b"));
+  assert.match(appCss, /uksev-new-row 600ms var\(--ease-snap\)/);
+});
+
+test("motion: clock hero exposes sweep, ripple and stamp hooks with the spec timings", () => {
+  const clock = readFileSync(new URL("./ClockPage.tsx", import.meta.url), "utf8");
+  assert.match(clock, /className="punch-sweep"/);
+  assert.match(clock, /heroRef, punchKey, "is-punch"/);
+  assert.match(clock, /stampRef, punchKey, "is-stamp"/);
+  assert.match(clock, /clock-stamp/);
+  assert.match(appCss, /\.clock-hero\.is-punch \.punch-sweep \{ animation: uksev-sweep 420ms/);
+  assert.match(appCss, /\.clock-hero\.is-punch \{ animation: uksev-hero-settle 260ms var\(--ease-snap\)/);
+  assert.match(appCss, /uksev-ripple 2\.2s/);
+  assert.match(appCss, /\.clock-stamp\.is-stamp \{ animation: uksev-stamp 200ms var\(--ease-mech\)/);
+  assert.match(appCss, /\.clock-actions \.btn:active \{ transform: scale\(0\.975\); transition-duration: 90ms;/);
+  assert.match(appCss, /transform 180ms var\(--ease-mech\);/);
+});
+
+test("motion: prefers-reduced-motion removes displacement, ripple and sweep and collapses durations", () => {
+  const blocks = appCss.split("@media (prefers-reduced-motion: reduce)");
+  assert.ok(blocks.length >= 3);
+  const upgrade = blocks[blocks.length - 2] + blocks[blocks.length - 1];
+  assert.match(upgrade, /animation-duration: 0\.01ms !important/);
+  assert.match(upgrade, /transition-duration: 0\.01ms !important/);
+  assert.match(upgrade, /animation: none !important/);
+  assert.match(upgrade, /\.punch-sweep, \.live i::after, \.list > li\.is-new::before \{ display: none !important; \}/);
+});

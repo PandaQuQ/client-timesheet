@@ -66,6 +66,11 @@
   --dur-cross: 160ms;
   --press-scale: 0.985;
 
+  /* UKSEV mechanical editorial motion curves */
+  --ease-snap: cubic-bezier(0.16, 1, 0.3, 1); /* fast start, crisp stop: page switch, entrance, drawer enter */
+  --ease-mech: cubic-bezier(0.2, 0.9, 0.3, 1.08); /* subtle mechanical overshoot: punch stamp and button release only */
+  --ease-exit: cubic-bezier(0.55, 0, 1, 0.45); /* crisp exit, about 30% faster than enter */
+
   color-scheme: light dark;
 }
 

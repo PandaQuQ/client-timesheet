@@ -733,3 +733,202 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
   .range-chips .utabs > button { padding: 0 8px; }
   .range-chips .utabs > :first-child { padding-left: 0; }
 }
+
+/* ---------- UKSEV mechanical editorial motion upgrade (pure CSS, no animation library) ---------- */
+/* 1. Page switch and staggered first-screen entrance */
+.route-view { display: contents; }
+.route-view > main { animation: uksev-route-in 240ms var(--ease-snap) both; }
+@keyframes uksev-route-in {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+.route-view > main .head,
+.route-view > main > .cols > .stack > *,
+.route-view > main > .stack > *,
+.route-view > main > section,
+.route-view > main > .card {
+  animation: uksev-rise 220ms var(--ease-snap) both;
+}
+.route-view > main > .cols > .stack > :nth-child(2),
+.route-view > main > .stack > :nth-child(2) { animation-delay: 28ms; }
+.route-view > main > .cols > .stack > :nth-child(3),
+.route-view > main > .stack > :nth-child(3) { animation-delay: 56ms; }
+.route-view > main > .cols > .stack > :nth-child(n + 4),
+.route-view > main > .stack > :nth-child(n + 4) { animation-delay: 84ms; }
+@keyframes uksev-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+.route-view .list > li { animation: uksev-rise 220ms var(--ease-snap) both; }
+.route-view .list > li:nth-child(1) { animation-delay: 0ms; }
+.route-view .list > li:nth-child(2) { animation-delay: 28ms; }
+.route-view .list > li:nth-child(3) { animation-delay: 56ms; }
+.route-view .list > li:nth-child(4) { animation-delay: 84ms; }
+.route-view .list > li:nth-child(5) { animation-delay: 112ms; }
+.route-view .list > li:nth-child(6) { animation-delay: 140ms; }
+.route-view .list > li:nth-child(7) { animation-delay: 168ms; }
+.route-view .list > li:nth-child(n + 8) { animation-delay: 196ms; }
+
+/* 2. Clock in / out core feedback */
+.clock-actions .btn {
+  transition:
+    background-color var(--dur-press) var(--ease-out),
+    border-color var(--dur-press) var(--ease-out),
+    color var(--dur-press) var(--ease-out),
+    transform 180ms var(--ease-mech);
+}
+.clock-actions .btn:active { transform: scale(0.975); transition-duration: 90ms; transition-timing-function: var(--ease-exit); }
+
+.clock-hero { overflow: clip; }
+.punch-sweep {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: #e8913c;
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+.clock-hero.is-punch { animation: uksev-hero-settle 260ms var(--ease-snap) both; }
+.clock-hero.is-punch .punch-sweep { animation: uksev-sweep 420ms var(--ease-snap) both; }
+@keyframes uksev-hero-settle {
+  from { transform: scale(0.988); }
+  to { transform: none; }
+}
+@keyframes uksev-sweep {
+  0% { transform: scaleX(0); opacity: 1; }
+  70% { transform: scaleX(1); opacity: 1; }
+  100% { transform: scaleX(1); opacity: 0; }
+}
+
+.live i { position: relative; animation: none; opacity: 1; }
+.live i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid #e8913c;
+  animation: uksev-ripple 2.2s var(--ease-snap) infinite;
+}
+@keyframes uksev-ripple {
+  0% { transform: scale(1); opacity: 0.55; }
+  80%, 100% { transform: scale(2.2); opacity: 0; }
+}
+
+.clock-stamp.is-stamp { animation: uksev-stamp 200ms var(--ease-mech) both; }
+@keyframes uksev-stamp {
+  from { transform: scale(1.12); opacity: 0.4; transform-origin: 0 50%; }
+  to { transform: none; opacity: 1; }
+}
+.sumline .big.is-roll { display: inline-block; animation: uksev-roll 160ms var(--ease-snap) both; }
+@keyframes uksev-roll {
+  from { transform: translateY(6px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+/* 3. Sheet / drawer enter and exit */
+.layer .scrim { transition: opacity 240ms var(--ease-snap); }
+.dialog {
+  transform: translate(-50%, calc(-50% + 12px)) scale(0.985);
+  transition:
+    opacity 240ms var(--ease-snap),
+    transform 240ms var(--ease-snap);
+}
+.layer.closing .scrim { opacity: 0; transition: opacity 160ms var(--ease-exit); }
+.layer.closing .dialog {
+  opacity: 0;
+  transform: translate(-50%, calc(-50% + 12px)) scale(0.985);
+  transition:
+    opacity 160ms var(--ease-exit),
+    transform 160ms var(--ease-exit);
+}
+.sheet-ghost { pointer-events: none; }
+@media (max-width: 719px) {
+  .dialog {
+    transform: translateY(100%);
+    transition: transform 300ms var(--ease-snap);
+  }
+  .layer .scrim { transition: opacity 300ms var(--ease-snap); }
+  .layer.open .dialog { transform: translateY(0); }
+  .layer.closing .dialog { opacity: 1; transform: translateY(100%); transition: transform 200ms var(--ease-exit); }
+  .layer.closing .scrim { transition: opacity 200ms var(--ease-exit); }
+}
+
+/* 4. Tabs and filter chips share the sliding indicator */
+.utabs > .ind { transition: transform 220ms var(--ease-snap); }
+
+/* 5. Notices, new rows, validation shake, copy / save confirmation */
+.notice-curtain {
+  animation: none;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 240ms var(--ease-snap);
+}
+.notice-curtain-inner { animation: none; transition: clip-path 240ms var(--ease-snap); }
+@starting-style {
+  .notice-curtain { grid-template-rows: 0fr; }
+  .notice-curtain-inner { clip-path: inset(0 0 100% 0); }
+}
+.list > li.is-new { position: relative; }
+.list > li.is-new::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: #e8913c;
+  pointer-events: none;
+  animation: uksev-new-row 600ms var(--ease-snap) both;
+}
+@keyframes uksev-new-row {
+  0% { opacity: 1; transform: scaleY(0); }
+  25% { opacity: 1; transform: scaleY(1); }
+  100% { opacity: 0; transform: scaleY(1); }
+}
+.is-shake { animation: uksev-shake 260ms var(--ease-snap) both; }
+@keyframes uksev-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-6px); }
+  50% { transform: translateX(5px); }
+  75% { transform: translateX(-3px); }
+}
+.copywrap > .btn { transition: color 160ms var(--ease-snap), background-color 160ms var(--ease-snap), border-color 160ms var(--ease-snap); }
+.copywrap > .btn.is-copied,
+.copywrap > .btn.is-copied:hover { color: #e8913c; border-color: #e8913c; }
+.copywrap > .btn.is-copied svg { animation: uksev-check 160ms var(--ease-snap) both; }
+@keyframes uksev-check {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
+  .route-view > main,
+  .route-view > main .head,
+  .route-view > main > .cols > .stack > *,
+  .route-view > main > .stack > *,
+  .route-view .list > li,
+  .clock-hero.is-punch,
+  .clock-stamp.is-stamp,
+  .sumline .big.is-roll,
+  .is-shake {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+  .punch-sweep, .live i::after, .list > li.is-new::before { display: none !important; }
+  .clock-actions .btn:active { transform: none; }
+  .dialog, .layer.closing .dialog { transform: translate(-50%, -50%); }
+}
+@media (prefers-reduced-motion: reduce) and (max-width: 719px) {
+  .dialog, .layer.closing .dialog, .layer.open .dialog { transform: none; }
+}

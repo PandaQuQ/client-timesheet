@@ -23,6 +23,7 @@ import { ReimbursementDetail, ReimbursementNew, ReimbursementsPage } from "./Rei
 import { DEFAULT_LEDGER_TZ } from "./time";
 import { LoadError, Loading } from "./ui";
 import { applyDocumentLang, noteHash, resolveLocale } from "../locale";
+import { useGlobalMotion } from "./motion";
 
 export type Route =
   | { name: "clock" }
@@ -139,7 +140,9 @@ export function Shell({ env, route }: { env: AppEnv; route: Route }) {
           </a>
         </div>
       </header>
-      {page}
+      <div key={route.name} className="route-view">
+        {page}
+      </div>
     </EnvProvider>
   );
 }
@@ -201,6 +204,7 @@ export function App({ deps }: { deps: AppDeps }) {
   );
 
   const route = parseRoute(hash);
+  useGlobalMotion();
   // Signed in: server locale wins; 'auto' (or a backend without v1.11 preferences) follows the browser.
   const signedInLocale = me?.preferences?.locale;
   useEffect(() => {

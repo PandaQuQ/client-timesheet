@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type Ref } from "react";
 import type { TimeEntry, UserTotals } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
@@ -10,6 +10,7 @@ import { serverNowMs, serverToday, useEnv, useTick } from "./env";
 import { isRedirecting, pageErrorText } from "./errors";
 import { addDays, fmtHoursShort, fmtMinutes, hm, longDayLabel, rangeLabel, WEEK_CHARS, weekStart, zonedToUtcMs } from "./time";
 import { entryTag, LoadError, Loading, Notice, Sheet, Tag } from "./ui";
+import { useChangePulse } from "./motion";
 
 type Data = { open: TimeEntry | null; today: TimeEntry[]; week: UserTotals | null; date: string };
 
@@ -54,7 +55,7 @@ function Timeline({ entries, date, nowMs, tz }: { entries: TimeEntry[]; date: st
 }
 
 /** This week (Monday to Sunday, ledger dates) from GET /api/me/totals; square bars on a baseline rule. */
-function Week({ totals, today }: { totals: UserTotals | null; today: string }) {
+function Week({ totals, today, totalRef }: { totals: UserTotals | null; today: string; totalRef?: Ref<HTMLSpanElement> }) {
   const start = weekStart(today);
   const days = Array.from({ length: 7 }, (_, i) => {
     const date = addDays(start, i);
@@ -79,7 +80,7 @@ function Week({ totals, today }: { totals: UserTotals | null; today: string }) {
       </div>
       <div className="sumline">
         <span className="muted">本周已记</span>
-        <span className="big">{fmtMinutes(totals?.grandTotalMinutes ?? 0)}</span>
+        <span ref={totalRef} className="big">{fmtMinutes(totals?.grandTotalMinutes ?? 0)}</span>
       </div>
     </section>
   );
@@ -179,6 +180,16 @@ export function ClockPage() {
     }
   };
 
+  // Mechanical punch feedback: when the clock state (or the undo notice) changes, the hero plays the amber sweep.
+  const heroRef = useRef<HTMLElement | null>(null);
+  const stampRef = useRef<HTMLDivElement | null>(null);
+  const weekTotalRef = useRef<HTMLSpanElement | null>(null);
+  const motionPhase = data ? (data.open ? "open" : data.today.some((e) => e.status === "closed") ? "done" : "idle") : "loading";
+  const punchKey = motionPhase + "|" + (data?.open?.id ?? "") + "|" + (voidNotice ?? "");
+  useChangePulse(heroRef, punchKey, "is-punch", 480);
+  useChangePulse(stampRef, punchKey, "is-stamp", 260);
+  useChangePulse(weekTotalRef, data?.week?.grandTotalMinutes ?? null, "is-roll", 220);
+
   const title = isAdmin ? "打卡" : "今天";
   if (!data) {
     return (
@@ -213,7 +224,8 @@ export function ClockPage() {
       </div>
       <div className="cols wide-l">
         <div className="stack">
-          <section className="inv clock-hero">
+          <section ref={heroRef} className="inv clock-hero">
+            <span className="punch-sweep" aria-hidden="true" />
             <div className="clock">
               <div className="clock-top">
                 <span className="k">
@@ -229,7 +241,7 @@ export function ClockPage() {
               <div className="time" aria-label="现在时间">
                 {hm(nowMs, env.tz)}
               </div>
-              <div key={phase} className="state clock-fade" data-testid="clock-state">
+              <div ref={stampRef} key={phase} className="state clock-fade clock-stamp" data-testid="clock-state">
                 {open ? (
                   <>
                     从 <b>{hm(open.startedAt, env.tz)}</b> 开始，已上班 <b>{elapsed < 60 ? APP_COPY.underAMinute : fmtMinutes(Math.floor(elapsed / 60))}</b>
@@ -346,7 +358,7 @@ export function ClockPage() {
           )}
         </div>
         <div className="stack">
-          <Week totals={data.week} today={today} />
+          <Week totals={data.week} today={today} totalRef={weekTotalRef} />
         </div>
       </div>
       {voidSheet && open && (

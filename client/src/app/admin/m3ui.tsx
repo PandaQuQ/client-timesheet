@@ -101,13 +101,13 @@ export function CopyButton({ label, text, copy, primary }: { label: string; text
     <span className="copywrap">
       <button
         type="button"
-        className={primary ? "btn" : "btn ghost"}
+        className={(primary ? "btn" : "btn ghost") + (state === "done" ? " is-copied" : "")}
         onClick={() => {
           void copy(text).then(
             () => {
               setState("done");
               if (timer.current) clearTimeout(timer.current);
-              timer.current = setTimeout(() => setState("idle"), 2000);
+              timer.current = setTimeout(() => setState("idle"), 1500);
             },
             () => setState("failed"),
           );
