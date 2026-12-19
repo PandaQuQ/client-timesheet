@@ -390,4 +390,81 @@ CREATE UNIQUE INDEX users_email_live ON users(email COLLATE NOCASE) WHERE status
 CREATE UNIQUE INDEX users_display_name_norm_live ON users(display_name_norm) WHERE status <> 'deleted';
 `,
   },
+  {
+    version: 8,
+    name: "v21_positions_charging_fuel_ur",
+    disableForeignKeys: true,
+    sql: `
+CREATE TABLE positions (
+  id TEXT PRIMARY KEY,
+  code TEXT NULL UNIQUE,
+  name TEXT NOT NULL,
+  name_norm TEXT NOT NULL UNIQUE,
+  name_i18n_json TEXT NULL,
+  allow_charging_fuel INTEGER NOT NULL DEFAULT 0 CHECK (allow_charging_fuel IN (0,1)),
+  archived_at TEXT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+INSERT OR IGNORE INTO positions(id, code, name, name_norm, name_i18n_json, allow_charging_fuel, archived_at, created_at, updated_at) VALUES
+  ('pos_driver_safety', 'driver_safety', '司机 / 安全员', '司机 / 安全员', '{"zh-CN":"司机 / 安全员","zh-HK":"司機 / 安全員","en-GB":"Driver / Safety Operator","hi":"ड्राइवर / सेफ़्टी ऑपरेटर","ur":"ڈرائیور / سیفٹی آپریٹر"}', 1, NULL, '2026-12-19T00:00:00Z', '2026-12-19T00:00:00Z'),
+  ('pos_test_engineer', 'test_engineer', '测试工程师', '测试工程师', '{"zh-CN":"测试工程师","zh-HK":"測試工程師","en-GB":"Test Engineer","hi":"टेस्ट इंजीनियर","ur":"ٹیسٹ انجینئر"}', 0, NULL, '2026-12-19T00:00:00Z', '2026-12-19T00:00:00Z'),
+  ('pos_field_app_engineer', 'field_app_engineer', '前方应用工程师', '前方应用工程师', '{"zh-CN":"前方应用工程师","zh-HK":"現場應用工程師","en-GB":"Field Application Engineer","hi":"फ़ील्ड एप्लिकेशन इंजीनियर","ur":"فیلڈ ایپلیکیشن انجینئر"}', 0, NULL, '2026-12-19T00:00:00Z', '2026-12-19T00:00:00Z');
+
+CREATE TABLE users_v21 (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL COLLATE NOCASE,
+  display_name TEXT NOT NULL,
+  display_name_norm TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('admin','employee')),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled','deleted')),
+  password_hash TEXT NOT NULL,
+  timezone TEXT NOT NULL DEFAULT 'Europe/London',
+  mfa_required INTEGER NOT NULL CHECK (mfa_required IN (0,1)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  created_via_code_id TEXT REFERENCES registration_codes(id),
+  session_timeout_hours INTEGER NULL CHECK (session_timeout_hours IS NULL OR (session_timeout_hours >= 1 AND session_timeout_hours <= 720)),
+  locale TEXT NOT NULL DEFAULT 'auto' CHECK (locale IN ('auto', 'zh-CN', 'zh-HK', 'en-GB', 'hi', 'ur')),
+  deleted_at TEXT NULL,
+  position_id TEXT NULL REFERENCES positions(id),
+  CHECK (role <> 'admin' OR mfa_required = 1)
+);
+INSERT INTO users_v21(id, email, display_name, display_name_norm, role, status, password_hash, timezone, mfa_required, created_at, updated_at, created_via_code_id, session_timeout_hours, locale, deleted_at, position_id)
+SELECT id, email, display_name, display_name_norm, role, status, password_hash, timezone, mfa_required, created_at, updated_at, created_via_code_id, session_timeout_hours, locale, deleted_at, NULL FROM users;
+DROP TABLE users;
+ALTER TABLE users_v21 RENAME TO users;
+CREATE INDEX users_role_status ON users(role, status);
+CREATE INDEX users_created ON users(created_at, id);
+CREATE UNIQUE INDEX users_email_live ON users(email COLLATE NOCASE) WHERE status <> 'deleted';
+CREATE UNIQUE INDEX users_display_name_norm_live ON users(display_name_norm) WHERE status <> 'deleted';
+
+ALTER TABLE registration_codes ADD COLUMN preset_position_id TEXT NULL REFERENCES positions(id);
+
+CREATE TABLE reimbursements_v21 (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  amount_minor INTEGER NOT NULL CHECK (amount_minor > 0 AND amount_minor <= 100000000),
+  currency TEXT NOT NULL DEFAULT 'GBP' CHECK (length(currency) = 3 AND currency = upper(currency)),
+  expense_date TEXT NOT NULL,
+  description TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('transport','meals','lodging','supplies','other','charging','fuel')),
+  receipt_file_id TEXT REFERENCES files(id),
+  status TEXT NOT NULL CHECK (status IN ('submitted','approved','rejected','void')),
+  decided_by TEXT REFERENCES users(id),
+  decided_at TEXT,
+  decision_note TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+INSERT INTO reimbursements_v21(id, user_id, amount_minor, currency, expense_date, description, category, receipt_file_id, status, decided_by, decided_at, decision_note, version, created_at, updated_at)
+SELECT id, user_id, amount_minor, currency, expense_date, description, category, receipt_file_id, status, decided_by, decided_at, decision_note, version, created_at, updated_at FROM reimbursements;
+DROP TABLE reimbursements;
+ALTER TABLE reimbursements_v21 RENAME TO reimbursements;
+CREATE INDEX reimbursements_user_created ON reimbursements(user_id, created_at);
+CREATE INDEX reimbursements_status ON reimbursements(status);
+`,
+  },
 ];

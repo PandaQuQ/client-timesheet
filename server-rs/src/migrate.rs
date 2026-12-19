@@ -75,6 +75,7 @@ pub fn import_v1_sqlite(
     // and secondary indexes (`time_entries_user_start`, etc.) are 100% populated.
     let v2_tables = [
         "app_settings",
+        "positions",
         "users",
         "sessions",
         "user_totp",
@@ -125,6 +126,7 @@ pub fn import_v1_sqlite(
     v2_store
         .checkpoint()
         .map_err(|e| format!("checkpoint failed after migration: {e}"))?;
+    crate::routes::positions::seed_builtin_positions(&mut v2_store)?;
     drop(v2_store);
 
     fs::remove_dir_all(ledger_dir)

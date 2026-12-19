@@ -4,7 +4,8 @@ import { ApiError, validationFailed } from "../http/errors";
 import { charLength } from "../http/validate";
 import { ulid } from "../lib/ids";
 import { isoSeconds } from "../lib/time";
-import type { Role, SessionUser, UserLocale, UserPreferences, UserStatus, UserSummary } from "../../shared/contract";
+import type { PositionBrief, Role, SessionUser, UserLocale, UserPreferences, UserStatus, UserSummary } from "../../shared/contract";
+import { findPositionBrief } from "../positions/positions";
 
 export interface UserRow {
   id: string;
@@ -22,6 +23,7 @@ export interface UserRow {
   session_timeout_hours: number | null;
   locale: UserLocale;
   deleted_at: string | null;
+  position_id: string | null;
 }
 
 /** display_name_norm = NFKC(trim(name)).toLowerCase(), computed in the app (contract 1.1 v1.2), never SQLite lower(). */
@@ -60,6 +62,7 @@ export interface NewUser {
   passwordHash: string;
   timezone: string;
   createdViaCodeId: string | null;
+  positionId?: string | null;
 }
 
 /** Inserts a user; maps UNIQUE violations to 409 email_taken / display_name_taken. Call inside tx(). */
@@ -71,8 +74,8 @@ export function insertUser(db: Db, nowMs: number, u: NewUser): UserRow {
   try {
     run(
       db,
-      "INSERT INTO users(id, email, display_name, display_name_norm, role, status, password_hash, timezone, mfa_required, created_at, updated_at, created_via_code_id) VALUES (?,?,?,?,?,'active',?,?,?,?,?,?)",
-      id, u.email, u.displayName, normalizeDisplayName(u.displayName), u.role, u.passwordHash, u.timezone, u.role === "admin" ? 1 : 0, at, at, u.createdViaCodeId,
+      "INSERT INTO users(id, email, display_name, display_name_norm, role, status, password_hash, timezone, mfa_required, created_at, updated_at, created_via_code_id, position_id) VALUES (?,?,?,?,?,'active',?,?,?,?,?,?,?)",
+      id, u.email, u.displayName, normalizeDisplayName(u.displayName), u.role, u.passwordHash, u.timezone, u.role === "admin" ? 1 : 0, at, at, u.createdViaCodeId, u.positionId ?? null,
     );
   } catch (e) {
     throw mapUserUniqueError(e);
@@ -95,16 +98,38 @@ export function updateDisplayName(db: Db, nowMs: number, userId: string, name: s
   }
 }
 
-export function toSessionUser(u: UserRow): SessionUser {
-  return { id: u.id, email: u.email, displayName: u.display_name, role: u.role, timezone: u.timezone };
+export function toSessionUser(u: UserRow, db?: Db): SessionUser & { positionId: string | null; position: PositionBrief | null } {
+  const positionId = u.position_id ?? null;
+  return {
+    id: u.id,
+    email: u.email,
+    displayName: u.display_name,
+    role: u.role,
+    timezone: u.timezone,
+    positionId,
+    position: db ? findPositionBrief(db, positionId) : null,
+  };
 }
 
 export function toUserPreferences(u: UserRow): UserPreferences {
   return { sessionTimeoutHours: u.session_timeout_hours, locale: u.locale };
 }
 
-export function toUserSummary(u: UserRow, mfaEnrolled: boolean, hasOpenEntry: boolean): UserSummary {
-  return { id: u.id, email: u.email, displayName: u.display_name, role: u.role, status: u.status, mfaEnrolled, createdAt: u.created_at, hasOpenEntry, deletedAt: u.deleted_at };
+export function toUserSummary(u: UserRow, mfaEnrolled: boolean, hasOpenEntry: boolean, db?: Db): UserSummary & { positionId: string | null; position: PositionBrief | null } {
+  const positionId = u.position_id ?? null;
+  return {
+    id: u.id,
+    email: u.email,
+    displayName: u.display_name,
+    role: u.role,
+    status: u.status,
+    mfaEnrolled,
+    createdAt: u.created_at,
+    hasOpenEntry,
+    deletedAt: u.deleted_at,
+    positionId,
+    position: db ? findPositionBrief(db, positionId) : null,
+  };
 }
 
 /** Contract 5.2 v1.7 (B5): true when the user has an open clock-in (time_entries.status = 'open'). */

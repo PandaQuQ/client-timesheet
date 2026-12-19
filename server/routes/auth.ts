@@ -169,7 +169,7 @@ export function authRoutes(s: Services): Router {
         const code = consumeCode(s.db, now, b.code, "signup");
         if (!code) throw new ApiError("invalid_code");
         const role: Role = code.preset_role ?? "employee";
-        const u = insertUser(s.db, now, { email, displayName, role, passwordHash, timezone: b.timezone, createdViaCodeId: code.id });
+        const u = insertUser(s.db, now, { email, displayName, role, passwordHash, timezone: b.timezone, createdViaCodeId: code.id, positionId: code.preset_position_id ?? null });
         run(s.db, "UPDATE registration_codes SET used_by=? WHERE id=?", u.id, code.id);
         audit(s, res, { action: "regcode.redeemed", actorUserId: u.id, targetKind: "registration_code", targetId: code.id, meta: { kind: "signup" } });
         audit(s, res, { action: "user.created", actorUserId: u.id, targetKind: "user", targetId: u.id, after: { role, displayName, timezone: b.timezone }, meta: { codeId: code.id } });
@@ -181,7 +181,7 @@ export function authRoutes(s: Services): Router {
     }
     const state: SessionState = user.role === "admin" ? "enroll_required" : "active";
     const { csrfToken } = startSession(s, res, user.id, user.role, state, user.session_timeout_hours);
-    const out: RegisterResponse = { user: toSessionUser(user), session: { state }, csrfToken };
+    const out: RegisterResponse = { user: toSessionUser(user, s.db), session: { state }, csrfToken };
     res.status(201).json(out);
   }));
 

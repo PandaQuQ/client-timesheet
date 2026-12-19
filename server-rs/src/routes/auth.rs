@@ -13,7 +13,7 @@ use crate::error::ApiError;
 use crate::http::{Request, Response};
 use crate::json::{parse_json, JsonValue};
 use crate::state::{
-    row_i64, row_str, to_session_user_json, user_mfa_methods, AppState,
+    row_i64, row_str, to_session_user_json_with_store, user_mfa_methods, AppState,
 };
 use crate::time::now_iso;
 
@@ -142,6 +142,15 @@ pub fn post_register(state: &AppState, req: &Request) -> Result<Response, ApiErr
     user.insert("timezone".into(), Value::Text(timezone.to_string()));
     user.insert("locale".into(), Value::Text("zh-CN".into()));
     user.insert("session_timeout_hours".into(), Value::Null);
+    let preset_pos_id = row_str(&code_row, "preset_position_id");
+    user.insert(
+        "position_id".into(),
+        if preset_pos_id.is_empty() {
+            Value::Null
+        } else {
+            Value::Text(preset_pos_id.to_string())
+        },
+    );
     user.insert("mfa_required".into(), Value::Int(mfa_required));
     user.insert("created_at".into(), Value::Text(now.clone()));
     user.insert("updated_at".into(), Value::Text(now.clone()));
@@ -194,7 +203,7 @@ pub fn post_register(state: &AppState, req: &Request) -> Result<Response, ApiErr
                     ("csrfToken", JsonValue::from(csrf.clone())),
                 ]),
             ),
-            ("user", to_session_user_json(&user)),
+            ("user", to_session_user_json_with_store(Some(&store), &user)),
             ("csrfToken", JsonValue::from(csrf)),
         ]),
     )

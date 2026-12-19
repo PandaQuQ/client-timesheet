@@ -6,6 +6,7 @@ use crate::crypto::{generate_human_code, new_id, normalize_code, sha256_hex};
 use crate::error::ApiError;
 use crate::http::{Request, Response};
 use crate::json::{parse_json, JsonValue};
+use crate::routes::positions::{assert_assignable_position, lookup_position_brief};
 use crate::state::{row_str, AppState};
 use crate::time::{format_iso, now_iso, now_unix_secs};
 
@@ -40,6 +41,13 @@ pub fn post_registration_code(state: &AppState, req: &Request) -> Result<Respons
         .and_then(JsonValue::as_i64)
         .unwrap_or(72)
         .clamp(1, 720);
+    let preset_position_id: Option<String> = match json.get("presetPositionId") {
+        None | Some(JsonValue::Null) => None,
+        Some(JsonValue::String(s)) if !s.trim().is_empty() && s.len() <= 64 => {
+            Some(s.trim().to_string())
+        }
+        Some(_) => return Err(ApiError::validation("presetPositionId")),
+    };
 
     let id = new_id();
     let raw_code = generate_human_code();
@@ -61,12 +69,24 @@ pub fn post_registration_code(state: &AppState, req: &Request) -> Result<Respons
             .unwrap_or(Value::Null),
     );
     row.insert("target_user_id".into(), Value::Null);
+    row.insert(
+        "preset_position_id".into(),
+        preset_position_id
+            .clone()
+            .map(Value::Text)
+            .unwrap_or(Value::Null),
+    );
     row.insert("created_at".into(), Value::Text(created_at.clone()));
     row.insert("expires_at".into(), Value::Text(expires_at.clone()));
     row.insert("used_at".into(), Value::Null);
     row.insert("revoked_at".into(), Value::Null);
 
     let mut store = state.lock_store();
+    assert_assignable_position(&store, preset_position_id.as_deref())?;
+    let preset_pos_brief = preset_position_id
+        .as_deref()
+        .map(|pid| lookup_position_brief(&store, pid))
+        .unwrap_or(JsonValue::Null);
     {
         let mut tx = store.begin_write();
         tx.put_row("registration_codes", row)
@@ -94,6 +114,13 @@ pub fn post_registration_code(state: &AppState, req: &Request) -> Result<Respons
                 "targetEmail",
                 target_email.map(JsonValue::from).unwrap_or(JsonValue::Null),
             ),
+            (
+                "presetPositionId",
+                preset_position_id
+                    .map(JsonValue::from)
+                    .unwrap_or(JsonValue::Null),
+            ),
+            ("presetPosition", preset_pos_brief),
             ("createdAt", JsonValue::from(created_at)),
             ("expiresAt", JsonValue::from(expires_at)),
         ]),
@@ -137,6 +164,8 @@ pub fn get_registration_codes(state: &AppState, req: &Request) -> Result<Respons
         };
 
         let target_email = row_str(&row, "target_email");
+        let preset_pos_id = row_str(&row, "preset_position_id");
+        let preset_pos_brief = lookup_position_brief(&store, preset_pos_id);
         items.push(JsonValue::obj(vec![
             ("id", JsonValue::from(row_str(&row, "id"))),
             ("kind", JsonValue::from(row_str(&row, "kind"))),
@@ -168,6 +197,15 @@ pub fn get_registration_codes(state: &AppState, req: &Request) -> Result<Respons
                     JsonValue::from(revoked_at)
                 },
             ),
+            (
+                "presetPositionId",
+                if preset_pos_id.is_empty() {
+                    JsonValue::Null
+                } else {
+                    JsonValue::from(preset_pos_id)
+                },
+            ),
+            ("presetPosition", preset_pos_brief),
             ("usedByStatus", used_by_status),
             ("usedByDisplayName", used_by_name),
         ]));
@@ -281,6 +319,8 @@ pub fn get_users(state: &AppState, req: &Request) -> Result<Response, ApiError> 
                 }
             }
         }
+        let pos_id = row_str(&u, "position_id");
+        let pos_brief = lookup_position_brief(&store, pos_id);
         users.push(JsonValue::obj(vec![
             ("id", JsonValue::from(row_str(&u, "id"))),
             ("email", JsonValue::from(row_str(&u, "email"))),
@@ -288,6 +328,15 @@ pub fn get_users(state: &AppState, req: &Request) -> Result<Response, ApiError> 
             ("role", JsonValue::from(row_str(&u, "role"))),
             ("status", JsonValue::from(status)),
             ("timezone", JsonValue::from(row_str(&u, "timezone"))),
+            (
+                "positionId",
+                if pos_id.is_empty() {
+                    JsonValue::Null
+                } else {
+                    JsonValue::from(pos_id)
+                },
+            ),
+            ("position", pos_brief),
             ("createdAt", JsonValue::from(row_str(&u, "created_at"))),
         ]));
     }
@@ -326,6 +375,19 @@ pub fn patch_user(state: &AppState, req: &Request, id: &str) -> Result<Response,
         }
         user.insert("display_name".into(), Value::Text(trimmed.into()));
     }
+    if let Some(pos_val) = json.get("positionId") {
+        match pos_val {
+            JsonValue::Null => {
+                user.insert("position_id".into(), Value::Null);
+            }
+            JsonValue::String(s) if !s.trim().is_empty() && s.len() <= 64 => {
+                let pid = s.trim();
+                assert_assignable_position(&store, Some(pid))?;
+                user.insert("position_id".into(), Value::Text(pid.to_string()));
+            }
+            _ => return Err(ApiError::validation("positionId")),
+        }
+    }
     user.insert("updated_at".into(), Value::Text(now_iso()));
 
     let updated = user.clone();
@@ -345,6 +407,8 @@ pub fn patch_user(state: &AppState, req: &Request, id: &str) -> Result<Response,
         JsonValue::obj(vec![("status", JsonValue::from(row_str(&updated, "status")))]),
     );
 
+    let pos_id = row_str(&updated, "position_id");
+    let pos_brief = lookup_position_brief(&store, pos_id);
     Ok(Response::json(
         200,
         &JsonValue::obj(vec![(
@@ -358,6 +422,15 @@ pub fn patch_user(state: &AppState, req: &Request, id: &str) -> Result<Response,
                 ),
                 ("role", JsonValue::from(row_str(&updated, "role"))),
                 ("status", JsonValue::from(row_str(&updated, "status"))),
+                (
+                    "positionId",
+                    if pos_id.is_empty() {
+                        JsonValue::Null
+                    } else {
+                        JsonValue::from(pos_id)
+                    },
+                ),
+                ("position", pos_brief),
             ]),
         )]),
     ))

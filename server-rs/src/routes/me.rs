@@ -7,12 +7,12 @@ use crate::error::ApiError;
 use crate::http::{Request, Response};
 use crate::json::{parse_json, JsonValue};
 use crate::state::{
-    row_i64, row_str, session_ttl_secs, to_preferences_json, to_session_user_json,
+    row_i64, row_str, session_ttl_secs, to_preferences_json, to_session_user_json_with_store,
     user_mfa_methods, AppState,
 };
 use crate::time::{now_iso, now_unix_secs};
 
-const ALLOWED_LOCALES: &[&str] = &["zh-CN", "zh-HK", "en-GB", "hi"];
+const ALLOWED_LOCALES: &[&str] = &["auto", "zh-CN", "zh-HK", "en-GB", "hi", "ur"];
 
 pub fn get_config(state: &AppState) -> Response {
     Response::json(
@@ -55,7 +55,7 @@ pub fn get_me(state: &AppState, req: &Request) -> Result<Response, ApiError> {
         .unwrap_or_else(|| "Europe/London".into());
 
     let body = JsonValue::obj(vec![
-        ("user", to_session_user_json(&authed.user)),
+        ("user", to_session_user_json_with_store(Some(&store), &authed.user)),
         (
             "csrfToken",
             JsonValue::from(csrf_token_for(

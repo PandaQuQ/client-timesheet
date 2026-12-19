@@ -10,6 +10,7 @@ import { parseQuery } from "../http/validate";
 import { isoSeconds } from "../lib/time";
 import { hasSecondFactor, mfaState, resetMfa } from "../mfa/mfa";
 import type { Services } from "../services";
+import { assertAssignablePosition } from "../positions/positions";
 import { activeAdminCount, cleanDisplayName, findUserById, hasOpenEntry, toUserSummary, updateDisplayName, type UserRow } from "../users/users";
 import { audit } from "./shared";
 
@@ -21,7 +22,7 @@ export function userRoutes(s: Services): Router {
   const r = Router();
   const admin = [requireSession(s), requireAdmin()];
 
-  const summary = (u: UserRow, open: boolean): UserSummary => toUserSummary(u, hasSecondFactor(mfaState(s.db, u.id)), open);
+  const summary = (u: UserRow, open: boolean): UserSummary => toUserSummary(u, hasSecondFactor(mfaState(s.db, u.id)), open, s.db);
 
   /** A users row plus the correlated EXISTS result for hasOpenEntry (contract 5.2 v1.7, B5). */
   type UserListRow = UserRow & { has_open_entry: number };
@@ -60,12 +61,13 @@ export function userRoutes(s: Services): Router {
   }));
 
   r.patch("/users/:id", ...admin, h((req, res) => {
-    const b = body<{ role?: Role; status?: UserStatus; displayName?: string }>(req, res, {
+    const b = body<{ role?: Role; status?: UserStatus; displayName?: string; positionId?: string | null }>(req, res, {
       role: { type: "enum", values: ["admin", "employee"], optional: true },
       status: { type: "enum", values: ["active", "disabled"], optional: true },
       displayName: { type: "string", max: 200, optional: true },
+      positionId: { type: "string", min: 1, max: 64, optional: true, nullable: true },
     });
-    if (b.role === undefined && b.status === undefined && b.displayName === undefined) throw validationFailed("body");
+    if (b.role === undefined && b.status === undefined && b.displayName === undefined && b.positionId === undefined) throw validationFailed("body");
     const name = b.displayName !== undefined ? cleanDisplayName(b.displayName) : undefined;
     // Contract 5.2: last_admin check and write in the same BEGIN IMMEDIATE.
     const updated = tx(s.db, () => {
@@ -79,9 +81,16 @@ export function userRoutes(s: Services): Router {
       if (target.status === "disabled" && role !== target.role) throw validationFailed("status");
       const wasActiveAdmin = target.role === "admin" && target.status === "active";
       if (wasActiveAdmin && (role !== "admin" || status !== "active") && activeAdminCount(s.db) <= 1) throw new ApiError("last_admin");
+      if (b.positionId !== undefined) {
+        assertAssignablePosition(s.db, b.positionId);
+      }
       if (name !== undefined && name !== target.display_name) {
         updateDisplayName(s.db, now, target.id, name);
         audit(s, res, { action: "user.display_name_changed", targetKind: "user", targetId: target.id, before: { displayName: target.display_name }, after: { displayName: name } });
+      }
+      if (b.positionId !== undefined && b.positionId !== (target.position_id ?? null)) {
+        run(s.db, "UPDATE users SET position_id=?, updated_at=? WHERE id=?", b.positionId, isoSeconds(now), target.id);
+        audit(s, res, { action: "user.profile_updated", targetKind: "user", targetId: target.id, before: { positionId: target.position_id ?? null }, after: { positionId: b.positionId } });
       }
       let revokeReason: string | null = null;
       if (role !== target.role) {

@@ -4,7 +4,8 @@ import { groupCode, normalizeCode, randomCrockford } from "../lib/crockford";
 import { sha256Hex } from "../lib/crypto";
 import { ulid } from "../lib/ids";
 import { HOUR, isoSeconds } from "../lib/time";
-import type { RegistrationCodeItem, RegistrationCodeStatus, Role, UserStatus } from "../../shared/contract";
+import type { PositionBrief, RegistrationCodeItem, RegistrationCodeStatus, Role, UserStatus } from "../../shared/contract";
+import { findPositionBrief } from "../positions/positions";
 
 /** 30 Crockford characters = 150 bits (contract section 2), shown in groups of 5. */
 export const CODE_LENGTH = 30;
@@ -18,6 +19,7 @@ export interface CodeRow {
   target_user_id: string | null;
   preset_role: Role | null;
   preset_display_name: string | null;
+  preset_position_id: string | null;
   note: string | null;
   expires_at: string;
   created_by: string | null;
@@ -46,6 +48,7 @@ export interface NewCode {
   targetUserId?: string | null;
   presetRole?: Role | null;
   presetDisplayName?: string | null;
+  presetPositionId?: string | null;
   note?: string | null;
   expiresInHours: number;
   createdBy: string | null;
@@ -58,8 +61,8 @@ export function createCode(db: Db, nowMs: number, c: NewCode): { id: string; cod
   const expiresAt = isoSeconds(nowMs + c.expiresInHours * HOUR);
   run(
     db,
-    "INSERT INTO registration_codes(id, code_hash, kind, target_user_id, preset_role, preset_display_name, note, expires_at, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-    id, sha256Hex(plain), c.kind, c.targetUserId ?? null, c.presetRole ?? null, c.presetDisplayName ?? null, c.note ?? null, expiresAt, c.createdBy, isoSeconds(nowMs),
+    "INSERT INTO registration_codes(id, code_hash, kind, target_user_id, preset_role, preset_display_name, preset_position_id, note, expires_at, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+    id, sha256Hex(plain), c.kind, c.targetUserId ?? null, c.presetRole ?? null, c.presetDisplayName ?? null, c.presetPositionId ?? null, c.note ?? null, expiresAt, c.createdBy, isoSeconds(nowMs),
   );
   return { id, code: groupCode(plain, 5), expiresAt };
 }
@@ -102,7 +105,8 @@ export function codeStatus(row: CodeRow, nowMs: number): RegistrationCodeStatus 
   return "active";
 }
 
-export function toCodeItem(row: CodeListRow, nowMs: number): RegistrationCodeItem {
+export function toCodeItem(row: CodeListRow, nowMs: number, db?: Db): RegistrationCodeItem & { presetPositionId: string | null; presetPosition: PositionBrief | null } {
+  const presetPositionId = row.preset_position_id ?? null;
   return {
     id: row.id,
     kind: row.kind,
@@ -122,6 +126,8 @@ export function toCodeItem(row: CodeListRow, nowMs: number): RegistrationCodeIte
     targetUserDisplayName: row.target_user_display_name ?? null,
     usedByStatus: row.used_by_status ?? null,
     usedByDisplayName: row.used_by_display_name ?? null,
+    presetPositionId,
+    presetPosition: db ? findPositionBrief(db, presetPositionId) : null,
   };
 }
 

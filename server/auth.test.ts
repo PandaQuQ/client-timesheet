@@ -36,7 +36,7 @@ test("admin onboarding: register -> enroll_required (only enrolment endpoints) -
     const reg = await c.post("/api/auth/register", { code: plain, email: "Boss@Example.test", displayName: "Boss", password: PASSWORD, timezone: "Europe/London", turnstileToken: "t" });
     assert.equal(reg.status, 201);
     assert.deepEqual(reg.body.session, { state: "enroll_required" });
-    assert.deepEqual(Object.keys(reg.body.user).sort(), ["displayName", "email", "id", "role", "timezone"]);
+    assert.deepEqual(Object.keys(reg.body.user).sort(), ["displayName", "email", "id", "position", "positionId", "role", "timezone"]);
     assert.equal(reg.body.user.email, "boss@example.test");
     assert.equal(reg.body.user.role, "admin");
 

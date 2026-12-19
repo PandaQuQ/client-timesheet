@@ -37,7 +37,7 @@ test("admin-only endpoints, GET /api/users included, answer 404 to employees", (
     assert.equal(next.body.items.length, 1);
     assert.equal(next.body.nextCursor, null);
     assert.notEqual(next.body.items[0].id, all.body.items[0].id);
-    assert.deepEqual(Object.keys(all.body.items[0]).sort(), ["createdAt", "deletedAt", "displayName", "email", "hasOpenEntry", "id", "mfaEnrolled", "role", "status"]);
+    assert.deepEqual(Object.keys(all.body.items[0]).sort(), ["createdAt", "deletedAt", "displayName", "email", "hasOpenEntry", "id", "mfaEnrolled", "position", "positionId", "role", "status"]);
     assert.equal((await admin.client.get("/api/users?limit=0")).body.error.code, "validation_failed");
     assert.equal((await admin.client.get("/api/users?bogus=1")).body.error.code, "validation_failed");
   }));
@@ -68,7 +68,7 @@ test("PATCH /api/users/:id and PATCH /api/me enforce unique display names (409 d
     assert.equal((await admin.client.req("PATCH", "/api/users/" + emp.userId, { displayName: "ｂｏｓｓ" })).body.error.code, "display_name_taken");
     assert.equal((await emp.client.req("PATCH", "/api/me", { displayName: " BOSS " })).body.error.code, "display_name_taken");
     const ok = await emp.client.req("PATCH", "/api/me", { displayName: "Emma", timezone: "Asia/Shanghai" });
-    assert.deepEqual(ok.body, { id: emp.userId, email: "emp@example.test", displayName: "Emma", role: "employee", timezone: "Asia/Shanghai" });
+    assert.deepEqual(ok.body, { id: emp.userId, email: "emp@example.test", displayName: "Emma", role: "employee", timezone: "Asia/Shanghai", positionId: null, position: null });
     assert.equal((await emp.client.req("PATCH", "/api/me", { timezone: "Nowhere/Land" })).body.error.code, "validation_failed");
     assert.equal((await emp.client.req("PATCH", "/api/me", { role: "admin" })).body.error.details.field, "role", "no mass assignment");
   }));
@@ -110,7 +110,7 @@ test("registration codes: list without secrets, filter by status, revoke 204 the
     const used = await c.get("/api/registration-codes?status=used");
     assert.equal(used.body.items.length, 1, "the bootstrap code");
     assert.equal(used.body.items[0].createdBy, null);
-    assert.deepEqual(Object.keys(used.body.items[0]).sort(), ["createdAt", "createdBy", "expiresAt", "id", "kind", "note", "presetDisplayName", "presetRole", "revokedAt", "revokedBy", "status", "targetUserDisplayName", "targetUserId", "targetUserStatus", "usedAt", "usedBy", "usedByDisplayName", "usedByStatus"]);
+    assert.deepEqual(Object.keys(used.body.items[0]).sort(), ["createdAt", "createdBy", "expiresAt", "id", "kind", "note", "presetDisplayName", "presetPosition", "presetPositionId", "presetRole", "revokedAt", "revokedBy", "status", "targetUserDisplayName", "targetUserId", "targetUserStatus", "usedAt", "usedBy", "usedByDisplayName", "usedByStatus"]);
     assert.equal((await new Client(h).post("/api/auth/register/check", { code: a.body.code, turnstileToken: "t" })).body.error.code, "invalid_code", "expired");
   }));
 

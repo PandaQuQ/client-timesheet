@@ -86,6 +86,9 @@ fn code_meta(code: &str) -> (u16, &'static str) {
         "cannot_delete_self" => (409, "不能删除自己的账号"),
         "user_deleted" => (409, "这个账号已删除"),
         "code_not_deletable" => (409, "可用的码要先撤销，已用的码不能删除"),
+        "position_name_taken" => (409, "职位名已被使用，换一个吧"),
+        "position_archived" => (409, "该职位已归档，无法分配"),
+        "position_reimbursement_not_allowed" => (403, "当前职位不支持充电或加油报销"),
         _ => (500, "服务器出错了，请稍后再试"),
     }
 }

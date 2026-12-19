@@ -11,6 +11,7 @@ import { page, parseLimit } from "../http/pagination";
 import { canRead, scopeUserId } from "../http/scope";
 import { parseQuery } from "../http/validate";
 import {
+  assertChargingFuelAllowed,
   assertReceiptOwned,
   changedReimbursementDiff,
   reimbursementFieldAudit,
@@ -51,6 +52,7 @@ export function reimbursementRoutes(s: Services): Router {
     const f = parseReimbursementFields(raw, false) as ReimbursementFields;
     const out = tx(s.db, () => {
       assertReceiptOwned(s.db, f.receiptFileId, user.id);
+      assertChargingFuelAllowed(s.db, user.id, f.category, f.receiptFileId ?? null);
       const now = s.now();
       const row = insertReimbursement(s.db, now, user.id, { ...f, receiptFileId: f.receiptFileId ?? null });
       audit(s, res, { action: "reimbursement.submitted", targetKind: "reimbursement", targetId: row.id, after: reimbursementSnapshot(row) });
@@ -131,6 +133,9 @@ export function reimbursementRoutes(s: Services): Router {
       const changed = changedReimbursementDiff(row, diff);
       if (Object.keys(changed).length === 0) throw validationFailed("body");
       assertReceiptOwned(s.db, changed.receiptFileId, row.user_id);
+      const nextCategory = changed.category ?? row.category;
+      const nextReceipt = changed.receiptFileId !== undefined ? changed.receiptFileId : row.receipt_file_id;
+      assertChargingFuelAllowed(s.db, row.user_id, nextCategory, nextReceipt);
       const next = writeReimbursementFields(s.db, s.now(), row, changed);
       const fields = Object.keys(changed);
       audit(s, res, { action: "reimbursement.admin_edited", targetKind: "reimbursement", targetId: row.id, before: reimbursementFieldAudit(row, fields), after: reimbursementFieldAudit(next, fields), meta: { reason } });
