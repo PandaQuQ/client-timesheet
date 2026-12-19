@@ -1,4 +1,5 @@
-//! Minimal multi-threaded HTTP/1.1 server built on `std::net::TcpListener`.
+//! Minimal multi-threaded HTTP/1.1 server built on `std::net::TcpListener`,
+//! supporting `Content-Length`, `Transfer-Encoding: chunked`, and `multipart/form-data`.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -50,6 +51,29 @@ impl Response {
         }
     }
 
+    pub fn no_content() -> Self {
+        let mut headers = base_headers();
+        set_header(&mut headers, "Cache-Control", "no-store".into());
+        Self {
+            status: 204,
+            headers,
+            cookies: Vec::new(),
+            body: Vec::new(),
+        }
+    }
+
+    pub fn bytes(status: u16, content_type: &str, body: Vec<u8>) -> Self {
+        let mut headers = base_headers();
+        set_header(&mut headers, "Content-Type", content_type.to_string());
+        set_header(&mut headers, "Cache-Control", "no-store".into());
+        Self {
+            status,
+            headers,
+            cookies: Vec::new(),
+            body,
+        }
+    }
+
     pub fn text(status: u16, content: &str, headers: Vec<(String, String)>) -> Self {
         let mut h = headers;
         set_header(&mut h, "Content-Type", "text/plain; charset=utf-8".into());
@@ -87,7 +111,6 @@ pub struct ServerHandle {
     pub addr: SocketAddr,
 }
 
-/// Bind a `TcpListener` and spawn a background accept loop returning its bound address.
 pub fn spawn_server<F>(addr: &str, handler: Arc<F>) -> std::io::Result<ServerHandle>
 where
     F: Fn(&Request) -> Response + Send + Sync + 'static,
@@ -105,7 +128,6 @@ where
     Ok(ServerHandle { addr: local_addr })
 }
 
-/// Run the HTTP server on the current thread (blocking).
 pub fn serve_blocking<F>(addr: &str, handler: Arc<F>) -> std::io::Result<()>
 where
     F: Fn(&Request) -> Response + Send + Sync + 'static,
@@ -118,6 +140,53 @@ where
         });
     }
     Ok(())
+}
+
+/// Extract the first file part from a `multipart/form-data` request body.
+pub fn parse_multipart_file(content_type: &str, body: &[u8]) -> Option<(String, Vec<u8>)> {
+    let boundary = content_type
+        .split(';')
+        .map(str::trim)
+        .find_map(|p| p.strip_prefix("boundary="))?
+        .trim_matches('"');
+    let delim = format!("--{boundary}").into_bytes();
+
+    let mut pos = find_subslice(body, &delim)?;
+    while pos + delim.len() <= body.len() {
+        pos += delim.len();
+        if body[pos..].starts_with(b"--") {
+            break;
+        }
+        if body[pos..].starts_with(b"\r\n") {
+            pos += 2;
+        }
+        let header_end = find_subslice(&body[pos..], b"\r\n\r\n")?;
+        let header_str = std::str::from_utf8(&body[pos..pos + header_end]).ok()?;
+        let data_start = pos + header_end + 4;
+        let next_delim = find_subslice(&body[data_start..], &delim)?;
+        let mut data_end = data_start + next_delim;
+        if data_end >= 2 && &body[data_end - 2..data_end] == b"\r\n" {
+            data_end -= 2;
+        }
+        if header_str.contains("filename=") || header_str.contains("name=\"file\"") {
+            let filename = header_str
+                .split("filename=\"")
+                .nth(1)
+                .and_then(|s| s.split('"').next())
+                .unwrap_or("upload.bin")
+                .to_string();
+            return Some((filename, body[data_start..data_end].to_vec()));
+        }
+        pos = data_start + next_delim;
+    }
+    None
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).position(|w| w == needle)
 }
 
 fn handle_connection<F>(mut stream: TcpStream, handler: &F) -> std::io::Result<()>
@@ -134,8 +203,7 @@ where
         return Ok(());
     }
     let method = parts[0].to_ascii_uppercase();
-    let raw_target = parts[1];
-    let (path, query) = split_target(raw_target);
+    let (path, query) = split_target(parts[1]);
 
     let mut headers = BTreeMap::new();
     loop {
@@ -157,15 +225,40 @@ where
         .map(|s| parse_cookies(s))
         .unwrap_or_default();
 
-    let content_len = headers
-        .get("content-length")
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(0)
-        .min(8 * 1024 * 1024);
+    let is_chunked = headers
+        .get("transfer-encoding")
+        .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
 
-    let mut body = vec![0u8; content_len];
-    if content_len > 0 {
-        reader.read_exact(&mut body)?;
+    let mut body = Vec::new();
+    if is_chunked {
+        loop {
+            let mut size_line = String::new();
+            if reader.read_line(&mut size_line)? == 0 {
+                break;
+            }
+            let hex = size_line.trim().split(';').next().unwrap_or("0");
+            let chunk_size = usize::from_str_radix(hex, 16).unwrap_or(0);
+            if chunk_size == 0 {
+                let mut trailer = String::new();
+                let _ = reader.read_line(&mut trailer);
+                break;
+            }
+            let mut chunk = vec![0u8; chunk_size];
+            reader.read_exact(&mut chunk)?;
+            body.extend_from_slice(&chunk);
+            let mut crlf = [0u8; 2];
+            let _ = reader.read_exact(&mut crlf);
+        }
+    } else {
+        let content_len = headers
+            .get("content-length")
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(0)
+            .min(8 * 1024 * 1024);
+        if content_len > 0 {
+            body.resize(content_len, 0);
+            reader.read_exact(&mut body)?;
+        }
     }
 
     let req = Request {
@@ -193,7 +286,7 @@ fn write_response(stream: &mut TcpStream, req_method: &str, resp: &Response) -> 
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
-    if req_method != "HEAD" {
+    if req_method != "HEAD" && resp.status != 204 {
         stream.write_all(&resp.body)?;
     }
     stream.flush()
@@ -261,6 +354,7 @@ fn status_reason(status: u16) -> &'static str {
         405 => "Method Not Allowed",
         409 => "Conflict",
         413 => "Payload Too Large",
+        415 => "Unsupported Media Type",
         422 => "Unprocessable Entity",
         429 => "Too Many Requests",
         _ => "Internal Server Error",

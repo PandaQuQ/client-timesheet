@@ -1,7 +1,8 @@
 //! Shared application state wrapping `LedgerStore`, sessions, audit logging, and CLI operations.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::fs;
+use std::sync::{Mutex, MutexGuard};
 
 use ledger_store::{LedgerStore, Row, Value};
 
@@ -11,8 +12,8 @@ use crate::crypto::{
     sha256_hex,
 };
 use crate::error::ApiError;
-use crate::http::Request;
-use crate::json::JsonValue;
+use crate::http::{Request, Response};
+use crate::json::{parse_json, JsonValue};
 use crate::schema::register_all_tables;
 use crate::time::{format_iso, now_iso, now_unix_secs};
 
@@ -30,16 +31,106 @@ pub struct AuthedSession {
 pub struct AppState {
     pub config: AppConfig,
     pub store: Mutex<LedgerStore>,
+    wal_len: Mutex<u64>,
 }
 
 impl AppState {
     pub fn open(config: AppConfig) -> Result<Self, String> {
         let mut store = LedgerStore::open(&config.data_dir).map_err(|e| e.to_string())?;
         register_all_tables(&mut store).map_err(|e| e.to_string())?;
+        let wal_len = Self::disk_wal_len(&config.data_dir);
         Ok(Self {
             config,
             store: Mutex::new(store),
+            wal_len: Mutex::new(wal_len),
         })
+    }
+
+
+    fn disk_wal_len(data_dir: &std::path::Path) -> u64 {
+        fs::metadata(data_dir.join("ledger.wal"))
+            .map(|m| m.len())
+            .unwrap_or(0)
+    }
+
+    pub fn lock_store(&self) -> MutexGuard<'_, LedgerStore> {
+        let mut guard = self.store.lock().unwrap();
+        let disk = Self::disk_wal_len(&self.config.data_dir);
+        let mut cached = self.wal_len.lock().unwrap();
+        if disk != *cached {
+            if let Ok(mut reopened) = LedgerStore::open(&self.config.data_dir) {
+                if register_all_tables(&mut reopened).is_ok() {
+                    *guard = reopened;
+                    *cached = disk;
+                }
+            }
+        }
+        guard
+    }
+
+    pub fn sync_wal_len(&self) {
+        *self.wal_len.lock().unwrap() = Self::disk_wal_len(&self.config.data_dir);
+    }
+
+    pub fn require_admin(&self, req: &Request) -> Result<AuthedSession, ApiError> {
+        let authed = self.require_session(req, &["active"])?;
+        if row_str(&authed.user, "role") != "admin" {
+            return Err(ApiError::new("not_found"));
+        }
+        Ok(authed)
+    }
+
+    pub fn check_idempotency(
+        &self,
+        store: &LedgerStore,
+        user_id: &str,
+        endpoint: &str,
+        key: &str,
+        payload_hash: &str,
+    ) -> Result<Option<Response>, ApiError> {
+        let existing = store
+            .get_row(
+                "idempotency_keys",
+                &[
+                    Value::Text(user_id.into()),
+                    Value::Text(endpoint.into()),
+                    Value::Text(key.into()),
+                ],
+            )
+            .map_err(|_| ApiError::new("internal_error"))?;
+        let Some(row) = existing else {
+            return Ok(None);
+        };
+        if row_str(&row, "payload_hash") != payload_hash {
+            return Err(ApiError::new("idempotency_key_reuse"));
+        }
+        let status = row_i64(&row, "status").unwrap_or(200) as u16;
+        let parsed = parse_json(row_str(&row, "response_body")).unwrap_or(JsonValue::Null);
+        Ok(Some(Response::json(status, &parsed)))
+    }
+
+    pub fn save_idempotency(
+        &self,
+        store: &mut LedgerStore,
+        scope: (&str, &str, &str),
+        payload_hash: &str,
+        status: u16,
+        body: &JsonValue,
+    ) {
+        let (user_id, endpoint, key) = scope;
+        let mut row = Row::new();
+        row.insert("user_id".into(), Value::Text(user_id.into()));
+        row.insert("endpoint".into(), Value::Text(endpoint.into()));
+        row.insert("key".into(), Value::Text(key.into()));
+        row.insert("payload_hash".into(), Value::Text(payload_hash.into()));
+        row.insert("status".into(), Value::Int(i64::from(status)));
+        row.insert("response_body".into(), Value::Text(body.to_json_string()));
+        row.insert("created_at".into(), Value::Text(now_iso()));
+        let mut tx = store.begin_write();
+        if tx.put_row("idempotency_keys", row).is_ok() {
+            let _ = tx.commit();
+            self.sync_wal_len();
+        }
     }
 
     /// CLI: create a 72-hour bootstrap admin registration code and return the raw code.
@@ -60,18 +151,19 @@ impl AppState {
         row.insert("used_at".into(), Value::Null);
         row.insert("revoked_at".into(), Value::Null);
 
-        let mut store = self.store.lock().unwrap();
+        let mut store = self.lock_store();
         let mut tx = store.begin_write();
         tx.put_row("registration_codes", row)
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
+        self.sync_wal_len();
         Ok(raw_code)
     }
 
     /// CLI: clear TOTP, recovery codes, and active sessions for `email`.
     pub fn reset_mfa(&self, email: &str) -> Result<(), String> {
         let email_norm = email.trim().to_ascii_lowercase();
-        let mut store = self.store.lock().unwrap();
+        let mut store = self.lock_store();
         let users = store
             .query_index_eq("users", "users_email_live", &[Value::Text(email_norm)])
             .map_err(|e| e.to_string())?;
@@ -95,6 +187,7 @@ impl AppState {
             let _ = tx.delete_row("sessions", &[Value::Text(row_str(&s, "id_hash").into())]);
         }
         tx.commit().map_err(|e| e.to_string())?;
+        self.sync_wal_len();
         Ok(())
     }
 
@@ -121,6 +214,7 @@ impl AppState {
         tx.put_row("sessions", row)
             .map_err(|_| ApiError::new("internal_error"))?;
         tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        self.sync_wal_len();
 
         let cookie = self.format_session_cookie(&raw_token, ttl_secs);
         Ok((raw_token, id_hash, cookie))
@@ -152,7 +246,7 @@ impl AppState {
         let now = now_unix_secs();
 
         let (sess_state, user) = {
-            let store = self.store.lock().unwrap();
+            let store = self.lock_store();
             let sess = store
                 .get_row("sessions", &[Value::Text(id_hash.clone())])
                 .map_err(|_| ApiError::new("internal_error"))?
@@ -222,6 +316,7 @@ impl AppState {
         let mut tx = store.begin_write();
         if tx.put_row("audit_log", row).is_ok() {
             let _ = tx.commit();
+            self.sync_wal_len();
         }
     }
 }

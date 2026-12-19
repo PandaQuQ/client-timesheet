@@ -1,0 +1,478 @@
+//! Admin routes: registration codes, user management, audit log, and settings.
+
+use ledger_store::{Row, Value};
+
+use crate::crypto::{generate_human_code, new_id, normalize_code, sha256_hex};
+use crate::error::ApiError;
+use crate::http::{Request, Response};
+use crate::json::{parse_json, JsonValue};
+use crate::state::{row_str, AppState};
+use crate::time::{format_iso, now_iso, now_unix_secs};
+
+pub fn post_registration_code(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let authed = state.require_admin(req)?;
+    let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
+    let json = if body_str.trim().is_empty() {
+        JsonValue::obj(vec![])
+    } else {
+        parse_json(body_str).map_err(|_| ApiError::validation("body"))?
+    };
+
+    let role = json
+        .get("role")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("employee");
+    if !matches!(role, "admin" | "employee") {
+        return Err(ApiError::validation("role"));
+    }
+    let kind = json
+        .get("kind")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("invite");
+    let target_email = json
+        .get("targetEmail")
+        .or_else(|| json.get("email"))
+        .and_then(JsonValue::as_str)
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    let ttl_hours = json
+        .get("expiresInHours")
+        .and_then(JsonValue::as_i64)
+        .unwrap_or(72)
+        .clamp(1, 720);
+
+    let id = new_id();
+    let raw_code = generate_human_code();
+    let code_hash = sha256_hex(normalize_code(&raw_code).as_bytes());
+    let now = now_unix_secs();
+    let created_at = format_iso(now);
+    let expires_at = format_iso(now + ttl_hours * 3600);
+
+    let mut row = Row::new();
+    row.insert("id".into(), Value::Text(id.clone()));
+    row.insert("code_hash".into(), Value::Text(code_hash));
+    row.insert("kind".into(), Value::Text(kind.into()));
+    row.insert("role".into(), Value::Text(role.into()));
+    row.insert(
+        "target_email".into(),
+        target_email
+            .clone()
+            .map(Value::Text)
+            .unwrap_or(Value::Null),
+    );
+    row.insert("target_user_id".into(), Value::Null);
+    row.insert("created_at".into(), Value::Text(created_at.clone()));
+    row.insert("expires_at".into(), Value::Text(expires_at.clone()));
+    row.insert("used_at".into(), Value::Null);
+    row.insert("revoked_at".into(), Value::Null);
+
+    let mut store = state.lock_store();
+    {
+        let mut tx = store.begin_write();
+        tx.put_row("registration_codes", row)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+    state.append_audit(
+        &mut store,
+        Some(row_str(&authed.user, "id")),
+        "regcode.created",
+        "registration_code",
+        &id,
+        JsonValue::obj(vec![("role", JsonValue::from(role))]),
+    );
+
+    Ok(Response::json(
+        201,
+        &JsonValue::obj(vec![
+            ("id", JsonValue::from(id)),
+            ("code", JsonValue::from(raw_code)),
+            ("kind", JsonValue::from(kind)),
+            ("role", JsonValue::from(role)),
+            (
+                "targetEmail",
+                target_email.map(JsonValue::from).unwrap_or(JsonValue::Null),
+            ),
+            ("createdAt", JsonValue::from(created_at)),
+            ("expiresAt", JsonValue::from(expires_at)),
+        ]),
+    ))
+}
+
+pub fn get_registration_codes(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let _authed = state.require_admin(req)?;
+    let store = state.lock_store();
+    let rows = store
+        .scan_rows("registration_codes")
+        .map_err(|_| ApiError::new("internal_error"))?;
+    let now = now_iso();
+
+    let mut items = Vec::with_capacity(rows.len());
+    for row in rows {
+        let used_at = row_str(&row, "used_at");
+        let revoked_at = row_str(&row, "revoked_at");
+        let expires_at = row_str(&row, "expires_at");
+        let status = if !used_at.is_empty() {
+            "used"
+        } else if !revoked_at.is_empty() {
+            "revoked"
+        } else if expires_at <= now.as_str() {
+            "expired"
+        } else {
+            "active"
+        };
+
+        let target_uid = row_str(&row, "target_user_id");
+        let (used_by_status, used_by_name) = if !target_uid.is_empty() {
+            match store.get_row("users", &[Value::Text(target_uid.into())]) {
+                Ok(Some(u)) => (
+                    JsonValue::from(row_str(&u, "status")),
+                    JsonValue::from(row_str(&u, "display_name")),
+                ),
+                _ => (JsonValue::Null, JsonValue::Null),
+            }
+        } else {
+            (JsonValue::Null, JsonValue::Null)
+        };
+
+        let target_email = row_str(&row, "target_email");
+        items.push(JsonValue::obj(vec![
+            ("id", JsonValue::from(row_str(&row, "id"))),
+            ("kind", JsonValue::from(row_str(&row, "kind"))),
+            ("role", JsonValue::from(row_str(&row, "role"))),
+            ("status", JsonValue::from(status)),
+            (
+                "targetEmail",
+                if target_email.is_empty() {
+                    JsonValue::Null
+                } else {
+                    JsonValue::from(target_email)
+                },
+            ),
+            ("createdAt", JsonValue::from(row_str(&row, "created_at"))),
+            ("expiresAt", JsonValue::from(expires_at)),
+            (
+                "usedAt",
+                if used_at.is_empty() {
+                    JsonValue::Null
+                } else {
+                    JsonValue::from(used_at)
+                },
+            ),
+            (
+                "revokedAt",
+                if revoked_at.is_empty() {
+                    JsonValue::Null
+                } else {
+                    JsonValue::from(revoked_at)
+                },
+            ),
+            ("usedByStatus", used_by_status),
+            ("usedByDisplayName", used_by_name),
+        ]));
+    }
+
+    Ok(Response::json(
+        200,
+        &JsonValue::obj(vec![("items", JsonValue::Array(items))]),
+    ))
+}
+
+pub fn post_revoke_registration_code(
+    state: &AppState,
+    req: &Request,
+    id: &str,
+) -> Result<Response, ApiError> {
+    let authed = state.require_admin(req)?;
+    let mut store = state.lock_store();
+    let mut row = store
+        .get_row("registration_codes", &[Value::Text(id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("not_found"))?;
+
+    if row_str(&row, "revoked_at").is_empty() && row_str(&row, "used_at").is_empty() {
+        row.insert("revoked_at".into(), Value::Text(now_iso()));
+        let mut tx = store.begin_write();
+        tx.put_row("registration_codes", row)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+        state.append_audit(
+            &mut store,
+            Some(row_str(&authed.user, "id")),
+            "regcode.revoked",
+            "registration_code",
+            id,
+            JsonValue::obj(vec![]),
+        );
+    }
+
+    Ok(Response::no_content())
+}
+
+pub fn delete_registration_code(
+    state: &AppState,
+    req: &Request,
+    id: &str,
+) -> Result<Response, ApiError> {
+    let authed = state.require_admin(req)?;
+    let mut store = state.lock_store();
+    let row = store
+        .get_row("registration_codes", &[Value::Text(id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("not_found"))?;
+
+    let used_at = row_str(&row, "used_at");
+    let revoked_at = row_str(&row, "revoked_at");
+    let expires_at = row_str(&row, "expires_at");
+    let now = now_iso();
+    let is_expired = expires_at <= now.as_str();
+    let is_revoked = !revoked_at.is_empty();
+
+    if !used_at.is_empty() || (!is_expired && !is_revoked) {
+        return Err(ApiError::new("code_not_deletable"));
+    }
+
+    {
+        let mut tx = store.begin_write();
+        tx.delete_row("registration_codes", &[Value::Text(id.into())])
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+    state.append_audit(
+        &mut store,
+        Some(row_str(&authed.user, "id")),
+        "regcode.deleted",
+        "registration_code",
+        id,
+        JsonValue::obj(vec![]),
+    );
+    Ok(Response::no_content())
+}
+
+pub fn get_users(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let _authed = state.require_admin(req)?;
+    let filter_status = req.query.get("status").map(String::as_str);
+    let store = state.lock_store();
+    let rows = store
+        .scan_rows("users")
+        .map_err(|_| ApiError::new("internal_error"))?;
+
+    let mut users = Vec::new();
+    for u in rows {
+        let status = row_str(&u, "status");
+        match filter_status {
+            Some("deleted") => {
+                if status != "deleted" {
+                    continue;
+                }
+            }
+            Some("all") => {}
+            Some(exact) => {
+                if status != exact {
+                    continue;
+                }
+            }
+            None => {
+                if status == "deleted" {
+                    continue;
+                }
+            }
+        }
+        users.push(JsonValue::obj(vec![
+            ("id", JsonValue::from(row_str(&u, "id"))),
+            ("email", JsonValue::from(row_str(&u, "email"))),
+            ("displayName", JsonValue::from(row_str(&u, "display_name"))),
+            ("role", JsonValue::from(row_str(&u, "role"))),
+            ("status", JsonValue::from(status)),
+            ("timezone", JsonValue::from(row_str(&u, "timezone"))),
+            ("createdAt", JsonValue::from(row_str(&u, "created_at"))),
+        ]));
+    }
+
+    Ok(Response::json(
+        200,
+        &JsonValue::obj(vec![("items", JsonValue::Array(users))]),
+    ))
+}
+
+pub fn patch_user(state: &AppState, req: &Request, id: &str) -> Result<Response, ApiError> {
+    let authed = state.require_admin(req)?;
+    let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
+    let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
+
+    let mut store = state.lock_store();
+    let mut user = store
+        .get_row("users", &[Value::Text(id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("not_found"))?;
+
+    if row_str(&user, "status") == "deleted" {
+        return Err(ApiError::new("user_deleted"));
+    }
+
+    if let Some(status) = json.get("status").and_then(JsonValue::as_str) {
+        if !matches!(status, "active" | "disabled") {
+            return Err(ApiError::validation("status"));
+        }
+        user.insert("status".into(), Value::Text(status.into()));
+    }
+    if let Some(name) = json.get("displayName").and_then(JsonValue::as_str) {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || trimmed.len() > 200 {
+            return Err(ApiError::validation("displayName"));
+        }
+        user.insert("display_name".into(), Value::Text(trimmed.into()));
+    }
+    user.insert("updated_at".into(), Value::Text(now_iso()));
+
+    let updated = user.clone();
+    {
+        let mut tx = store.begin_write();
+        tx.put_row("users", user)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+    state.append_audit(
+        &mut store,
+        Some(row_str(&authed.user, "id")),
+        "user.updated",
+        "user",
+        id,
+        JsonValue::obj(vec![("status", JsonValue::from(row_str(&updated, "status")))]),
+    );
+
+    Ok(Response::json(
+        200,
+        &JsonValue::obj(vec![(
+            "user",
+            JsonValue::obj(vec![
+                ("id", JsonValue::from(row_str(&updated, "id"))),
+                ("email", JsonValue::from(row_str(&updated, "email"))),
+                (
+                    "displayName",
+                    JsonValue::from(row_str(&updated, "display_name")),
+                ),
+                ("role", JsonValue::from(row_str(&updated, "role"))),
+                ("status", JsonValue::from(row_str(&updated, "status"))),
+            ]),
+        )]),
+    ))
+}
+
+pub fn delete_user(state: &AppState, req: &Request, id: &str) -> Result<Response, ApiError> {
+    let authed = state.require_admin(req)?;
+    if row_str(&authed.user, "id") == id {
+        return Err(ApiError::new("cannot_delete_self"));
+    }
+
+    let mut store = state.lock_store();
+    let mut user = store
+        .get_row("users", &[Value::Text(id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("not_found"))?;
+
+    if row_str(&user, "status") == "deleted" {
+        return Err(ApiError::new("user_deleted"));
+    }
+
+    user.insert("status".into(), Value::Text("deleted".into()));
+    user.insert("updated_at".into(), Value::Text(now_iso()));
+
+    let sessions = store
+        .query_index_eq("sessions", "sessions_user_idx", &[Value::Text(id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?;
+
+    {
+        let mut tx = store.begin_write();
+        tx.put_row("users", user)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        for s in sessions {
+            let _ = tx.delete_row("sessions", &[Value::Text(row_str(&s, "id_hash").into())]);
+        }
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+
+    state.append_audit(
+        &mut store,
+        Some(row_str(&authed.user, "id")),
+        "user.deleted",
+        "user",
+        id,
+        JsonValue::obj(vec![]),
+    );
+    Ok(Response::no_content())
+}
+
+pub fn get_audit_log(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let _authed = state.require_admin(req)?;
+    let limit = req
+        .query
+        .get("limit")
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(50)
+        .clamp(1, 500);
+
+    let store = state.lock_store();
+    let mut rows = store
+        .scan_rows("audit_log")
+        .map_err(|_| ApiError::new("internal_error"))?;
+    rows.sort_by(|a, b| row_str(b, "created_at").cmp(row_str(a, "created_at")));
+    rows.truncate(limit);
+
+    let items: Vec<JsonValue> = rows
+        .into_iter()
+        .map(|r| {
+            let actor = row_str(&r, "actor_user_id");
+            JsonValue::obj(vec![
+                ("id", JsonValue::from(row_str(&r, "id"))),
+                (
+                    "actorUserId",
+                    if actor.is_empty() {
+                        JsonValue::Null
+                    } else {
+                        JsonValue::from(actor)
+                    },
+                ),
+                ("action", JsonValue::from(row_str(&r, "action"))),
+                ("targetKind", JsonValue::from(row_str(&r, "target_kind"))),
+                ("targetId", JsonValue::from(row_str(&r, "target_id"))),
+                ("createdAt", JsonValue::from(row_str(&r, "created_at"))),
+            ])
+        })
+        .collect();
+
+    Ok(Response::json(
+        200,
+        &JsonValue::obj(vec![("items", JsonValue::Array(items))]),
+    ))
+}
+
+pub fn get_admin_settings(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let _authed = state.require_admin(req)?;
+    let store = state.lock_store();
+    let rows = store
+        .scan_rows("app_settings")
+        .map_err(|_| ApiError::new("internal_error"))?;
+
+    let mut pairs = Vec::with_capacity(rows.len());
+    for r in rows {
+        pairs.push((
+            row_str(&r, "key").to_string(),
+            JsonValue::from(row_str(&r, "value")),
+        ));
+    }
+    let mut map = std::collections::BTreeMap::new();
+    for (k, v) in pairs {
+        map.insert(k, v);
+    }
+
+    Ok(Response::json(
+        200,
+        &JsonValue::obj(vec![("settings", JsonValue::Object(map))]),
+    ))
+}

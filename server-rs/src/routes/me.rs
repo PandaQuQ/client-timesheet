@@ -26,7 +26,7 @@ pub fn get_config(state: &AppState) -> Response {
 
 pub fn get_me(state: &AppState, req: &Request) -> Result<Response, ApiError> {
     let authed = state.require_session(req, &["active"])?;
-    let store = state.store.lock().unwrap();
+    let store = state.lock_store();
     let uid = row_str(&authed.user, "id");
     let (enrolled, methods) = user_mfa_methods(&store, uid);
     let required = row_i64(&authed.user, "mfa_required").unwrap_or(0) == 1;
@@ -123,7 +123,7 @@ pub fn patch_me_preferences(state: &AppState, req: &Request) -> Result<Response,
     }
 
     if timeout_changed || locale_changed {
-        let mut store = state.store.lock().unwrap();
+        let mut store = state.lock_store();
         let uid = row_str(&next_user, "id").to_string();
         next_user.insert("updated_at".into(), Value::Text(now_iso()));
         let sessions = if timeout_changed {
@@ -149,6 +149,7 @@ pub fn patch_me_preferences(state: &AppState, req: &Request) -> Result<Response,
             }
         }
         tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
 
         if timeout_changed {
             state.append_audit(

@@ -72,9 +72,9 @@ impl AppConfig {
 
     pub fn session_cookie_name(&self) -> &'static str {
         if self.production {
-            "__Host-ts_session"
+            "__Host-sid"
         } else {
-            "ts_session"
+            "sid"
         }
     }
 }
