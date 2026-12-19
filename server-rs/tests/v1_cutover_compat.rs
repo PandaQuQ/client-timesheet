@@ -763,3 +763,91 @@ conn.close()
         tx.commit().unwrap();
     }
 }
+
+#[test]
+fn sqlite_export_works_read_only_on_migrated_v2_ledger_without_meta_table() {
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin = env!("CARGO_BIN_EXE_timesheet-server");
+    let dir = unique_dir("ct-sqlite-export-ro");
+    let v1_db = dir.join("v1.sqlite");
+    let ledger_dir = dir.join("ledger");
+    let exported_db = dir.join("exported.sqlite");
+
+    create_real_v1_sqlite(&v1_db);
+
+    // 1. Migrate v1 SQLite -> v2 ledger (rebuilt without _ledger_sqlite_meta)
+    let imp = Command::new(bin)
+        .arg("sqlite-import")
+        .arg(&v1_db)
+        .arg(&ledger_dir)
+        .output()
+        .unwrap();
+    assert!(
+        imp.status.success(),
+        "sqlite-import failed: {}",
+        String::from_utf8_lossy(&imp.stderr)
+    );
+
+    // 2. Lock down ledger_dir and its files as read-only (simulates Docker `:ro` bind mount)
+    #[cfg(unix)]
+    {
+        for entry in fs::read_dir(&ledger_dir).unwrap() {
+            let p = entry.unwrap().path();
+            if p.is_file() {
+                fs::set_permissions(&p, fs::Permissions::from_mode(0o444)).unwrap();
+            }
+        }
+        fs::set_permissions(&ledger_dir, fs::Permissions::from_mode(0o555)).unwrap();
+    }
+
+    // 3. Run CLI sqlite-export against the read-only migrated ledger
+    let exp = Command::new(bin)
+        .arg("sqlite-export")
+        .arg(&ledger_dir)
+        .arg(&exported_db)
+        .output()
+        .unwrap();
+
+    // Restore permissions before assertions/cleanup
+    #[cfg(unix)]
+    {
+        let _ = fs::set_permissions(&ledger_dir, fs::Permissions::from_mode(0o755));
+        if let Ok(rd) = fs::read_dir(&ledger_dir) {
+            for entry in rd.flatten() {
+                let _ = fs::set_permissions(entry.path(), fs::Permissions::from_mode(0o644));
+            }
+        }
+    }
+
+    assert!(
+        exp.status.success(),
+        "sqlite-export on read-only migrated ledger failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&exp.stdout),
+        String::from_utf8_lossy(&exp.stderr)
+    );
+    assert!(exported_db.is_file(), "exported sqlite file must exist");
+
+    // 4. Verify exported SQLite contains real migrated tables & rows
+    let check = Command::new("python3")
+        .arg("-c")
+        .arg(
+            "import sqlite3, sys\n\
+             conn = sqlite3.connect(sys.argv[1])\n\
+             tables = {r[0] for r in conn.execute(\"SELECT name FROM sqlite_master WHERE type='table'\")}\n\
+             assert 'users' in tables and 'time_entries' in tables and 'share_pages' in tables and 'positions' in tables, tables\n\
+             assert conn.execute('SELECT COUNT(*) FROM users').fetchone()[0] == 3\n\
+             assert conn.execute('SELECT COUNT(*) FROM positions').fetchone()[0] == 3\n\
+             assert conn.execute('SELECT COUNT(*) FROM time_entries').fetchone()[0] >= 2\n\
+             print('sqlite_export_verified_ok')\n",
+        )
+        .arg(&exported_db)
+        .output()
+        .unwrap();
+    assert!(
+        check.status.success(),
+        "exported sqlite verification failed: {}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+}
