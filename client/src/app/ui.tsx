@@ -8,7 +8,7 @@ import { prefersReducedMotion } from "./motion";
 
 export { Notice, FieldMessage } from "../auth/ui";
 
-export type Tone = "" | "warn" | "ok" | "bad" | "mute";
+export type Tone = "" | "warn" | "ok" | "bad" | "mute" | "deleted";
 
 /** 12a / 24a record tag, driven ONLY by latestChangeRequest (wireframe SPEC 9.2). Open entries get no tag. */
 export function entryTag(lcr: LatestChangeRequest | null): { text: string; tone: Tone } {

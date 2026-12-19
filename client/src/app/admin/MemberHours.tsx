@@ -51,7 +51,7 @@ export function MemberHours({ userId }: { userId: string }) {
     const pid = projectFilter || undefined;
     try {
       const [users, list, projRes] = await Promise.all([
-        env.admin.users(),
+        env.admin.users("all"),
         env.admin.entries(userId, from, to, undefined, pid),
         env.admin.projects().catch(() => ({ projects: [] as Project[] })),
       ]);
@@ -126,6 +126,7 @@ export function MemberHours({ userId }: { userId: string }) {
 
   const name = data?.user?.displayName ?? "";
   const off = data?.user?.status === "disabled";
+  const deleted = data?.user?.status === "deleted";
   const openEntry = off && data ? data.entries.find((e) => e.status === "open") : undefined;
   return (
     <main className="shell mid">
@@ -134,6 +135,7 @@ export function MemberHours({ userId }: { userId: string }) {
         <h1 className="title-tags">
           {memberHoursTitle(name)}
           {off && <Tag tone="warn">{M3_COPY.disabledTag}</Tag>}
+          {deleted && <Tag tone="deleted">{M3_COPY.deletedTag}</Tag>}
         </h1>
         <p className="lede">{ADMIN_COPY.hoursLede}</p>
       </div>
