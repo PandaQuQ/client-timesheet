@@ -156,13 +156,14 @@ export function ReimbursementNew() {
       receipt.set({ id: up.id, name: file.name, size: up.sizeBytes });
     } catch (e) {
       if (isRedirecting(e)) return;
-      const errText =
+      // Translate when drawn, so the message follows a later language change.
+      const receiptError: LiveText =
         e instanceof ApiError && e.is("file_too_large")
-          ? APP_COPY.fileTooLarge
+          ? () => APP_COPY.fileTooLarge
           : e instanceof ApiError && e.is("unsupported_file_type")
-            ? APP_COPY.unsupportedFileType
-            : pageErrorText(e);
-      errors.update((x) => ({ ...x, receipt: () => errText ?? APP_COPY.generic }));
+            ? () => APP_COPY.unsupportedFileType
+            : () => pageErrorText(e) ?? APP_COPY.generic;
+      errors.update((x) => ({ ...x, receipt: receiptError }));
     } finally {
       uploading.set(false);
     }

@@ -4,7 +4,7 @@ import { useLocale } from "../locale";
 
 const UNDO_LABEL: Record<ResolvedLocale, string> = { "zh-CN": "撤销", "zh-HK": "撤銷", "en-GB": "Undo", hi: "पूर्ववत करें" };
 
-export type ToastState = { id: number; text: string; onUndo?: () => void };
+export type ToastState = { id: number; text: string | (() => string); onUndo?: () => void };
 
 /** Bottom toast with 撤销 (SPEC §3c.3). Stays 5 s. */
 export function Toast({ toast, onClose }: { toast: ToastState | null | ReadonlySignal<ToastState | null>; onClose: () => void }) {

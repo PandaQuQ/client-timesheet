@@ -28,7 +28,7 @@ export function MemberHours({ userId }: { userId: string }) {
   const initialRange = rangeOf("week", serverToday(env));
   const applied = signal<DateRange>(initialRange);
   const draft = signal<DateRange>(initialRange);
-  const hint = signal<string | null>(null);
+  const hint = signal<LiveText | null>(null);
   const nextCursor = signal<string | null>(null);
   const moreBusy = signal(false);
   const moreError = signal<LiveText | null>(null);
@@ -90,7 +90,7 @@ export function MemberHours({ userId }: { userId: string }) {
 
   const applyCustom = (r: DateRange) => {
     const problem = validateRange(r.from, r.to);
-    hint.set(problem);
+    hint.set(problem ? () => validateRange(r.from, r.to) ?? "" : null);
     if (!problem) {
       const cur = applied.peek();
       if (cur.from !== r.from || cur.to !== r.to) applied.set(r);
@@ -181,7 +181,7 @@ export function MemberHours({ userId }: { userId: string }) {
         CustomRangeFields({
           from: () => draft().from,
           to: () => draft().to,
-          hint,
+          hint: () => hint()?.() ?? null,
           onFrom: (v) => changeDraft({ from: v }),
           onTo: (v) => changeDraft({ to: v }),
           onApply: () => applyCustom(draft.peek()),

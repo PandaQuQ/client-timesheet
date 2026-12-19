@@ -217,7 +217,7 @@ export function ClockPage() {
     } catch (e) {
       if (isRedirecting(e)) return;
       if (e instanceof ApiError && e.is("entry_too_short")) {
-        toast.set({ id: Date.now(), text: APP_COPY.tooShort });
+        toast.set({ id: Date.now(), text: () => APP_COPY.tooShort });
       } else if (e instanceof ApiError && e.is("too_many_attempts")) {
         countdown.start(e.retryAfterSeconds);
       } else {

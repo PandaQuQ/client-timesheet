@@ -51,7 +51,7 @@ export function RecordsPage() {
   const range = signal<HistoryRange>("all");
   const applied = signal<DateRange | null>(null);
   const draft = signal<DateRange>(presetRange("month", serverToday(env))!);
-  const hint = signal<string | null>(null);
+  const hint = signal<LiveText | null>(null);
   const nextCursor = signal<string | null>(null);
   const moreBusy = signal(false);
   const moreError = signal<LiveText | null>(null);
@@ -114,7 +114,7 @@ export function RecordsPage() {
 
   const applyCustom = (r: DateRange) => {
     const problem = validateRange(r.from, r.to);
-    hint.set(problem);
+    hint.set(problem ? () => validateRange(r.from, r.to) ?? "" : null);
     if (!problem) {
       const cur = applied.peek();
       if (!cur || cur.from !== r.from || cur.to !== r.to) applied.set(r);
@@ -211,7 +211,7 @@ export function RecordsPage() {
         CustomRangeFields({
           from: () => draft().from,
           to: () => draft().to,
-          hint,
+          hint: () => hint()?.() ?? null,
           onFrom: (v) => changeDraft({ from: v }),
           onTo: (v) => changeDraft({ to: v }),
           onApply: () => applyCustom(draft.peek()),

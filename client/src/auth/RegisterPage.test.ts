@@ -530,3 +530,41 @@ test("follow-up: when /api/me fails after registering, the first-clock card show
   assert.ok(btn("上班打卡"));
 });
 
+
+test("03d: the recovery-codes copy status (copied, copy failed) follows a later language switch", async () => {
+  const { LOCAL_LOCALE_KEY } = await import("../locale");
+  const { AUTH_COPY_BY_LOCALE: A } = await import("./copy");
+  const statusText = () => document.querySelector(".status-line")?.textContent;
+  try {
+    const t = await toAdminEnroll({}, [
+      ok({ challenge: "abc", user: { id: "dQ" } }),
+      ok({ id: "cred-row-1", createdAt: "2026-12-13T09:12:00Z", recoveryCodes: CODES }),
+    ]);
+    fireEvent.click(btn("添加通行密钥"));
+    await screen.findByRole("heading", { name: "保存恢复码" });
+    fireEvent.click(btn("复制全部"));
+    await waitFor(() => assert.equal(statusText(), A["zh-CN"].copied));
+    await pickAuthLanguage("English");
+    await waitFor(() => assert.equal(statusText(), A["en-GB"].copied));
+
+    t.env.copyText = async () => {
+      throw new Error("denied");
+    };
+    fireEvent.click(btn(A["en-GB"].copyAllBtn));
+    await waitFor(() => assert.equal(statusText(), A["en-GB"].copyFailed));
+    await pickAuthLanguage("繁體中文");
+    await waitFor(() => assert.equal(statusText(), A["zh-HK"].copyFailed));
+    assert.equal(screen.queryByText(A["en-GB"].copyFailed), null);
+  } finally {
+    window.localStorage.removeItem(LOCAL_LOCALE_KEY);
+  }
+});
+
+async function pickAuthLanguage(option: string) {
+  fireEvent.click(document.querySelector(".langbtn")!);
+  const item = Array.from(document.querySelectorAll('[role="menuitemradio"], [role="menuitem"]')).find((el) =>
+    (el.textContent ?? "").includes(option),
+  );
+  assert.ok(item, "language option " + option);
+  fireEvent.click(item!);
+}
