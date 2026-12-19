@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { MANUAL_ENTRY_LOOKBACK_DAYS, MANUAL_ENTRY_MAX_MINUTES, type TimeEntry } from "@shared/contract";
+import { MANUAL_ENTRY_LOOKBACK_DAYS, MANUAL_ENTRY_MAX_MINUTES, type MyProjectsResponse, type TimeEntry } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
 import { APP_COPY } from "./copy";
@@ -26,11 +26,15 @@ function parseDateTime(date: string, time: string, tz: string): number {
 export function ManualEntrySheet({
   initialMode,
   openEntry,
+  projects = [],
+  selectedProjectId = null,
   onClose,
   onSaved,
 }: {
   initialMode: EntrySheetMode;
   openEntry: TimeEntry | null;
+  projects?: MyProjectsResponse["projects"];
+  selectedProjectId?: string | null;
   onClose(): void;
   onSaved(): void;
 }) {
@@ -44,6 +48,7 @@ export function ManualEntrySheet({
   const defaultStartTime = hm(defaultStartMs, tz);
 
   const [mode, setMode] = useState<EntrySheetMode>(initialMode);
+  const [projectId, setProjectId] = useState<string>(() => selectedProjectId ?? projects[0]?.id ?? "");
   const [startDate, setStartDate] = useState(defaultStartDate);
   const [startTime, setStartTime] = useState(defaultStartTime);
   const [endDate, setEndDate] = useState(defaultDate);
@@ -118,15 +123,25 @@ export function ManualEntrySheet({
       const photoPart = readyPhotoIds.length > 0 ? { photoIds: readyPhotoIds } : {};
       const notePart = trimmedNote ? { note: trimmedNote } : {};
       if (mode === "manual") {
+        if (!projectId) {
+          setNotice(APP_COPY.noAssignedProjects);
+          return;
+        }
         await env.clock.manualEntry({
           startedAt: toIsoMinute(startMs),
           endedAt: toIsoMinute(endMs),
+          projectId,
           ...notePart,
           ...photoPart,
         });
       } else if (isCustomClockIn) {
+        if (!projectId) {
+          setNotice(APP_COPY.noAssignedProjects);
+          return;
+        }
         await env.clock.clockIn({
           at: toIsoMinute(startMs),
+          projectId,
           ...notePart,
           ...photoPart,
         });
@@ -270,6 +285,45 @@ export function ManualEntrySheet({
 
           <p className="hint">{APP_COPY.manualRuleHint}</p>
 
+          {isCustomClockOut ? (
+            <div className="fld">
+              <span className="lab">{APP_COPY.projectRowLabel}</span>
+              <div className="proj-badges">
+                <span className={openEntry.projectName ? "ptag" : "ptag none"}>
+                  {openEntry.projectName ?? APP_COPY.noProjectRecord}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="fld">
+              <span className="lab" id="m-proj-lab">{APP_COPY.projectRowLabel}</span>
+              {projects.length === 0 ? (
+                <p className="hint">{APP_COPY.noAssignedProjects}</p>
+              ) : projects.length === 1 ? (
+                <div className="proj-badges">
+                  <span className="ptag">{projects[0].name}</span>
+                </div>
+              ) : (
+                <div className="fchips" role="group" aria-labelledby="m-proj-lab">
+                  {projects.map((p) => {
+                    const on = p.id === projectId;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={on ? "fchip on" : "fchip"}
+                        aria-pressed={on}
+                        onClick={() => setProjectId(p.id)}
+                      >
+                        {p.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="fld">
             <label htmlFor="m-note">备注（可选）</label>
             <input
@@ -305,7 +359,7 @@ export function ManualEntrySheet({
           <button type="button" className="btn ghost" disabled={busy} onClick={onClose}>
             {APP_COPY.cancel}
           </button>
-          <button type="submit" className="btn" disabled={busy || uploading || countdown.locked} aria-busy={busy || undefined}>
+          <button type="submit" className="btn" disabled={busy || uploading || countdown.locked || (!isCustomClockOut && !projectId)} aria-busy={busy || undefined}>
             {APP_COPY.saveRecord}
           </button>
         </div>

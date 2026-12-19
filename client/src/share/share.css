@@ -243,3 +243,33 @@
 @media (max-width: 719px) {
   .share-thumb { width: 44px; height: 44px; }
 }
+
+/* ---------- v1.13 public share project labels ---------- */
+.share-projects { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.share-projects .sp-k { font-size: 13px; color: var(--ink-2); }
+.day-proj { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.proj-badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.ptag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 8px;
+  border: var(--u-hair) solid var(--ink);
+  border-radius: var(--u-radius);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+/* v1.13 share edit sheet: tighter rhythm so the project filter chips and hint fit without clipping. */
+.dialog.share-edit-sheet { gap: 12px; }
+.dialog.share-edit-sheet .share-form { gap: 12px; }
+.dialog.share-edit-sheet .share-form-body { gap: 10px; }
+.dialog.share-edit-sheet .share-form-body > .fld { gap: 4px; }
+@media (min-width: 720px) {
+  .dialog.share-edit-sheet { padding: 20px 28px; max-height: calc(100dvh - 24px); }
+}
+@media (max-width: 719px) {
+  .dialog.share-edit-sheet { max-height: 100dvh; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+}

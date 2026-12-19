@@ -45,6 +45,12 @@ export function pageErrorText(err: unknown): string | null {
       return APP_COPY.idempotencyRequired;
     case "idempotency_key_reuse":
       return APP_COPY.idempotencyReuse;
+    case "project_not_assigned":
+      return APP_COPY.noAssignedProjects;
+    case "project_archived":
+      return APP_COPY.projectArchivedError;
+    case "project_name_taken":
+      return APP_COPY.projectNameTaken;
     case "validation_failed":
       return APP_COPY.fieldInvalid;
     default:

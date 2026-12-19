@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CreateSharePageRequest, CreateSharePageResponse, IsoMinute, PatchSharePageRequest, SharePageItem, SharePageStatus, UserSummary } from "@shared/contract";
+import type { CreateSharePageRequest, CreateSharePageResponse, IsoMinute, PatchSharePageRequest, Project, SharePageItem, SharePageStatus, UserSummary } from "@shared/contract";
 import { ApiError } from "../../api/errors";
 import { serverNowMs, useEnv } from "../env";
 import { failedField, pageErrorText } from "../errors";
@@ -57,6 +57,7 @@ export function SharePagesPage() {
   const [items, setItems] = useState<SharePageItem[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [users, setUsers] = useState<UserSummary[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [sheet, setSheet] = useState<SheetState>(null);
@@ -66,10 +67,15 @@ export function SharePagesPage() {
   const load = useCallback(async () => {
     setError(null);
     try {
-      const [pages, us] = await Promise.all([env.admin.sharePages(filter === "all" ? undefined : filter), env.admin.users()]);
+      const [pages, us, pr] = await Promise.all([
+        env.admin.sharePages(filter === "all" ? undefined : filter),
+        env.admin.users(),
+        env.admin.projects().catch(() => ({ projects: [] as Project[] })),
+      ]);
       setItems(pages.items);
       setCursor(pages.nextCursor);
       setUsers(us.items);
+      setProjects(pr.projects);
     } catch (e) {
       const t = pageErrorText(e);
       if (t) setError(t);
@@ -192,6 +198,7 @@ export function SharePagesPage() {
                       <span>{rangeLine(mdLabel(p.from), mdLabel(p.to))}</span>
                     </span>
                     <span className="s meta">
+                      {p.projects && p.projects.length > 0 && <span>{C.projectPrefix + p.projects.map((x) => x.name).join("、")}</span>}
                       <span>{expiryText(p)}</span>
                       <span>{openedText(p)}</span>
                     </span>
@@ -242,6 +249,7 @@ export function SharePagesPage() {
       {sheet?.kind === "create" && (
         <CreateShareSheet
           users={users}
+          projects={projects}
           onClose={() => {
             setSheet(null);
             void load();
@@ -251,6 +259,7 @@ export function SharePagesPage() {
       {sheet?.kind === "edit" && (
         <EditShareSheet
           page={sheet.page}
+          projects={projects}
           onClose={() => {
             setSheet(null);
             void load();
@@ -302,8 +311,55 @@ const EXPIRY: readonly (readonly [ExpiryChoice, string])[] = [
 /** Shown link: the contract's url (built by the server from its app origin); otherwise this app's origin + /s/<token>. */
 export const shareLink = (made: CreateSharePageResponse, origin: string) => made.url || origin + "/s/" + encodeURIComponent(made.token);
 
-/** 27a-27e + v1.12: create a share page (with optional showPhotos toggle), then show the permanent link. */
-function CreateShareSheet({ users, onClose }: { users: UserSummary[]; onClose(): void }) {
+
+function ProjectMultiSelect({
+  id,
+  projects,
+  selected,
+  onToggle,
+}: {
+  id: string;
+  projects: Project[];
+  selected: string[];
+  onToggle(pid: string): void;
+}) {
+  if (projects.length === 0) return null;
+  return (
+    <div className="fld">
+      <span className="lab" id={id}>
+        {C.projectsFilterLabel}
+      </span>
+      <div className="fchips" role="group" aria-labelledby={id}>
+        {projects.map((pr) => {
+          const on = selected.includes(pr.id);
+          return (
+            <button
+              key={pr.id}
+              type="button"
+              className={on ? "fchip on" : "fchip"}
+              aria-pressed={on}
+              onClick={() => onToggle(pr.id)}
+            >
+              <span className="fchip-box" aria-hidden="true">
+                {on && <Svg d="M5 12.5l4.5 4.5L19 7.5" size={14} />}
+              </span>
+              {pr.name}
+            </button>
+          );
+        })}
+      </div>
+      <div className="hint">{C.projectsFilterHint}</div>
+    </div>
+  );
+}
+
+/** v1.13: offer active projects, plus archived ones already selected on this share page. */
+function shareFilterProjects(projects: Project[], selected: readonly string[]): Project[] {
+  return projects.filter((pr) => pr.status !== "archived" || selected.includes(pr.id));
+}
+
+/** 27a-27e + v1.12 + v1.13: create a share page (with optional showPhotos toggle and project filter), then show the permanent link. */
+function CreateShareSheet({ users, projects, onClose }: { users: UserSummary[]; projects: Project[]; onClose(): void }) {
   const env = useEnv();
   const [title, setTitle] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
@@ -311,6 +367,7 @@ function CreateShareSheet({ users, onClose }: { users: UserSummary[]; onClose():
   const [to, setTo] = useState(() => localDate(serverNowMs(env), env.tz));
   const [expiry, setExpiry] = useState<ExpiryChoice>(SHARE_DEFAULT_EXPIRY_DAYS as ExpiryChoice);
   const [showPhotos, setShowPhotos] = useState(false);
+  const [pickedProjects, setPickedProjects] = useState<string[]>([]);
   const [errs, setErrs] = useState<{ title?: string; members?: string; range?: string; expiry?: string }>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -330,7 +387,14 @@ function CreateShareSheet({ users, onClose }: { users: UserSummary[]; onClose():
     setError(null);
     setBusy(true);
     try {
-      const body: CreateSharePageRequest = { title: title.trim(), userIds: ids, from, to, showPhotos };
+      const body: CreateSharePageRequest = {
+        title: title.trim(),
+        userIds: ids,
+        from,
+        to,
+        showPhotos,
+        ...(pickedProjects.length > 0 ? { projectIds: pickedProjects } : {}),
+      };
       // 30 days is the server default: omit it. 7 and 90 days are sent as whole-minute instants.
       if (expiry === "never") body.expiresAt = null;
       else if (expiry !== SHARE_DEFAULT_EXPIRY_DAYS) body.expiresAt = expiryAfterDays(serverNowMs(env), expiry);
@@ -435,6 +499,12 @@ function CreateShareSheet({ users, onClose }: { users: UserSummary[]; onClose():
             </Check>
             <div className="hint">{C.showPhotosHint}</div>
           </div>
+          <ProjectMultiSelect
+            id="sp-proj"
+            projects={shareFilterProjects(projects, pickedProjects)}
+            selected={pickedProjects}
+            onToggle={(pid) => setPickedProjects((cur) => (cur.includes(pid) ? cur.filter((x) => x !== pid) : [...cur, pid]))}
+          />
           {error && (
             <Notice tone="bad">
               <b>{error}</b>
@@ -497,11 +567,12 @@ function ShareCopyButton({ text, variant }: { text: string; variant?: string }) 
 }
 
 /** 27f + v112-39b: edit title, expiry and showPhotos, with permanent shareUrl panel. */
-function EditShareSheet({ page, onClose }: { page: SharePageItem; onClose(): void }) {
+function EditShareSheet({ page, projects, onClose }: { page: SharePageItem; projects: Project[]; onClose(): void }) {
   const env = useEnv();
   const [title, setTitle] = useState(page.title);
   const [never, setNever] = useState(page.expiresAt === null);
   const [showPhotos, setShowPhotos] = useState(Boolean(page.showPhotos));
+  const [pickedProjects, setPickedProjects] = useState<string[]>(() => page.projectIds ?? []);
   const base = page.expiresAt ?? expiryAfterDays(serverNowMs(env), SHARE_DEFAULT_EXPIRY_DAYS);
   const [date, setDate] = useState(() => localDate(base, env.tz));
   const [time, setTime] = useState(() => hm(base, env.tz));
@@ -529,7 +600,10 @@ function EditShareSheet({ page, onClose }: { page: SharePageItem; onClose(): voi
       if (title.trim() !== page.title) body.title = title.trim();
       if (!unchangedExpiry) body.expiresAt = expiresAt;
       if (showPhotos !== Boolean(page.showPhotos)) body.showPhotos = showPhotos;
-      if (body.title !== undefined || body.expiresAt !== undefined || body.showPhotos !== undefined) {
+      const prevPids = [...(page.projectIds ?? [])].sort().join(",");
+      const nextPids = [...pickedProjects].sort().join(",");
+      if (prevPids !== nextPids) body.projectIds = pickedProjects;
+      if (body.title !== undefined || body.expiresAt !== undefined || body.showPhotos !== undefined || body.projectIds !== undefined) {
         await env.admin.patchSharePage(page.id, body);
       }
       onClose();
@@ -551,7 +625,7 @@ function EditShareSheet({ page, onClose }: { page: SharePageItem; onClose(): voi
         : validUntilLine(stampLabel(page.expiresAt, env.tz), tzTimeLabel(env.tz));
 
   return (
-    <Sheet label={C.editTitle} onClose={onClose}>
+    <Sheet label={C.editTitle} onClose={onClose} dialogClassName="share-edit-sheet">
       <div className="sheet-title">
         <h2>{C.editTitle}</h2>
       </div>
@@ -601,6 +675,12 @@ function EditShareSheet({ page, onClose }: { page: SharePageItem; onClose(): voi
             </Check>
             <div className="hint">{C.showPhotosHint}</div>
           </div>
+          <ProjectMultiSelect
+            id="se-proj"
+            projects={shareFilterProjects(projects, pickedProjects)}
+            selected={pickedProjects}
+            onToggle={(pid) => setPickedProjects((cur) => (cur.includes(pid) ? cur.filter((x) => x !== pid) : [...cur, pid]))}
+          />
           <p className="muted">{C.editHint}</p>
           {error && (
             <Notice tone="bad">

@@ -7,6 +7,7 @@ import type {
   DateString,
   Id,
   MeResponse,
+  MyProjectsResponse,
   ChangePasswordRequest,
   PatchMePreferencesRequest,
   PatchMePreferencesResponse,
@@ -53,7 +54,11 @@ export function createTimesheetApi(api: ApiClient) {
     changePassword: (body: ChangePasswordRequest) => api.post<void>("/api/auth/password", body),
     /** POST /api/auth/logout or /logout-all. */
     logout: (all = false) => api.post<void>(all ? "/api/auth/logout-all" : "/api/auth/logout", {}),
-    meTotals: (from: DateString, to: DateString) => api.get<UserTotals>("/api/me/totals", { query: { from, to } }),
+    /** v1.13: GET /api/projects (assigned active projects, or includeArchived=1 for record filters). */
+    myProjects: (opts?: { includeArchived?: boolean }) =>
+      api.get<MyProjectsResponse>("/api/projects", { query: opts?.includeArchived ? { includeArchived: 1 } : {} }),
+    meTotals: (from: DateString, to: DateString, projectId?: Id | "none") =>
+      api.get<UserTotals>("/api/me/totals", { query: { from, to, ...(projectId ? { projectId } : {}) } }),
     listEntries: (q: TimeEntryQuery = {}) => api.get<Paged<TimeEntry>>("/api/time-entries", { query: { ...q } }),
     getEntry: (id: Id) => api.get<TimeEntry>("/api/time-entries/" + seg(id)),
     selfVoidEntry: (id: Id, expectedVersion: number) => api.post<TimeEntry>("/api/time-entries/" + seg(id) + "/self-void", { expectedVersion }),

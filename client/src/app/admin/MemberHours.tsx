@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { TimeEntry, UserSummary } from "@shared/contract";
+import type { Project, TimeEntry, UserSummary } from "@shared/contract";
 import { ApiError } from "../../api/errors";
 import { APP_COPY, splitNote } from "../copy";
 import { serverToday, useEnv } from "../env";
@@ -33,6 +33,8 @@ export function MemberHours({ userId }: { userId: string }) {
   const [moreBusy, setMoreBusy] = useState(false);
   const [moreError, setMoreError] = useState<string | null>(null);
   const seq = useRef(0);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectFilter, setProjectFilter] = useState<string>("");
   const [data, setData] = useState<{ user: UserSummary | null; entries: TimeEntry[]; total: number; from: string; to: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** 422 {field:'userIds'} on the totals call: "gone" (unknown id) or "generic" (empty value). Calm notice, never a toast. */
@@ -44,13 +46,19 @@ export function MemberHours({ userId }: { userId: string }) {
     setTotalsNotice(null);
     setMoreError(null);
     const { from, to } = applied;
+    const pid = projectFilter || undefined;
     try {
-      const [users, list] = await Promise.all([env.admin.users(), env.admin.entries(userId, from, to)]);
+      const [users, list, projRes] = await Promise.all([
+        env.admin.users(),
+        env.admin.entries(userId, from, to, undefined, pid),
+        env.admin.projects().catch(() => ({ projects: [] as Project[] })),
+      ]);
+      setProjects(projRes.projects);
       const entries = list.items.filter((e) => e.status !== "void").sort(byNewest);
       const user = users.items.find((u) => u.id === userId) ?? null;
       let total: number;
       try {
-        total = (await env.admin.totals([userId], from, to)).grandTotalMinutes;
+        total = (await env.admin.totals([userId], from, to, pid)).grandTotalMinutes;
       } catch (e) {
         if (!(e instanceof ApiError && e.is("validation_failed") && e.details?.field === "userIds")) {
           const t = pageErrorText(e);
@@ -69,7 +77,7 @@ export function MemberHours({ userId }: { userId: string }) {
       const t = pageErrorText(e);
       if (t && mine === seq.current) setError(t);
     }
-  }, [env, userId, applied]);
+  }, [env, userId, applied, projectFilter]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -155,6 +163,43 @@ export function MemberHours({ userId }: { userId: string }) {
           onApply={() => applyCustom(draft)}
         />
       )}
+      <div className="filters">
+        <div className="frow">
+          <span className="flab" id="mh-proj">{APP_COPY.projectFilterLabel}</span>
+          <div className="fchips" role="group" aria-labelledby="mh-proj">
+            <button
+              type="button"
+              className={projectFilter === "" ? "fchip on" : "fchip"}
+              aria-pressed={projectFilter === ""}
+              onClick={() => setProjectFilter("")}
+            >
+              {APP_COPY.allProjects}
+            </button>
+            {projects.map((p) => {
+              const on = projectFilter === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={on ? "fchip on" : "fchip"}
+                  aria-pressed={on}
+                  onClick={() => setProjectFilter(p.id)}
+                >
+                  {p.name}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              className={projectFilter === "none" ? "fchip on" : "fchip"}
+              aria-pressed={projectFilter === "none"}
+              onClick={() => setProjectFilter("none")}
+            >
+              {APP_COPY.noProjectRecord}
+            </button>
+          </div>
+        </div>
+      </div>
       {error ? (
         <LoadError text={error} onRetry={() => void load()} />
       ) : !data ? (
@@ -198,6 +243,9 @@ export function MemberHours({ userId }: { userId: string }) {
                         {e.durationMinutes != null ? "，" + fmtMinutes(e.durationMinutes) : ""}
                       </span>
                       {split && <span className="s">{splitNote(split, env.tz)}</span>}
+                      <span className="proj-badges">
+                        <span className={e.projectName ? "ptag" : "ptag none"}>{e.projectName ?? APP_COPY.noProjectRecord}</span>
+                      </span>
                     </div>
                     {(!open || off) && (
                       <div className="row-act">

@@ -7,6 +7,7 @@ import { localDate, stampLabel } from "../time";
 import { tzDisplayName } from "../tz";
 import { Back, FieldMessage, LoadError, Loading, Notice, Tag } from "../ui";
 import { CreateCodeSheet, codesHref } from "./Codes";
+import { projectsHref } from "./Projects";
 import { sharePagesHref } from "./SharePages";
 import { SHARE_COPY } from "../../share/copy";
 import { memberHref } from "./MemberHours";
@@ -137,6 +138,17 @@ export function MembersPage() {
               <span className="main">
                 <span className="t">{M3_COPY.settingsEntry}</span>
                 <span className="s">{ledgerTzEntryLine(tzDisplayName(env.tz).city)}</span>
+              </span>
+              <span className="go">
+                <ChevR />
+              </span>
+            </a>
+          </li>
+          <li>
+            <a className="row-link" href={projectsHref}>
+              <span className="main">
+                <span className="t">项目管理</span>
+                <span className="s">新建项目、归档或指派成员</span>
               </span>
               <span className="go">
                 <ChevR />
