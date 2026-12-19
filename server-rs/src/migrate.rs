@@ -307,12 +307,27 @@ pub fn export_v2_sqlite(
                 path.display()
             )
         })?;
-        // Ensure staged copy is writable even if source file had 0444 permissions.
-        if let Ok(meta) = fs::metadata(&dst) {
-            let mut perms = meta.permissions();
-            if perms.readonly() {
-                perms.set_readonly(false);
-                let _ = fs::set_permissions(&dst, perms);
+        // Ensure the staged copy is owner-writable (0600) even if the source file was 0444.
+        // Explicit mode avoids making the file writable by group or others.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&dst, fs::Permissions::from_mode(0o600)).map_err(|e| {
+                format!(
+                    "failed to set owner permissions on staged ledger file {}: {e}",
+                    dst.display()
+                )
+            })?;
+        }
+        #[cfg(not(unix))]
+        {
+            if let Ok(meta) = fs::metadata(&dst) {
+                let mut perms = meta.permissions();
+                if perms.readonly() {
+                    #[allow(clippy::permissions_set_readonly_false)]
+                    perms.set_readonly(false);
+                    let _ = fs::set_permissions(&dst, perms);
+                }
             }
         }
     }
