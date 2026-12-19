@@ -1455,3 +1455,6 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
   .member-filters .utabs > button { padding: 0 10px; }
   .member-filters .utabs > :first-child { padding-left: 0; }
 }
+
+/* v2: duration units inside big display totals are smaller and regular weight, so "0 h" never reads as "oh". */
+.dur-u { font-size: 0.55em; font-weight: 400; letter-spacing: 0; }

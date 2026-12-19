@@ -5,7 +5,8 @@
  * because the entry JSON carries no per-day breakdown (see PR notes).
  */
 import type { DateString, IsoMinute, ResolvedLocale } from "@shared/contract";
-import { getActiveLocale } from "../locale";
+import { h } from "signal-dom";
+import { getActiveLocale, useLocale } from "../locale";
 
 export const DEFAULT_LEDGER_TZ = "Europe/London";
 export const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
@@ -176,20 +177,44 @@ export function splitByDay(startIso: string, endIso: string, tz: string): { date
   return out.filter((p) => p.minutes > 0);
 }
 
-/** 480 -> "8h", 510 -> "8h 30m", 45 -> "45m", 0 -> "0h". */
-export function fmtMinutes(minutes: number): string {
+/** Localized short duration units (v2 signal-dom): number and unit are separated by a space. */
+const DURATION_UNITS: Record<ResolvedLocale, { h: string; m: string }> = {
+  "zh-CN": { h: "时", m: "分" },
+  "zh-HK": { h: "時", m: "分" },
+  "en-GB": { h: "h", m: "m" },
+  hi: { h: "घं", m: "मि" },
+};
+
+export type DurationPart = { text: string; unit: boolean };
+
+/** Split a duration into number / unit parts; units carry their leading space. */
+export function durationParts(minutes: number, locale: ResolvedLocale = useLocale()): DurationPart[] {
+  const u = DURATION_UNITS[locale] ?? DURATION_UNITS["zh-CN"];
   const m = Math.max(0, Math.round(minutes));
-  const h = Math.floor(m / 60);
+  const hh = Math.floor(m / 60);
   const r = m % 60;
-  if (h === 0) return r === 0 ? "0h" : r + "m";
-  return r === 0 ? h + "h" : h + "h " + r + "m";
+  if (hh === 0 && r !== 0) return [{ text: String(r), unit: false }, { text: " " + u.m, unit: true }];
+  const out: DurationPart[] = [{ text: String(hh), unit: false }, { text: " " + u.h, unit: true }];
+  if (r !== 0) out.push({ text: " " + r, unit: false }, { text: " " + u.m, unit: true });
+  return out;
 }
 
-/** Week-chart label: whole hours stay whole, otherwise one decimal ("7.5h"). Empty for zero. */
-export function fmtHoursShort(minutes: number): string {
+/** Localized duration text: "0 时", "30 分", "8 时 30 分" (zh-CN); "0 h", "30 m", "8 h 30 m" (en-GB). */
+export function fmtMinutes(minutes: number, locale: ResolvedLocale = useLocale()): string {
+  return durationParts(minutes, locale).map((p) => p.text).join("");
+}
+
+/** Week-chart label: whole hours stay whole, otherwise one decimal ("7.5 h"). Empty for zero. */
+export function fmtHoursShort(minutes: number, locale: ResolvedLocale = useLocale()): string {
   if (minutes <= 0) return "";
-  const h = Math.round((minutes / 60) * 10) / 10;
-  return (Number.isInteger(h) ? String(h) : h.toFixed(1)) + "h";
+  const u = (DURATION_UNITS[locale] ?? DURATION_UNITS["zh-CN"]).h;
+  const hh = Math.round((minutes / 60) * 10) / 10;
+  return (Number.isInteger(hh) ? String(hh) : hh.toFixed(1)) + " " + u;
+}
+
+/** Big display duration: units go in their own span (.dur-u, 0.55em, weight 400) so "0 h" never reads "oh". */
+export function durationDisplay(minutes: number): (string | HTMLSpanElement)[] {
+  return durationParts(minutes).map((p) => (p.unit ? h("span", { class: "dur-u" }, p.text) : p.text));
 }
 
 /**

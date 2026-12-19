@@ -1,0 +1,457 @@
+import { Show, h, onCleanup, signal, type Child } from "signal-dom";
+import type { ShareResponse, ShareSlice, ShareUser } from "@shared/contract";
+import { dayLabel, durationDisplay, fmtMinutes, mdLabel, rangeLabel, stampLabel } from "../app/time";
+import { tzDisplayName } from "../app/tz";
+import { PhotoLightbox, type LightboxItem } from "../components/PhotoLightbox";
+import { useSlidingIndicator } from "../components/useSlidingIndicator";
+import { LanguageSwitcher } from "../components/LanguageSwitcher";
+import { useLocalLocale, useLocale } from "../locale";
+import { fetchShare, sharePhotoUrl, tokenFromPath, type ShareResult } from "./api";
+import {
+  generatedLine,
+  rateLimitedMinutes,
+  rangeLine,
+  SHARE_COPY as C,
+  sharePeopleRange,
+  sharePhotoCap,
+  sharePhotoLabel,
+  sharePhotoViewAria,
+  shareSplitNote,
+  tzLine,
+} from "./copy";
+
+type View = { kind: "loading" } | ShareResult;
+type PublicPhoto = { id: string; mime: "image/jpeg" | "image/png" | "image/webp" };
+
+function ShareSkeleton() {
+  const shown = signal(false);
+  const t = window.setTimeout(() => shown.set(true), 200);
+  onCleanup(() => window.clearTimeout(t));
+  return Show({
+    when: () => shown(),
+    children: () =>
+      h(
+        "div",
+        { class: "sk-wrap", role: "status", "aria-busy": "true" },
+        h("div", { class: "sk sk-hero", "aria-hidden": "true" }),
+        h(
+          "div",
+          { class: "sk-list", "aria-hidden": "true" },
+          h("div", { class: "sk-row" }, h("span", { class: "sk sk-line w-55" }), h("span", { class: "sk sk-bar" })),
+          h("div", { class: "sk-row" }, h("span", { class: "sk sk-line w-45" }), h("span", { class: "sk sk-bar" })),
+        ),
+      ),
+  });
+}
+
+const bar = (minutes: number, max: number) => ({ "--w": (max > 0 ? Math.round((minutes / max) * 100) : 0) + "%" });
+
+function collectPhotos(slices: readonly ShareSlice[]): PublicPhoto[] {
+  const seen = new Set<string>();
+  const out: PublicPhoto[] = [];
+  for (const s of slices) {
+    for (const p of s.photos ?? []) {
+      if (seen.has(p.id)) continue;
+      seen.add(p.id);
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+function SharePhotoStrip({
+  photos,
+  token,
+  onOpen,
+}: {
+  photos: readonly PublicPhoto[];
+  token: string;
+  onOpen(items: LightboxItem[], idx: number): void;
+}) {
+  if (photos.length === 0) return null;
+  const items: LightboxItem[] = photos.map((p, idx) => ({
+    id: p.id,
+    src: sharePhotoUrl(token, p.id),
+    label: sharePhotoLabel(idx),
+  }));
+  return h(
+    "div",
+    { class: "share-photos", "aria-label": C.photoStripLabel },
+    items.map((item, idx) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: "share-thumb",
+          "aria-label": sharePhotoViewAria(idx),
+          onClick: () => onOpen(items, idx),
+        },
+        h("img", { src: item.src, alt: item.label, loading: "lazy" }),
+      ),
+    ),
+    h("span", { class: "share-photo-cap" }, sharePhotoCap(photos.length)),
+  );
+}
+
+function Header({ data }: { data: ShareResponse }) {
+  const tz = data.page.timezone;
+  const city = tzDisplayName(tz).city;
+  return h(
+    "div",
+    { class: "head" },
+    h("h1", data.page.title),
+    h(
+      "p",
+      { class: "meta muted" },
+      h("span", rangeLine(mdLabel(data.page.from), mdLabel(data.page.to))),
+      h("span", tzLine(city)),
+      h("span", generatedLine(stampLabel(data.page.generatedAt, tz))),
+    ),
+    data.page.projects && data.page.projects.length > 0
+      ? h(
+          "p",
+          { class: "share-projects" },
+          h("span", { class: "sp-k" }, C.projectTagLabel),
+          data.page.projects.map((p) => h("span", { class: "ptag" }, p.name)),
+        )
+      : null,
+  );
+}
+
+function Totals({
+  data,
+  token,
+  onOpenPhotos,
+}: {
+  data: ShareResponse;
+  token: string;
+  onOpenPhotos(items: LightboxItem[], idx: number): void;
+}) {
+  const { users, totals } = data;
+  if (totals.grandTotalMinutes === 0) {
+    return h(
+      "section",
+      { class: "card" },
+      h("div", { class: "empty" }, h("h2", C.emptyAll), h("p", { class: "muted" }, C.emptyAllLine)),
+    );
+  }
+  const names = new Map(users.map((u) => [u.key, u.displayName]));
+  const max = Math.max(...totals.perUser.map((p) => p.totalMinutes), 0);
+  const range = rangeLine(mdLabel(data.page.from), mdLabel(data.page.to));
+  const showPhotos = Boolean(data.page.showPhotos);
+
+  const photosByDate = new Map<string, PublicPhoto[]>();
+  const projectsByDate = new Map<string, string[]>();
+  for (const d of totals.days) {
+    const slices: ShareSlice[] = [];
+    for (const u of users) {
+      const ud = u.days.find((x) => x.date === d.date);
+      if (ud) slices.push(...ud.slices);
+    }
+    if (showPhotos) {
+      const list = collectPhotos(slices);
+      if (list.length > 0) photosByDate.set(d.date, list);
+    }
+    const projNames: string[] = [];
+    for (const s of slices) {
+      if (s.projectName && !projNames.includes(s.projectName)) projNames.push(s.projectName);
+    }
+    if (projNames.length > 0) projectsByDate.set(d.date, projNames);
+  }
+
+  const renderUserCols = (byUser: Record<string, number>) =>
+    h(
+      "span",
+      { class: "ucs" },
+      users.map((u) => {
+        const m = byUser[u.key] ?? 0;
+        return h(
+          "span",
+          { class: m === 0 ? "uc z" : "uc" },
+          h("span", { class: "un" }, names.get(u.key) ?? ""),
+          " ",
+          h("b", m === 0 ? C.dash : fmtMinutes(m)),
+        );
+      }),
+    );
+
+  return [
+    h(
+      "section",
+      { class: "card totals" },
+      h("h2", { class: "sr-only" }, C.perUser),
+      h(
+        "div",
+        { class: "inv" },
+        h("span", { class: "lbl" }, C.grandTotal),
+        h("span", { class: "grand num" }, durationDisplay(totals.grandTotalMinutes)),
+        h("span", { class: "sub" }, sharePeopleRange(users.length, range)),
+      ),
+      h(
+        "ul",
+        { class: "list people" },
+        users.map((u) => {
+          const total = totals.perUser.find((p) => p.key === u.key)?.totalMinutes ?? u.totalMinutes;
+          const isLead = max > 0 && total === max;
+          return h(
+            "li",
+            h("div", { class: "main" }, h("span", { class: "t" }, u.displayName)),
+            h("div", { class: "end" }, h("span", { class: "hours" }, fmtMinutes(total))),
+            h("span", { class: isLead ? "dbar lead full" : "dbar full", "aria-hidden": "true" }, h("i", { style: bar(total, max) })),
+          );
+        }),
+      ),
+    ),
+    h(
+      "section",
+      { class: "card" },
+      h("h2", C.byDay),
+      h(
+        "div",
+        { class: "daytable", style: { "--n": String(users.length) } },
+        h(
+          "div",
+          { class: "dayhead", "aria-hidden": "true" },
+          h("span", C.dateCol),
+          users.map((u) => h("span", { class: "hc" }, u.displayName)),
+          h("span", { class: "hc" }, C.sum),
+        ),
+        h(
+          "ul",
+          { class: "dayrows" },
+          totals.days.map((d) => {
+            const dayPhotos = showPhotos ? photosByDate.get(d.date) ?? [] : [];
+            const dayProjects = projectsByDate.get(d.date) ?? [];
+            if (dayPhotos.length > 0 || dayProjects.length > 0) {
+              return h(
+                "li",
+                { class: "day-block" },
+                h(
+                  "div",
+                  { class: d.totalMinutes === 0 ? "dayrow zero" : "dayrow" },
+                  h("span", { class: "dd" }, dayLabel(d.date)),
+                  renderUserCols(d.byUser),
+                  h("span", { class: "dt" }, fmtMinutes(d.totalMinutes)),
+                ),
+                dayProjects.length > 0
+                  ? h("div", { class: "day-proj" }, dayProjects.map((nm) => h("span", { class: "ptag" }, nm)))
+                  : null,
+                dayPhotos.length > 0 ? SharePhotoStrip({ photos: dayPhotos, token, onOpen: onOpenPhotos }) : null,
+              );
+            }
+            return h(
+              "li",
+              { class: d.totalMinutes === 0 ? "dayrow zero" : "dayrow" },
+              h("span", { class: "dd" }, dayLabel(d.date)),
+              renderUserCols(d.byUser),
+              h("span", { class: "dt" }, fmtMinutes(d.totalMinutes)),
+            );
+          }),
+        ),
+      ),
+    ),
+  ];
+}
+
+function sliceText(s: ShareSlice, tz: string) {
+  return h(
+    "span",
+    rangeLabel(s.startedAt, s.endedAt, tz),
+    s.continuesToNext ? h("span", { class: "tag mute cont" }, C.continuesToNext) : null,
+    s.continuesFromPrev ? h("span", { class: "tag mute cont" }, C.continuesFromPrev) : null,
+  );
+}
+
+function UserTab({
+  user,
+  tz,
+  token,
+  showPhotos,
+  onOpenPhotos,
+}: {
+  user: ShareUser;
+  tz: string;
+  token: string;
+  showPhotos: boolean;
+  onOpenPhotos(items: LightboxItem[], idx: number): void;
+}) {
+  if (user.days.length === 0 || user.totalMinutes === 0) {
+    return h("section", { class: "card" }, h("div", { class: "empty" }, h("h2", C.emptyUser)));
+  }
+  const max = Math.max(...user.days.map((d) => d.minutes));
+  const split = user.days.some((d) => d.slices.some((s) => s.continuesFromPrev || s.continuesToNext));
+  return h(
+    "section",
+    { class: "card" },
+    h("div", { class: "sumline" }, h("span", C.userTotal), h("span", { class: "big" }, durationDisplay(user.totalMinutes))),
+    h(
+      "ul",
+      { class: "list" },
+      user.days.map((d) => {
+        const isLead = max > 0 && d.minutes === max;
+        const dayPhotos = showPhotos ? collectPhotos(d.slices) : [];
+        const dayProjects = [...new Set(d.slices.map((s) => s.projectName).filter((x): x is string => Boolean(x)))];
+        return h(
+          "li",
+          h(
+            "div",
+            { class: "main" },
+            h("span", { class: "t" }, dayLabel(d.date)),
+            h("span", { class: "s meta" }, d.slices.map((s) => h("span", sliceText(s, tz)))),
+            dayProjects.length > 0
+              ? h("span", { class: "proj-badges" }, dayProjects.map((nm) => h("span", { class: "ptag" }, nm)))
+              : null,
+            dayPhotos.length > 0 ? SharePhotoStrip({ photos: dayPhotos, token, onOpen: onOpenPhotos }) : null,
+          ),
+          h("div", { class: "end" }, h("span", { class: "hours" }, fmtMinutes(d.minutes))),
+          h("span", { class: isLead ? "dbar lead full" : "dbar full", "aria-hidden": "true" }, h("i", { style: bar(d.minutes, max) })),
+        );
+      }),
+    ),
+    split ? h("div", { class: "split-note" }, h("span", shareSplitNote(tzDisplayName(tz).city))) : null,
+  );
+}
+
+function ShareTabs({
+  users,
+  activeKey,
+  onSelect,
+}: {
+  users: ShareUser[];
+  activeKey: () => string;
+  onSelect(key: string): void;
+}) {
+  let refEl: HTMLElement | null = null;
+  useSlidingIndicator(() => refEl, activeKey);
+  return h(
+    "nav",
+    {
+      ref: (el) => { refEl = el as HTMLElement; },
+      class: "ptabs utabs",
+      "aria-label": () => C.tabsLabel,
+    },
+    h(
+      "a",
+      {
+        href: "#",
+        class: () => (activeKey() === "" ? "on" : ""),
+        "aria-current": () => (activeKey() === "" ? "page" : null),
+        onClick: () => onSelect(""),
+      },
+      () => C.totalsTab,
+    ),
+    users.map((u) =>
+      h(
+        "a",
+        {
+          href: "#" + u.key,
+          class: () => (activeKey() === u.key ? "on" : ""),
+          "aria-current": () => (activeKey() === u.key ? "page" : null),
+          onClick: () => onSelect(u.key),
+        },
+        u.displayName,
+      ),
+    ),
+    h("span", { class: "ind", "aria-hidden": "true" }),
+  );
+}
+
+/** Anonymous, read-only share page at /s/<token> (screens 30-33 + v112-40a). */
+export function SharePage({ pathname = window.location.pathname, f }: { pathname?: string; f?: typeof fetch } = {}) {
+  const [locale, chooseLocale] = useLocalLocale();
+  const token = tokenFromPath(pathname);
+  const view = signal<View>(token ? { kind: "loading" } : { kind: "invalid" });
+  const tab = signal<string>(window.location.hash.replace(/^#/, ""));
+  const lightbox = signal<{ items: LightboxItem[]; index: number } | null>(null);
+
+  let disposed = false;
+  onCleanup(() => { disposed = true; });
+
+  if (token) {
+    void fetchShare(token, f).then((res) => {
+      if (!disposed) view.set(res);
+    });
+  }
+
+  const onHash = () => tab.set(window.location.hash.replace(/^#/, ""));
+  window.addEventListener("hashchange", onHash);
+  onCleanup(() => window.removeEventListener("hashchange", onHash));
+
+  document.body.classList.add("public");
+
+  const openPhotos = (items: LightboxItem[], index: number) => lightbox.set({ items, index });
+
+  const calm = (title: string, line?: string, action?: Child) =>
+    h(
+      "section",
+      { class: "card calm" },
+      h("h1", title),
+      line ? h("p", { class: "muted" }, line) : null,
+      action ?? null,
+    );
+
+  const isNarrow = () => {
+    const v = view();
+    return v.kind === "invalid" || v.kind === "limited" || v.kind === "error";
+  };
+
+  return [
+    h(
+      "header",
+      { class: "top" },
+      h("div", { class: "brand" }, () => C.brand),
+      LanguageSwitcher({ locale, onChoose: chooseLocale }),
+    ),
+    h(
+      "main",
+      { class: () => (isNarrow() ? "shell narrow" : "shell share") },
+      () => {
+        useLocale();
+        const v = view();
+        if (v.kind === "loading") return ShareSkeleton();
+        if (v.kind === "invalid") return calm(C.invalid, C.invalidLine);
+        if (v.kind === "limited") {
+          return calm(
+            v.retryAfterSeconds ? rateLimitedMinutes(Math.ceil(v.retryAfterSeconds / 60)) : C.rateLimited,
+            C.rateLimitedLine,
+          );
+        }
+        if (v.kind === "error") return calm(C.generic);
+
+        const data = v.data;
+        const activeUser = () => data.users.find((u) => u.key === tab());
+
+        return [
+          Header({ data }),
+          ShareTabs({ users: data.users, activeKey: () => activeUser()?.key ?? "", onSelect: (k) => tab.set(k) }),
+          () => {
+            useLocale();
+            const user = activeUser();
+            return h(
+              "div",
+              { class: "fade-in stack" },
+              user
+                ? UserTab({
+                    user,
+                    tz: data.page.timezone,
+                    token: token ?? "",
+                    showPhotos: Boolean(data.page.showPhotos),
+                    onOpenPhotos: openPhotos,
+                  })
+                : Totals({ data, token: token ?? "", onOpenPhotos: openPhotos }),
+            );
+          },
+          Show({
+            when: () => lightbox(),
+            children: (lb) =>
+              PhotoLightbox({
+                items: lb.items,
+                initialIndex: lb.index,
+                onClose: () => lightbox.set(null),
+              }),
+          }),
+        ];
+      },
+    ),
+  ];
+}

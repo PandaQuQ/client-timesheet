@@ -1,12 +1,12 @@
-import type { ComponentType } from "react";
+import type { Child } from "signal-dom";
 import type { AuthApi } from "../api/auth";
 import type { TurnstileProps } from "../components/Turnstile";
 import type { WebauthnClient } from "./webauthn";
 
-/** Everything the pages touch outside React. The entries pass the browser's; tests pass fakes. */
+/** Everything the pages touch outside signal-dom. The entries pass the browser's; tests pass fakes. */
 export interface AuthEnv {
   auth: AuthApi;
-  Turnstile: ComponentType<TurnstileProps>;
+  Turnstile: (props: TurnstileProps) => Child;
   webauthn: WebauthnClient;
   location: { pathname: string; search: string; hash: string };
   /** Full-page navigation (location.assign). */
