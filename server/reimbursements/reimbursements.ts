@@ -139,6 +139,7 @@ export function assertReceiptOwned(db: Db, fileId: string | null | undefined, ow
   if (fileId === undefined || fileId === null) return;
   const f = findFile(db, fileId);
   if (!f || f.owner_user_id !== ownerId) throw validationFailed("receiptFileId");
+  if (get<{ ok: number }>(db, "SELECT 1 AS ok FROM time_entry_photos WHERE file_id = ?", fileId)) throw validationFailed("receiptFileId");
 }
 
 export function insertReimbursement(db: Db, nowMs: number, userId: string, f: ReimbursementFields): ReimbursementRow {

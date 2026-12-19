@@ -7,6 +7,7 @@ import { DEFAULT_LEDGER_TZ, addDays, isoMinute, localMidnight, parseIsoMinute } 
 import { ulid } from "../lib/ids";
 import { MINUTE, isoSeconds } from "../lib/time";
 import { charLength } from "../http/validate";
+import { photosByEntry } from "./photos";
 
 /** time_entries repository and rules (contract 1.4, 5.3, v1.4 G2/D1/D2). Callers own the transaction. */
 export type EntryStatus = TimeEntry["status"];
@@ -20,7 +21,7 @@ export interface EntryRow {
   project: string | null;
   note: string | null;
   status: EntryStatus;
-  source: "clock" | "admin";
+  source: "clock" | "admin" | "manual";
   version: number;
   created_at: string;
   updated_at: string;
@@ -30,7 +31,7 @@ export const PROJECT_MAX = 80;
 export const NOTE_MAX = 500;
 
 /** The entry fields without latestChangeRequest: what audit before/after and applied_before/after store. */
-export type EntrySnapshot = Omit<TimeEntry, "latestChangeRequest">;
+export type EntrySnapshot = Omit<TimeEntry, "latestChangeRequest" | "photos">;
 
 export function entrySnapshot(r: EntryRow): EntrySnapshot {
   return {
@@ -51,8 +52,10 @@ export function entrySnapshot(r: EntryRow): EntrySnapshot {
 
 /** Entries as API JSON, each with its latestChangeRequest (one query for the whole list). */
 export function entriesJson(db: Db, rows: readonly EntryRow[]): TimeEntry[] {
-  const latest = latestChangeRequests(db, "time_entry", rows.map((r) => r.id));
-  return rows.map((r) => ({ ...entrySnapshot(r), latestChangeRequest: latest.get(r.id) ?? null }));
+  const ids = rows.map((r) => r.id);
+  const latest = latestChangeRequests(db, "time_entry", ids);
+  const photos = photosByEntry(db, ids);
+  return rows.map((r) => ({ ...entrySnapshot(r), photos: photos.get(r.id) ?? [], latestChangeRequest: latest.get(r.id) ?? null }));
 }
 
 export function entryJson(db: Db, row: EntryRow): TimeEntry {
@@ -99,7 +102,7 @@ export function durationMinutes(startedAt: string, endedAt: string | null): numb
 export function insertEntry(
   db: Db,
   nowMs: number,
-  e: { userId: string; startedAt: string; endedAt: string | null; project: string | null; note: string | null; source: "clock" | "admin" },
+  e: { userId: string; startedAt: string; endedAt: string | null; project: string | null; note: string | null; source: "clock" | "admin" | "manual" },
 ): EntryRow {
   const id = ulid(nowMs);
   const at = isoSeconds(nowMs);
@@ -153,7 +156,7 @@ export function valuesOf(row: EntryRow): EntryValues {
 
 /** v1.5: 422 for a time rule carries details.reason so the client never has to guess from its own clock. */
 export type TimeInvalidReason = TimeValidationReason;
-export function timeInvalid(field: "startedAt" | "endedAt", reason: TimeInvalidReason): ApiError {
+export function timeInvalid(field: "at" | "startedAt" | "endedAt", reason: TimeInvalidReason): ApiError {
   return new ApiError("validation_failed", { field, reason });
 }
 

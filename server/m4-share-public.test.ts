@@ -44,7 +44,7 @@ test("share page content: durations only, page-local keys, slices clipped at led
     const r = await shareGet(t.h, s.token);
     assert.equal(r.status, 200, r.text);
     assert.deepEqual(Object.keys(r.json).sort(), ["page", "totals", "users"]);
-    assert.deepEqual(r.json.page, { title: "12 月工时", from: "2026-12-08", to: "2026-12-13", timezone: "Europe/London", generatedAt: "2026-12-14T09:00:00Z" });
+    assert.deepEqual(r.json.page, { title: "12 月工时", from: "2026-12-08", to: "2026-12-13", timezone: "Europe/London", generatedAt: "2026-12-14T09:00:00Z", showPhotos: false });
     const [u1, u2] = r.json.users;
     assert.deepEqual([u1.key, u1.displayName, u1.totalMinutes, u2.key, u2.displayName, u2.totalMinutes], ["u1", "Amy", 1020, "u2", "Ben", 90]);
     assert.deepEqual(u1.days.map((d: { date: string; minutes: number }) => [d.date, d.minutes]), [["2026-12-08", 660], ["2026-12-10", 120], ["2026-12-11", 120], ["2026-12-13", 120]]);

@@ -1,17 +1,21 @@
 import { Router } from "express";
-import type { AuditAction, TimeEntry } from "../../shared/contract";
+import type { AuditAction, ClockResponse, TimeEntry } from "../../shared/contract";
 import { pendingFor } from "../change-requests/change-requests";
 import { tx } from "../db";
 import { authed, h } from "../http/context";
 import { ApiError, validationFailed } from "../http/errors";
 import { body, requireAdmin, requireSession } from "../http/guards";
+import { idempotent } from "../http/idempotency";
 import { page, parseLimit } from "../http/pagination";
 import { parseDateRange } from "../http/ranges";
 import { canRead, scopeUserId } from "../http/scope";
 import { parseQuery } from "../http/validate";
+import { floorMinute, parseUtcIsoToMinute } from "../lib/ledger-time";
+import { isoSeconds } from "../lib/time";
 import type { Services } from "../services";
 import {
   ENTRY_DIFF_KEYS,
+  NOTE_MAX,
   changedEntryDiff,
   entryFieldAudit,
   applyEntryDiff,
@@ -23,18 +27,22 @@ import {
   insertEntry,
   listEntries,
   parseEntryDiff,
+  timeInvalid,
   valuesOf,
   writeEntry,
   type EntryStatus,
 } from "../time/entries";
+import { attachEntryPhotos, parsePhotoIds } from "../time/photos";
 import { ledgerTimezone } from "../users/onboarding";
 import { findUserById } from "../users/users";
 import { parseReason } from "./admin-shared";
+import { CUSTOM_LOOKBACK_MS, CUSTOM_MAX_DURATION_MS } from "./clock";
 import { audit } from "./shared";
 
 const STATUSES: EntryStatus[] = ["open", "closed", "void"];
 const SELF_VOID_WINDOW_MS = 15 * 60_000;
 const SELF_VOID_AUDIT: AuditAction = "time_entry.self_voided";
+const MANUAL_AUDIT: AuditAction = "time_entry.manual_created";
 
 /** Contract 5.3 (lists, detail) and the time-entry half of 5.6 (admin create, edit, void). */
 export function timeEntryRoutes(s: Services): Router {
@@ -51,6 +59,48 @@ export function timeEntryRoutes(s: Services): Router {
     const rows = listEntries(s.db, { userId: scopeUserId(user, q.userId), ...range, status: q.status as EntryStatus | undefined, limit, cursor: q.cursor, tz: ledgerTimezone(s.db) });
     const p = page(rows, limit, (e) => [e.started_at, e.id]);
     res.json({ items: entriesJson(s.db, p.items), nextCursor: p.nextCursor });
+  }));
+
+
+  r.post("/time-entries/manual", session, h((req, res) => {
+    const { user } = authed(res);
+    idempotent(s, req, res, user.id, "time-entries/manual", () => {
+      const b = body<{ startedAt: unknown; endedAt: unknown; note?: string; photoIds?: unknown }>(req, res, {
+        startedAt: { type: "json" },
+        endedAt: { type: "json" },
+        note: { type: "string", max: NOTE_MAX, optional: true, trim: true },
+        photoIds: { type: "json", optional: true },
+      });
+      const start = typeof b.startedAt === "string" ? parseUtcIsoToMinute(b.startedAt) : null;
+      if (!start) throw validationFailed("startedAt");
+      const end = typeof b.endedAt === "string" ? parseUtcIsoToMinute(b.endedAt) : null;
+      if (!end) throw validationFailed("endedAt");
+      const photoIds = parsePhotoIds(b.photoIds);
+
+      return tx(s.db, () => {
+        const now = s.now();
+        const nowMin = floorMinute(now);
+        if (start.ms > nowMin) throw timeInvalid("startedAt", "after_now");
+        if (end.ms > nowMin) throw timeInvalid("endedAt", "after_now");
+        if (start.ms < nowMin - CUSTOM_LOOKBACK_MS) throw timeInvalid("startedAt", "before_lookback");
+        if (end.ms < nowMin - CUSTOM_LOOKBACK_MS) throw timeInvalid("endedAt", "before_lookback");
+        if (end.ms <= start.ms) throw timeInvalid("endedAt", "before_start");
+        if (end.ms - start.ms > CUSTOM_MAX_DURATION_MS) throw timeInvalid("endedAt", "too_long");
+        assertNoOverlap(s.db, user.id, start.iso, end.iso, null);
+        const note = b.note === undefined || b.note === "" ? null : b.note;
+        const row = insertEntry(s.db, now, { userId: user.id, startedAt: start.iso, endedAt: end.iso, project: null, note, source: "manual" });
+        attachEntryPhotos(s.db, now, row.id, user.id, photoIds);
+        const meta: Record<string, unknown> = {
+          customTime: true,
+          startedAt: start.iso,
+          endedAt: end.iso,
+          submittedAt: isoSeconds(now),
+          ...(photoIds.length > 0 ? { photoIds } : {}),
+        };
+        audit(s, res, { action: MANUAL_AUDIT, targetKind: "time_entry", targetId: row.id, after: entrySnapshot(row), meta });
+        return { status: 201, body: { entry: entryJson(s.db, row), serverNow: new Date(now).toISOString() } satisfies ClockResponse };
+      });
+    });
   }));
 
   r.get("/time-entries/:id", session, h((req, res) => {

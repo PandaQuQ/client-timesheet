@@ -1,3 +1,4 @@
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import type { SharePageItem, SharePageStatus } from "../../shared/contract";
 import type { Db } from "../db";
 import { all, get, run } from "../db";
@@ -5,7 +6,7 @@ import { sha256Hex, randomToken } from "../lib/crypto";
 import { ulid } from "../lib/ids";
 import { DAY, MINUTE, isoSeconds } from "../lib/time";
 
-/** Share pages (contract 1.8, 6.1). The plaintext token exists only in createSharePage's return value. */
+/** Share pages (contract 1.8, 6.1, v1.12). Tokens are stored hashed for lookup and AES-256-GCM encrypted for admin viewing. */
 export const SHARE_TITLE_MAX = 80;
 /** The same cap as GET /api/admin/totals userIds (v1.5 item 11); the share contract names no cap of its own. */
 export const SHARE_USER_IDS_MAX = 200;
@@ -14,6 +15,7 @@ export const SHARE_DEFAULT_EXPIRY_MS = 30 * DAY;
 export const ACCESS_WRITE_EVERY_MS = MINUTE;
 /** 32 random bytes = 256 bits, base64url (contract 1.8). */
 const TOKEN_BYTES = 32;
+const SHARE_TOKEN_HKDF_INFO = Buffer.from("share-token-enc-v1");
 
 export interface SharePageRow {
   id: string;
@@ -28,9 +30,33 @@ export interface SharePageRow {
   created_at: string;
   last_accessed_at: string | null;
   access_count: number;
+  show_photos: number;
+  token_enc: string | null;
 }
 
 export const hashShareToken = (token: string): string => sha256Hex(token);
+
+/** Derives the 32-byte AES-256-GCM key for share_pages.token_enc from TOTP_ENC_KEY via HKDF-SHA256 (v1.12). */
+export function deriveShareTokenKey(totpEncKey: Uint8Array): Buffer {
+  return Buffer.from(hkdfSync("sha256", totpEncKey, Buffer.alloc(0), SHARE_TOKEN_HKDF_INFO, 32));
+}
+
+/** AES-256-GCM with the share page id as AAD; stored as base64(iv | tag | ciphertext). */
+export function encryptShareToken(key: Uint8Array, pageId: string, token: string): string {
+  const iv = randomBytes(12);
+  const c = createCipheriv("aes-256-gcm", key, iv);
+  c.setAAD(Buffer.from(pageId));
+  const ct = Buffer.concat([c.update(token, "utf8"), c.final()]);
+  return Buffer.concat([iv, c.getAuthTag(), ct]).toString("base64");
+}
+
+export function decryptShareToken(key: Uint8Array, pageId: string, stored: string): string {
+  const raw = Buffer.from(stored, "base64");
+  const d = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
+  d.setAAD(Buffer.from(pageId));
+  d.setAuthTag(raw.subarray(12, 28));
+  return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString("utf8");
+}
 
 /** Derived from the columns: revoked wins over expired. */
 export function sharePageStatus(row: Pick<SharePageRow, "revoked_at" | "expires_at">, nowMs: number): SharePageStatus {
@@ -47,17 +73,20 @@ export interface NewSharePage {
   to: string;
   /** ISO instant, or null for never. */
   expiresAt: string | null;
+  showPhotos: boolean;
   createdBy: string;
+  tokenKey: Uint8Array;
 }
 
-/** Inserts the page and its people; call inside a transaction. Returns the one-time plaintext token. */
+/** Inserts the page and its people; call inside a transaction. Returns the plaintext token. */
 export function createSharePage(db: Db, nowMs: number, p: NewSharePage): { id: string; token: string } {
   const id = ulid(nowMs);
   const token = randomToken(TOKEN_BYTES);
+  const tokenEnc = encryptShareToken(p.tokenKey, id, token);
   run(
     db,
-    "INSERT INTO share_pages(id, token_hash, title, range_start, range_end, expires_at, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)",
-    id, hashShareToken(token), p.title, p.from, p.to, p.expiresAt, p.createdBy, isoSeconds(nowMs),
+    "INSERT INTO share_pages(id, token_hash, title, range_start, range_end, expires_at, created_by, created_at, show_photos, token_enc) VALUES (?,?,?,?,?,?,?,?,?,?)",
+    id, hashShareToken(token), p.title, p.from, p.to, p.expiresAt, p.createdBy, isoSeconds(nowMs), p.showPhotos ? 1 : 0, tokenEnc,
   );
   p.userIds.forEach((userId, i) => run(db, "INSERT INTO share_page_users(share_page_id, user_id, sort_order) VALUES (?,?,?)", id, userId, i));
   return { id, token };
@@ -83,10 +112,18 @@ function userIdsByPage(db: Db, ids: readonly string[]): Map<string, string[]> {
   return out;
 }
 
-/** sharePage JSON (contract 6.1 v1.2): never the token, the token hash or the url. */
-export function toSharePageItem(row: SharePageRow, userIds: string[], nowMs: number): SharePageItem {
+export interface ShareUrlOpts {
+  appOrigin: string;
+  tokenKey: Uint8Array;
+}
+
+/** sharePage JSON (contract 6.1 v1.2 + v1.12): includes decrypted shareUrl (or null for pre-v1.12 rows) and showPhotos. */
+export function toSharePageItem(row: SharePageRow, userIds: string[], nowMs: number, opts: ShareUrlOpts): SharePageItem {
+  const shareUrl = row.token_enc ? opts.appOrigin + "/s/" + decryptShareToken(opts.tokenKey, row.id, row.token_enc) : null;
   return {
     id: row.id,
+    shareUrl,
+    showPhotos: Boolean(row.show_photos),
     title: row.title,
     status: sharePageStatus(row, nowMs),
     userIds,
@@ -102,8 +139,8 @@ export function toSharePageItem(row: SharePageRow, userIds: string[], nowMs: num
   };
 }
 
-export function sharePageItem(db: Db, row: SharePageRow, nowMs: number): SharePageItem {
-  return toSharePageItem(row, shareUserIds(db, row.id), nowMs);
+export function sharePageItem(db: Db, row: SharePageRow, nowMs: number, opts: ShareUrlOpts): SharePageItem {
+  return toSharePageItem(row, shareUserIds(db, row.id), nowMs, opts);
 }
 
 /** One page of the admin list, newest first; status is derived at query time. */
@@ -126,15 +163,16 @@ export function listSharePages(db: Db, nowMs: number, status: SharePageStatus | 
   return all<SharePageRow>(db, "SELECT * FROM share_pages" + (where.length ? " WHERE " + where.join(" AND ") : "") + " ORDER BY created_at DESC, id DESC LIMIT ?", ...params, limit + 1);
 }
 
-export function itemsFor(db: Db, rows: SharePageRow[], nowMs: number): SharePageItem[] {
+export function itemsFor(db: Db, rows: SharePageRow[], nowMs: number, opts: ShareUrlOpts): SharePageItem[] {
   const users = userIdsByPage(db, rows.map((r) => r.id));
-  return rows.map((r) => toSharePageItem(r, users.get(r.id) ?? [], nowMs));
+  return rows.map((r) => toSharePageItem(r, users.get(r.id) ?? [], nowMs, opts));
 }
 
-/** Only the title and expires_at can change after creation (contract 1.8). */
-export function updateSharePage(db: Db, id: string, patch: { title?: string; expiresAt?: string | null }): void {
+/** Title, expires_at and show_photos can change after creation (contract 1.8, v1.12). */
+export function updateSharePage(db: Db, id: string, patch: { title?: string; expiresAt?: string | null; showPhotos?: boolean }): void {
   if (patch.title !== undefined) run(db, "UPDATE share_pages SET title = ? WHERE id = ?", patch.title, id);
   if (patch.expiresAt !== undefined) run(db, "UPDATE share_pages SET expires_at = ? WHERE id = ?", patch.expiresAt, id);
+  if (patch.showPhotos !== undefined) run(db, "UPDATE share_pages SET show_photos = ? WHERE id = ?", patch.showPhotos ? 1 : 0, id);
 }
 
 export function revokeSharePage(db: Db, nowMs: number, id: string, by: string): void {
