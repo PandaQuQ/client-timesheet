@@ -8,9 +8,6 @@
 //! - `POST /api/auth/webauthn/authenticate/options`
 //! - `POST /api/auth/webauthn/authenticate/verify`
 
-use std::io::Write;
-use std::process::{Command, Stdio};
-
 use ledger_store::{Row, Value};
 
 use crate::crypto::{
@@ -21,6 +18,9 @@ use crate::http::{Request, Response};
 use crate::json::{parse_json, JsonValue};
 use crate::state::{row_i64, row_str, user_mfa_methods, AppState};
 use crate::time::{format_iso, now_iso, now_unix_secs, parse_iso_unix};
+use crate::webauthn_crypto::{
+    attestation_auth_data, check_authenticator_data, parse_attested_credential, verify_signature,
+};
 
 const CHALLENGE_TTL_SECS: i64 = 300;
 
@@ -267,17 +267,21 @@ pub fn post_register_verify(state: &AppState, req: &Request) -> Result<Response,
         .and_then(JsonValue::as_str)
         .ok_or_else(|| ApiError::new("mfa_invalid"))?;
 
-    // Optional publicKey (SPKI base64url) & authenticatorData validation
-    if let Some(auth_data_b64) = inner.get("authenticatorData").and_then(JsonValue::as_str) {
-        let auth_data = base64url_decode(auth_data_b64).ok_or_else(|| ApiError::new("mfa_invalid"))?;
-        verify_auth_data_rpid(&auth_data, &state.config.webauthn_rp_id)?;
-    }
-
-    let pub_key_bytes = inner
-        .get("publicKey")
+    // The browser sends the credential public key inside the CBOR `attestationObject`.
+    let attestation_object = inner
+        .get("attestationObject")
         .and_then(JsonValue::as_str)
         .and_then(base64url_decode)
-        .unwrap_or_default();
+        .ok_or_else(|| ApiError::new("mfa_invalid"))?;
+    let auth_data =
+        attestation_auth_data(&attestation_object).ok_or_else(|| ApiError::new("mfa_invalid"))?;
+    let attested = parse_attested_credential(&auth_data, &state.config.webauthn_rp_id)
+        .ok_or_else(|| ApiError::new("mfa_invalid"))?;
+    if !constant_time_eq(&attested.credential_id, &cred_id_bytes) {
+        return Err(ApiError::new("mfa_invalid"));
+    }
+    let pub_key_bytes = attested.public_key;
+    let initial_sign_count = attested.sign_count as i64;
     let transports = inner
         .get("transports")
         .filter(|v| matches!(v, JsonValue::Array(_)))
@@ -295,7 +299,7 @@ pub fn post_register_verify(state: &AppState, req: &Request) -> Result<Response,
     row.insert("user_id".into(), Value::Text(uid.into()));
     row.insert("credential_id".into(), Value::Blob(cred_id_bytes));
     row.insert("public_key".into(), Value::Blob(pub_key_bytes));
-    row.insert("sign_count".into(), Value::Int(0));
+    row.insert("sign_count".into(), Value::Int(initial_sign_count));
     row.insert("transports".into(), Value::Text(transports));
     row.insert("name".into(), Value::Text(name.into()));
     row.insert("created_at".into(), Value::Text(now));
@@ -443,7 +447,8 @@ pub fn post_authenticate_verify(state: &AppState, req: &Request) -> Result<Respo
         .and_then(JsonValue::as_str)
         .ok_or_else(|| ApiError::new("mfa_invalid"))?;
 
-    let new_sign_count = verify_auth_data_rpid(&auth_data, &state.config.webauthn_rp_id)?;
+    let new_sign_count = check_authenticator_data(&auth_data, &state.config.webauthn_rp_id)
+        .ok_or_else(|| ApiError::new("mfa_invalid"))?;
 
     let mut store = state.lock_store();
     consume_challenge(&mut store, uid, "webauthn_auth", challenge)?;
@@ -458,7 +463,12 @@ pub fn post_authenticate_verify(state: &AppState, req: &Request) -> Result<Respo
         .into_iter()
         .find(|r| {
             row_str(r, "revoked_at").is_empty()
-                && matches!(r.get("credential_id"), Some(Value::Blob(b)) if constant_time_eq(b, &cred_id_bytes))
+                && match r.get("credential_id") {
+                    Some(Value::Blob(b)) => constant_time_eq(b, &cred_id_bytes),
+                    Some(Value::Text(t)) => base64url_decode(t)
+                        .is_some_and(|b| constant_time_eq(&b, &cred_id_bytes)),
+                    _ => false,
+                }
         })
         .ok_or_else(|| ApiError::new("mfa_invalid"))?;
 
@@ -468,35 +478,29 @@ pub fn post_authenticate_verify(state: &AppState, req: &Request) -> Result<Respo
     }
 
     // Verify cryptographic signature over `authenticatorData || sha256(clientDataJSON)`
-    let pub_key = match cred.get("public_key") {
-        Some(Value::Blob(b)) if !b.is_empty() => b.as_slice(),
+    let pub_key: Vec<u8> = match cred.get("public_key") {
+        Some(Value::Blob(b)) if !b.is_empty() => b.clone(),
+        Some(Value::Text(t)) if !t.is_empty() => {
+            base64url_decode(t).ok_or_else(|| ApiError::new("mfa_invalid"))?
+        }
         _ => return Err(ApiError::new("mfa_invalid")),
     };
     let mut signed_data = Vec::with_capacity(auth_data.len() + 32);
     signed_data.extend_from_slice(&auth_data);
     signed_data.extend_from_slice(&sha256(&client_data_bytes));
-    if !verify_spki_or_cose_signature(pub_key, &signed_data, &signature) {
+    if !verify_signature(&pub_key, &signed_data, &signature) {
         return Err(ApiError::new("mfa_invalid"));
     }
 
     cred.insert("sign_count".into(), Value::Int(new_sign_count as i64));
     cred.insert("last_used_at".into(), Value::Text(now_iso()));
-    let maybe_sess = store
-        .get_row("sessions", &[Value::Text(authed.session_id_hash.clone())])
-        .ok()
-        .flatten()
-        .map(|mut sess| {
-            sess.insert("state".into(), Value::Text("active".into()));
-            sess
-        });
     {
         let mut tx = store.begin_write();
         tx.put_row("webauthn_credentials", cred)
             .map_err(|_| ApiError::new("internal_error"))?;
-        if let Some(sess) = maybe_sess {
-            tx.put_row("sessions", sess)
-                .map_err(|_| ApiError::new("internal_error"))?;
-        }
+        // Drop the mfa_pending session; a fresh active session is issued below.
+        tx.delete_row("sessions", &[Value::Text(authed.session_id_hash.clone())])
+            .map_err(|_| ApiError::new("internal_error"))?;
         tx.commit().map_err(|_| ApiError::new("internal_error"))?;
         state.sync_wal_len();
     }
@@ -508,24 +512,16 @@ pub fn post_authenticate_verify(state: &AppState, req: &Request) -> Result<Respo
         uid,
         JsonValue::obj(vec![]),
     );
-    Ok(Response::json(200, &JsonValue::obj(vec![("ok", JsonValue::Bool(true))])))
-}
-
-fn verify_auth_data_rpid(auth_data: &[u8], rp_id: &str) -> Result<u32, ApiError> {
-    if auth_data.len() < 37 {
-        return Err(ApiError::new("mfa_invalid"));
-    }
-    let expected_hash = sha256(rp_id.as_bytes());
-    if !constant_time_eq(&auth_data[..32], &expected_hash) {
-        return Err(ApiError::new("mfa_invalid"));
-    }
-    let flags = auth_data[32];
-    if (flags & 0x01) == 0 {
-        // User Present (UP) bit required
-        return Err(ApiError::new("mfa_invalid"));
-    }
-    let sign_count = u32::from_be_bytes(auth_data[33..37].try_into().unwrap());
-    Ok(sign_count)
+    let (_raw, new_hash, cookie) = state.create_session(&mut store, &authed.user, "active")?;
+    let csrf = crate::crypto::csrf_token_for(&state.config.csrf_hmac_key, &new_hash);
+    Ok(Response::json(
+        200,
+        &JsonValue::obj(vec![
+            ("state", JsonValue::from("active")),
+            ("csrfToken", JsonValue::from(csrf)),
+        ]),
+    )
+    .with_cookie(cookie))
 }
 
 fn consume_challenge(
@@ -566,41 +562,4 @@ fn credential_id_b64(row: &Row) -> Option<String> {
         Some(Value::Text(s)) if !s.is_empty() => Some(s.clone()),
         _ => None,
     }
-}
-
-/// Verify ECDSA-SHA256 / RS256 signature against a DER SubjectPublicKeyInfo key via `openssl`.
-fn verify_spki_or_cose_signature(spki_der: &[u8], data: &[u8], signature: &[u8]) -> bool {
-    let tmp = std::env::temp_dir().join(format!("ct-wa-{}", new_id()));
-    if std::fs::create_dir_all(&tmp).is_err() {
-        return false;
-    }
-    let key_path = tmp.join("pub.der");
-    let sig_path = tmp.join("sig.bin");
-    let ok = (|| -> Option<bool> {
-        std::fs::write(&key_path, spki_der).ok()?;
-        std::fs::write(&sig_path, signature).ok()?;
-        let mut child = Command::new("openssl")
-            .args([
-                "dgst",
-                "-sha256",
-                "-verify",
-                key_path.to_str()?,
-                "-keyform",
-                "DER",
-                "-signature",
-                sig_path.to_str()?,
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(data).ok()?;
-        }
-        Some(child.wait().ok()?.success())
-    })()
-    .unwrap_or(false);
-    let _ = std::fs::remove_dir_all(&tmp);
-    ok
 }
