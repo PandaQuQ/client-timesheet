@@ -47,6 +47,8 @@ fn open_test_state(prefix: &str) -> (AppState, PathBuf) {
         app_origin: ORIGIN.into(),
         app_name: "Test Timesheet".into(),
         app_download_url: None,
+        harmony_download_url: None,
+        ubuntu_download_url: None,
         webauthn_rp_id: "127.0.0.1".into(),
         webauthn_rp_name: "Test Timesheet".into(),
         turnstile_site_key: String::new(),

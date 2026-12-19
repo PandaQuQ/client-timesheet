@@ -14,6 +14,13 @@ use crate::time::{now_iso, now_unix_secs};
 
 const ALLOWED_LOCALES: &[&str] = &["auto", "zh-CN", "zh-HK", "en-GB", "hi", "ur"];
 
+fn optional_url(url: &Option<String>) -> JsonValue {
+    match url {
+        Some(u) => JsonValue::from(u.clone()),
+        None => JsonValue::Null,
+    }
+}
+
 pub fn get_config(state: &AppState) -> Response {
     Response::json(
         200,
@@ -27,6 +34,8 @@ pub fn get_config(state: &AppState) -> Response {
                     None => JsonValue::Null,
                 },
             ),
+            ("harmonyDownloadUrl", optional_url(&state.config.harmony_download_url)),
+            ("ubuntuDownloadUrl", optional_url(&state.config.ubuntu_download_url)),
         ]),
     )
 }

@@ -109,6 +109,8 @@ fn end_to_end_http_bootstrap_totp_rotation_csrf_and_preferences() {
         csrf_hmac_key: b"0123456789abcdef0123456789abcdef".to_vec(),
         turnstile_site_key: String::new(),
         app_download_url: None,
+        harmony_download_url: None,
+        ubuntu_download_url: None,
         data_dir: dir.join("ledger"),
         files_dir: dir.join("files"),
         static_dir,
