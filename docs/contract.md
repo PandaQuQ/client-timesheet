@@ -1,4 +1,4 @@
-# client-timesheet 后端数据模型与 API 契约（v1.15）
+# client-timesheet 后端数据模型与 API 契约（v1.16）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
 状态：**v1.10**（v1.9 已随 #56 合入 main `7f55474`；v1.10 由 PM 2026-12-18 定，待 PM 审批。v1.9 起草时：待 PM 审批；在 v1.8 基础上为 M4 展示页只增不改补充审计 action、targetKind 和展示页规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
@@ -226,6 +226,21 @@
    - 前端据此显示：关联账号 `disabled` 时标「账号已停用」，并给「去成员页」「启用账号」；关联账号 `deleted` 时标「账号已删除」。`used` 的注册码，即使关联账号已删除，也只给「重新生成」，不给「删除」（PM 2026-12-19 定）。重置码的关联账号已删除时不给「重新生成」。
 8. **审计**：新增 `user.deleted`（「删除账号」）和 `regcode.deleted`（「删除过期码」）。`AUDIT_ACTIONS` 从 53 个增加到 55 个。审计日志的 `targetKind` 取值不变。
 9. **新错误码**：`409 cannot_delete_self`、`409 user_deleted`、`409 code_not_deletable`。
+
+**v1.16 变更**（工时记录支持加班标记 `isOvertime`；只增不改，PM 2026-12-19 拍板直接进 v2.0）：
+1. **数据库与迁移 v8**：
+   - `time_entries` 新增列 `is_overtime INTEGER NOT NULL DEFAULT 0 CHECK (is_overtime IN (0, 1))`。
+   - 迁移 v8 为现有行自动补 `0`（`false`），历史数据不变、不丢。`server-rs` 的 `sqlite-import` 导入未含 `is_overtime` 列的旧库（v1.15 及以前）时，同样按 `false` 补齐。
+   - `change_requests` 表结构不变；`proposed_diff_json`、`applied_before_json`、`applied_after_json` 为 JSON 对象，白名单直接增加 `isOvertime`。
+2. **工时记录与请求字段（`isOvertime: boolean`）**：
+   - `TimeEntry` JSON 增加 `isOvertime: boolean`（默认 `false`），所有返回 `TimeEntry` 的接口均带此字段。`shared/contract.ts` 中暂标为可选字段，保证前后端合入前现有代码仍能通过类型检查。
+   - `POST /api/clock/in`、`POST /api/time-entries/manual`、`POST /api/admin/time-entries` 请求体均增加可选字段 `isOvertime?: boolean`（缺省 `false`；传非布尔值返回 `422 validation_failed {field:'isOvertime'}`）。
+   - `PATCH /api/admin/time-entries/:id` 与 `POST /api/change-requests`（`targetKind='time_entry'`、`op='update'`）的 `TimeEntryDiff` / `proposedDiff` 白名单增加 `isOvertime?: boolean`（传非布尔值返回 `422 validation_failed {field:'isOvertime'}`）。修改申请批准后更新 `time_entries.is_overtime`，`appliedBefore`/`appliedAfter` 记录变更前后的 `isOvertime`。
+3. **展示页 `/s/<token>`（`ShareSlice`）**：
+   - `GET /api/share/:token` 的每个 `ShareSlice` 增加 `isOvertime: boolean`（默认 `false`），供公开展示页仅在加班条目上展示克制加班标签；仍不含任何金额、时薪、加班倍率、邮箱、备注或内部 ID。
+   - 各汇总字段（`totalMinutes`、`grandTotalMinutes`）计算方式不变，仍为全部非 void 记录的整数分钟之和。
+4. **审计日志**：
+   - 不新增审计 action，`AUDIT_ACTIONS` 维持 55 个。现有的 `time_entry.clock_in`、`time_entry.manual_created`、`time_entry.admin_created`、`time_entry.admin_edited`、`change_request.created`、`change_request.approved` 的 `before`/`after` 快照自动包含 `isOvertime`。
 
 ## 0. 已定事项与约定
 
