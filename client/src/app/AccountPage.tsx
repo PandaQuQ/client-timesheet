@@ -22,6 +22,7 @@ import { APP_COPY } from "./copy";
 import { useEnv } from "./env";
 import { isRedirecting } from "./errors";
 import { Back, Notice, Sheet } from "./ui";
+import { DesktopAppRow } from "./PwaInstall";
 
 /** v1.11 copy (docs/wireframes/v111/README.md, docs/SPEC.md §12.6). */
 export const V111_COPY = {
@@ -210,6 +211,7 @@ export function AccountPage() {
               </button>
             </div>
           </div>
+          <DesktopAppRow />
         </section>
       </div>
       <div className="stack">

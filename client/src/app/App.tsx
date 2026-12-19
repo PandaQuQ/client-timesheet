@@ -22,6 +22,8 @@ import { RecordDetail, RecordsPage } from "./RecordsPage";
 import { ReimbursementDetail, ReimbursementNew, ReimbursementsPage } from "./Reimbursements";
 import { DEFAULT_LEDGER_TZ } from "./time";
 import { LoadError, Loading } from "./ui";
+import { InstallGuide } from "./PwaInstall";
+import { initPwa } from "./pwaInstall";
 import { applyDocumentLang, noteHash, resolveLocale } from "../locale";
 import { useGlobalMotion } from "./motion";
 
@@ -143,6 +145,7 @@ export function Shell({ env, route }: { env: AppEnv; route: Route }) {
       <div key={route.name} className="route-view">
         {page}
       </div>
+      <InstallGuide />
     </EnvProvider>
   );
 }
@@ -162,6 +165,7 @@ export interface AppDeps {
 
 /** Loads GET /api/me (role, ledger timezone, CSRF token), then renders the hash route. */
 export function App({ deps }: { deps: AppDeps }) {
+  useEffect(() => initPwa(), []);
   const [me, setMe] = useState<MeResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hash, setHash] = useState(deps.hash());
