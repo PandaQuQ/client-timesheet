@@ -703,3 +703,27 @@ summary:focus-visible,
   }
   .btn:active { transform: none; }
 }
+
+/* ---------- v1.11 signed-out language switcher (docs/wireframes/v111 37d) ---------- */
+.top .lang { margin-left: auto; position: relative; }
+.langbtn {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px;
+  border: var(--u-hair) solid var(--ink); border-radius: var(--u-radius); background: transparent; color: var(--ink);
+  font: inherit; font-size: 14px; font-weight: 500; cursor: pointer;
+}
+.langbtn[aria-expanded="true"] { background: var(--navy); color: var(--on-navy); }
+.langmenu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 25; min-width: 220px; max-width: calc(100vw - 24px);
+  background: var(--paper); border: var(--u-hair) solid var(--line-strong); border-radius: var(--u-radius);
+  display: grid; padding: 0;
+}
+.langmenu button {
+  display: grid; gap: 1px; text-align: left; min-height: 44px; padding: 8px 14px; border: 0; background: transparent;
+  color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; line-height: 1.5;
+}
+.langmenu button + button { border-top: var(--u-hair) solid var(--line); }
+.langmenu button:hover { background: var(--soft); }
+.langmenu button[aria-checked="true"] { font-weight: 600; box-shadow: inset var(--u-edge) 0 0 var(--amber); }
+.langmenu button small { font-size: 12px; color: var(--muted); font-weight: 400; }
+.langmenu button:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.langbtn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
