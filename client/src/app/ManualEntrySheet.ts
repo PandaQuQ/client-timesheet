@@ -274,6 +274,7 @@ export function ManualEntrySheet({
                 const dt = localDate(oe.startedAt, tz) + " " + hm(oe.startedAt, tz);
                 if (l === "en-GB") return "Current shift started " + dt + ".";
                 if (l === "hi") return "वर्तमान शिफ़्ट " + dt + " को शुरू हुई।";
+                if (l === "ur") return "موجودہ شفٹ " + dt + " پر شروع ہوئی۔";
                 if (l === "zh-HK") return "目前班次由 " + dt + " 開始。";
                 return "当前班次从 " + dt + " 开始。";
               }),

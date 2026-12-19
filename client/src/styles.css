@@ -2,6 +2,37 @@
 /* critique: a British engineering brand's timesheet tool drawn as an editorial print layout: hairline grid, oversized Syne numerals, inverted focal blocks, amber and teal as flat structural marks, zero rounded card stacks or soft shadows. */
 /* Hallmark · waive · 24b: spacing follows the shipped client's own rhythm (multiples of 2 and 4). */
 
+
+/* v2.1 Urdu: self-hosted Harmattan (SIL Open Font License 1.1), subset to the Arabic letters, digits and
+   punctuation used by the Urdu UI. Loaded by app pages and /s/ alike (both import styles.css), never from an
+   external host. Harmattan is used instead of Noto Naskh Arabic because Linux WebKit draws the dots and marks of
+   Noto Naskh Arabic (and Noto Sans Arabic) detached from their letters, even with the self-hosted font.
+   License: see ./assets/fonts/OFL-Harmattan.txt */
+@font-face {
+  font-family: "Harmattan";
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  src: url("./assets/fonts/harmattan-urdu-regular.woff2") format("woff2");
+  unicode-range: U+0030-0039, U+060C, U+061B, U+061F, U+0621-063A, U+0640-0652, U+0656-065F, U+0660-0669, U+066A-066D, U+0670, U+0679-06D3, U+06D4, U+06F0-06F9, U+200C-200F, U+25CC;
+}
+@font-face {
+  font-family: "Harmattan";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./assets/fonts/harmattan-urdu-semibold.woff2") format("woff2");
+  unicode-range: U+0030-0039, U+060C, U+061B, U+061F, U+0621-063A, U+0640-0652, U+0656-065F, U+0660-0669, U+066A-066D, U+0670, U+0679-06D3, U+06D4, U+06F0-06F9, U+200C-200F, U+25CC;
+}
+@font-face {
+  font-family: "Harmattan";
+  font-style: normal;
+  font-weight: 700 900;
+  font-display: swap;
+  src: url("./assets/fonts/harmattan-urdu-bold.woff2") format("woff2");
+  unicode-range: U+0030-0039, U+060C, U+061B, U+061F, U+0621-063A, U+0640-0652, U+0656-065F, U+0660-0669, U+066A-066D, U+0670, U+0679-06D3, U+06D4, U+06F0-06F9, U+200C-200F, U+25CC;
+}
+
 /* ---------- light (derived from UKSEV dark palette, see docs/wireframes/uksev-theme/README.md) ---------- */
 :root {
   --ink: #0a0c0e;
@@ -357,7 +388,7 @@ summary:focus-visible,
 }
 .link:disabled { opacity: 0.45; cursor: not-allowed; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.actions.split > :first-child { margin-right: auto; }
+.actions.split > :first-child { margin-inline-end: auto; }
 
 /* ---------- fields: crisp 1px ink border, 0px radius ---------- */
 .fld { display: grid; gap: 6px; min-width: 0; }
@@ -381,7 +412,7 @@ summary:focus-visible,
 .fld input:hover, .fld textarea:hover, .fld select:hover { border-color: var(--ink); }
 .fld .hint { font-size: 13px; color: var(--muted); min-height: 1lh; }
 .fld .msg { font-size: 13px; color: var(--danger); min-height: 1lh; }
-.fld .msg svg { display: inline-block; vertical-align: -2px; margin-right: 6px; }
+.fld .msg svg { display: inline-block; vertical-align: -2px; margin-inline-end: 6px; }
 .fld input.code { font-family: var(--mono); font-size: 16px; }
 .fld.err input, .fld.err textarea, .fld.err select { border-color: var(--danger); }
 .fld input:disabled { background: var(--soft); border-color: var(--line); color: var(--muted); }
@@ -431,16 +462,16 @@ summary:focus-visible,
   align-items: flex-start;
   padding: 10px 0 10px 14px;
   border: 0;
-  border-left: var(--u-edge) solid var(--amber);
+  border-inline-start: var(--u-edge) solid var(--amber);
   border-radius: var(--u-radius);
   background: transparent;
   color: var(--ink);
   font-size: 14px;
 }
 .notice svg { flex: none; margin-top: 2px; color: var(--amber-text); }
-.notice.info { border-left-color: var(--teal); }
+.notice.info { border-inline-start-color: var(--teal); }
 .notice.info svg { color: var(--teal-ink); }
-.notice.bad { border-left-color: var(--danger); }
+.notice.bad { border-inline-start-color: var(--danger); }
 .notice.bad svg { color: var(--danger); }
 .notice b { display: block; font-weight: 600; }
 .notice span { color: var(--ink-2); }
@@ -470,7 +501,7 @@ summary:focus-visible,
 .fld .msg a { color: var(--danger); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
 
 /* clock basics shared with auth first-clock step */
-.clock { display: grid; gap: 14px; text-align: left; }
+.clock { display: grid; gap: 14px; text-align: start; }
 .clock .time {
   font-family: var(--display);
   font-size: 72px;
@@ -519,7 +550,7 @@ summary:focus-visible,
   border-radius: var(--u-radius);
   background: var(--surface);
 }
-.opt.primary { border-color: var(--ink); border-left: var(--u-edge) solid var(--amber); }
+.opt.primary { border-color: var(--ink); border-inline-start: var(--u-edge) solid var(--amber); }
 .opt .oh { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .opt .oh b { font-size: 16px; }
 
@@ -586,9 +617,9 @@ summary:focus-visible,
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 8px 6px 16px;
+  padding-block: 6px; padding-inline: 16px 8px;
   border-radius: var(--u-radius);
-  border-left: var(--u-edge) solid var(--u-inv-amber);
+  border-inline-start: var(--u-edge) solid var(--u-inv-amber);
   background: var(--u-inv-bg);
   color: var(--u-inv-ink);
   font-size: 14px;
@@ -619,7 +650,7 @@ summary:focus-visible,
   width: 100%;
   min-height: 48px;
   padding: 6px 12px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   color: var(--ink);
 }
@@ -641,7 +672,7 @@ summary:focus-visible,
 }
 .tzsel-opt { display: grid; gap: 1px; padding: 10px 12px; cursor: pointer; border-bottom: var(--u-hair) solid var(--line); }
 .tzsel-opt:last-child { border-bottom: 0; }
-.tzsel-opt.on { background: var(--soft); border-left: var(--u-edge) solid var(--ink); }
+.tzsel-opt.on { background: var(--soft); border-inline-start: var(--u-edge) solid var(--ink); }
 
 /* ---------- desktop (>= 720px) ---------- */
 @media (min-width: 720px) {
@@ -710,7 +741,7 @@ summary:focus-visible,
 }
 
 /* ---------- v1.11 signed-out language switcher (docs/wireframes/v111 37d) ---------- */
-.top .lang { margin-left: auto; position: relative; }
+.top .lang { margin-inline-start: auto; position: relative; }
 .langbtn {
   display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px;
   border: var(--u-hair) solid var(--ink); border-radius: var(--u-radius); background: transparent; color: var(--ink);
@@ -723,7 +754,7 @@ summary:focus-visible,
   display: grid; padding: 0;
 }
 .langmenu button {
-  display: grid; gap: 1px; text-align: left; min-height: 44px; padding: 8px 14px; border: 0; background: transparent;
+  display: grid; gap: 1px; text-align: start; min-height: 44px; padding: 8px 14px; border: 0; background: transparent;
   color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; line-height: 1.5;
 }
 .langmenu button + button { border-top: var(--u-hair) solid var(--line); }
@@ -798,8 +829,72 @@ html[lang="hi"] .langbtn {
   }
 }
 
-/* v1.14: grid children must be allowed to shrink below their min-content width, so long en-GB / hi
+/* v1.14: grid children must be allowed to shrink below their min-content width, so long en-GB / hi / ur
    chip rows scroll inside .utabs instead of widening the page (mobile RecordsPage). */
 .shell > * { min-width: 0; max-width: 100%; }
 .range-chips, .filters, .frow { min-width: 0; max-width: 100%; }
 .fchips { max-width: 100%; }
+
+/* ---------- v2.1 Urdu (ur) typography & RTL hardening ---------- */
+html[lang="ur"] {
+  --font: "Harmattan", "Noto Naskh Arabic", "Noto Sans Arabic", "Sora Variable", "Sora", system-ui, sans-serif;
+  --display: "Harmattan", "Noto Naskh Arabic", "Noto Sans Arabic", "Syne Variable", "Syne", system-ui, sans-serif;
+}
+
+html[lang="ur"] body {
+  line-height: 1.65;
+}
+
+html[lang="ur"] h1,
+html[lang="ur"] h2,
+html[lang="ur"] h3 {
+  line-height: 1.5;
+}
+
+html[lang="ur"] .btn,
+html[lang="ur"] .chip,
+html[lang="ur"] .tag,
+html[lang="ur"] .nav a,
+html[lang="ur"] .utabs button,
+html[lang="ur"] .utabs a,
+html[lang="ur"] .opts button,
+html[lang="ur"] .langbtn {
+  line-height: 1.65;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  height: auto;
+}
+
+[dir="rtl"] .back svg,
+[dir="rtl"] .go svg,
+[dir="rtl"] .diff .ar svg,
+[dir="rtl"] .proj-row svg {
+  transform: scaleX(-1);
+}
+
+[dir="rtl"] .langmenu {
+  right: auto;
+  inset-inline-end: 0;
+}
+
+[dir="rtl"] .langmenu button[aria-checked="true"] {
+  box-shadow: inset calc(var(--u-edge) * -1) 0 0 var(--amber);
+}
+
+/* Bidirectional isolation for LTR tokens (times, dates, amounts, codes, emails, /s/ URLs) */
+.ltr-iso,
+.clock .time,
+.codeval,
+.big-code,
+.once-val,
+.secret,
+code.iana,
+.tzsel-iana,
+.fld input[type="date"],
+.fld input[type="time"],
+.fld input[type="email"],
+.fld input.code,
+.fld .pre {
+  direction: ltr;
+  unicode-bidi: isolate;
+}

@@ -96,7 +96,7 @@ function Week({
       h("h2", () => APP_COPY.thisWeekHeading),
       h("span", { class: "muted small" }, () => {
         const start = weekStart(today());
-        return weekRangeText(start.slice(5), addDays(start, 6).slice(5));
+        return h("span", { dir: "ltr", class: "ltr-iso" }, weekRangeText(start.slice(5), addDays(start, 6).slice(5)));
       }),
     ),
     h("div", { class: "week" }, () => {
@@ -344,7 +344,7 @@ export function ClockPage() {
                   { class: "clock-top" },
                   h("span", { class: "k" }, () => {
                     const l = useLocale();
-                    return tzLabel(env.tz) + (l === "en-GB" || l === "hi" ? ", " : "，") + longDayLabel(getData().date);
+                    return tzLabel(env.tz) + (l === "ur" ? "، " : l === "en-GB" || l === "hi" ? ", " : "，") + longDayLabel(getData().date);
                   }),
                   Show({
                     when: () => Boolean(getOpen()),
@@ -369,22 +369,26 @@ export function ClockPage() {
                       const dur = elapsed < 60 ? APP_COPY.underAMinute : fmtMinutes(Math.floor(elapsed / 60));
                       if (l === "en-GB") return ["Started at ", h("b", startHm), ", elapsed ", h("b", dur)];
                       if (l === "hi") return [h("b", startHm), " से शुरू, बीता समय ", h("b", dur)];
+                      if (l === "ur") return [h("b", { dir: "ltr" }, startHm), " سے شروع، گزرا وقت ", h("b", dur)];
                       if (l === "zh-HK") return ["由 ", h("b", startHm), " 開始，已上班 ", h("b", dur)];
                       return ["从 ", h("b", startHm), " 开始，已上班 ", h("b", dur)];
                     }
                     const last = getLast();
                     if (last) {
-                      const rng = rangeLabel(last.startedAt, last.endedAt, env.tz);
+                      const raw = rangeLabel(last.startedAt, last.endedAt, env.tz);
+                      const rng = l === "ur" ? "\u2066" + raw + "\u2069" : raw;
                       const tot = totalPrefix(fmtMinutes(last.durationMinutes ?? 0), l);
                       const tail =
                         l === "en-GB"
                           ? rng + ", " + tot + ", " + APP_COPY.submitted + "."
                           : l === "hi"
                             ? rng + ", " + tot + ", " + APP_COPY.submitted + "।"
-                            : rng + "，" + tot + "，" + APP_COPY.submitted + "。";
+                            : l === "ur"
+                              ? rng + "، " + tot + "، " + APP_COPY.submitted + "۔"
+                              : rng + "，" + tot + "，" + APP_COPY.submitted + "。";
                       return [h("b", APP_COPY.clockedOutTodayBold), tail];
                     }
-                    return [h("b", APP_COPY.notClockedYet), l === "en-GB" || l === "hi" ? " " : "", APP_COPY.systemTime];
+                    return [h("b", APP_COPY.notClockedYet), l === "en-GB" || l === "hi" || l === "ur" ? " " : "", APP_COPY.systemTime];
                   },
                 ),
                 h(
@@ -565,7 +569,7 @@ export function ClockPage() {
                         h(
                           "div",
                           { class: "main" },
-                          h("span", { class: "t" }, rangeLabel(e.startedAt, e.endedAt, env.tz)),
+                          h("span", { class: "t" }, useLocale() === "ur" ? h("bdi", { dir: "ltr", class: "ltr-iso" }, rangeLabel(e.startedAt, e.endedAt, env.tz)) : rangeLabel(e.startedAt, e.endedAt, env.tz)),
                           h("span", { class: "s" }, fmtMinutes(e.durationMinutes ?? 0)),
                         ),
                         Tag({ tone: tag.tone, children: tag.text }),

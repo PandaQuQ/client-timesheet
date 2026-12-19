@@ -2,7 +2,8 @@ import { Show, h, signal, type Child } from "signal-dom";
 import type { ChangeRequest, LatestChangeRequest, Reimbursement, TimeEntry, ReimbursementCategory } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
-import { APP_COPY, overlapText, CATEGORIES, CATEGORY_LABEL } from "./copy";
+import { APP_COPY, overlapText, CATEGORY_LABEL } from "./copy";
+import { availableReimbursementCategories, isAllowedImageReceiptMime, isVehicleEnergyCategory, userAllowsChargingFuel } from "./positions";
 import { useLocale } from "../locale";
 import { serverNowMs, useEnv } from "./env";
 import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "./errors";
@@ -39,7 +40,7 @@ export function Fld({ label, error, hint, children }: Field) {
   );
 }
 
-function SheetHead({ title, tag }: { title: string | (() => string); tag: LatestChangeRequest | null }) {
+function SheetHead({ title, tag }: { title: Child | (() => Child); tag: LatestChangeRequest | null }) {
   return h(
     "div",
     { class: "sec-head sheet-head" },
@@ -159,15 +160,20 @@ export function EntryChangeSheet({
     children: h(
       "form",
       { class: "sheet-form", onSubmit: (e: Event) => void submit(e), novalidate: true },
-      SheetHead({ title: () => APP_COPY.requestChange + " " + dayLabel(startDay), tag: entry.latestChangeRequest }),
+      SheetHead({
+        title: () => [APP_COPY.requestChange + " ", h("bdi", { dir: "ltr", class: "ltr-iso" }, dayLabel(startDay))],
+        tag: entry.latestChangeRequest,
+      }),
       h("p", { class: "hintline" }, () => {
         const activeLocale = useLocale();
-        const r = rangeLabel(entry.startedAt, entry.endedAt, tz);
+        // Isolate the time range so "09:00–17:00" keeps its order inside RTL Urdu text.
+        const r = h("bdi", { dir: "ltr", class: "ltr-iso" }, rangeLabel(entry.startedAt, entry.endedAt, tz));
         const b = fmtMinutes(before);
-        if (activeLocale === "en-GB") return "Currently " + r + " (" + b + "). " + APP_COPY.crSubmitHint;
-        if (activeLocale === "hi") return "वर्तमान: " + r + " (" + b + ")। " + APP_COPY.crSubmitHint;
-        if (activeLocale === "zh-HK") return "現為 " + r + "，" + b + "。" + APP_COPY.crSubmitHint;
-        return "现在是 " + r + "，" + b + "。" + APP_COPY.crSubmitHint;
+        if (activeLocale === "en-GB") return ["Currently ", r, " (" + b + "). " + APP_COPY.crSubmitHint];
+        if (activeLocale === "hi") return ["वर्तमान: ", r, " (" + b + ")। " + APP_COPY.crSubmitHint];
+        if (activeLocale === "ur") return ["فی الحال: ", r, " (" + b + ")۔ " + APP_COPY.crSubmitHint];
+        if (activeLocale === "zh-HK") return ["現為 ", r, "，" + b + "。" + APP_COPY.crSubmitHint];
+        return ["现在是 ", r, "，" + b + "。" + APP_COPY.crSubmitHint];
       }),
       DateTimeRangeFields({
         startLabel: () => APP_COPY.startLabel,
@@ -244,6 +250,8 @@ export function ReimbursementChangeSheet({
   const errors = signal<{ amount?: LiveText; date?: LiveText; text?: LiveText; category?: LiveText; reason?: LiveText; form?: LiveText }>({});
   const busy = signal(false);
   const countdown = useCountdown(env.now);
+  const allowChargingFuel = () => userAllowsChargingFuel(env.me.user);
+  const photoReceiptMissing = () => isVehicleEnergyCategory(category()) && !isAllowedImageReceiptMime(item.receipt?.mime);
 
   const submit = async (ev: Event) => {
     ev.preventDefault();
@@ -259,7 +267,10 @@ export function ReimbursementChangeSheet({
     const description = text.peek().trim();
     if (description !== item.description) diff.description = description;
     if (!description) next.text = () => APP_COPY.descriptionRequired;
-    if (!next.amount && !next.date && Object.keys(diff).length === 0) next.form = () => APP_COPY.noChange;
+    if (isVehicleEnergyCategory(category.peek()) && !isAllowedImageReceiptMime(item.receipt?.mime)) {
+      next.category = () => APP_COPY.chargingFuelPhotoRequired;
+    }
+    if (!next.amount && !next.date && !next.category && Object.keys(diff).length === 0) next.form = () => APP_COPY.noChange;
     errors.set(next);
     if (Object.keys(next).length) return;
     busy.set(true);
@@ -278,6 +289,8 @@ export function ReimbursementChangeSheet({
       if (field === "amountMinor") errors.set({ amount: () => APP_COPY.amountInvalid });
       else if (field === "expenseDate") errors.set({ date: () => APP_COPY.fieldInvalid });
       else if (field === "description") errors.set({ text: () => APP_COPY.fieldInvalid });
+      else if (e instanceof ApiError && e.is("position_reimbursement_not_allowed")) errors.set({ category: () => APP_COPY.positionReimbursementNotAllowed });
+      else if (field === "receiptFileId") errors.set({ category: () => APP_COPY.chargingFuelPhotoRequired });
       else if (field === "category") errors.set({ category: () => APP_COPY.categoryRequired });
       else if (field === "reason") errors.set({ reason: () => APP_COPY.reasonRequired });
       else if (e instanceof ApiError && e.is("change_request_pending")) onSubmitted(null);
@@ -301,7 +314,7 @@ export function ReimbursementChangeSheet({
             APP_COPY.requestChange +
             " " +
             (item.description || APP_COPY.reimbursementDefaultTitle) +
-            (l === "en-GB" || l === "hi" ? ", " : "，") +
+            (l === "ur" ? "، " : l === "en-GB" || l === "hi" ? ", " : "，") +
             money(item.amountMinor, item.currency)
           );
         },
@@ -346,7 +359,7 @@ export function ReimbursementChangeSheet({
       ),
       Fld({
         label: () => APP_COPY.category,
-        error: () => errors().category,
+        error: () => errors().category ?? (photoReceiptMissing() ? APP_COPY.chargingFuelPhotoRequired : undefined),
         children: (id, d) =>
           h(
             "select",
@@ -356,7 +369,7 @@ export function ReimbursementChangeSheet({
               onChange: (e: Event) => category.set((e.target as HTMLSelectElement).value as ReimbursementCategory),
               "aria-describedby": d,
             },
-            () => CATEGORIES.map((c) => h("option", { value: c, selected: c === category() }, CATEGORY_LABEL[c])),
+            () => availableReimbursementCategories(allowChargingFuel(), item.category).map((c) => h("option", { value: c, selected: c === category() }, CATEGORY_LABEL[c])),
           ),
       }),
       Fld({
@@ -403,7 +416,7 @@ export function ReimbursementChangeSheet({
         "div",
         { class: "actions end" },
         h("button", { type: "button", class: "btn ghost", onClick: onClose }, () => APP_COPY.cancel),
-        h("button", { type: "submit", class: "btn", disabled: () => busy() || countdown.locked }, () => APP_COPY.submitRequest),
+        h("button", { type: "submit", class: "btn", disabled: () => busy() || countdown.locked || photoReceiptMissing() }, () => APP_COPY.submitRequest),
       ),
     ),
   });

@@ -1,5 +1,4 @@
-import type { ResolvedLocale } from "@shared/contract";
-import { createLocaleProxy, useLocale } from "../locale";
+import { createLocaleProxy, useLocale, type ResolvedLocale } from "../locale";
 import { addDays, weekStart } from "./time";
 
 /** Same bound as server/http/ranges.ts (MAX_RANGE_DAYS, inclusive). */
@@ -75,6 +74,22 @@ export const HISTORY_RANGE_COPY_BY_LOCALE: Record<ResolvedLocale, HistoryRangeCo
     incomplete: "कृपया शुरुआती और अंतिम दोनों तारीखें चुनें।",
     loadMore: "और लोड करें",
     rangeLabel: "समय अवधि",
+  },
+  ur: {
+    all: "سب",
+    week: "اس ہفتے",
+    lastWeek: "پچھلے ہفتے",
+    month: "اس ماہ",
+    lastMonth: "پچھلے ماہ",
+    custom: "مخصوص",
+    from: "شروع کی تاریخ",
+    to: "آخری تاریخ",
+    apply: "لاگو کریں",
+    order: "آخری تاریخ شروع کی تاریخ سے پہلے نہیں ہو سکتی۔",
+    tooLong: "زیادہ سے زیادہ 366 دن کی مدت منتخب کی جا سکتی ہے۔",
+    incomplete: "براہِ کرم شروع اور آخری دونوں تاریخیں منتخب کریں۔",
+    loadMore: "مزید لوڈ کریں",
+    rangeLabel: "تاریخ کی مدت",
   },
 };
 

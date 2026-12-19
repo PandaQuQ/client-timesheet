@@ -25,11 +25,13 @@ export function entryPhotoUrl(id: string): string {
 function photoAlt(idx: number, locale: string, attached?: boolean) {
   if (locale === "en-GB") return (attached ? "Attached photo " : "Photo ") + (idx + 1);
   if (locale === "hi") return (attached ? "संलग्न फ़ोटो " : "फ़ोटो ") + (idx + 1);
+  if (locale === "ur") return (attached ? "منسلک تصویر " : "تصویر ") + (idx + 1);
   return (attached ? "已附照片 " : "照片 ") + (idx + 1);
 }
 function removePhotoAria(idx: number, locale: string) {
   if (locale === "en-GB") return "Remove photo " + (idx + 1);
   if (locale === "hi") return "फ़ोटो " + (idx + 1) + " हटाएँ";
+  if (locale === "ur") return "تصویر " + (idx + 1) + " ہٹائیں";
   return "移除照片 " + (idx + 1);
 }
 

@@ -240,7 +240,7 @@ export function EditEntry({
       h(
         "div",
         { class: "head" },
-        h("h1", dayLabel(startDay)),
+        h("h1", h("bdi", { dir: "ltr", class: "ltr-iso" }, dayLabel(startDay))),
         h("p", { class: "lede" }, editEntryLede(who, rangeLabel(e.startedAt, e.endedAt, tz), e.durationMinutes != null ? fmtMinutes(e.durationMinutes) : null)),
       ),
       h(

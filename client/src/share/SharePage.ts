@@ -99,13 +99,13 @@ function Header({ data }: { data: ShareResponse }) {
   return h(
     "div",
     { class: "head" },
-    h("h1", data.page.title),
+    h("h1", { dir: "auto" }, data.page.title),
     h(
       "p",
       { class: "meta muted" },
-      h("span", rangeLine(mdLabel(data.page.from), mdLabel(data.page.to))),
+      h("span", { dir: "ltr", class: "ltr-iso" }, rangeLine(mdLabel(data.page.from), mdLabel(data.page.to))),
       h("span", tzLine(city)),
-      h("span", generatedLine(stampLabel(data.page.generatedAt, tz))),
+      h("span", generatedLine(useLocale() === "ur" ? "\u2066" + stampLabel(data.page.generatedAt, tz) + "\u2069" : stampLabel(data.page.generatedAt, tz))),
     ),
     data.page.projects && data.page.projects.length > 0
       ? h(
@@ -137,7 +137,9 @@ function Totals({
   }
   const names = new Map(users.map((u) => [u.key, u.displayName]));
   const max = Math.max(...totals.perUser.map((p) => p.totalMinutes), 0);
-  const range = rangeLine(mdLabel(data.page.from), mdLabel(data.page.to));
+  // LRI ... PDI keeps the date range in left-to-right order inside the RTL Urdu sentence.
+  const rawRange = rangeLine(mdLabel(data.page.from), mdLabel(data.page.to));
+  const range = useLocale() === "ur" ? "\u2066" + rawRange + "\u2069" : rawRange;
   const showPhotos = Boolean(data.page.showPhotos);
 
   const photosByDate = new Map<string, PublicPhoto[]>();

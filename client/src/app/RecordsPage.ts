@@ -298,7 +298,7 @@ export function RecordsPage() {
               h(
                 "div",
                 { class: "sec-head" },
-                h("h2", weekRangeText(ws.slice(5), addDays(ws, 6).slice(5), activeLocale)),
+                h("h2", { dir: "ltr", class: "ltr-iso" }, weekRangeText(ws.slice(5), addDays(ws, 6).slice(5), activeLocale)),
                 total !== null ? h("span", { class: "muted small" }, totalPrefix(fmtMinutes(total), activeLocale)) : null,
               ),
               h(
@@ -317,7 +317,7 @@ export function RecordsPage() {
                         "div",
                         { class: "main" },
                         h("span", { class: "t" }, dayLabel(localDate(e.startedAt, env.tz))),
-                        h("span", { class: "s" }, rangeLabel(e.startedAt, e.endedAt, env.tz)),
+                        h("span", { class: "s" }, activeLocale === "ur" ? h("bdi", { dir: "ltr", class: "ltr-iso" }, rangeLabel(e.startedAt, e.endedAt, env.tz)) : rangeLabel(e.startedAt, e.endedAt, env.tz)),
                         h("span", { class: "proj-badges" }, h("span", { class: e.projectName ? "ptag" : "ptag none" }, e.projectName ?? APP_COPY.noProjectRecord)),
                       ),
                       h(
@@ -497,9 +497,9 @@ export function RecordDetail({ id }: { id: string }) {
           h(
             "p",
             { class: "lede" },
-            rangeLabel(e.startedAt, e.endedAt, tz),
+            activeLocale === "ur" ? h("bdi", { dir: "ltr", class: "ltr-iso" }, rangeLabel(e.startedAt, e.endedAt, tz)) : rangeLabel(e.startedAt, e.endedAt, tz),
             e.durationMinutes !== null
-              ? (activeLocale === "en-GB" || activeLocale === "hi" ? ", " : "，") + totalPrefix(fmtMinutes(e.durationMinutes), activeLocale)
+              ? (activeLocale === "en-GB" || activeLocale === "hi" ? ", " : activeLocale === "ur" ? "، " : "，") + totalPrefix(fmtMinutes(e.durationMinutes), activeLocale)
               : "",
           ),
           h("div", { class: "proj-badges" }, h("span", { class: e.projectName ? "ptag" : "ptag none" }, e.projectName ?? APP_COPY.noProjectRecord)),

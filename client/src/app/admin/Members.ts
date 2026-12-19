@@ -1,5 +1,6 @@
 import { computed, effect, For, h, Show, signal, type Child } from "signal-dom";
-import type { PasswordResetCodeResponse, UserSummary } from "@shared/contract";
+import type { PasswordResetCodeResponse, Position } from "@shared/contract";
+import { positionLabel, type UserSummaryWithPosition } from "../positions";
 import { ApiError } from "../../api/errors";
 import { useEnv } from "../env";
 import { failedField, pageErrorText } from "../errors";
@@ -7,6 +8,7 @@ import { localDate, stampLabel } from "../time";
 import { tzDisplayName } from "../tz";
 import { Back, FieldMessage, LoadError, Loading, Notice, Tag } from "../ui";
 import { CreateCodeSheet, codesHref } from "./Codes";
+import { positionsHref } from "./Positions";
 import { projectsHref } from "./Projects";
 import { sharePagesHref } from "./SharePages";
 import { SHARE_COPY } from "../../share/copy";
@@ -29,7 +31,7 @@ import {
   signoutTitle,
   validUntil,
 } from "./m3copy";
-import { PROJECTS_ENTRY_SUB } from "./copy";
+import { POSITIONS_ENTRY_SUB, PROJECTS_ENTRY_SUB } from "./copy";
 import { useLocale } from "../../locale";
 import { ChevR, Chips, ConfirmSheet, CopyButton, Lines, OnceCode, PanelSheet, Seg } from "./m3ui";
 import type { LiveText } from "../errors";
@@ -41,12 +43,12 @@ export const manageHref = (userId: string) => "#/members/" + encodeURIComponent(
 export const settingsHref = "#/settings";
 
 /** 20a: 「两步验证已开启」「没开两步验证」「两步验证待设置」 (an admin who has not enrolled yet). */
-function mfaState(u: UserSummary): string {
+function mfaState(u: UserSummaryWithPosition): string {
   if (u.mfaEnrolled) return M3_COPY.mfaOn;
   return u.role === "admin" ? M3_COPY.mfaPending : M3_COPY.mfaOff;
 }
 
-export function RoleTag(props: { role: UserSummary["role"] }): Node {
+export function RoleTag(props: { role: UserSummaryWithPosition["role"] }): Node {
   return Tag({ tone: props.role === "admin" ? "" : "mute", children: () => ROLE_LABEL[props.role] });
 }
 
@@ -59,7 +61,7 @@ const filterOptions = (): readonly (readonly [Filter, string])[] => [
   ["deleted", M3_COPY.filterDeleted],
 ];
 
-function keep(u: UserSummary, f: Filter): boolean {
+function keep(u: UserSummaryWithPosition, f: Filter): boolean {
   if (f === "deleted") return u.status === "deleted";
   if (u.status === "deleted") return false;
   if (f === "all") return true;
@@ -70,13 +72,13 @@ function keep(u: UserSummary, f: Filter): boolean {
 /** 20a / v1.15 46a: member list with active, disabled, and deleted filters and linked actions. */
 export function MembersPage(): Node {
   const env = useEnv();
-  const users = signal<UserSummary[] | null>(null);
+  const users = signal<UserSummaryWithPosition[] | null>(null);
   const error = signal<LiveText | null>(null);
   const notice = signal<LiveText | null>(null);
   const filter = signal<Filter>("all");
   const adding = signal(false);
   const busyId = signal<string | null>(null);
-  const deleteTarget = signal<UserSummary | null>(null);
+  const deleteTarget = signal<UserSummaryWithPosition | null>(null);
 
   const wantDeleted = computed(() => filter() === "deleted");
   let loadSeq = 0;
@@ -102,7 +104,7 @@ export function MembersPage(): Node {
     load(deleted);
   });
 
-  const reEnable = async (u: UserSummary) => {
+  const reEnable = async (u: UserSummaryWithPosition) => {
     busyId.set(u.id);
     notice.set(null);
     try {
@@ -121,7 +123,7 @@ export function MembersPage(): Node {
     }
   };
 
-  const confirmDelete = async (u: UserSummary) => {
+  const confirmDelete = async (u: UserSummaryWithPosition) => {
     busyId.set(u.id);
     notice.set(null);
     try {
@@ -189,7 +191,7 @@ export function MembersPage(): Node {
                     { class: "list" },
                     For({
                       each: shown,
-                      key: (u) => `${u.id}:${u.status}:${u.role}:${u.displayName}:${u.mfaEnrolled}`,
+                      key: (u) => `${u.id}:${u.status}:${u.role}:${u.displayName}:${u.mfaEnrolled}:${u.positionId ?? ""}`,
                       children: (uSig) => {
                         const u = uSig();
                         const off = u.status === "disabled";
@@ -247,6 +249,7 @@ export function MembersPage(): Node {
                               ),
                               self ? h("span", { class: "you" }, () => M3_COPY.you) : null,
                               RoleTag({ role: u.role }),
+                              u.position ? Tag({ tone: "mute", children: () => positionLabel(u.position, useLocale()) }) : null,
                               off ? Tag({ tone: "warn", children: () => M3_COPY.disabledTag }) : null,
                             ),
                             h(
@@ -370,6 +373,21 @@ export function MembersPage(): Node {
           null,
           h(
             "a",
+            { class: "row-link", href: positionsHref },
+            h(
+              "span",
+              { class: "main" },
+              h("span", { class: "t" }, () => M3_COPY.positionsTitle),
+              h("span", { class: "s" }, () => POSITIONS_ENTRY_SUB[useLocale()]),
+            ),
+            h("span", { class: "go" }, ChevR()),
+          ),
+        ),
+        h(
+          "li",
+          null,
+          h(
+            "a",
             { class: "row-link", href: sharePagesHref },
             h(
               "span",
@@ -437,10 +455,14 @@ function SetRow(props: {
 /** 20d (+ 20b, 20e, 20c, v1.15 soft-delete): one member's profile, role, sign-in and account status. */
 export function MemberDetail(props: { userId: string }): Node {
   const env = useEnv();
-  const users = signal<UserSummary[] | null>(null);
+  const users = signal<UserSummaryWithPosition[] | null>(null);
+  const positions = signal<Position[]>([]);
   const error = signal<LiveText | null>(null);
   const name = signal("");
   const nameError = signal<LiveText | null>(null);
+  const selectedPositionId = signal<string>("");
+  const positionError = signal<LiveText | null>(null);
+  const positionSaved = signal<LiveText | null>(null);
   const notice = signal<LiveText | null>(null);
   const dialog = signal<Dialog | null>(null);
   const busy = signal(false);
@@ -448,10 +470,17 @@ export function MemberDetail(props: { userId: string }): Node {
   const load = async () => {
     error.set(null);
     try {
-      const r = await env.admin.users("all");
+      const [r, posRes] = await Promise.all([
+        env.admin.users("all"),
+        env.admin.positions({ includeArchived: true }).catch(() => ({ positions: [] as Position[] })),
+      ]);
       users.set(r.items);
+      positions.set(posRes.positions);
       const u = r.items.find((x) => x.id === props.userId);
-      if (u) name.set(u.displayName);
+      if (u) {
+        name.set(u.displayName);
+        selectedPositionId.set(u.positionId ?? "");
+      }
     } catch (e) {
       const t = pageErrorText(e);
       if (t) error.set(() => pageErrorText(e) ?? "");
@@ -463,13 +492,13 @@ export function MemberDetail(props: { userId: string }): Node {
   });
 
   const userSig = computed(() => users()?.find((u) => u.id === props.userId) ?? null);
-  const replace = (next: UserSummary) => {
+  const replace = (next: UserSummaryWithPosition) => {
     const list = users();
     if (list) users.set(list.map((u) => (u.id === next.id ? next : u)));
   };
 
   /** Runs one action. Ending your own sessions goes straight to /login?reason=signed_out (SPEC §12.3). */
-  const run = async (action: () => Promise<UserSummary | void>, endsOwnSession: boolean) => {
+  const run = async (action: () => Promise<UserSummaryWithPosition | void>, endsOwnSession: boolean) => {
     busy.set(true);
     notice.set(null);
     try {
@@ -508,7 +537,36 @@ export function MemberDetail(props: { userId: string }): Node {
     }
   };
 
-  const saveName = async (user: UserSummary) => {
+  const savePosition = async (user: UserSummaryWithPosition) => {
+    busy.set(true);
+    positionError.set(null);
+    positionSaved.set(null);
+    notice.set(null);
+    const nextPosId = selectedPositionId() || null;
+    try {
+      const res = await env.admin.patchUser(user.id, { positionId: nextPosId });
+      replace(res);
+      selectedPositionId.set(res.positionId ?? "");
+      positionSaved.set(() => M3_COPY.positionSavedNotice);
+      if (res.id === env.me.user.id) {
+        env.setUser({ ...env.me.user, positionId: res.positionId ?? null, position: res.position ?? null } as typeof env.me.user);
+      }
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "position_archived") {
+        positionError.set(() => M3_COPY.positionArchivedAssignError);
+      } else if (e instanceof ApiError && e.code === "user_deleted") {
+        notice.set(() => M3_COPY.userDeletedNotice);
+        await load();
+      } else {
+        const t = pageErrorText(e);
+        if (t) positionError.set(() => pageErrorText(e) ?? "");
+      }
+    } finally {
+      busy.set(false);
+    }
+  };
+
+  const saveName = async (user: UserSummaryWithPosition) => {
     const next = name().trim();
     if (next.length < 1 || next.length > 60) {
       nameError.set(() => M3_COPY.nameInvalid);
@@ -645,6 +703,7 @@ export function MemberDetail(props: { userId: string }): Node {
                     n,
                     self ? h("span", { class: "you" }, () => M3_COPY.you) : null,
                     RoleTag({ role: user.role }),
+                    user.position ? Tag({ tone: "mute", children: () => positionLabel(user.position, useLocale()) }) : null,
                     off ? Tag({ tone: "warn", children: () => M3_COPY.disabledTag }) : null,
                   ),
                   h(
@@ -709,6 +768,75 @@ export function MemberDetail(props: { userId: string }): Node {
                               disabled: () => busy() || (name().trim() === user.displayName && !nameError()),
                             },
                             () => M3_COPY.save,
+                          ),
+                        ),
+                      ),
+                      h(
+                        "form",
+                        {
+                          class: "sheet-form",
+                          style: "margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line);",
+                          novalidate: true,
+                          onSubmit: (e: Event) => {
+                            e.preventDefault();
+                            void savePosition(user);
+                          },
+                        },
+                        h(
+                          "div",
+                          { class: () => (positionError() ? "fld err" : "fld") },
+                          h("label", { for: "member-pos" }, () => M3_COPY.positionFieldLabel),
+                          h(
+                            "select",
+                            {
+                              id: "member-pos",
+                              value: selectedPositionId,
+                              onChange: (e: Event) => {
+                                selectedPositionId.set((e.target as HTMLSelectElement).value);
+                                positionError.set(null);
+                                positionSaved.set(null);
+                              },
+                              "aria-describedby": "member-pos-note",
+                              "aria-invalid": () => (positionError() ? "true" : undefined),
+                            },
+                            () => {
+                              const loc = useLocale();
+                              const curId = selectedPositionId();
+                              const list = positions().filter((p) => p.archivedAt === null || p.id === curId);
+                              return [
+                                h("option", { value: "", selected: curId === "" }, M3_COPY.positionNone),
+                                ...list.map((p) =>
+                                  h(
+                                    "option",
+                                    { value: p.id, selected: p.id === curId },
+                                    positionLabel(p, loc) + (p.archivedAt ? " (" + M3_COPY.positionArchived + ")" : ""),
+                                  ),
+                                ),
+                              ];
+                            },
+                          ),
+                          Show({
+                            when: positionError,
+                            children: (err) => FieldMessage({ id: "member-pos-note", children: err }),
+                            fallback: () =>
+                              Show({
+                                when: positionSaved,
+                                children: (msg) => h("div", { class: "hint", id: "member-pos-note" }, msg),
+                                fallback: () => h("div", { class: "hint", id: "member-pos-note" }, () => M3_COPY.positionHint),
+                              }),
+                          }),
+                        ),
+                        h(
+                          "div",
+                          { class: "actions" },
+                          h(
+                            "button",
+                            {
+                              type: "submit",
+                              class: "btn sm",
+                              disabled: () => busy() || (selectedPositionId() === (user.positionId ?? "") && !positionError()),
+                            },
+                            () => M3_COPY.positionSaveBtn,
                           ),
                         ),
                       ),
@@ -1018,7 +1146,7 @@ export function MemberDetail(props: { userId: string }): Node {
 const RESET_HOURS = [24, 48, 72] as const;
 
 /** 20c: choose an expiry, generate, then show the code once. */
-function ResetCodeSheet(props: { user: UserSummary; onClose(): void; onStale(): void }): Node {
+function ResetCodeSheet(props: { user: UserSummaryWithPosition; onClose(): void; onStale(): void }): Node {
   const env = useEnv();
   const hours = signal<(typeof RESET_HOURS)[number]>(24);
   const busy = signal(false);

@@ -10,9 +10,9 @@ export const U_B = "01JUSEREMPLOYEE00000000000B";
 export const U_C = "01JUSEREMPLOYEE00000000000C";
 
 const users: MockUser[] = [
-  { id: U_ADMIN, email: "admin.a@example.test", displayName: "成员 A", role: "admin", timezone: "Europe/London", status: "active" },
-  { id: U_B, email: "member.b@example.test", displayName: "成员 B", role: "employee", timezone: "Europe/London", status: "active" },
-  { id: U_C, email: "member.c@example.test", displayName: "成员 C", role: "employee", timezone: "Europe/London", status: "active" },
+  { id: U_ADMIN, email: "admin.a@example.test", displayName: "成员 A", role: "admin", timezone: "Europe/London", status: "active", positionId: "pos_test_engineer" },
+  { id: U_B, email: "member.b@example.test", displayName: "成员 B", role: "employee", timezone: "Europe/London", status: "active", positionId: "pos_driver_safety" },
+  { id: U_C, email: "member.c@example.test", displayName: "成员 C", role: "employee", timezone: "Europe/London", status: "active", positionId: "pos_field_app_engineer" },
 ];
 
 export function entry(id: string, userId: string, startedAt: string, endedAt: string | null, version = 1): TimeEntry {
@@ -195,6 +195,8 @@ export function scenario(id: string): Scenario {
       if (id.startsWith("m4-")) return m4Scenario(id, s, base);
       if (id.startsWith("v110-")) return v110Scenario(id, s, base);
       if (id.startsWith("v111-")) return { ...base, meId: U_B, serverAt: "2026-12-13T09:12:00Z", hash: id === "v111-37d" ? "#/" : "#/account" };
+      if (id === "v21-positions") return { ...base, meId: U_ADMIN, hash: "#/positions" };
+      if (id === "v21-members") return { ...base, meId: U_ADMIN, hash: "#/members" };
       return base;
   }
 }
