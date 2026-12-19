@@ -319,17 +319,6 @@ pub fn export_v2_sqlite(
                 )
             })?;
         }
-        #[cfg(not(unix))]
-        {
-            if let Ok(meta) = fs::metadata(&dst) {
-                let mut perms = meta.permissions();
-                if perms.readonly() {
-                    #[allow(clippy::permissions_set_readonly_false)]
-                    perms.set_readonly(false);
-                    let _ = fs::set_permissions(&dst, perms);
-                }
-            }
-        }
     }
 
     let store = LedgerStore::open(&stage_dir)
