@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { formatMmSs, rateLimitText } from "./copy";
+import { formatMmSs, rateLimitText, remainingTimeLabel } from "./copy";
 
 export interface Countdown {
   /** True while a 429 lock is running; submit buttons are disabled for this long. */
@@ -55,7 +55,7 @@ export function useCountdown(now: () => number): Countdown {
   return {
     locked: active,
     text: lock?.text ?? "",
-    remainingLabel: active ? "还剩 " + formatMmSs(remaining) : "",
+    remainingLabel: active ? remainingTimeLabel(formatMmSs(remaining)) : "",
     start,
     clear,
   };

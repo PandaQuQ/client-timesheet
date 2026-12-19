@@ -9,37 +9,51 @@ import { serverNowMs, useEnv } from "../env";
 import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "../errors";
 import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, stampLabel, toIsoMinute, zonedToUtcMs } from "../time";
 import { Back, Diff, LoadError, Loading, Notice } from "../ui";
-import { ADMIN_COPY, auditTzLine } from "./copy";
+import {
+  ADMIN_COPY,
+  archivedSuffix,
+  auditActorCli,
+  auditActorSystem,
+  auditAdminSuffix,
+  auditNote,
+  auditSubmitted,
+  auditTzLine,
+  editEntryLede,
+  entryStatusLabel,
+  useAdminCopy,
+} from "./copy";
 import { memberHref } from "./MemberHours";
 import { memberEntryHref, nameOf } from "./ReviewPage";
 
 /** Fields the change log shows; durationMinutes and status are derived and appear only when they really changed (v1.5). */
-const TIME_KEYS: [keyof TimeEntry, string][] = [
-  ["startedAt", ADMIN_COPY.start],
-  ["endedAt", ADMIN_COPY.end],
-  ["note", ADMIN_COPY.note],
-  ["durationMinutes", ADMIN_COPY.duration],
-  ["status", ADMIN_COPY.status],
-];
+function getTimeKeys(): [keyof TimeEntry, string][] {
+  return [
+    ["startedAt", ADMIN_COPY.start],
+    ["endedAt", ADMIN_COPY.end],
+    ["note", ADMIN_COPY.note],
+    ["durationMinutes", ADMIN_COPY.duration],
+    ["status", ADMIN_COPY.status],
+  ];
+}
 import { auditActionLabel, isRecordTimelineAction } from "./auditActions";
 
-const STATUS_LABEL: Record<string, string> = { open: "进行中", closed: "已结束", void: "已作废" };
+
 function show(key: string, v: unknown, tz: string): string {
   if (v == null || v === "") return "—";
   if ((key === "startedAt" || key === "endedAt") && typeof v === "string") return hm(v, tz);
   if (key === "durationMinutes" && typeof v === "number") return fmtMinutes(v);
-  if (key === "status" && typeof v === "string") return STATUS_LABEL[v] ?? v;
+  if (key === "status" && typeof v === "string") return entryStatusLabel(v);
   return String(v);
 }
 
 /** One row of the admin-only change log (25a): who, when, what changed, the note. */
 function AuditItem({ row, users, tz }: { row: AuditRow; users: Map<string, UserSummary>; tz: string }) {
-  const actor = row.actorKind === "user" ? nameOf(users, row.actorUserId) + (users.get(row.actorUserId ?? "")?.role === "admin" ? "，" + ADMIN_COPY.adminRole : "") : row.actorKind === "cli" ? "命令行" : "系统";
+  const actor = row.actorKind === "user" ? nameOf(users, row.actorUserId) + (users.get(row.actorUserId ?? "")?.role === "admin" ? auditAdminSuffix(ADMIN_COPY.adminRole) : "") : row.actorKind === "cli" ? auditActorCli() : auditActorSystem();
   const before = row.before ?? {};
   const after = row.after ?? {};
   const label = auditActionLabel(row.action, row.meta);
   const changes = row.before
-    ? TIME_KEYS.filter(([k]) => k in after && before[k] !== after[k]).map(([k, l]) => ({ k, l, from: show(k, before[k], tz), to: show(k, after[k], tz) }))
+    ? getTimeKeys().filter(([k]) => k in after && before[k] !== after[k]).map(([k, l]) => ({ k, l, from: show(k, before[k], tz), to: show(k, after[k], tz) }))
     : [];
   // A row without "before" is a creation-type event: show the record's range under the heading.
   const created = !row.before && typeof after.startedAt === "string" ? rangeLabel(after.startedAt, typeof after.endedAt === "string" ? after.endedAt : null, tz) : null;
@@ -58,7 +72,7 @@ function AuditItem({ row, users, tz }: { row: AuditRow; users: Map<string, UserS
       )}
       {created && (
         <div className="ch">
-          <span>提交 {created}</span>
+          <span>{auditSubmitted(created)}</span>
         </div>
       )}
       {changes.map((c) => (
@@ -68,7 +82,7 @@ function AuditItem({ row, users, tz }: { row: AuditRow; users: Map<string, UserS
           <span>{c.to}</span>
         </div>
       ))}
-      {note && <div className="nt">说明：{note}</div>}
+      {note && <div className="nt">{auditNote(note)}</div>}
     </li>
   );
 }
@@ -79,6 +93,7 @@ function AuditItem({ row, users, tz }: { row: AuditRow; users: Map<string, UserS
  * differs. entry_overlap sits under 下班 (SPEC §12.2), a void entry gives 「这条已经作废，不能再改。」 plus 刷新.
  */
 export function EditEntry({ userId, entryId, backHref, backLabel }: { userId: string; entryId: string; backHref?: string; backLabel?: string }) {
+  useAdminCopy();
   const env = useEnv();
   const tz = env.tz;
   const [entry, setEntry] = useState<TimeEntry | null>(null);
@@ -227,8 +242,7 @@ export function EditEntry({ userId, entryId, backHref, backLabel }: { userId: st
       <div className="head">
         <h1>{dayLabel(startDate)}</h1>
         <p className="lede">
-          {who} 的记录，现在是 {rangeLabel(entry.startedAt, entry.endedAt, tz)}
-          {entry.durationMinutes != null ? "，" + fmtMinutes(entry.durationMinutes) : ""}。
+          {editEntryLede(who, rangeLabel(entry.startedAt, entry.endedAt, tz), entry.durationMinutes != null ? fmtMinutes(entry.durationMinutes) : null)}
         </p>
       </div>
       <div className="cols">
@@ -246,10 +260,10 @@ export function EditEntry({ userId, entryId, backHref, backLabel }: { userId: st
           ) : (
             <form className="sheet-form" onSubmit={(e) => void save(e)} noValidate>
               <div className="pair">
-                <Fld label="上班" error={errors.start}>
+                <Fld label={ADMIN_COPY.start} error={errors.start}>
                   {(id, d) => <input id={id} type="time" value={start} onChange={(e) => setStart(e.target.value)} aria-describedby={d} aria-invalid={errors.start ? true : undefined} />}
                 </Fld>
-                <Fld label="下班" error={errors.end} hint={nextDay ? "次日" : undefined}>
+                <Fld label={ADMIN_COPY.end} error={errors.end} hint={nextDay ? APP_COPY.nextDayHint : undefined}>
                   {(id, d) => <input id={id} type="time" value={end} onChange={(e) => setEnd(e.target.value)} aria-describedby={d} aria-invalid={errors.end ? true : undefined} />}
                 </Fld>
               </div>
@@ -259,7 +273,7 @@ export function EditEntry({ userId, entryId, backHref, backLabel }: { userId: st
                     <option value="">{APP_COPY.noProjectRecord}</option>
                     {projects.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name}{p.status === "archived" ? "（已归档）" : ""}
+                        {p.name}{p.status === "archived" ? archivedSuffix() : ""}
                       </option>
                     ))}
                   </select>
@@ -268,7 +282,7 @@ export function EditEntry({ userId, entryId, backHref, backLabel }: { userId: st
               <Fld label={ADMIN_COPY.reasonLabel} error={errors.reason} hint={ADMIN_COPY.reasonHint}>
                 {(id, d) => <textarea id={id} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} aria-describedby={d} />}
               </Fld>
-              <Diff beforeLabel="改前时长" before={fmtMinutes(entry.durationMinutes ?? 0)} afterLabel="改后时长" after={afterMinutes !== null && afterMinutes > 0 ? fmtMinutes(afterMinutes) : "—"} />
+              <Diff beforeLabel={APP_COPY.beforeDuration} before={fmtMinutes(entry.durationMinutes ?? 0)} afterLabel={APP_COPY.afterDuration} after={afterMinutes !== null && afterMinutes > 0 ? fmtMinutes(afterMinutes) : "—"} />
               {notice && (
                 <Notice tone={notice.tone}>
                   {notice.text}

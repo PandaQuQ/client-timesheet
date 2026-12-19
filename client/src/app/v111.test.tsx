@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderApp } from "./test-support";
 import { formatTimeout, parseDuration, splitDuration, timeoutLabel } from "./AccountPage";
-import { LOCAL_LOCALE_KEY, mapLanguageTag, browserLocale } from "../locale";
+import { LOCAL_LOCALE_KEY, mapLanguageTag, browserLocale, setActiveLocale } from "../locale";
 import { LoginPage } from "../auth/LoginPage";
 import { makeEnv } from "../auth/test-support";
 import { render } from "@testing-library/react";
@@ -12,7 +12,7 @@ import { render } from "@testing-library/react";
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
-  document.documentElement.lang = "zh-CN";
+  setActiveLocale("zh-CN");
 });
 
 function spyFetch(backend: { fetch: typeof fetch }) {
@@ -84,13 +84,13 @@ test("v111-37a: choosing a language sends PATCH /api/me/preferences {locale}, up
   renderApp("v111-37a", { hash: "#/account", setup: (b) => { calls = spyFetch(b); } });
   await screen.findByRole("heading", { name: "个人账号" });
   fireEvent.click(screen.getByRole("radio", { name: "繁體中文" }));
-  await screen.findByText("已切换界面语言。");
+  await screen.findByText("已切換介面語言。");
   const patch = calls.find((c) => c.method === "PATCH" && c.url.includes("/api/me/preferences"));
   assert.ok(patch);
   assert.deepEqual(patch.body, { locale: "zh-HK" });
   assert.equal(screen.getByRole("radio", { name: "繁體中文" }).getAttribute("aria-checked"), "true");
-  assert.equal(screen.getByRole("radio", { name: "自动" }).getAttribute("aria-checked"), "false");
-  assert.ok(screen.getByText("保存后在所有设备生效。"));
+  assert.equal(screen.getByRole("radio", { name: "自動" }).getAttribute("aria-checked"), "false");
+  assert.ok(screen.getByText("儲存後在所有裝置生效。"));
   assert.equal(document.documentElement.lang, "zh-HK");
 });
 
@@ -257,7 +257,7 @@ test("v111-37d: /login header switcher lists 自动 + 4 native names, saves to l
   await waitFor(() => assert.equal(window.localStorage.getItem(LOCAL_LOCALE_KEY), "hi"));
   assert.equal(screen.queryByRole("menu"), null);
   assert.equal(document.documentElement.lang, "hi");
-  fireEvent.click(screen.getByRole("button", { name: /^界面语言：/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^भाषा: / }));
   assert.equal(within(screen.getByRole("menu")).getAllByRole("menuitemradio")[4].getAttribute("aria-checked"), "true");
   // Escape closes
   fireEvent.keyDown(document, { key: "Escape" });
@@ -268,7 +268,7 @@ test("v111-37d: a stored signed-out choice is restored on the next visit; 自动
   window.localStorage.setItem(LOCAL_LOCALE_KEY, "zh-HK");
   const t = makeEnv({});
   render(<LoginPage env={t.env} />);
-  const btn = await screen.findByRole("button", { name: "界面语言：繁體中文" });
+  const btn = await screen.findByRole("button", { name: "介面語言：繁體中文" });
   await waitFor(() => assert.equal(document.documentElement.lang, "zh-HK"));
   fireEvent.click(btn);
   fireEvent.click(within(screen.getByRole("menu")).getAllByRole("menuitemradio")[0]);

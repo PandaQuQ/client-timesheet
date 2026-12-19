@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
 import type { AuthEnv } from "./env";
-import { COPY } from "./copy";
+import { COPY, useAuthCopy } from "./copy";
 import { Head, Notice } from "./ui";
 
 /**
@@ -17,6 +17,7 @@ export function RecoveryCodes({
   env: Pick<AuthEnv, "copyText" | "downloadText">;
   onSaved(): void;
 }) {
+  useAuthCopy();
   const [status, setStatus] = useState("");
 
   useEffect(() => {
@@ -27,13 +28,13 @@ export function RecoveryCodes({
 
   return (
     <>
-      <Head title="保存恢复码" lede="设备都不在手边时，用恢复码登录。每个只能用一次。" />
+      <Head title={COPY.saveRecoveryTitle} lede={COPY.saveRecoveryLede} />
       <div className="card">
         <Notice icon="warn">
-          <b>只显示这一次</b>
-          <span>请存到密码管理器或打印出来。关掉后看不到，只能重新生成。</span>
+          <b>{COPY.shownOnceBold}</b>
+          <span>{COPY.shownOnceDesc}</span>
         </Notice>
-        <ul className="rcodes" aria-label="恢复码">
+        <ul className="rcodes" aria-label={COPY.recoveryLabel}>
           {codes.map((c) => (
             <li key={c}>{c}</li>
           ))}
@@ -50,21 +51,21 @@ export function RecoveryCodes({
             }}
           >
             <Icon name="copy" size={16} />
-            复制全部
+            {COPY.copyAllBtn}
           </button>
           <button
             type="button"
             className="btn ghost"
-            onClick={() => env.downloadText("recovery-codes.txt", "工时账本 恢复码（每个只能用一次）\n\n" + codes.join("\n") + "\n")}
+            onClick={() => env.downloadText("recovery-codes.txt", COPY.downloadHeader + "\n\n" + codes.join("\n") + "\n")}
           >
-            下载 .txt
+            {COPY.downloadTxtBtn}
           </button>
         </div>
         <div className="status-line" role="status">
           {status}
         </div>
         <button type="button" className="btn block" onClick={onSaved}>
-          我已保存
+          {COPY.savedBtn}
         </button>
       </div>
     </>

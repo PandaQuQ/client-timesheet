@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ApiError } from "../api/errors";
-import { COPY } from "./copy";
+import { COPY, useAuthCopy } from "./copy";
 import { useCountdown } from "./countdown";
 import type { AuthEnv } from "./env";
 import { readInviteCode, saveSignup } from "./handoff";
@@ -12,6 +12,7 @@ import { AuthShell, Head, Notice, Steps, TextField } from "./ui";
  * in place and finishes with POST /api/auth/password/reset, then back to /login.
  */
 export function RedeemPage({ env }: { env: AuthEnv }) {
+  const c = useAuthCopy();
   const { Turnstile } = env;
   const [invite] = useState(() => readInviteCode(env.location, env.replaceUrl));
   const [code, setCode] = useState(invite ?? "");
@@ -106,11 +107,11 @@ export function RedeemPage({ env }: { env: AuthEnv }) {
   return (
     <AuthShell>
       {reset ? (
-        <Head title="输入码" lede="注册码和密码重置码，都在这里输。" />
+        <Head title={c.redeemTitle} lede={c.redeemLedeShort} />
       ) : (
         <>
-          <Steps step={1} label="注册码" />
-          <Head title="输入码" lede="管理员发给你的码，只能用一次。注册码和密码重置码，都在这里输。" />
+          <Steps step={1} label={c.stepCodeLabel} />
+          <Head title={c.redeemTitle} lede={c.redeemLedeFull} />
         </>
       )}
       <form
@@ -141,7 +142,7 @@ export function RedeemPage({ env }: { env: AuthEnv }) {
           </Notice>
         )}
         <TextField
-          label="码"
+          label={c.codeLabel}
           className="code"
           autoComplete="off"
           autoCapitalize="none"
@@ -158,16 +159,16 @@ export function RedeemPage({ env }: { env: AuthEnv }) {
         {reset && (
           <>
             <TextField
-              label="新密码"
+              label={c.newPasswordLabel}
               type="password"
               autoComplete="new-password"
               value={pw}
               onChange={setPw}
-              hint="至少 12 个字符。"
+              hint={c.passwordMinHint}
               error={pwError}
             />
             <TextField
-              label="再输一次新密码"
+              label={c.newPasswordAgainLabel}
               type="password"
               autoComplete="new-password"
               value={pw2}
@@ -178,14 +179,14 @@ export function RedeemPage({ env }: { env: AuthEnv }) {
         )}
         <Turnstile onToken={setToken} resetSignal={resetSignal} />
         <button type="submit" className="btn block" disabled={!canSubmit}>
-          {reset ? "重设密码" : "下一步"}
+          {reset ? c.resetPasswordBtn : c.nextStepBtn}
         </button>
         <p className="hintline">
           {reset ? (
-            <a href="/login">返回登录</a>
+            <a href="/login">{c.backToLogin}</a>
           ) : (
             <>
-              已经注册过？<a href="/login">去登录</a>
+              {c.alreadyRegisteredPrefix}<a href="/login">{c.goLoginLink}</a>
             </>
           )}
         </p>

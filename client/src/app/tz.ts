@@ -454,22 +454,118 @@ export const ZH_CITY: Readonly<Record<string, string>> = {
 
 export const DEFAULT_TZ = "Europe/London";
 
+import type { ResolvedLocale } from "@shared/contract";
+import { getActiveLocale } from "../locale";
+
+const ZH_HK_CITY: Readonly<Record<string, string>> = {
+  "Europe/London": "倫敦",
+  "Europe/Dublin": "都柏林",
+  "Europe/Paris": "巴黎",
+  "Europe/Berlin": "柏林",
+  "Europe/Madrid": "馬德里",
+  "Europe/Rome": "羅馬",
+  "Europe/Amsterdam": "阿姆斯特丹",
+  "Europe/Zurich": "蘇黎世",
+  "Europe/Stockholm": "斯德哥爾摩",
+  "Europe/Kyiv": "基輔",
+  "Europe/Moscow": "莫斯科",
+  "Europe/Istanbul": "伊斯坦堡",
+  "Asia/Shanghai": "上海",
+  "Asia/Hong_Kong": "香港",
+  "Asia/Macau": "澳門",
+  "Asia/Taipei": "台北",
+  "Asia/Tokyo": "東京",
+  "Asia/Seoul": "首爾",
+  "Asia/Singapore": "新加坡",
+  "Asia/Bangkok": "曼谷",
+  "Asia/Dubai": "杜拜",
+  "Asia/Kolkata": "加爾各答",
+  "Asia/Kathmandu": "加德滿都",
+  "Asia/Jakarta": "雅加達",
+  "Asia/Kuala_Lumpur": "吉隆坡",
+  "Asia/Manila": "馬尼拉",
+  "Asia/Ho_Chi_Minh": "胡志明市",
+  "America/New_York": "紐約",
+  "America/Los_Angeles": "洛杉磯",
+  "America/Chicago": "芝加哥",
+  "America/Toronto": "多倫多",
+  "America/Vancouver": "溫哥華",
+  "America/Sao_Paulo": "聖保羅",
+  "America/Mexico_City": "墨西哥城",
+  "Australia/Sydney": "悉尼",
+  "Australia/Melbourne": "墨爾本",
+  "Pacific/Auckland": "奧克蘭",
+  "Africa/Cairo": "開羅",
+  "Africa/Johannesburg": "約翰內斯堡",
+};
+
+const HI_CITY: Readonly<Record<string, string>> = {
+  "Europe/London": "लंदन",
+  "Europe/Dublin": "डबलिन",
+  "Europe/Paris": "पेरिस",
+  "Europe/Berlin": "बर्लिन",
+  "Europe/Madrid": "मैड्रिड",
+  "Europe/Rome": "रोम",
+  "Europe/Amsterdam": "एम्स्टर्डम",
+  "Europe/Zurich": "ज़्यूरिख",
+  "Europe/Kyiv": "कीव",
+  "Europe/Moscow": "मॉस्को",
+  "Europe/Istanbul": "इस्तांबुल",
+  "Asia/Shanghai": "शंघाई",
+  "Asia/Hong_Kong": "हांगकांग",
+  "Asia/Macau": "मकाऊ",
+  "Asia/Taipei": "ताइपे",
+  "Asia/Tokyo": "टोक्यो",
+  "Asia/Seoul": "सियोल",
+  "Asia/Singapore": "सिंगापुर",
+  "Asia/Bangkok": "बैंकॉक",
+  "Asia/Dubai": "दुबई",
+  "Asia/Kolkata": "कोलकाता",
+  "Asia/Kathmandu": "काठमांडू",
+  "Asia/Jakarta": "जकार्ता",
+  "Asia/Kuala_Lumpur": "कुआलालंपुर",
+  "Asia/Manila": "मनीला",
+  "America/New_York": "न्यूयॉर्क",
+  "America/Los_Angeles": "लॉस एंजिल्स",
+  "America/Chicago": "शिकागो",
+  "America/Toronto": "टोरंटो",
+  "America/Vancouver": "वैंकूवर",
+  "Australia/Sydney": "सिडनी",
+  "Australia/Melbourne": "मेलबर्न",
+  "Pacific/Auckland": "ऑकलैंड",
+  "Africa/Cairo": "काहिरा",
+};
+
 /** IANA name with the current spelling: "Europe/Kiev" -> "Europe/Kyiv". Unknown names come back unchanged. */
 export function tzIana(name: string): string {
   return LEGACY_TZ[name] ?? name;
 }
 
-/** Chinese city name, current spelling: "Europe/Kiev" -> "基辅". Names outside the table fall back to the last segment. */
-export function tzCity(name: string): string {
-  const city = ZH_CITY[name] ?? ZH_CITY[tzIana(name)];
+/** Localized city name, current spelling. */
+export function tzCity(name: string, locale: ResolvedLocale = getActiveLocale()): string {
+  const iana = tzIana(name);
+  if (locale === "en-GB") {
+    const last = iana.split("/").pop() ?? iana;
+    return last.replace(/_/g, " ");
+  }
+  if (locale === "hi") {
+    if (HI_CITY[iana]) return HI_CITY[iana];
+    const last = iana.split("/").pop() ?? iana;
+    return last.replace(/_/g, " ");
+  }
+  if (locale === "zh-HK") {
+    const hk = ZH_HK_CITY[iana] ?? ZH_CITY[name] ?? ZH_CITY[iana];
+    if (hk) return hk;
+  }
+  const city = ZH_CITY[name] ?? ZH_CITY[iana];
   if (city) return city;
-  const last = tzIana(name).split("/").pop() ?? name;
+  const last = iana.split("/").pop() ?? name;
   return last.replace(/_/g, " ");
 }
 
 /** What the UI shows for a stored timezone name: city and IANA name, both in the current spelling. */
-export function tzDisplayName(name: string): { city: string; iana: string } {
-  return { city: tzCity(name), iana: tzIana(name) };
+export function tzDisplayName(name: string, locale: ResolvedLocale = getActiveLocale()): { city: string; iana: string } {
+  return { city: tzCity(name, locale), iana: tzIana(name) };
 }
 
 /** Current offset at the given instant, "UTC+0", "UTC+8", "UTC+5:30", "UTC-3" (DST by that day). */
@@ -496,12 +592,16 @@ export function tzOffsetMinutes(name: string, atMs: number): number {
   return (m[1] === "-" ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3] ?? 0));
 }
 
-/** "时间按上海时间。" style phrase pieces: the city for a ledger timezone. */
-export function tzTimeLabel(name: string): string {
-  return tzCity(name) + "时间";
+/** Localized timezone phrase: 「伦敦时间」 / 「倫敦時間」 / 「London time」 / 「लंदन समय」. */
+export function tzTimeLabel(name: string, locale: ResolvedLocale = getActiveLocale()): string {
+  const city = tzCity(name, locale);
+  if (locale === "zh-HK") return city + "時間";
+  if (locale === "en-GB") return city + " time";
+  if (locale === "hi") return city + " समय";
+  return city + "时间";
 }
 
-/** Dropdown order: Europe/London first, then the server's order. Search matches the Chinese city or either IANA spelling. */
+/** Dropdown order: Europe/London first, then the server's order. Search matches localized city or either IANA spelling. */
 export function orderTimezones(list: readonly string[]): string[] {
   const rest = list.filter((z) => z !== DEFAULT_TZ);
   return list.includes(DEFAULT_TZ) ? [DEFAULT_TZ, ...rest] : rest;
@@ -509,6 +609,6 @@ export function orderTimezones(list: readonly string[]): string[] {
 export function matchTimezone(name: string, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  const hay = [tzCity(name), name, tzIana(name), tzIana(name).replace(/_/g, " ")].join(" ").toLowerCase();
+  const hay = [tzCity(name), tzCity(name, "zh-CN"), tzCity(name, "zh-HK"), tzCity(name, "hi"), name, tzIana(name), tzIana(name).replace(/_/g, " ")].join(" ").toLowerCase();
   return hay.includes(q);
 }

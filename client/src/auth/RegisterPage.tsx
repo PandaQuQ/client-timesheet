@@ -3,7 +3,8 @@ import { tzDisplayName, tzTimeLabel } from "../app/tz";
 import type { RegisterResponse, Role } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { Icon } from "../components/Icon";
-import { COPY } from "./copy";
+import { COPY, joinRoleLede, useAuthCopy, welcomeLede, welcomeTitle } from "./copy";
+import { getActiveLocale } from "../locale";
 import { isServerTrouble } from "./errors";
 import { useCountdown } from "./countdown";
 import type { AuthEnv } from "./env";
@@ -20,6 +21,7 @@ const LEDGER_TZ = "Europe/London";
  * first-clock screen with an optional passkey. Needs the code handed over by /redeem; without one it goes back there.
  */
 export function RegisterPage({ env }: { env: AuthEnv }) {
+  useAuthCopy();
   const [signup] = useState<SignupHandoff | null>(() => loadSignup(env.storage));
   const [account, setAccount] = useState<RegisterResponse | null>(null);
 
@@ -50,7 +52,7 @@ export function RegisterPage({ env }: { env: AuthEnv }) {
 }
 
 function roleLabel(role: Role): string {
-  return role === "admin" ? "管理员" : "员工";
+  return role === "admin" ? COPY.roleAdmin : COPY.roleEmployee;
 }
 
 /**
@@ -205,15 +207,13 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
 
   return (
     <>
-      <Steps step={2} label="设置账号" />
+      <Steps step={2} label={COPY.stepAccountLabel} />
       <Head
-        title="设置账号"
-        lede={
-          "用注册码加入：身份是 " +
-          roleLabel(signup.presetRole) +
-          "。" +
-          (signup.presetRole === "admin" ? "管理员注册后，要先开两步验证才能进入。" : "用邮箱登录；邮箱不会给别人看。")
-        }
+        title={COPY.setupAccountTitle}
+        lede={joinRoleLede(
+          roleLabel(signup.presetRole),
+          signup.presetRole === "admin" ? COPY.setupAdminNote : COPY.setupEmployeeNote,
+        )}
       />
       <form
         className="card"
@@ -229,7 +229,7 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
             {notice.relink && (
               <span>
                 {" "}
-                <a href="/redeem">重新输入码</a>
+                <a href="/redeem">{COPY.reenterCodeLink}</a>
               </span>
             )}
           </Notice>
@@ -249,7 +249,7 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
           </div>
         )}
         <TextField
-          label="邮箱"
+          label={COPY.emailLabel}
           type="email"
           autoComplete="username"
           autoCapitalize="none"
@@ -259,11 +259,11 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
             setEmail(v);
             clear("email");
           }}
-          hint="登录时用它。"
+          hint={COPY.emailLoginHint}
           error={errors.email}
         />
         <TextField
-          label="显示名"
+          label={COPY.displayNameLabel}
           autoComplete="nickname"
           value={displayName}
           onChange={(v) => {
@@ -271,11 +271,11 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
             clear("displayName");
             setNameTaken(false);
           }}
-          hint="记录和展示页里显示这个名字。"
+          hint={COPY.displayNameHint}
           error={errors.displayName}
         />
         <TextField
-          label="密码"
+          label={COPY.passwordLabel}
           type="password"
           autoComplete="new-password"
           value={password}
@@ -283,11 +283,11 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
             setPassword(v);
             clear("password");
           }}
-          hint="至少 12 个字符。"
+          hint={COPY.passwordMinHint}
           error={errors.password}
         />
         <TextField
-          label="再输一次密码"
+          label={COPY.passwordAgainLabel}
           type="password"
           autoComplete="new-password"
           value={password2}
@@ -298,13 +298,13 @@ function AccountForm({ env, signup, onCreated }: { env: AuthEnv; signup: SignupH
           error={errors.password2}
         />
         <div className="fld">
-          <label id="tz-label" htmlFor="tz">时区</label>
+          <label id="tz-label" htmlFor="tz">{COPY.tzLabel}</label>
           <TimezoneSelect zones={zones} value={timezone} onChange={setTimezone} />
-          <div className="hint">只影响你自己看到的时间，记工时一律按账本时区。</div>
+          <div className="hint">{COPY.tzHint}</div>
         </div>
         <Turnstile onToken={setToken} resetSignal={resetSignal} />
         <button type="submit" className="btn block" disabled={!ready}>
-          下一步
+          {COPY.nextStepBtn}
         </button>
       </form>
     </>
@@ -317,7 +317,9 @@ export function londonClockFace(ms: number, tz: string = LEDGER_TZ): { day: stri
     Object.fromEntries(new Intl.DateTimeFormat("zh-CN", { timeZone: tz, ...opts }).formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
   const d = parts({ month: "numeric", day: "numeric", weekday: "short" });
   const t = parts({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  return { day: tzTimeLabel(tz) + "，" + d.month + " 月 " + d.day + " 日 " + d.weekday, time: t.hour + ":" + t.minute };
+  const l = getActiveLocale();
+  const day = l === "en-GB" || l === "hi" ? tzTimeLabel(tz) + ", " + d.month + "/" + d.day + " " + d.weekday : tzTimeLabel(tz) + "，" + d.month + " 月 " + d.day + " 日 " + d.weekday;
+  return { day, time: t.hour + ":" + t.minute };
 }
 
 function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
@@ -389,8 +391,8 @@ function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
 
   return (
     <>
-      <Steps step={3} label="第一次打卡" />
-      <Head title={"欢迎，" + name} lede={"打卡按" + (ledgerTz ? tzTimeLabel(ledgerTz) : "账本时间") + "记。下班打卡后记录就提交了，不能自己改；要改就发修改申请。"} />
+      <Steps step={3} label={COPY.stepFirstClockLabel} />
+      <Head title={welcomeTitle(name)} lede={welcomeLede(ledgerTz ? tzTimeLabel(ledgerTz) : COPY.ledgerTimeLabel)} />
       <div className="card">
         <div className="clock">
           {ledgerTz ? (
@@ -399,7 +401,7 @@ function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
               <div className="time">{face.time}</div>
             </>
           ) : (
-            <div className="state">账本时间</div>
+            <div className="state">{COPY.ledgerTimeLabel}</div>
           )}
           {!ledgerTz && ledgerTzFailed && (
             <Notice tone="info">
@@ -407,7 +409,7 @@ function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
             </Notice>
           )}
           <div className="state">
-            <b>还没上班打卡。</b>时间由系统记，精确到分钟。
+            <b>{COPY.notClockedYetBold}</b>{getActiveLocale() === "en-GB" || getActiveLocale() === "hi" ? " " : ""}{COPY.systemTimeText}
           </div>
           {error && (
             <Notice tone="bad">
@@ -415,7 +417,7 @@ function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
             </Notice>
           )}
           <button type="button" className="btn big" disabled={busy} onClick={() => void clockIn()}>
-            上班打卡
+            {COPY.clockInBtn}
           </button>
         </div>
         <div className="tl">
@@ -430,15 +432,15 @@ function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
         </div>
         {added && (
           <p className="hintline" role="status">
-            已添加通行密钥。
+            {COPY.passkeyAddedNotice}
           </p>
         )}
         {offerPasskey && !added && (
           <>
             <div className="rule" />
             <div>
-              <h2 className="sub">加一道保护（可选）</h2>
-              <p className="hintline">通行密钥：登录时用指纹或面容再验证一次，更防钓鱼。</p>
+              <h2 className="sub">{COPY.extraProtectTitle}</h2>
+              <p className="hintline">{COPY.extraProtectHint}</p>
             </div>
             {passkeyError && (
               <Notice tone="bad">
@@ -448,10 +450,10 @@ function FirstClock({ env, name }: { env: AuthEnv; name: string }) {
             <div className="actions">
               <button type="button" className="btn ghost sm" disabled={busy} onClick={() => void addPasskey()}>
                 <Icon name="key" size={16} />
-                添加通行密钥
+                {COPY.addPasskeyBtn}
               </button>
               <button type="button" className="link small" onClick={() => setOfferPasskey(false)}>
-                稍后在设置里开
+                {COPY.laterInSettingsBtn}
               </button>
             </div>
           </>

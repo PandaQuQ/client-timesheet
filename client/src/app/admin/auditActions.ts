@@ -1,11 +1,11 @@
 /**
- * Chinese names for audit-log actions (contract v1.5 item 12, #37: AUDIT_ACTIONS, add-only), approved by UI姐 2026-12-13.
- * The map is keyed by AuditAction, so a new contract value without a name fails typecheck. Unknown actions (future
- * additions) have no name: the UI shows only their before/after values, never the raw action string.
+ * Localized names for all 55 audit-log actions (zh-CN, zh-HK, en-GB, hi).
+ * Typed by AuditAction so any new contract value without a translation fails typecheck.
  */
-import { AUDIT_ACTIONS, type AuditAction } from "@shared/contract";
+import { AUDIT_ACTIONS, type AuditAction, type ResolvedLocale } from "@shared/contract";
+import { createLocaleProxy, getActiveLocale } from "../../locale";
 
-export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
+const ZH_CN: Record<AuditAction, string> = {
   "time_entry.clock_in": "上班打卡",
   "time_entry.clock_out": "下班打卡",
   "time_entry.admin_created": "管理员补录",
@@ -63,19 +63,207 @@ export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
   "user.locale_changed": "切换界面语言",
 };
 
+const ZH_HK: Record<AuditAction, string> = {
+  "time_entry.clock_in": "上班打卡",
+  "time_entry.clock_out": "下班打卡",
+  "time_entry.admin_created": "管理員補錄",
+  "time_entry.admin_edited": "管理員修改",
+  "time_entry.voided": "作廢",
+  "time_entry.self_voided": "撤銷打卡",
+  "time_entry.manual_created": "手動補錄工時",
+  "project.created": "新建項目",
+  "project.updated": "修改項目",
+  "project.archived": "歸檔項目",
+  "project.restored": "恢復項目",
+  "project.members_updated": "調整項目成員",
+  "reimbursement.submitted": "提交報銷",
+  "reimbursement.admin_edited": "管理員修改報銷",
+  "reimbursement.approved": "批核報銷",
+  "reimbursement.rejected": "駁回報銷",
+  "change_request.created": "申請修改",
+  "change_request.withdrawn": "撤回申請",
+  "change_request.approved": "批核申請",
+  "change_request.rejected": "駁回申請",
+  "auth.login.success": "登入",
+  "auth.login.failure": "登入失敗",
+  "auth.lockout": "帳戶暫時鎖定",
+  "auth.logout": "登出",
+  "auth.logout_all": "登出所有裝置",
+  "auth.password_changed": "更改密碼",
+  "auth.mfa.success": "兩步驗證通過",
+  "auth.mfa.failure": "兩步驗證失敗",
+  "mfa.totp.enrolled": "綁定驗證器",
+  "mfa.totp.removed": "解綁驗證器",
+  "mfa.passkey.added": "新增通行密鑰",
+  "mfa.passkey.removed": "移除通行密鑰",
+  "mfa.recovery.regenerated": "重新產生恢復碼",
+  "mfa.recovery.used": "使用恢復碼",
+  "mfa.reset_by_admin": "管理員重設兩步驗證",
+  "regcode.created": "產生註冊碼",
+  "regcode.redeemed": "以註冊碼註冊",
+  "regcode.failed": "註冊碼無效",
+  "regcode.revoked": "撤銷註冊碼",
+  "regcode.deleted": "刪除過期碼",
+  "user.created": "新增成員",
+  "user.display_name_changed": "更改顯示名稱",
+  "user.profile_updated": "更新資料",
+  "user.role_changed": "更改角色",
+  "user.password_reset": "重設密碼",
+  "user.sessions_revoked": "強制登出",
+  "user.disabled": "停用成員",
+  "user.enabled": "恢復成員",
+  "user.deleted": "刪除帳戶",
+  "settings.ledger_timezone_changed": "更改帳本時區",
+  "share.created": "新建展示頁",
+  "share.updated": "修改展示頁",
+  "share.revoked": "撤銷展示頁",
+  "user.session_timeout_changed": "修改登入狀態逾時",
+  "user.locale_changed": "切換介面語言",
+};
+
+const EN_GB: Record<AuditAction, string> = {
+  "time_entry.clock_in": "Clocked in",
+  "time_entry.clock_out": "Clocked out",
+  "time_entry.admin_created": "Admin added entry",
+  "time_entry.admin_edited": "Admin edited entry",
+  "time_entry.voided": "Voided entry",
+  "time_entry.self_voided": "Undid clock-in",
+  "time_entry.manual_created": "Added past hours",
+  "project.created": "Created project",
+  "project.updated": "Updated project",
+  "project.archived": "Archived project",
+  "project.restored": "Restored project",
+  "project.members_updated": "Updated project members",
+  "reimbursement.submitted": "Submitted expense",
+  "reimbursement.admin_edited": "Admin edited expense",
+  "reimbursement.approved": "Approved expense",
+  "reimbursement.rejected": "Declined expense",
+  "change_request.created": "Requested change",
+  "change_request.withdrawn": "Withdrew request",
+  "change_request.approved": "Approved request",
+  "change_request.rejected": "Declined request",
+  "auth.login.success": "Signed in",
+  "auth.login.failure": "Sign-in failed",
+  "auth.lockout": "Account temporarily locked",
+  "auth.logout": "Signed out",
+  "auth.logout_all": "Signed out of all devices",
+  "auth.password_changed": "Changed password",
+  "auth.mfa.success": "Two-step verification passed",
+  "auth.mfa.failure": "Two-step verification failed",
+  "mfa.totp.enrolled": "Added authenticator app",
+  "mfa.totp.removed": "Removed authenticator app",
+  "mfa.passkey.added": "Added passkey",
+  "mfa.passkey.removed": "Removed passkey",
+  "mfa.recovery.regenerated": "Regenerated recovery codes",
+  "mfa.recovery.used": "Used recovery code",
+  "mfa.reset_by_admin": "Admin reset two-step verification",
+  "regcode.created": "Created sign-up code",
+  "regcode.redeemed": "Registered with code",
+  "regcode.failed": "Invalid sign-up code",
+  "regcode.revoked": "Revoked sign-up code",
+  "regcode.deleted": "Deleted expired code",
+  "user.created": "Added member",
+  "user.display_name_changed": "Changed display name",
+  "user.profile_updated": "Updated profile",
+  "user.role_changed": "Changed role",
+  "user.password_reset": "Reset password",
+  "user.sessions_revoked": "Forced sign-out",
+  "user.disabled": "Disabled member",
+  "user.enabled": "Re-enabled member",
+  "user.deleted": "Deleted account",
+  "settings.ledger_timezone_changed": "Changed ledger time zone",
+  "share.created": "Created share page",
+  "share.updated": "Updated share page",
+  "share.revoked": "Revoked share page",
+  "user.session_timeout_changed": "Changed session timeout",
+  "user.locale_changed": "Changed language",
+};
+
+const HI: Record<AuditAction, string> = {
+  "time_entry.clock_in": "शिफ़्ट शुरू की",
+  "time_entry.clock_out": "शिफ़्ट समाप्त की",
+  "time_entry.admin_created": "एडमिन ने रिकॉर्ड जोड़ा",
+  "time_entry.admin_edited": "एडमिन ने रिकॉर्ड बदला",
+  "time_entry.voided": "रिकॉर्ड रद्द किया",
+  "time_entry.self_voided": "हाज़िरी पूर्ववत की",
+  "time_entry.manual_created": "पिछले घंटे जोड़े",
+  "project.created": "नया प्रोजेक्ट बनाया",
+  "project.updated": "प्रोजेक्ट बदला",
+  "project.archived": "प्रोजेक्ट संग्रहीत किया",
+  "project.restored": "प्रोजेक्ट बहाल किया",
+  "project.members_updated": "प्रोजेक्ट सदस्य बदले",
+  "reimbursement.submitted": "ख़र्च दावा भेजा",
+  "reimbursement.admin_edited": "एडमिन ने ख़र्च दावा बदला",
+  "reimbursement.approved": "ख़र्च दावा स्वीकृत किया",
+  "reimbursement.rejected": "ख़र्च दावा अस्वीकार किया",
+  "change_request.created": "बदलाव का अनुरोध भेजा",
+  "change_request.withdrawn": "अनुरोध वापस लिया",
+  "change_request.approved": "अनुरोध स्वीकृत किया",
+  "change_request.rejected": "अनुरोध अस्वीकार किया",
+  "auth.login.success": "लॉग इन किया",
+  "auth.login.failure": "लॉग इन विफल",
+  "auth.lockout": "खाता अस्थायी रूप से लॉक हुआ",
+  "auth.logout": "लॉग आउट किया",
+  "auth.logout_all": "सभी डिवाइस से लॉग आउट किया",
+  "auth.password_changed": "पासवर्ड बदला",
+  "auth.mfa.success": "दो-चरण सत्यापन सफल",
+  "auth.mfa.failure": "दो-चरण सत्यापन विफल",
+  "mfa.totp.enrolled": "ऑथेंटिकेटर जोड़ा",
+  "mfa.totp.removed": "ऑथेंटिकेटर हटाया",
+  "mfa.passkey.added": "पासकी जोड़ी",
+  "mfa.passkey.removed": "पासकी हटाई",
+  "mfa.recovery.regenerated": "नए रिकवरी कोड बनाए",
+  "mfa.recovery.used": "रिकवरी कोड उपयोग किया",
+  "mfa.reset_by_admin": "एडमिन ने दो-चरण सत्यापन रीसेट किया",
+  "regcode.created": "साइन-अप कोड बनाया",
+  "regcode.redeemed": "कोड से पंजीकरण किया",
+  "regcode.failed": "अमान्य साइन-अप कोड",
+  "regcode.revoked": "साइन-अप कोड रद्द किया",
+  "regcode.deleted": "समाप्त कोड हटाया",
+  "user.created": "नया सदस्य जोड़ा",
+  "user.display_name_changed": "प्रदर्शन नाम बदला",
+  "user.profile_updated": "प्रोफ़ाइल अपडेट की",
+  "user.role_changed": "भूमिका बदली",
+  "user.password_reset": "पासवर्ड रीसेट किया",
+  "user.sessions_revoked": "जबरन लॉग आउट किया",
+  "user.disabled": "सदस्य निष्क्रिय किया",
+  "user.enabled": "सदस्य पुनः सक्रिय किया",
+  "user.deleted": "खाता हटाया",
+  "settings.ledger_timezone_changed": "बही समय क्षेत्र बदला",
+  "share.created": "साझा पृष्ठ बनाया",
+  "share.updated": "साझा पृष्ठ बदला",
+  "share.revoked": "साझा पृष्ठ रद्द किया",
+  "user.session_timeout_changed": "सत्र समय-सीमा बदली",
+  "user.locale_changed": "भाषा बदली",
+};
+
+export const AUDIT_ACTION_LABELS_BY_LOCALE: Record<ResolvedLocale, Record<AuditAction, string>> = {
+  "zh-CN": ZH_CN,
+  "zh-HK": ZH_HK,
+  "en-GB": EN_GB,
+  hi: HI,
+};
+
+export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = createLocaleProxy(AUDIT_ACTION_LABELS_BY_LOCALE);
+
 const KNOWN = new Set<string>(AUDIT_ACTIONS);
 export function isAuditAction(action: string): action is AuditAction {
   return KNOWN.has(action);
 }
 
-/** The Chinese name, or null for an unknown action. Approving an op 'void' request reads 「批准申请（作废这条）」. */
-export function auditActionLabel(action: string, meta?: Record<string, unknown> | null): string | null {
+const APPROVED_VOID_LABEL: Record<ResolvedLocale, string> = {
+  "zh-CN": "批准申请（作废这条）",
+  "zh-HK": "批核申請（作廢此紀錄）",
+  "en-GB": "Approved request (void entry)",
+  hi: "अनुरोध स्वीकृत (रिकॉर्ड रद्द)",
+};
+
+export function auditActionLabel(action: string, meta?: Record<string, unknown> | null, locale: ResolvedLocale = getActiveLocale()): string | null {
   if (!isAuditAction(action)) return null;
-  if (action === "change_request.approved" && meta?.op === "void") return "批准申请（作废这条）";
-  return AUDIT_ACTION_LABEL[action];
+  if (action === "change_request.approved" && meta?.op === "void") return APPROVED_VOID_LABEL[locale];
+  return AUDIT_ACTION_LABELS_BY_LOCALE[locale][action];
 }
 
-/** 25a record timeline: only time_entry.* rows and the change_request.* rows that hang on that record. */
 export function isRecordTimelineAction(action: string): boolean {
   return action.startsWith("time_entry.") || action.startsWith("change_request.");
 }

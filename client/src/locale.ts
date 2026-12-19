@@ -1,14 +1,14 @@
 /**
- * v1.11 interface language (contract v1.11 item 4, wireframes docs/wireframes/v111 37a / 37d).
- * v1.11 stores and shows the choice; the four-language UI itself comes later, so choosing a language only
- * saves it (server for signed-in users, this browser for signed-out pages) and sets the document lang.
+ * v1.11 + v1.14 interface language (zh-CN, zh-HK, en-GB, hi).
+ * Lightweight reactive locale store (zero runtime @shared/contract dependency so /s/ stays lean).
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 // Type-only import: the /s/ share bundle must not pull runtime values from the contract module (client/build.test.ts).
 import type { ResolvedLocale, UserLocale } from "@shared/contract";
 
 /** Same values as shared/contract.ts USER_LOCALES / DEFAULT_USER_LOCALE / FALLBACK_LOCALE (v1.11). */
 export const USER_LOCALES: readonly UserLocale[] = ["auto", "zh-CN", "zh-HK", "en-GB", "hi"];
+export const RESOLVED_LOCALES: readonly ResolvedLocale[] = ["zh-CN", "zh-HK", "en-GB", "hi"];
 const DEFAULT_USER_LOCALE: UserLocale = "auto";
 const FALLBACK_LOCALE: ResolvedLocale = "zh-CN";
 
@@ -20,6 +20,26 @@ export const LOCALE_NAMES: Record<UserLocale, string> = {
   "en-GB": "English",
   hi: "हिन्दी",
 };
+
+/** Localized label for the "auto" choice (GLOSSARY #49). */
+export const AUTO_LABELS: Record<ResolvedLocale, string> = {
+  "zh-CN": "自动",
+  "zh-HK": "自動",
+  "en-GB": "Automatic",
+  hi: "अपने आप",
+};
+
+/** Localized product title for document.title (GLOSSARY #1). */
+export const BRAND_TITLES: Record<ResolvedLocale, string> = {
+  "zh-CN": "工时账本",
+  "zh-HK": "工時帳本",
+  "en-GB": "Timesheet",
+  hi: "कार्य समय बही",
+};
+
+export function localeChoiceLabel(choice: UserLocale, active: ResolvedLocale): string {
+  return choice === "auto" ? AUTO_LABELS[active] : LOCALE_NAMES[choice];
+}
 
 /** lang attribute for an option, so Devanagari and traditional glyphs render correctly. */
 export function optionLang(locale: UserLocale): string | undefined {
@@ -80,18 +100,72 @@ export function writeLocalLocale(locale: UserLocale): void {
   }
 }
 
-export function applyDocumentLang(locale: ResolvedLocale): void {
-  if (typeof document !== "undefined") document.documentElement.lang = locale;
+// ---------- Reactive active locale store (v1.14) ----------
+
+let activeLocale: ResolvedLocale = FALLBACK_LOCALE;
+const localeListeners = new Set<() => void>();
+
+export function getActiveLocale(): ResolvedLocale {
+  return activeLocale;
 }
 
-/** Signed-out pages: the locally stored choice, applied to <html lang>. */
+export function subscribeLocale(listener: () => void): () => void {
+  localeListeners.add(listener);
+  return () => {
+    localeListeners.delete(listener);
+  };
+}
+
+export function applyDocumentLang(locale: ResolvedLocale): void {
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = locale;
+    document.title = BRAND_TITLES[locale];
+  }
+  if (activeLocale !== locale) {
+    activeLocale = locale;
+    for (const cb of localeListeners) cb();
+  }
+}
+
+export function setActiveLocale(locale: ResolvedLocale): void {
+  applyDocumentLang(locale);
+}
+
+export function useLocale(): ResolvedLocale {
+  return useSyncExternalStore(subscribeLocale, getActiveLocale, getActiveLocale);
+}
+
+/**
+ * Live proxy over a 4-language dictionary: reading any key returns the string for the currently active locale.
+ * Components also call useLocale() (or useAppCopy / useShareCopy / etc.) so React re-renders on language change.
+ */
+export function createLocaleProxy<T extends Record<string, unknown>>(byLocale: Record<ResolvedLocale, T>): T {
+  return new Proxy(byLocale["zh-CN"], {
+    get(_target, prop, receiver) {
+      return Reflect.get(byLocale[activeLocale], prop, receiver);
+    },
+    ownKeys() {
+      return Reflect.ownKeys(byLocale["zh-CN"]);
+    },
+    getOwnPropertyDescriptor(_target, prop) {
+      return Reflect.getOwnPropertyDescriptor(byLocale[activeLocale], prop);
+    },
+  });
+}
+
+/** Signed-out pages: the locally stored choice, applied immediately to <html lang> and reactive store. */
 export function useLocalLocale(): [UserLocale, (l: UserLocale) => void] {
-  const [locale, setLocale] = useState<UserLocale>(() => readLocalLocale());
+  const [locale, setLocale] = useState<UserLocale>(() => {
+    const initial = readLocalLocale();
+    applyDocumentLang(resolveLocale(initial));
+    return initial;
+  });
   useEffect(() => {
     applyDocumentLang(resolveLocale(locale));
   }, [locale]);
   const choose = useCallback((l: UserLocale) => {
     writeLocalLocale(l);
+    applyDocumentLang(resolveLocale(l));
     setLocale(l);
   }, []);
   return [locale, choose];

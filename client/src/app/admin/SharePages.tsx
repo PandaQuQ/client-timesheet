@@ -1,3 +1,4 @@
+import { getActiveLocale } from "../../locale";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CreateSharePageRequest, CreateSharePageResponse, IsoMinute, PatchSharePageRequest, Project, SharePageItem, SharePageStatus, UserSummary } from "@shared/contract";
 import { ApiError } from "../../api/errors";
@@ -6,24 +7,28 @@ import { failedField, pageErrorText } from "../errors";
 import { hm, localDate, mdLabel, stampLabel, toIsoMinute, zonedToUtcMs } from "../time";
 import { tzDisplayName, tzTimeLabel } from "../tz";
 import { Back, FieldMessage, LoadError, Loading, Notice, Sheet, Tag, type Tone } from "../ui";
-import { expiredLine, openedLine, rangeLine, revokedLine, revokeTitle, SHARE_COPY as C, validUntilLine } from "../../share/copy";
+import { expiredLine, openedLine, rangeLine, revokedLine, revokeTitle, SHARE_COPY as C, validUntilLine , useShareCopy, rangeHint, nowValidLine} from "../../share/copy";
 import { Chips, ConfirmSheet, CopyButton, Lines, PanelSheet, Seg, Svg } from "./m3ui";
 import { dedupeIds, expiresAtOk, expiryAfterDays, SHARE_DEFAULT_EXPIRY_DAYS, titleOk, userIdsOk } from "./shareRules";
+
+/** v1.14: list separator and sentence stop follow the interface language. */
+const listSep = () => (getActiveLocale() === "en-GB" || getActiveLocale() === "hi" ? ", " : "、");
+const endStop = () => (getActiveLocale() === "en-GB" ? "." : getActiveLocale() === "hi" ? "।" : "。");
 
 export const sharePagesHref = "#/share-pages";
 
 type Filter = "all" | SharePageStatus;
-const FILTERS = [
+const filterOptions = () => [
   ["all", C.all],
   ["active", C.active],
   ["expired", C.expired],
   ["revoked", C.revoked],
 ] as const;
-const STATUS_TAG: Record<SharePageStatus, { text: string; tone: Tone }> = {
+const statusTag = (): Record<SharePageStatus, { text: string; tone: Tone }> => ({
   active: { text: C.active, tone: "ok" },
   expired: { text: C.expired, tone: "warn" },
   revoked: { text: C.revoked, tone: "mute" },
-};
+});
 
 type SheetState =
   | { kind: "create" }
@@ -52,6 +57,7 @@ function ExtIcon() {
 
 /** 26a / 26b / 28b + v112-39a / 39b: share page list with permanent links, showPhotos toggle, create, edit and revoke. */
 export function SharePagesPage() {
+  useShareCopy();
   const env = useEnv();
   const [filter, setFilter] = useState<Filter>("all");
   const [items, setItems] = useState<SharePageItem[] | null>(null);
@@ -152,7 +158,7 @@ export function SharePagesPage() {
         )}
       </div>
       <p className="lede">{C.listLine}</p>
-      {!(filter === "all" && items?.length === 0 && !error) && <Chips<Filter> label={C.listTitle} value={filter} options={FILTERS} onChange={setFilter} />}
+      {!(filter === "all" && items?.length === 0 && !error) && <Chips<Filter> label={C.listTitle} value={filter} options={filterOptions()} onChange={setFilter} />}
       {error ? (
         <LoadError text={error} onRetry={() => void load()} />
       ) : items === null ? (
@@ -180,7 +186,7 @@ export function SharePagesPage() {
         <section className="card">
           <ul className="list">
             {items.map((p) => {
-              const tag = STATUS_TAG[p.status];
+              const tag = statusTag()[p.status];
               const hasLink = p.status === "active" && typeof p.shareUrl === "string" && p.shareUrl.length > 0;
               const isLegacy = p.status === "active" && !hasLink;
               return (
@@ -194,11 +200,11 @@ export function SharePagesPage() {
                       </span>
                     </span>
                     <span className="s meta">
-                      <span>{p.userIds.map((id) => names.get(id) ?? C.dash).join("、")}</span>
+                      <span>{p.userIds.map((id) => names.get(id) ?? C.dash).join(listSep())}</span>
                       <span>{rangeLine(mdLabel(p.from), mdLabel(p.to))}</span>
                     </span>
                     <span className="s meta">
-                      {p.projects && p.projects.length > 0 && <span>{C.projectPrefix + p.projects.map((x) => x.name).join("、")}</span>}
+                      {p.projects && p.projects.length > 0 && <span>{C.projectPrefix + p.projects.map((x) => x.name).join(listSep())}</span>}
                       <span>{expiryText(p)}</span>
                       <span>{openedText(p)}</span>
                     </span>
@@ -301,7 +307,7 @@ function Check({ on, onToggle, children, disabled }: { on: boolean; onToggle(): 
 }
 
 type ExpiryChoice = 7 | 30 | 90 | "never";
-const EXPIRY: readonly (readonly [ExpiryChoice, string])[] = [
+const expiryOptions = (): readonly (readonly [ExpiryChoice, string])[] => [
   [7, C.days7],
   [30, C.days30],
   [90, C.days90],
@@ -483,12 +489,12 @@ function CreateShareSheet({ users, projects, onClose }: { users: UserSummary[]; 
           <div className="hint">{rangeHintText(env.tz)}</div>
           <div className={errs.expiry ? "fld err" : "fld"}>
             <span className="lab">{C.expiry}</span>
-            <Seg<ExpiryChoice> label={C.expiry} value={expiry} options={EXPIRY} onChange={setExpiry} />
+            <Seg<ExpiryChoice> label={C.expiry} value={expiry} options={expiryOptions()} onChange={setExpiry} />
             {errs.expiry ? (
               <FieldMessage id="sp-exp-note">{errs.expiry}</FieldMessage>
             ) : (
               expiry !== "never" && (
-                <div className="hint">{validUntilLine(stampLabel(expiryAfterDays(serverNowMs(env), expiry), env.tz), tzTimeLabel(env.tz))}。</div>
+                <div className="hint">{validUntilLine(stampLabel(expiryAfterDays(serverNowMs(env), expiry), env.tz), tzTimeLabel(env.tz))}{endStop()}</div>
               )
             )}
           </div>
@@ -524,7 +530,7 @@ function CreateShareSheet({ users, projects, onClose }: { users: UserSummary[]; 
   );
 }
 
-const rangeHintText = (tz: string) => "含首尾两天，按" + tzDisplayName(tz).city + "时间分天，最长 366 天。";
+const rangeHintText = (tz: string) => rangeHint(tzDisplayName(tz).city);
 
 /** Copy link button: tick + 「已复制」 for 2 s; the hidden sibling announces it, the button has no role. */
 function ShareCopyButton({ text, variant }: { text: string; variant?: string }) {
@@ -642,7 +648,7 @@ function EditShareSheet({ page, projects, onClose }: { page: SharePageItem; proj
             <div className="fld">
               <span className="lab">{C.shareLinkLabel}</span>
               <div className="url-panel">
-                <span className="url-text" aria-label="完整链接">
+                <span className="url-text" aria-label={C.fullLinkAria}>
                   {page.shareUrl}
                 </span>
                 <ShareCopyButton text={page.shareUrl} variant="sm" />
@@ -662,7 +668,7 @@ function EditShareSheet({ page, projects, onClose }: { page: SharePageItem; proj
               <input id="se-date" type="date" aria-label={C.until} value={date} disabled={never} onChange={(e) => setDate(e.target.value)} />
               <input id="se-time" type="time" step={60} aria-label={C.until} value={time} disabled={never} onChange={(e) => setTime(e.target.value)} />
             </div>
-            <div className="hint">{"现在是 " + current + "。"}</div>
+            <div className="hint">{nowValidLine(current)}</div>
             {errs.expiry && <FieldMessage id="se-exp-note">{errs.expiry}</FieldMessage>}
             <Check on={never} onToggle={() => setNever((n) => !n)}>
               <span>{C.never}</span>

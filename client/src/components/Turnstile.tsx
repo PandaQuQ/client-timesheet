@@ -3,6 +3,7 @@ import type { PublicConfig } from "@shared/contract";
 import { getConfig } from "../api";
 import { loadTurnstileScript, type TurnstileApi } from "./turnstile-loader";
 import { resolveSiteKey, type SiteKeyState } from "./turnstile-config";
+import { useAuthCopy } from "../auth/copy";
 
 declare global {
   interface Window {
@@ -36,6 +37,7 @@ export function Turnstile({ onToken, resetSignal = 0, loadConfig = getConfig }: 
   const widget = useRef<string | undefined>(undefined);
   const cb = useRef(onToken);
   cb.current = onToken;
+  const authCopy = useAuthCopy();
   const [state, setState] = useState<SiteKeyState>({ kind: "loading" });
   const [widgetFailed, setWidgetFailed] = useState(false);
 
@@ -89,7 +91,7 @@ export function Turnstile({ onToken, resetSignal = 0, loadConfig = getConfig }: 
   if (state.kind === "error" || widgetFailed) {
     return (
       <div className="ts-slot" role="status">
-        <span>{TURNSTILE_UNAVAILABLE_TEXT}</span>
+        <span>{authCopy.turnstileUnavailable}</span>
       </div>
     );
   }

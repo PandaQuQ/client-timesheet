@@ -38,4 +38,7 @@ g.IS_REACT_ACT_ENVIRONMENT = true;
 Object.defineProperty(dom.window, "setInterval", { value: globalThis.setInterval, configurable: true });
 Object.defineProperty(dom.window, "clearInterval", { value: globalThis.clearInterval, configurable: true });
 
+Object.defineProperty(dom.window.navigator, "language", { value: "zh-CN", configurable: true });
+Object.defineProperty(dom.window.navigator, "languages", { value: ["zh-CN"], configurable: true });
+
 export const jsdom = dom;

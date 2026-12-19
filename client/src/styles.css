@@ -732,3 +732,74 @@ summary:focus-visible,
 .langmenu button small { font-size: 12px; color: var(--muted); font-weight: 400; }
 .langmenu button:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 .langbtn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* ---------- v1.14 four-language typography & layout safety (zh-HK, en-GB, hi) ---------- */
+html[lang="zh-HK"] {
+  --font: "Sora Variable", "Sora", "Noto Sans CJK TC", "Source Han Sans TC", "PingFang HK", "PingFang TC", system-ui, sans-serif;
+  --display: "Syne Variable", "Syne", "Noto Sans CJK TC", "Source Han Sans TC", "PingFang HK", "PingFang TC", system-ui, sans-serif;
+}
+
+html[lang="hi"] {
+  --font: "Sora Variable", "Sora", "Noto Sans Devanagari", "Kohinoor Devanagari", "Mangal", system-ui, sans-serif;
+  --display: "Syne Variable", "Syne", "Noto Sans Devanagari", "Kohinoor Devanagari", "Mangal", system-ui, sans-serif;
+}
+
+html[lang="hi"] body {
+  line-height: 1.6;
+}
+
+html[lang="hi"] h1,
+html[lang="hi"] h2,
+html[lang="hi"] h3 {
+  line-height: 1.4;
+}
+
+html[lang="hi"] .btn,
+html[lang="hi"] .chip,
+html[lang="hi"] .tag,
+html[lang="hi"] .nav a,
+html[lang="hi"] .utabs button,
+html[lang="hi"] .utabs a,
+html[lang="hi"] .opts button,
+html[lang="hi"] .langbtn {
+  line-height: 1.45;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+/* Prevent horizontal overflow on longer English / Hindi labels at 390px mobile */
+.top {
+  max-width: 100%;
+}
+.top .brand {
+  min-width: 0;
+  white-space: nowrap;
+}
+.who .nm {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .who .nm {
+    max-width: 120px;
+  }
+  .nav a {
+    padding: 6px 8px;
+    font-size: 13px;
+  }
+  html[lang="hi"] .nav a {
+    font-size: 12.5px;
+  }
+  .utabs {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}
+
+/* v1.14: grid children must be allowed to shrink below their min-content width, so long en-GB / hi
+   chip rows scroll inside .utabs instead of widening the page (mobile RecordsPage). */
+.shell > * { min-width: 0; max-width: 100%; }
+.range-chips, .filters, .frow { min-width: 0; max-width: 100%; }
+.fchips { max-width: 100%; }

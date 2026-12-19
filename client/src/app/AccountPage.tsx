@@ -7,6 +7,7 @@ import {
   type PatchMePreferencesRequest,
   type SessionUser,
   type UserLocale,
+  type ResolvedLocale,
   type UserPreferences,
 } from "@shared/contract";
 import { ApiError } from "../api/errors";
@@ -15,8 +16,11 @@ import {
   accountBackHash,
   applyDocumentLang,
   browserLocale,
+  createLocaleProxy,
+  localeChoiceLabel,
   optionLang,
   resolveLocale,
+  useLocale,
 } from "../locale";
 import { APP_COPY } from "./copy";
 import { useEnv } from "./env";
@@ -24,8 +28,8 @@ import { isRedirecting } from "./errors";
 import { Back, Notice, Sheet } from "./ui";
 import { DesktopAppRow } from "./PwaInstall";
 
-/** v1.11 copy (docs/wireframes/v111/README.md, docs/SPEC.md §12.6). */
-export const V111_COPY = {
+/** v1.11 + v1.14 account page copy in 4 languages (zh-CN, zh-HK, en-GB, hi). */
+const V111_ZH_CN = {
   title: "个人账号",
   back: "返回",
   email: "登录邮箱",
@@ -51,6 +55,7 @@ export const V111_COPY = {
   save: "保存设置",
   timeoutSaved: "已更新登录状态超时时长。",
   localeSaved: "已切换界面语言。",
+  localeAllDevices: "保存后在所有设备生效。",
   security: "登录与安全",
   password: "密码",
   passwordNote: "修改后，其他设备都要重新登录。",
@@ -68,9 +73,191 @@ export const V111_COPY = {
   signOutNote: "退出这台设备。",
   signOutAll: "退出所有设备",
   signOutAllNote: "所有设备都要重新登录。",
+  editNameTitle: "修改显示名",
   saveName: "保存显示名",
   nameSaved: "已修改显示名。",
+  nameInvalid: "显示名要 1 到 60 个字。",
+  nameTaken: "这个名字已经有人用了，换一个吧",
+  weakPassword: "这个密码太常见或太短，换一个，至少 12 个字符。",
+  passwordMismatch: "两次输入的密码不一致。",
 } as const;
+
+export type V111Copy = { [K in keyof typeof V111_ZH_CN]: string };
+
+const V111_ZH_HK: V111Copy = {
+  title: "個人帳戶",
+  back: "返回",
+  email: "登入電郵",
+  roleEmployee: "員工",
+  roleAdmin: "管理員",
+  profile: "資料",
+  displayName: "顯示名稱",
+  edit: "修改",
+  preferences: "偏好設定",
+  language: "介面語言",
+  timeout: "登入狀態逾時",
+  timeoutNote: "無操作超過該時長後須重新登入。新登入立即生效；現有工作階段於下次操作時按新時長校驗。",
+  defaultSuffix: "（預設）",
+  editTimeoutTitle: "修改登入狀態逾時",
+  presets: "常用時長",
+  custom: "自訂",
+  unit: "單位",
+  hours: "小時",
+  days: "日",
+  rangeHint: "可填 1 小時至 30 日的整數。",
+  rangeError: "請填寫 1 小時至 30 日內的整數時長。",
+  cancel: "取消",
+  save: "儲存設定",
+  timeoutSaved: "已更新登入狀態逾時時長。",
+  localeSaved: "已切換介面語言。",
+  localeAllDevices: "儲存後在所有裝置生效。",
+  security: "登入與安全",
+  password: "密碼",
+  passwordNote: "修改後，其他裝置均須重新登入。",
+  changePassword: "更改密碼",
+  currentPassword: "目前密碼",
+  newPassword: "新密碼",
+  newPasswordAgain: "再輸入一次新密碼",
+  savePassword: "儲存密碼",
+  passwordSaved: "已更改密碼，其他裝置已登出。",
+  wrongPassword: "目前密碼不正確。",
+  mfa: "兩步驗證",
+  mfaOn: "已開兩步驗證",
+  mfaOff: "未開兩步驗證",
+  signOut: "登出",
+  signOutNote: "登出此裝置。",
+  signOutAll: "登出所有裝置",
+  signOutAllNote: "所有裝置均須重新登入。",
+  editNameTitle: "修改顯示名稱",
+  saveName: "儲存顯示名稱",
+  nameSaved: "已修改顯示名稱。",
+  nameInvalid: "顯示名稱須為 1 至 60 個字。",
+  nameTaken: "此名稱已經有人使用，請換一個。",
+  weakPassword: "此密碼太常見或太短，請換一個，至少 12 個字元。",
+  passwordMismatch: "兩次輸入的密碼不一致。",
+};
+
+const V111_EN_GB: V111Copy = {
+  title: "Your account",
+  back: "Back",
+  email: "Email",
+  roleEmployee: "Employee",
+  roleAdmin: "Admin",
+  profile: "Profile",
+  displayName: "Display name",
+  edit: "Edit",
+  preferences: "Preferences",
+  language: "Language",
+  timeout: "Session timeout",
+  timeoutNote: "You will need to sign in again after this period of inactivity. Applies immediately to new sign-ins and on the next action for active sessions.",
+  defaultSuffix: " (default)",
+  editTimeoutTitle: "Change session timeout",
+  presets: "Common durations",
+  custom: "Custom",
+  unit: "Unit",
+  hours: "hours",
+  days: "days",
+  rangeHint: "Whole number from 1 hour to 30 days.",
+  rangeError: "Enter a whole number between 1 hour and 30 days.",
+  cancel: "Cancel",
+  save: "Save settings",
+  timeoutSaved: "Session timeout updated.",
+  localeSaved: "Language updated.",
+  localeAllDevices: "Applies across all your devices once saved.",
+  security: "Sign-in & security",
+  password: "Password",
+  passwordNote: "Other devices will be signed out after changing your password.",
+  changePassword: "Change password",
+  currentPassword: "Current password",
+  newPassword: "New password",
+  newPasswordAgain: "Confirm new password",
+  savePassword: "Save password",
+  passwordSaved: "Password updated. Other devices have been signed out.",
+  wrongPassword: "Current password is incorrect.",
+  mfa: "Two-step verification",
+  mfaOn: "Two-step verification on",
+  mfaOff: "Two-step verification off",
+  signOut: "Sign out",
+  signOutNote: "Sign out of this device.",
+  signOutAll: "Sign out of all devices",
+  signOutAllNote: "You will need to sign in again on every device.",
+  editNameTitle: "Edit display name",
+  saveName: "Save name",
+  nameSaved: "Display name updated.",
+  nameInvalid: "Display name must be 1 to 60 characters.",
+  nameTaken: "This display name is already taken. Please choose another.",
+  weakPassword: "This password is too short or too common. Choose one with at least 12 characters.",
+  passwordMismatch: "Passwords do not match.",
+};
+
+const V111_HI: V111Copy = {
+  title: "आपका खाता",
+  back: "वापस",
+  email: "लॉग इन ईमेल",
+  roleEmployee: "कर्मचारी",
+  roleAdmin: "एडमिन",
+  profile: "प्रोफ़ाइल",
+  displayName: "प्रदर्शन नाम",
+  edit: "बदलें",
+  preferences: "प्राथमिकताएँ",
+  language: "भाषा",
+  timeout: "सत्र समय-सीमा",
+  timeoutNote: "इस अवधि तक निष्क्रिय रहने पर फिर लॉग इन करना होगा। नए लॉग इन पर तुरंत और मौजूदा सत्र में अगली गतिविधि पर लागू होता है।",
+  defaultSuffix: " (डिफ़ॉल्ट)",
+  editTimeoutTitle: "सत्र समय-सीमा बदलें",
+  presets: "आम अवधियाँ",
+  custom: "अपनी पसंद",
+  unit: "इकाई",
+  hours: "घंटे",
+  days: "दिन",
+  rangeHint: "1 घंटे से 30 दिन तक पूर्ण संख्या लिखें।",
+  rangeError: "कृपया 1 घंटे से 30 दिन के बीच पूर्ण संख्या लिखें।",
+  cancel: "रद्द करें",
+  save: "सेटिंग्स सहेजें",
+  timeoutSaved: "सत्र समय-सीमा अपडेट हो गई।",
+  localeSaved: "भाषा बदल दी गई।",
+  localeAllDevices: "सहेजने के बाद आपके सभी डिवाइस पर लागू होगा।",
+  security: "लॉग इन और सुरक्षा",
+  password: "पासवर्ड",
+  passwordNote: "पासवर्ड बदलने पर अन्य सभी डिवाइस से लॉग आउट हो जाएगा।",
+  changePassword: "पासवर्ड बदलें",
+  currentPassword: "वर्तमान पासवर्ड",
+  newPassword: "नया पासवर्ड",
+  newPasswordAgain: "नया पासवर्ड फिर से लिखें",
+  savePassword: "पासवर्ड सहेजें",
+  passwordSaved: "पासवर्ड बदल दिया गया, अन्य डिवाइस से लॉग आउट हो गया।",
+  wrongPassword: "वर्तमान पासवर्ड ग़लत है।",
+  mfa: "दो-चरण सत्यापन",
+  mfaOn: "दो-चरण सत्यापन चालू",
+  mfaOff: "दो-चरण सत्यापन बंद",
+  signOut: "लॉग आउट",
+  signOutNote: "इस डिवाइस से लॉग आउट करें।",
+  signOutAll: "सभी डिवाइस से लॉग आउट करें",
+  signOutAllNote: "सभी डिवाइस पर फिर से लॉग इन करना होगा।",
+  editNameTitle: "प्रदर्शन नाम बदलें",
+  saveName: "नाम सहेजें",
+  nameSaved: "प्रदर्शन नाम अपडेट हो गया।",
+  nameInvalid: "प्रदर्शन नाम 1 से 60 अक्षरों का होना चाहिए।",
+  nameTaken: "यह नाम पहले से उपयोग में है, कृपया दूसरा चुनें।",
+  weakPassword: "यह पासवर्ड बहुत छोटा या सामान्य है। कम से कम 12 अक्षरों का नया पासवर्ड चुनें।",
+  passwordMismatch: "दोनों पासवर्ड मेल नहीं खाते।",
+};
+
+export const V111_COPY_BY_LOCALE: Record<ResolvedLocale, V111Copy> = {
+  "zh-CN": V111_ZH_CN,
+  "zh-HK": V111_ZH_HK,
+  "en-GB": V111_EN_GB,
+  hi: V111_HI,
+};
+
+export const V111_COPY: V111Copy = createLocaleProxy(V111_COPY_BY_LOCALE);
+
+function autoLocaleNote(browserName: string, active: ResolvedLocale): string {
+  if (active === "zh-HK") return "跟隨瀏覽器語言（目前：" + browserName + "），儲存後在所有裝置生效。";
+  if (active === "en-GB") return "Follow browser language (current: " + browserName + "). Applies across all your devices once saved.";
+  if (active === "hi") return "ब्राउज़र की भाषा के अनुसार (अभी: " + browserName + "), सहेजने के बाद सभी डिवाइस पर लागू होगा।";
+  return "跟随浏览器语言（当前：" + browserName + "），保存后在所有设备生效。";
+}
 
 export const DEFAULT_TIMEOUT_HOURS = { admin: 12, employee: 168 } as const;
 
@@ -105,6 +292,7 @@ export function splitDuration(h: number): { text: string; unit: Unit } {
 type Note = { tone: "info" | "bad"; text: string } | null;
 
 export function AccountPage() {
+  const activeLocale = useLocale();
   const env = useEnv();
   const me = env.me;
   const role = me.user.role;
@@ -122,6 +310,7 @@ export function AccountPage() {
 
   const save = async (body: PatchMePreferencesRequest) => {
     const res = await env.ts.patchPreferences(body);
+    if (body.locale) applyDocumentLang(resolveLocale(res.preferences.locale));
     env.setPreferences(res.preferences);
     return res.preferences;
   };
@@ -189,12 +378,12 @@ export function AccountPage() {
                   disabled={savingLocale}
                   onClick={() => void chooseLocale(l)}
                 >
-                  {LOCALE_NAMES[l]}
+                  {localeChoiceLabel(l, activeLocale)}
                 </button>
               ))}
             </div>
             <p className="note">
-              {prefs.locale === "auto" ? "跟随浏览器语言（当前：" + browserName + "），保存后在所有设备生效。" : "保存后在所有设备生效。"}
+              {prefs.locale === "auto" ? autoLocaleNote(browserName, activeLocale) : V111_COPY.localeAllDevices}
             </p>
           </div>
           <div className="setrow">
@@ -429,7 +618,7 @@ function NameSheet({ onClose, onSaved }: { onClose(): void; onSaved(): void }) {
     e.preventDefault();
     if (busy) return;
     if (len < 1 || len > 60) {
-      setFieldErr("显示名要 1 到 60 个字。");
+      setFieldErr(V111_COPY.nameInvalid);
       return;
     }
     setBusy(true);
@@ -441,7 +630,7 @@ function NameSheet({ onClose, onSaved }: { onClose(): void; onSaved(): void }) {
       onSaved();
     } catch (err) {
       if (isRedirecting(err)) return;
-      if (err instanceof ApiError && err.code === "display_name_taken") setFieldErr("这个名字已经有人用了，换一个吧");
+      if (err instanceof ApiError && err.code === "display_name_taken") setFieldErr(V111_COPY.nameTaken);
       else setError(APP_COPY.generic);
       setBusy(false);
     }
@@ -450,7 +639,7 @@ function NameSheet({ onClose, onSaved }: { onClose(): void; onSaved(): void }) {
     <Sheet label={V111_COPY.displayName} onClose={onClose}>
       <form className="dur-form" noValidate onSubmit={(e) => void submit(e)}>
         <div className="sheet-title">
-          <h2>修改显示名</h2>
+          <h2>{V111_COPY.editNameTitle}</h2>
         </div>
         <div className={fieldErr ? "fld err" : "fld"}>
           <label htmlFor="acct-name">{V111_COPY.displayName}</label>
@@ -487,8 +676,8 @@ function PasswordSheet({ onClose, onSaved }: { onClose(): void; onSaved(): void 
     e.preventDefault();
     if (busy) return;
     const next: typeof errs = {};
-    if (pw.length < 12) next.pw = "这个密码太常见或太短，换一个，至少 12 个字符。";
-    if (again !== pw) next.again = "两次输入的密码不一致。";
+    if (pw.length < 12) next.pw = V111_COPY.weakPassword;
+    if (again !== pw) next.again = V111_COPY.passwordMismatch;
     setErrs(next);
     if (next.pw || next.again || cur === "") return;
     setBusy(true);
@@ -499,7 +688,7 @@ function PasswordSheet({ onClose, onSaved }: { onClose(): void; onSaved(): void 
     } catch (err) {
       if (isRedirecting(err)) return;
       if (err instanceof ApiError && err.code === "invalid_credentials") setErrs({ cur: V111_COPY.wrongPassword });
-      else if (err instanceof ApiError && err.code === "weak_password") setErrs({ pw: "这个密码太常见或太短，换一个，至少 12 个字符。" });
+      else if (err instanceof ApiError && err.code === "weak_password") setErrs({ pw: V111_COPY.weakPassword });
       else setError(APP_COPY.generic);
       setBusy(false);
     }

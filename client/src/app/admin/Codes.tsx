@@ -20,19 +20,19 @@ export function codesKind(hash: string): Kind {
 export const inviteLink = (origin: string, code: string) => origin + "/redeem#code=" + encodeURIComponent(code);
 
 type StatusFilter = "all" | RegistrationCodeStatus;
-const STATUS = [
+const statusOptions = () => [
   ["all", M3_COPY.statusAll],
   ["active", M3_COPY.statusActive],
   ["used", M3_COPY.statusUsed],
   ["expired", M3_COPY.statusExpired],
   ["revoked", M3_COPY.statusRevoked],
 ] as const;
-const STATUS_TAG: Record<RegistrationCodeStatus, { text: string; tone: Tone }> = {
+const statusTag = (): Record<RegistrationCodeStatus, { text: string; tone: Tone }> => ({
   active: { text: M3_COPY.statusActive, tone: "ok" },
   used: { text: M3_COPY.statusUsed, tone: "mute" },
   expired: { text: M3_COPY.statusExpired, tone: "mute" },
   revoked: { text: M3_COPY.statusRevoked, tone: "mute" },
-};
+});
 
 /** 22a / 22b: registration codes and reset codes, two tabs (?kind=signup|password_reset). */
 export function CodesPage({ kind }: { kind: Kind }) {
@@ -100,7 +100,7 @@ export function CodesPage({ kind }: { kind: Kind }) {
         ))}
       </div>
       {kind === "password_reset" && <p className="lede">{M3_COPY.resetTabLede}</p>}
-      <Chips<StatusFilter> label={M3_COPY.codesTitle} value={status} options={STATUS} onChange={setStatus} />
+      <Chips<StatusFilter> label={M3_COPY.codesTitle} value={status} options={statusOptions()} onChange={setStatus} />
       {error ? (
         <LoadError text={error} onRetry={() => void load()} />
       ) : !items ? (
@@ -109,7 +109,7 @@ export function CodesPage({ kind }: { kind: Kind }) {
         <section className="card">
           <ul className="list">
             {items.map((c) => {
-              const tag = STATUS_TAG[c.status];
+              const tag = statusTag()[c.status];
               // 22a row title: the preset name; a code without one shows 「注册码」 (not in SPEC or wireframes, see PR notes)
               const title =
                 c.kind === "password_reset" ? resetRowTitle(users.get(c.targetUserId ?? "")?.displayName) : (c.presetDisplayName ?? M3_COPY.tabSignup);
@@ -156,7 +156,7 @@ export function CodesPage({ kind }: { kind: Kind }) {
   );
 }
 
-const EXPIRY = [
+const expiryOptions = () => [
   [24, hoursOption(24)],
   [48, hoursOption(48)],
   [72, hoursOption(72)],
@@ -250,7 +250,7 @@ export function CreateCodeSheet({ onClose }: { onClose(): void }) {
         </div>
         <div className="fld">
           <span className="lab">{M3_COPY.expiry}</span>
-          <Seg<number> label={M3_COPY.expiry} value={hours} options={EXPIRY} onChange={setHours} />
+          <Seg<number> label={M3_COPY.expiry} value={hours} options={expiryOptions()} onChange={setHours} />
         </div>
         <div className="fld">
           <label htmlFor="cc-note">{M3_COPY.note}</label>

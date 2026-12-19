@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from "react";
+import type { ResolvedLocale } from "@shared/contract";
+import { createLocaleProxy, useLocale } from "../locale";
 import { Sheet } from "./ui";
 import {
   bannerStage,
@@ -13,7 +15,7 @@ import {
   type PwaSnapshot,
 } from "./pwaInstall";
 
-export const PWA_COPY = {
+const PWA_ZH_CN = {
   bannerTitle: "添加到桌面，像应用一样打开",
   bannerBody: "从桌面图标直接进入打卡页，独立窗口显示。",
   install: "安装应用",
@@ -38,6 +40,95 @@ export const PWA_COPY = {
   menuTitle: "添加到桌面",
   menuBody: "打开浏览器菜单，选择「安装应用」或「添加到主屏幕」。",
 } as const;
+
+export type PwaCopy = { [K in keyof typeof PWA_ZH_CN]: string };
+
+const PWA_ZH_HK: PwaCopy = {
+  bannerTitle: "加至主畫面，像應用一樣打開",
+  bannerBody: "從桌面圖示直接進入打卡頁，獨立視窗顯示。",
+  install: "安裝應用",
+  never: "不再提示",
+  nativeTitle: "下載應用，像應用一樣打開",
+  nativeBody: "安裝原生應用，或選擇暫不安裝後加至主畫面。",
+  download: "下載應用",
+  skipNative: "暫不安裝",
+  rowTitle: "桌面應用",
+  rowNote: "把工時帳本加至桌面，像應用一樣從桌面圖示打開。",
+  rowNativeNote: "下載原生應用，或加至桌面，像應用一樣從桌面圖示打開。",
+  addToDesktop: "加至桌面",
+  running: "已作為桌面應用運行",
+  guideTitle: "加至主畫面",
+  guideLede: "在 Safari 內只需兩步，即可把工時帳本放到主畫面。",
+  step1n: "第 1 步",
+  step1: "點選底部「分享」按鈕",
+  step2n: "第 2 步",
+  step2: "選擇「加入主畫面」",
+  mac: "macOS Safari：選單列點「檔案」→「加至 Dock」",
+  gotIt: "知道了",
+  menuTitle: "加至桌面",
+  menuBody: "打開瀏覽器選單，選擇「安裝應用」或「加入主畫面」。",
+};
+
+const PWA_EN_GB: PwaCopy = {
+  bannerTitle: "Add to Home Screen for quick access",
+  bannerBody: "Launch straight into the clock screen in a standalone window.",
+  install: "Install app",
+  never: "Dismiss",
+  nativeTitle: "Download the native app",
+  nativeBody: "Install the native app, or skip to add the web app to your home screen.",
+  download: "Download app",
+  skipNative: "Not now",
+  rowTitle: "App installation",
+  rowNote: "Add Timesheet to your home screen to open it like a native app.",
+  rowNativeNote: "Download the native app or add Timesheet to your home screen.",
+  addToDesktop: "Add to Home Screen",
+  running: "Running as an installed app",
+  guideTitle: "Add to Home Screen",
+  guideLede: "Two steps in Safari to put Timesheet on your home screen.",
+  step1n: "Step 1",
+  step1: "Tap the Share button at the bottom",
+  step2n: "Step 2",
+  step2: "Choose Add to Home Screen",
+  mac: "macOS Safari: File → Add to Dock",
+  gotIt: "Got it",
+  menuTitle: "Add to Home Screen",
+  menuBody: "Open your browser menu and choose Install app or Add to Home Screen.",
+};
+
+const PWA_HI: PwaCopy = {
+  bannerTitle: "होम स्क्रीन पर जोड़ें, ऐप की तरह खोलें",
+  bannerBody: "होम स्क्रीन आइकन से सीधे हाज़िरी पृष्ठ खोलें।",
+  install: "ऐप इंस्टॉल करें",
+  never: "फिर न दिखाएँ",
+  nativeTitle: "ऐप डाउनलोड करें",
+  nativeBody: "मूल ऐप इंस्टॉल करें या होम स्क्रीन पर वेब ऐप जोड़ें।",
+  download: "ऐप डाउनलोड करें",
+  skipNative: "अभी नहीं",
+  rowTitle: "डेस्कटॉप ऐप",
+  rowNote: "कार्य समय बही को होम स्क्रीन पर जोड़ें और ऐप की तरह खोलें।",
+  rowNativeNote: "मूल ऐप डाउनलोड करें या होम स्क्रीन पर जोड़ें।",
+  addToDesktop: "होम स्क्रीन पर जोड़ें",
+  running: "इंस्टॉल ऐप के रूप में चल रहा है",
+  guideTitle: "होम स्क्रीन पर जोड़ें",
+  guideLede: "Safari में दो आसान चरणों से होम स्क्रीन पर जोड़ें।",
+  step1n: "चरण 1",
+  step1: "नीचे दिए Share बटन पर टैप करें",
+  step2n: "चरण 2",
+  step2: "Add to Home Screen चुनें",
+  mac: "macOS Safari: File → Add to Dock",
+  gotIt: "समझ गया",
+  menuTitle: "होम स्क्रीन पर जोड़ें",
+  menuBody: "ब्राउज़र मेनू खोलें और Install app या Add to Home Screen चुनें।",
+};
+
+export const PWA_COPY_BY_LOCALE: Record<ResolvedLocale, PwaCopy> = {
+  "zh-CN": PWA_ZH_CN,
+  "zh-HK": PWA_ZH_HK,
+  "en-GB": PWA_EN_GB,
+  hi: PWA_HI,
+};
+
+export const PWA_COPY: PwaCopy = createLocaleProxy(PWA_COPY_BY_LOCALE);
 
 function usePwa(): PwaSnapshot {
   return useSyncExternalStore(subscribePwa, getPwaSnapshot, getPwaSnapshot);
@@ -69,6 +160,7 @@ function NativeDownloadLink({ url, small }: { url: string; small?: boolean }) {
 
 /** pwa-41a: dismissible install notice on the clock page. */
 export function InstallBanner() {
+  useLocale();
   const s = usePwa();
   const stage: InstallStage = bannerStage({ ...stageInput(s), dismissed: s.dismissed });
   if (stage === "hidden") return null;
@@ -105,6 +197,7 @@ export function InstallBanner() {
 
 /** pwa-41c: permanent 桌面应用 row on the account page, under 登录状态超时. */
 export function DesktopAppRow() {
+  useLocale();
   const s = usePwa();
   const stage = entryStage(stageInput(s));
   const native = stage === "native" && !!s.appDownloadUrl;
@@ -140,6 +233,7 @@ export function DesktopAppRow() {
 
 /** pwa-41b: WebKit two-step guide (and the browser-menu explanation for engines without an install prompt). */
 export function InstallGuide() {
+  useLocale();
   const s = usePwa();
   if (!s.guide || s.standalone) return null;
   if (s.guide === "menu") {

@@ -2,7 +2,8 @@ import { useRef, useState } from "react";
 import { TIME_ENTRY_MAX_PHOTOS, type TimeEntryPhoto, type UploadedFile } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { PhotoLightbox, type LightboxItem } from "../components/PhotoLightbox";
-import { APP_COPY, photoCountLine } from "./copy";
+import { APP_COPY, photoCountLine, useAppCopy } from "./copy";
+import { useLocale } from "../locale";
 import { isRedirecting } from "./errors";
 
 const PHOTO_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -18,6 +19,17 @@ export interface PendingPhoto {
 
 export function entryPhotoUrl(id: string): string {
   return "/api/files/" + encodeURIComponent(id);
+}
+
+function photoAlt(idx: number, locale: string, attached?: boolean) {
+  if (locale === "en-GB") return (attached ? "Attached photo " : "Photo ") + (idx + 1);
+  if (locale === "hi") return (attached ? "संलग्न फ़ोटो " : "फ़ोटो ") + (idx + 1);
+  return (attached ? "已附照片 " : "照片 ") + (idx + 1);
+}
+function removePhotoAria(idx: number, locale: string) {
+  if (locale === "en-GB") return "Remove photo " + (idx + 1);
+  if (locale === "hi") return "फ़ोटो " + (idx + 1) + " हटाएँ";
+  return "移除照片 " + (idx + 1);
 }
 
 function CameraIcon() {
@@ -58,6 +70,8 @@ export function PhotoUploader({
   showHint?: boolean;
   inputId?: string;
 }) {
+  const activeLocale = useLocale();
+  useAppCopy();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [inlineErr, setInlineErr] = useState<string | null>(null);
   const totalCount = existingPhotos.length + photos.length;
@@ -126,14 +140,14 @@ export function PhotoUploader({
       <div className="photo-strip">
         {existingPhotos.map((p, idx) => (
           <div key={p.id} className="photo-tile">
-            <img src={entryPhotoUrl(p.id)} alt={`已附照片 ${idx + 1}`} />
+            <img src={entryPhotoUrl(p.id)} alt={photoAlt(idx, activeLocale, true)} />
           </div>
         ))}
         {photos.map((p, idx) => (
           <div key={p.key} className={p.status === "error" ? "photo-tile photo-tile-err" : "photo-tile"}>
             {p.status === "ready" && p.fileId ? (
               // Server copy, same-origin /api/files/:id: allowed by CSP img-src 'self' (blob: previews are not).
-              <img src={entryPhotoUrl(p.fileId)} alt={`照片 ${existingPhotos.length + idx + 1}`} />
+              <img src={entryPhotoUrl(p.fileId)} alt={photoAlt(existingPhotos.length + idx, activeLocale)} />
             ) : (
               <span className="photo-placeholder" aria-hidden="true" />
             )}
@@ -146,7 +160,7 @@ export function PhotoUploader({
             <button
               type="button"
               className="photo-rm"
-              aria-label={`移除照片 ${existingPhotos.length + idx + 1}`}
+              aria-label={removePhotoAria(existingPhotos.length + idx, activeLocale)}
               disabled={disabled}
               onClick={() => remove(p.key)}
             >
@@ -193,12 +207,13 @@ export function PhotoUploader({
 
 /** Record detail / admin entry detail photo proof card with lightbox (v112-38c). */
 export function PhotoGalleryCard({ photos, showPrivacyHint = true }: { photos: readonly TimeEntryPhoto[]; showPrivacyHint?: boolean }) {
+  const activeLocale = useLocale(); useAppCopy();
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   if (photos.length === 0) return null;
   const items: LightboxItem[] = photos.map((p, idx) => ({
     id: p.id,
     src: entryPhotoUrl(p.id),
-    label: `照片 ${idx + 1}`,
+    label: photoAlt(idx, activeLocale),
   }));
   return (
     <section className="card">

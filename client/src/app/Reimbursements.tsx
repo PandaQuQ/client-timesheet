@@ -2,7 +2,21 @@ import { type ReactNode, useCallback, useEffect, useRef, useState, type FormEven
 import type { ChangeRequest, Reimbursement, ReimbursementCategory } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
-import { APP_COPY, CATEGORIES, CATEGORY_LABEL, receiptLine, sizeLabel, withdrawnLine } from "./copy";
+import { APP_COPY, CATEGORIES, CATEGORY_LABEL, receiptLine, sizeLabel, submittedStamp, useAppCopy, withdrawnLine } from "./copy";
+import { getActiveLocale, useLocale } from "../locale";
+function fieldBefore(label: string) {
+  const l = getActiveLocale();
+  if (l === "en-GB") return label + " (before)";
+  if (l === "hi") return label + " (पहले)";
+  return label + " 改前";
+}
+function fieldAfter(label: string) {
+  const l = getActiveLocale();
+  if (l === "zh-HK") return label + " 改後";
+  if (l === "en-GB") return label + " (after)";
+  if (l === "hi") return label + " (बाद में)";
+  return label + " 改后";
+}
 import { Fld, parseAmount, ReimbursementChangeSheet } from "./ChangeRequestSheet";
 import { serverToday, useEnv } from "./env";
 import { failedField, isRedirecting, pageErrorText } from "./errors";
@@ -23,7 +37,7 @@ export function reimbursementStatus(status: string): { text: string; tone: Tone 
 const visible = (r: Reimbursement) => r.status !== "void";
 
 function titleOf(r: Reimbursement): { title: string; sub: ReactNode } {
-  return { title: r.description || "报销", sub: (
+  return { title: r.description || APP_COPY.reimbursementDefaultTitle, sub: (
       <>
         {CATEGORY_LABEL[r.category]}<span className="gap-sep">{mdLabel(r.expenseDate)}</span>
       </>
@@ -33,6 +47,7 @@ function titleOf(r: Reimbursement): { title: string; sub: ReactNode } {
 
 /** 16b: left tag = the reimbursement's own status, right tag only while a change request is pending. */
 export function ReimbursementsPage() {
+  useAppCopy();
   const env = useEnv();
   const isAdmin = env.me.user.role === "admin";
   const [items, setItems] = useState<Reimbursement[] | null>(null);
@@ -56,7 +71,7 @@ export function ReimbursementsPage() {
       {isAdmin && <Back href="#/">{APP_COPY.backToClock}</Back>}
       <div className="head row">
         <div className="head">
-          <h1>我的报销</h1>
+          <h1>{APP_COPY.myReimbursements}</h1>
           <p className="lede">{APP_COPY.reimbursementsLede}</p>
         </div>
         <a className="btn" href="#/reimbursements/new">
@@ -119,6 +134,7 @@ const kb = sizeLabel;
  * is written into the description (UI decision, 2026-12-13).
  */
 export function ReimbursementNew() {
+  useAppCopy();
   const env = useEnv();
   const isAdmin = env.me.user.role === "admin";
   const fileRef = useRef<HTMLInputElement>(null);
@@ -189,17 +205,17 @@ export function ReimbursementNew() {
 
   return (
     <main className="shell mid">
-      <Back href="#/reimbursements">我的报销</Back>
+      <Back href="#/reimbursements">{APP_COPY.myReimbursements}</Back>
       <div className="head">
         <h1>{APP_COPY.newReimbursement}</h1>
         <p className="lede">{isAdmin ? APP_COPY.adminReimbursementLocked : APP_COPY.newReimbursementLede}</p>
       </div>
       <form className="card sheet-form" onSubmit={(e) => void submit(e)} noValidate>
         <div className="pair">
-          <Fld label="日期" error={errors.date}>
+          <Fld label={APP_COPY.dateLabel} error={errors.date}>
             {(id, d) => <input id={id} type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-describedby={d} />}
           </Fld>
-          <Fld label="金额" error={errors.amount}>
+          <Fld label={APP_COPY.amountLabel} error={errors.amount}>
             {(id, d) => (
               <div className="pre">
                 <span>£</span>
@@ -222,12 +238,12 @@ export function ReimbursementNew() {
             </select>
           )}
         </Fld>
-        <Fld label="说明" error={errors.text}>
+        <Fld label={APP_COPY.descriptionLabel} error={errors.text}>
           {(id, d) => <textarea id={id} value={text} maxLength={280} onChange={(e) => setText(e.target.value)} aria-describedby={d} />}
         </Fld>
         <div className={errors.receipt ? "fld err" : "fld"}>
           <span className="lab" id="receipt-label">
-            凭证
+            {APP_COPY.receiptLabel}
           </span>
           {receipt && (
             <div className="receipt">
@@ -264,7 +280,7 @@ export function ReimbursementNew() {
             </div>
           ) : (
             <div className="hint" id="receipt-note">
-              JPG、PNG、WebP 或 PDF，不超过 5 MB。
+              {APP_COPY.receiptHint}
             </div>
           )}
         </div>
@@ -292,10 +308,10 @@ function crMoneyDiff(cr: ChangeRequest, r: Reimbursement) {
   const d = cr.proposedDiff as { amountMinor?: number; expenseDate?: string; description?: string; category?: ReimbursementCategory };
   const rows: { k: string; ka: string; before: string; after: string }[] = [];
   /* Only when the category actually changes: 「餐饮 → 交通」. */
-  if (d.category && d.category !== r.category) rows.push({ k: "类别 改前", ka: "类别 改后", before: CATEGORY_LABEL[r.category], after: CATEGORY_LABEL[d.category] });
-  if (typeof d.amountMinor === "number") rows.push({ k: "金额 改前", ka: "金额 改后", before: money(r.amountMinor, r.currency), after: money(d.amountMinor, r.currency) });
-  if (d.expenseDate) rows.push({ k: "日期 改前", ka: "日期 改后", before: mdLabel(r.expenseDate), after: mdLabel(d.expenseDate) });
-  if (typeof d.description === "string") rows.push({ k: "说明 改前", ka: "说明 改后", before: r.description || "—", after: d.description || "—" });
+  if (d.category && d.category !== r.category) rows.push({ k: fieldBefore(APP_COPY.category), ka: fieldAfter(APP_COPY.category), before: CATEGORY_LABEL[r.category], after: CATEGORY_LABEL[d.category] });
+  if (typeof d.amountMinor === "number") rows.push({ k: APP_COPY.amountBefore, ka: APP_COPY.amountAfter, before: money(r.amountMinor, r.currency), after: money(d.amountMinor, r.currency) });
+  if (d.expenseDate) rows.push({ k: fieldBefore(APP_COPY.dateLabel), ka: fieldAfter(APP_COPY.dateLabel), before: mdLabel(r.expenseDate), after: mdLabel(d.expenseDate) });
+  if (typeof d.description === "string") rows.push({ k: fieldBefore(APP_COPY.descriptionLabel), ka: fieldAfter(APP_COPY.descriptionLabel), before: r.description || "—", after: d.description || "—" });
   return rows;
 }
 
@@ -304,6 +320,8 @@ function crMoneyDiff(cr: ChangeRequest, r: Reimbursement) {
  * 「上次修改申请被驳回」 with latestChangeRequest.updatedAt; otherwise 「申请修改」.
  */
 export function ReimbursementDetail({ id }: { id: string }) {
+  useAppCopy();
+  const activeLocale = useLocale();
   const env = useEnv();
   const isAdmin = env.me.user.role === "admin";
   const [item, setItem] = useState<Reimbursement | null>(null);
@@ -345,7 +363,7 @@ export function ReimbursementDetail({ id }: { id: string }) {
     }
   };
 
-  const back = <Back href="#/reimbursements">我的报销</Back>;
+  const back = <Back href="#/reimbursements">{APP_COPY.myReimbursements}</Back>;
   if (!item || !visible(item))
     return (
       <main className="shell mid">
@@ -365,7 +383,7 @@ export function ReimbursementDetail({ id }: { id: string }) {
       <div className="head row">
         <div className="head">
           <h1>
-            {t.title}，{money(item.amountMinor, item.currency)}
+            {t.title}{activeLocale === "en-GB" || activeLocale === "hi" ? ", " : "，"}{money(item.amountMinor, item.currency)}
           </h1>
           <p className="lede">{t.sub}</p>
         </div>
@@ -381,7 +399,7 @@ export function ReimbursementDetail({ id }: { id: string }) {
             <span className="s">{CATEGORY_LABEL[item.category]}</span>
           </li>
           <li>
-            <span className="t">凭证</span>
+            <span className="t">{APP_COPY.receiptLabel}</span>
             {item.receiptFileId ? (
               <a className="s" href={"/api/files/" + encodeURIComponent(item.receiptFileId)} download>
                 {item.receipt ? receiptLine(item.receipt) : APP_COPY.receiptAttached}
@@ -392,7 +410,7 @@ export function ReimbursementDetail({ id }: { id: string }) {
           </li>
           {item.decisionNote && (
             <li>
-              <span className="t">管理员备注</span>
+              <span className="t">{APP_COPY.noteSectionTitle}</span>
               <span className="s">{item.decisionNote}</span>
             </li>
           )}
@@ -408,8 +426,8 @@ export function ReimbursementDetail({ id }: { id: string }) {
       ) : pending ? (
         <div className="card req" data-state="pending">
           <div className="sec-head">
-            <h2>我的修改申请</h2>
-            {cr && <span className="muted small">{stampLabel(cr.createdAt, tz)} 提交</span>}
+            <h2>{APP_COPY.myChangeRequest}</h2>
+            {cr && <span className="muted small">{submittedStamp(stampLabel(cr.createdAt, tz), activeLocale)}</span>}
           </div>
           {cr && (
             <div className="diffs">
@@ -434,7 +452,7 @@ export function ReimbursementDetail({ id }: { id: string }) {
       ) : (
         <div className="card req" data-state={lcr?.status ?? "none"}>
           <div className="sec-head">
-            <h2>修改申请</h2>
+            <h2>{APP_COPY.requestChange}</h2>
           </div>
           {lcr?.status === "rejected" && (
             <p className="hintline">

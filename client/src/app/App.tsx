@@ -16,7 +16,7 @@ import { pendingCount, usePendingCount } from "./admin/pending";
 import { ReviewPage } from "./admin/ReviewPage";
 import { AccountPage } from "./AccountPage";
 import { ClockPage } from "./ClockPage";
-import { APP_COPY } from "./copy";
+import { APP_COPY, accountAriaLabel, useAppCopy } from "./copy";
 import { EnvProvider, type AppEnv } from "./env";
 import { pageErrorText } from "./errors";
 import { RecordDetail, RecordsPage } from "./RecordsPage";
@@ -25,7 +25,7 @@ import { DEFAULT_LEDGER_TZ } from "./time";
 import { LoadError, Loading } from "./ui";
 import { InstallGuide } from "./PwaInstall";
 import { initPwa } from "./pwaInstall";
-import { applyDocumentLang, noteHash, resolveLocale } from "../locale";
+import { applyDocumentLang, noteHash, resolveLocale, useLocale } from "../locale";
 import { useGlobalMotion } from "./motion";
 
 export type Route =
@@ -73,21 +73,26 @@ export function parseRoute(hash: string): Route {
 
 const ADMIN_ROUTES = new Set<Route["name"]>(["review", "members", "member", "memberEntry", "memberManage", "codes", "settings", "projects", "sharePages"]);
 
-const EMPLOYEE_NAV = [
-  { href: "#/", label: "今天", match: ["clock"] },
-  { href: "#/records", label: "记录", match: ["records", "record"] },
-  { href: "#/reimbursements", label: "报销", match: ["reimbursements", "reimbursementNew", "reimbursement"] },
-];
-/** Admin: 打卡 (10e), 成员 (24a/25a), 审批 (23a-d). Codes and share pages arrive with M3/M4. */
-const ADMIN_NAV = [
-  { href: "#/", label: "打卡", match: ["clock", "records", "record", "reimbursements", "reimbursementNew", "reimbursement"] },
-  { href: "#/members", label: "成员", match: ["members", "member", "memberEntry", "memberManage", "codes", "settings", "projects", "sharePages"] },
-  { href: "#/review", label: "审批", match: ["review"], badge: true },
-];
+function getEmployeeNav(c: typeof APP_COPY) {
+  return [
+    { href: "#/", label: c.navToday, match: ["clock"] },
+    { href: "#/records", label: c.navRecords, match: ["records", "record"] },
+    { href: "#/reimbursements", label: c.navExpenses, match: ["reimbursements", "reimbursementNew", "reimbursement"] },
+  ];
+}
+function getAdminNav(c: typeof APP_COPY) {
+  return [
+    { href: "#/", label: c.navClock, match: ["clock", "records", "record", "reimbursements", "reimbursementNew", "reimbursement"] },
+    { href: "#/members", label: c.navMembers, match: ["members", "member", "memberEntry", "memberManage", "codes", "settings", "projects", "sharePages"] },
+    { href: "#/review", label: c.navApprovals, match: ["review"], badge: true },
+  ];
+}
 
 export function Shell({ env, route }: { env: AppEnv; route: Route }) {
+  const c = useAppCopy();
+  const activeLocale = useLocale();
   const isAdmin = env.me.user.role === "admin";
-  const nav: { href: string; label: string; match: string[]; badge?: boolean }[] = isAdmin ? ADMIN_NAV : EMPLOYEE_NAV;
+  const nav: { href: string; label: string; match: string[]; badge?: boolean }[] = isAdmin ? getAdminNav(c) : getEmployeeNav(c);
   const pending = usePendingCount();
   useEffect(() => {
     if (!isAdmin) return;
@@ -120,10 +125,10 @@ export function Shell({ env, route }: { env: AppEnv; route: Route }) {
     <EnvProvider env={env}>
       <header className="top">
         <div className="brand">
-          工时账本<small>团队版</small>
+          {c.brand}<small>{c.brandSub}</small>
         </div>
         {nav.length > 1 && (
-          <nav className="nav" aria-label="主导航">
+          <nav className="nav" aria-label={c.mainNavLabel}>
             {nav.map((n) => {
               const on = n.match.includes(route.name);
               return (
@@ -140,7 +145,7 @@ export function Shell({ env, route }: { env: AppEnv; route: Route }) {
             className={route.name === "account" ? "nm on" : "nm"}
             href="#/account"
             aria-current={route.name === "account" ? "page" : undefined}
-            aria-label={"个人账号：" + env.me.user.displayName}
+            aria-label={accountAriaLabel(env.me.user.displayName, activeLocale)}
           >
             {env.me.user.displayName}
           </a>
@@ -211,6 +216,7 @@ export function App({ deps }: { deps: AppDeps }) {
     [me, deps],
   );
 
+  const c = useAppCopy();
   const route = parseRoute(hash);
   useGlobalMotion();
   // Signed in: server locale wins; 'auto' (or a backend without v1.11 preferences) follows the browser.
@@ -231,7 +237,7 @@ export function App({ deps }: { deps: AppDeps }) {
       <>
         <header className="top">
           <div className="brand">
-            工时账本<small>团队版</small>
+            {c.brand}<small>{c.brandSub}</small>
           </div>
         </header>
         <main className="shell">{error ? <LoadError text={error} onRetry={load} /> : <Loading />}</main>

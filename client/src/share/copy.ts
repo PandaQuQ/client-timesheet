@@ -1,7 +1,11 @@
 /**
- * M4 + v1.12 share pages: copy. Zero "·" separators, zero "确定".
+ * M4 + v1.12 + v1.13 + v1.14 share pages: 4-language copy (zh-CN, zh-HK, en-GB, hi).
+ * Zero "·" separators, zero "确定", zero runtime @shared/contract dependency.
  */
-export const SHARE_COPY = {
+import type { ResolvedLocale } from "@shared/contract";
+import { createLocaleProxy, getActiveLocale, useLocale } from "../locale";
+
+const ZH_CN = {
   brand: "工时账本",
   totalsTab: "总计",
   perUser: "每人合计",
@@ -22,6 +26,7 @@ export const SHARE_COPY = {
   generic: "出了点问题，请稍后再试。",
   tabsLabel: "展示页标签",
   dash: "—",
+  photoStripLabel: "打卡照片凭证",
   // admin (M4 + v1.12)
   entry: "展示页",
   entryLine: "给甲方看的只读链接：新建、查看、撤销。",
@@ -64,6 +69,7 @@ export const SHARE_COPY = {
   createdBody: "之后随时可以在展示页列表或编辑页复制链接或打开预览。",
   linkKind: "展示链接，只读",
   shareLinkLabel: "展示页链接",
+  fullLinkAria: "完整链接",
   photoSectionLabel: "照片凭证",
   showPhotosToggle: "展示打卡照片凭证",
   showPhotosHint: "开启后，打开该链接的外部访客可见所选成员在时段内的打卡照片；撤销链接后照片立即失效。",
@@ -85,17 +91,379 @@ export const SHARE_COPY = {
   projectTagLabel: "项目",
 } as const;
 
-export const tzLine = (city: string) => "按" + city + "时间";
-export const generatedLine = (stamp: string) => "数据截至 " + stamp;
-export const rateLimitedMinutes = (minutes: number) => "尝试太频繁，请 " + minutes + " 分钟后再试。";
-export const validUntilLine = (stamp: string, tzLabel: string) => stamp + " 前有效（" + tzLabel + "）";
-export const expiredLine = (stamp: string, tzLabel: string) => stamp + " 已过期（" + tzLabel + "）";
-export const revokedLine = (who: string | undefined, stamp: string, tzLabel: string) =>
-  (who ? who + " 在 " : "") + stamp + " 撤销（" + tzLabel + "）";
+export type ShareCopy = { [K in keyof typeof ZH_CN]: string };
+
+const ZH_HK: ShareCopy = {
+  brand: "工時帳本",
+  totalsTab: "總計",
+  perUser: "每人合計",
+  byDay: "按日明細",
+  grandTotal: "全員總計",
+  dateCol: "日期",
+  sum: "合計",
+  userTotal: "合計",
+  continuesToNext: "接下一日",
+  continuesFromPrev: "接上一日",
+  emptyAll: "這段時間還沒有工時紀錄",
+  emptyAllLine: "有紀錄後，這裡會顯示合計和每日明細。",
+  emptyUser: "這段時間沒有紀錄",
+  invalid: "連結無效或已撤銷",
+  invalidLine: "請向發給你連結的人確認，或請對方重新發送。",
+  rateLimited: "嘗試太頻繁，請稍後再試。",
+  rateLimitedLine: "稍等片刻後重新整理此頁面即可。",
+  generic: "出了點問題，請稍後再試。",
+  tabsLabel: "展示頁分頁",
+  dash: "—",
+  photoStripLabel: "打卡照片憑證",
+  entry: "展示頁",
+  entryLine: "給外部檢視的唯讀連結：新建、查看、撤銷。",
+  listTitle: "展示頁",
+  create: "新建展示頁",
+  listLine: "建立唯讀工時連結給外部檢視，有效連結可隨時複製或預覽。",
+  all: "全部",
+  active: "有效",
+  expired: "已過期",
+  revoked: "已撤銷",
+  withPhotosTag: "含照片",
+  edit: "編輯",
+  revoke: "撤銷",
+  openPreview: "打開預覽",
+  legacyLinkNote: "歷史連結未保留原文，如需查看可新建",
+  never: "永不過期",
+  neverOpened: "還未有人打開過",
+  emptyList: "還沒有展示頁",
+  emptyListLine: "新建一個，把連結發給甲方。",
+  loadMore: "載入更多",
+  backMembers: "成員",
+  title: "標題",
+  titleHint: "外部打開頁面時看到的標題。",
+  titleInvalid: "標題去除首尾空格後須為 1 至 80 個字。",
+  members: "成員",
+  membersHint: "分頁按列表順序排列。建立後不能更改成員和日期，只能修改標題、有效期及照片展示。",
+  membersInvalid: "最少選 1 名成員，最多 200 名。",
+  disabled: "已停用",
+  from: "由",
+  to: "至",
+  rangeInvalid: "結束日期不能早於開始日期，最長 366 日。",
+  expiry: "有效期",
+  days7: "7 日",
+  days30: "30 日",
+  days90: "90 日",
+  expiryInvalid: "有效期須為將來的時間。",
+  cancel: "取消",
+  generate: "產生連結",
+  createdTitle: "連結已產生",
+  createdBody: "之後隨時可在展示頁列表或編輯頁複製連結或打開預覽。",
+  linkKind: "展示連結，唯讀",
+  shareLinkLabel: "展示頁連結",
+  fullLinkAria: "完整連結",
+  photoSectionLabel: "照片憑證",
+  showPhotosToggle: "展示打卡照片憑證",
+  showPhotosHint: "開啟後，打開該連結的外部訪客可見所選成員在時段內的打卡照片；撤銷連結後照片立即失效。",
+  copyLink: "複製連結",
+  copied: "已複製",
+  copyFailed: "未能複製，請手動選取上面的連結複製。",
+  done: "完成",
+  editTitle: "編輯展示頁",
+  until: "有效至",
+  editHint: "如需更換成員或日期，請新建一個，再撤銷此連結。",
+  save: "儲存修改",
+  revokeLine1: "撤銷後此連結會立即失效，已發出的亦然。",
+  revokeLine2: "撤銷後無法恢復。如需再次分享，請新建連結。",
+  revokedNotice: "已撤銷。此連結現已無法打開。",
+  projectsFilterLabel: "按項目篩選（可選）",
+  projectsFilterHint: "不選代表包含全部項目",
+  projectPrefix: "項目：",
+  projectTagLabel: "項目",
+};
+
+const EN_GB: ShareCopy = {
+  brand: "Timesheet",
+  totalsTab: "Totals",
+  perUser: "Totals by person",
+  byDay: "Daily breakdown",
+  grandTotal: "Team total",
+  dateCol: "Date",
+  sum: "Total",
+  userTotal: "Total",
+  continuesToNext: "Continues next day",
+  continuesFromPrev: "Continued from previous day",
+  emptyAll: "No timesheet entries for this period",
+  emptyAllLine: "Totals and daily breakdowns will appear here once hours are logged.",
+  emptyUser: "No entries for this period",
+  invalid: "Link invalid or revoked",
+  invalidLine: "Please check with the person who shared this link, or ask for a new one.",
+  rateLimited: "Too many attempts. Please try again shortly.",
+  rateLimitedLine: "Wait a moment, then refresh this page.",
+  generic: "Something went wrong. Please try again shortly.",
+  tabsLabel: "Share page tabs",
+  dash: "—",
+  photoStripLabel: "Clock-in photo proofs",
+  entry: "Share pages",
+  entryLine: "Read-only links for clients: create, preview and revoke.",
+  listTitle: "Share pages",
+  create: "New share page",
+  listLine: "Create read-only timesheet links for external viewing. Active links can be copied or previewed at any time.",
+  all: "All",
+  active: "Active",
+  expired: "Expired",
+  revoked: "Revoked",
+  withPhotosTag: "With photos",
+  edit: "Edit",
+  revoke: "Revoke",
+  openPreview: "Open preview",
+  legacyLinkNote: "Older links did not store the URL. Create a new link to view or copy it.",
+  never: "Never expires",
+  neverOpened: "Not opened yet",
+  emptyList: "No share pages yet",
+  emptyListLine: "Create one and send the link to your client.",
+  loadMore: "Load more",
+  backMembers: "Members",
+  title: "Title",
+  titleHint: "Heading shown to external viewers.",
+  titleInvalid: "Title must be 1 to 80 characters.",
+  members: "Members",
+  membersHint: "Tabs follow this order. Members and dates cannot be changed after creation; only title, expiry and photos can be edited.",
+  membersInvalid: "Select between 1 and 200 members.",
+  disabled: "Disabled",
+  from: "From",
+  to: "To",
+  rangeInvalid: "End date cannot be before start date. Maximum range is 366 days.",
+  expiry: "Expiry",
+  days7: "7 days",
+  days30: "30 days",
+  days90: "90 days",
+  expiryInvalid: "Expiry must be in the future.",
+  cancel: "Cancel",
+  generate: "Generate link",
+  createdTitle: "Link created",
+  createdBody: "You can copy or preview this link from the share pages list or edit screen at any time.",
+  linkKind: "Read-only share link",
+  shareLinkLabel: "Share page link",
+  fullLinkAria: "Full link",
+  photoSectionLabel: "Photo proofs",
+  showPhotosToggle: "Show clock-in photo proofs",
+  showPhotosHint: "When enabled, external viewers can see clock-in photos for selected members in this period. Revoking the link disables photo access immediately.",
+  copyLink: "Copy link",
+  copied: "Copied",
+  copyFailed: "Could not copy automatically. Please select and copy the link above.",
+  done: "Done",
+  editTitle: "Edit share page",
+  until: "Valid until",
+  editHint: "To change members or dates, create a new link and revoke this one.",
+  save: "Save changes",
+  revokeLine1: "Revoking disables this link immediately, including copies already shared.",
+  revokeLine2: "This cannot be undone. Create a new link if you need to share again.",
+  revokedNotice: "Revoked. This link can no longer be opened.",
+  projectsFilterLabel: "Filter by project (optional)",
+  projectsFilterHint: "Leave empty to include all projects",
+  projectPrefix: "Project: ",
+  projectTagLabel: "Project",
+};
+
+const HI: ShareCopy = {
+  brand: "कार्य समय बही",
+  totalsTab: "कुल",
+  perUser: "प्रत्येक सदस्य का कुल",
+  byDay: "दैनिक विवरण",
+  grandTotal: "सभी का कुल",
+  dateCol: "तारीख",
+  sum: "कुल",
+  userTotal: "कुल",
+  continuesToNext: "अगले दिन जारी",
+  continuesFromPrev: "पिछले दिन से जारी",
+  emptyAll: "इस अवधि में कोई कार्य समय रिकॉर्ड नहीं है",
+  emptyAllLine: "रिकॉर्ड जुड़ने के बाद कुल और दैनिक विवरण यहाँ दिखेंगे।",
+  emptyUser: "इस अवधि में कोई रिकॉर्ड नहीं है",
+  invalid: "लिंक अमान्य है या रद्द कर दिया गया है",
+  invalidLine: "जिन्होंने यह लिंक भेजा है उनसे पुष्टि करें या नया लिंक माँगें।",
+  rateLimited: "बहुत अधिक प्रयास हो गए हैं, कृपया थोड़ी देर बाद फिर कोशिश करें।",
+  rateLimitedLine: "थोड़ी देर प्रतीक्षा करें और यह पृष्ठ रीफ़्रेश करें।",
+  generic: "कुछ गड़बड़ हो गई, कृपया थोड़ी देर बाद फिर कोशिश करें।",
+  tabsLabel: "साझा पृष्ठ टैब",
+  dash: "—",
+  photoStripLabel: "हाज़िरी फ़ोटो प्रमाण",
+  entry: "साझा पृष्ठ",
+  entryLine: "बाहरी देखने के लिए केवल-पढ़ने योग्य लिंक: बनाएँ, देखें, रद्द करें।",
+  listTitle: "साझा पृष्ठ",
+  create: "नया साझा पृष्ठ",
+  listLine: "बाहरी देखने के लिए केवल-पढ़ने योग्य कार्य समय लिंक बनाएँ। सक्रिय लिंक कभी भी कॉपी या प्रीव्यू करें।",
+  all: "सभी",
+  active: "सक्रिय",
+  expired: "समाप्त",
+  revoked: "रद्द",
+  withPhotosTag: "फ़ोटो सहित",
+  edit: "बदलें",
+  revoke: "रद्द करें",
+  openPreview: "प्रीव्यू खोलें",
+  legacyLinkNote: "पुराने लिंक का पूरा पता सहेजा नहीं गया था। देखने के लिए नया लिंक बनाएँ।",
+  never: "कभी समाप्त नहीं",
+  neverOpened: "अभी तक नहीं खोला गया",
+  emptyList: "अभी कोई साझा पृष्ठ नहीं है",
+  emptyListLine: "नया बनाएँ और लिंक क्लाइंट को भेजें।",
+  loadMore: "और लोड करें",
+  backMembers: "सदस्य",
+  title: "शीर्षक",
+  titleHint: "लिंक खोलने पर क्लाइंट को दिखने वाला शीर्षक।",
+  titleInvalid: "शीर्षक 1 से 80 अक्षरों का होना चाहिए।",
+  members: "सदस्य",
+  membersHint: "टैब इसी क्रम में दिखेंगे। बनने के बाद सदस्य और तारीखें नहीं बदली जा सकतीं, केवल शीर्षक, अवधि और फ़ोटो सेटिंग बदली जा सकती है।",
+  membersInvalid: "कम से कम 1 और अधिकतम 200 सदस्य चुनें।",
+  disabled: "निष्क्रिय",
+  from: "से",
+  to: "तक",
+  rangeInvalid: "अंतिम तारीख शुरुआती तारीख से पहले नहीं हो सकती, अधिकतम 366 दिन।",
+  expiry: "वैधता अवधि",
+  days7: "7 दिन",
+  days30: "30 दिन",
+  days90: "90 दिन",
+  expiryInvalid: "वैधता अवधि भविष्य का समय होना चाहिए।",
+  cancel: "रद्द करें",
+  generate: "लिंक बनाएँ",
+  createdTitle: "लिंक बन गया",
+  createdBody: "आप साझा पृष्ठ सूची या संपादन स्क्रीन से कभी भी लिंक कॉपी या प्रीव्यू कर सकते हैं।",
+  linkKind: "साझा लिंक, केवल पढ़ने योग्य",
+  shareLinkLabel: "साझा पृष्ठ लिंक",
+  fullLinkAria: "पूरा लिंक",
+  photoSectionLabel: "फ़ोटो प्रमाण",
+  showPhotosToggle: "हाज़िरी फ़ोटो प्रमाण दिखाएँ",
+  showPhotosHint: "चालू करने पर इस लिंक के बाहरी दर्शक चुने गए सदस्यों की हाज़िरी फ़ोटो देख सकेंगे। लिंक रद्द होते ही फ़ोटो बंद हो जाएँगी।",
+  copyLink: "लिंक कॉपी करें",
+  copied: "कॉपी हो गया",
+  copyFailed: "कॉपी नहीं हो सका, कृपया ऊपर दिया लिंक चुनकर कॉपी करें।",
+  done: "पूर्ण",
+  editTitle: "साझा पृष्ठ बदलें",
+  until: "वैधता समाप्त",
+  editHint: "सदस्य या तारीख बदलने के लिए नया लिंक बनाएँ और इसे रद्द करें।",
+  save: "बदलाव सहेजें",
+  revokeLine1: "रद्द करने के बाद यह लिंक तुरंत बंद हो जाएगा, पहले भेजे गए लिंक भी।",
+  revokeLine2: "रद्द करने के बाद वापस चालू नहीं होगा। फिर साझा करने के लिए नया लिंक बनाएँ।",
+  revokedNotice: "रद्द कर दिया गया। यह लिंक अब नहीं खुलेगा।",
+  projectsFilterLabel: "प्रोजेक्ट के अनुसार फ़िल्टर (वैकल्पिक)",
+  projectsFilterHint: "खाली छोड़ने पर सभी प्रोजेक्ट शामिल होंगे",
+  projectPrefix: "प्रोजेक्ट: ",
+  projectTagLabel: "प्रोजेक्ट",
+};
+
+export const SHARE_COPY_BY_LOCALE: Record<ResolvedLocale, ShareCopy> = {
+  "zh-CN": ZH_CN,
+  "zh-HK": ZH_HK,
+  "en-GB": EN_GB,
+  hi: HI,
+};
+
+export const SHARE_COPY: ShareCopy = createLocaleProxy(SHARE_COPY_BY_LOCALE);
+
+export function useShareCopy(): ShareCopy {
+  return SHARE_COPY_BY_LOCALE[useLocale()];
+}
+
+export function tzLine(city: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return "按" + city + "時間";
+  if (locale === "en-GB") return city + " time";
+  if (locale === "hi") return city + " समय";
+  return "按" + city + "时间";
+}
+
+export function generatedLine(stamp: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return "數據截至 " + stamp;
+  if (locale === "en-GB") return "Updated " + stamp;
+  if (locale === "hi") return "डेटा समय: " + stamp;
+  return "数据截至 " + stamp;
+}
+
+export function rateLimitedMinutes(minutes: number, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return "嘗試太頻繁，請 " + minutes + " 分鐘後再試。";
+  if (locale === "en-GB") return "Too many attempts. Please try again in " + minutes + " minute" + (minutes === 1 ? "" : "s") + ".";
+  if (locale === "hi") return "बहुत अधिक प्रयास हो गए हैं, कृपया " + minutes + " मिनट बाद फिर कोशिश करें।";
+  return "尝试太频繁，请 " + minutes + " 分钟后再试。";
+}
+
+export function validUntilLine(stamp: string, tzLabel: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return stamp + " 前有效（" + tzLabel + "）";
+  if (locale === "en-GB") return "Valid until " + stamp + " (" + tzLabel + ")";
+  if (locale === "hi") return stamp + " तक वैध (" + tzLabel + ")";
+  return stamp + " 前有效（" + tzLabel + "）";
+}
+
+export function expiredLine(stamp: string, tzLabel: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return stamp + " 已過期（" + tzLabel + "）";
+  if (locale === "en-GB") return "Expired " + stamp + " (" + tzLabel + ")";
+  if (locale === "hi") return stamp + " को समाप्त (" + tzLabel + ")";
+  return stamp + " 已过期（" + tzLabel + "）";
+}
+
+export function revokedLine(who: string | undefined, stamp: string, tzLabel: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return (who ? who + " 於 " : "") + stamp + " 撤銷（" + tzLabel + "）";
+  if (locale === "en-GB") return "Revoked " + (who ? "by " + who + " on " : "") + stamp + " (" + tzLabel + ")";
+  if (locale === "hi") return (who ? who + " द्वारा " : "") + stamp + " को रद्द (" + tzLabel + ")";
+  return (who ? who + " 在 " : "") + stamp + " 撤销（" + tzLabel + "）";
+}
+
 /** Open count is not shown (PM 2026-12-13): the server counts at most once a minute, so the number would run low. */
-export const openedLine = (stamp: string) => "最近打开 " + stamp;
-export const rangeLine = (from: string, to: string) => from + " 至 " + to;
-export const rangeHint = (city: string) => "含首尾两天，按" + city + "时间分天，最长 366 天。";
-export const nowValidLine = (line: string) => "现在是 " + line + "。";
-export const revokeTitle = (title: string) => "撤销 " + title + "？";
-export const sharePhotoCap = (count: number) => "打卡照片 " + count + " 张，点击查看大图";
+export function openedLine(stamp: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return "最近打開 " + stamp;
+  if (locale === "en-GB") return "Last opened " + stamp;
+  if (locale === "hi") return "आख़िरी बार खोला गया " + stamp;
+  return "最近打开 " + stamp;
+}
+
+export function rangeLine(from: string, to: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "en-GB" || locale === "hi") return from + " – " + to;
+  return from + " 至 " + to;
+}
+
+export function rangeHint(city: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return "含首尾兩日，按" + city + "時間分日，最長 366 日。";
+  if (locale === "en-GB") return "Inclusive of both dates, grouped by " + city + " time, up to 366 days.";
+  if (locale === "hi") return "दोनों तारीखें शामिल, " + city + " समय के अनुसार, अधिकतम 366 दिन।";
+  return "含首尾两天，按" + city + "时间分天，最长 366 天。";
+}
+
+export function nowValidLine(line: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return "現在是 " + line + "。";
+  if (locale === "en-GB") return "Currently: " + line + ".";
+  if (locale === "hi") return "अभी: " + line + "।";
+  return "现在是 " + line + "。";
+}
+
+export function revokeTitle(title: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return "撤銷 " + title + "？";
+  if (locale === "en-GB") return "Revoke " + title + "?";
+  if (locale === "hi") return title + " रद्द करें?";
+  return "撤销 " + title + "？";
+}
+
+export function sharePhotoCap(count: number, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return "打卡照片 " + count + " 張，點擊檢視大圖";
+  if (locale === "en-GB") return count + " clock-in photo" + (count === 1 ? "" : "s") + ", tap to view";
+  if (locale === "hi") return count + " हाज़िरी फ़ोटो, बड़ा देखने के लिए टैप करें";
+  return "打卡照片 " + count + " 张，点击查看大图";
+}
+
+export function sharePhotoLabel(idx: number, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "en-GB") return "Photo " + (idx + 1);
+  if (locale === "hi") return "फ़ोटो " + (idx + 1);
+  return "照片 " + (idx + 1);
+}
+
+export function sharePhotoViewAria(idx: number, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return "檢視照片 " + (idx + 1);
+  if (locale === "en-GB") return "View photo " + (idx + 1);
+  if (locale === "hi") return "फ़ोटो " + (idx + 1) + " देखें";
+  return "查看照片 " + (idx + 1);
+}
+
+export function sharePeopleRange(count: number, range: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return count + " 人，" + range;
+  if (locale === "en-GB") return count + " " + (count === 1 ? "person" : "people") + ", " + range;
+  if (locale === "hi") return count + " सदस्य, " + range;
+  return count + " 人，" + range;
+}
+
+export function shareSplitNote(city: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return "跨過午夜，按" + city + "時間拆成兩日。";
+  if (locale === "en-GB") return "Shifts crossing midnight are split across two days in " + city + " time.";
+  if (locale === "hi") return "आधी रात पार करने वाली शिफ़्ट " + city + " समय के अनुसार दो दिनों में विभाजित हैं।";
+  return "跨过午夜，按" + city + "时间拆到两天。";
+}

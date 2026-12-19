@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { PROJECT_DESCRIPTION_MAX, PROJECT_NAME_MAX, type Project, type ProjectStatus, type UserSummary } from "@shared/contract";
 import { ApiError } from "../../api/errors";
 import { APP_COPY } from "../copy";
+import { M3_COPY, projectMemberCount, projectSelectedCount, useM3Copy } from "./m3copy";
+import { useLocale } from "../../locale";
 import { useEnv } from "../env";
 import { isRedirecting, pageErrorText } from "../errors";
 import { Back, FieldMessage, LoadError, Loading, Notice, Sheet, Tag } from "../ui";
@@ -9,10 +11,12 @@ import { Chips } from "./m3ui";
 
 export const projectsHref = "#/projects";
 
-const STATUS_TABS = [
-  ["active", "启用中"],
-  ["archived", "已归档"],
-] as const;
+function getStatusTabs(m: typeof M3_COPY): readonly (readonly [ProjectStatus, string])[] {
+  return [
+    ["active", m.projectActive],
+    ["archived", m.projectArchived],
+  ];
+}
 
 type SheetMode =
   | { kind: "create" }
@@ -49,10 +53,10 @@ function MemberChecklist({
   return (
     <div className="fld">
       <div className="photo-head">
-        <span className="lab">指派成员</span>
-        <span className="count">已选 {selected.size} 人</span>
+        <span className="lab">{M3_COPY.projectAssign}</span>
+        <span className="count">{projectSelectedCount(selected.size)}</span>
       </div>
-      <div className="chklist" role="group" aria-label="指派成员">
+      <div className="chklist" role="group" aria-label={M3_COPY.projectAssign}>
         {users.map((u) => {
           const on = selected.has(u.id);
           return (
@@ -68,12 +72,12 @@ function MemberChecklist({
                 {on && <CheckIcon />}
               </span>
               <span>{u.displayName}</span>
-              <span className="role-note">{u.role === "admin" ? "管理员，可指派给自己" : "成员"}</span>
+              <span className="role-note">{u.role === "admin" ? M3_COPY.projectAdminSelfHint : M3_COPY.projectMemberRole}</span>
             </button>
           );
         })}
       </div>
-      <div className="hint">成员打卡和筛选工时时，仅可见被指派的启用项目。</div>
+      <div className="hint">{M3_COPY.projectAssignHint}</div>
     </div>
   );
 }
@@ -123,7 +127,7 @@ function ProjectFormSheet({
       setNameError(null);
     }
     if ([...trimmedDesc].length > PROJECT_DESCRIPTION_MAX) {
-      setDescError("项目说明最多 300 个字符。");
+      setDescError(M3_COPY.projectDescTooLong);
       bad = true;
     } else {
       setDescError(null);
@@ -140,7 +144,7 @@ function ProjectFormSheet({
           description: trimmedDesc || null,
           memberIds,
         });
-        onSaved("已新建项目。");
+        onSaved(M3_COPY.projectCreatedNotice);
       } else {
         const nextDesc = trimmedDesc || null;
         const metaChanged = trimmedName !== proj.name || nextDesc !== (proj.description ?? null);
@@ -153,7 +157,7 @@ function ProjectFormSheet({
         if (membersChanged) {
           await env.admin.putProjectMembers(proj.id, memberIds);
         }
-        onSaved("已保存项目修改。");
+        onSaved(M3_COPY.projectUpdatedNotice);
       }
     } catch (err) {
       if (isRedirecting(err)) return;
@@ -167,7 +171,7 @@ function ProjectFormSheet({
     }
   };
 
-  const title = isEdit ? "编辑项目" : "新建项目";
+  const title = isEdit ? M3_COPY.projectEdit : M3_COPY.projectNew;
 
   return (
     <Sheet label={title} onClose={() => { if (!busy) onClose(); }}>
@@ -177,7 +181,7 @@ function ProjectFormSheet({
       <form className="sheet-form share-form" onSubmit={(e) => void submit(e)} noValidate>
         <div className="share-form-body">
           <div className="fld">
-            <label htmlFor="pj-name">项目名称</label>
+            <label htmlFor="pj-name">{M3_COPY.projectNameLabel}</label>
             <input
               id="pj-name"
               type="text"
@@ -194,12 +198,12 @@ function ProjectFormSheet({
               <FieldMessage id="pj-name-err">{nameError}</FieldMessage>
             ) : (
               <div id="pj-name-hint" className="hint">
-                项目名称在全部项目中唯一，已归档的项目也算。
+                {M3_COPY.projectNameUniqueHint}
               </div>
             )}
           </div>
           <div className="fld">
-            <label htmlFor="pj-desc">项目说明（可选）</label>
+            <label htmlFor="pj-desc">{M3_COPY.projectDescLabel}</label>
             <input
               id="pj-desc"
               type="text"
@@ -222,7 +226,7 @@ function ProjectFormSheet({
             {APP_COPY.cancel}
           </button>
           <button type="submit" className="btn" disabled={busy} aria-busy={busy || undefined}>
-            保存项目
+            {M3_COPY.projectSave}
           </button>
         </div>
       </form>
@@ -263,7 +267,7 @@ function AssignMembersSheet({
     setNotice(null);
     try {
       await env.admin.putProjectMembers(project.id, [...selected]);
-      onSaved("已更新项目成员。");
+      onSaved(M3_COPY.projectMembersSavedNotice);
     } catch (err) {
       if (isRedirecting(err)) return;
       setNotice(pageErrorText(err));
@@ -273,9 +277,9 @@ function AssignMembersSheet({
   };
 
   return (
-    <Sheet label="指派成员" onClose={() => { if (!busy) onClose(); }}>
+    <Sheet label={M3_COPY.projectAssign} onClose={() => { if (!busy) onClose(); }}>
       <div className="sheet-title">
-        <h2>指派成员</h2>
+        <h2>{M3_COPY.projectAssign}</h2>
       </div>
       <form className="sheet-form share-form" onSubmit={(e) => void submit(e)} noValidate>
         <div className="share-form-body">
@@ -288,7 +292,7 @@ function AssignMembersSheet({
             {APP_COPY.cancel}
           </button>
           <button type="submit" className="btn" disabled={busy} aria-busy={busy || undefined}>
-            保存项目
+            {M3_COPY.projectSave}
           </button>
         </div>
       </form>
@@ -298,6 +302,8 @@ function AssignMembersSheet({
 
 /** v113-43a & 43b: Admin project management under 「成员」. */
 export function ProjectsPage() {
+  const m = useM3Copy();
+  useLocale();
   const env = useEnv();
   const [tab, setTab] = useState<ProjectStatus>("active");
   const [projects, setProjects] = useState<Project[] | null>(null);
@@ -328,7 +334,7 @@ export function ProjectsPage() {
     setNotice(null);
     try {
       await env.admin.patchProject(p.id, { status });
-      setNotice(status === "archived" ? "已归档项目，历史工时仍保留。" : "已恢复项目。");
+      setNotice(status === "archived" ? M3_COPY.projectArchivedNotice : M3_COPY.projectRestoredNotice);
       await load();
     } catch (e) {
       if (isRedirecting(e)) return;
@@ -343,14 +349,14 @@ export function ProjectsPage() {
 
   return (
     <main className="shell mid">
-      <Back href="#/members">成员</Back>
+      <Back href="#/members">{M3_COPY.membersTitle}</Back>
       {notice && (
         <Notice tone="info">
           <span>{notice}</span>
         </Notice>
       )}
       <div className="head row">
-        <h1>项目管理</h1>
+        <h1>{m.projectsTitle}</h1>
         <button
           type="button"
           className="btn sm"
@@ -359,18 +365,18 @@ export function ProjectsPage() {
             setSheet({ kind: "create" });
           }}
         >
-          新建项目
+          {m.projectNew}
         </button>
       </div>
-      <p className="lede">新建项目并指派成员。项目不删除，只归档，可以随时恢复。</p>
-      <Chips<ProjectStatus> label="项目状态" value={tab} options={STATUS_TABS} onChange={setTab} />
+      <p className="lede">{m.projectsLede}</p>
+      <Chips<ProjectStatus> label={m.projectStatusLabel} value={tab} options={getStatusTabs(m)} onChange={setTab} />
       {error ? (
         <LoadError text={error} onRetry={() => void load()} />
       ) : projects === null ? (
         <Loading />
       ) : shown.length === 0 ? (
         <section className="card">
-          <p className="hintline">{tab === "active" ? "还没有启用中的项目。" : "没有已归档的项目。"}</p>
+          <p className="hintline">{tab === "active" ? m.projectEmptyActive : m.projectEmptyArchived}</p>
         </section>
       ) : (
         <section className="card">
@@ -383,15 +389,15 @@ export function ProjectsPage() {
                     <span className="t">
                       {p.name}
                       <span className="tag-row">
-                        <Tag tone={p.status === "active" ? "ok" : "mute"}>{p.status === "active" ? "启用中" : "已归档"}</Tag>
+                        <Tag tone={p.status === "active" ? "ok" : "mute"}>{p.status === "active" ? m.projectActive : m.projectArchived}</Tag>
                       </span>
                     </span>
                     <span className="s meta">
-                      <span className="num">{p.memberIds.length} 名成员</span>
+                      <span className="num">{projectMemberCount(p.memberIds.length)}</span>
                       {p.description ? (
                         <span>{p.description}</span>
                       ) : p.status === "archived" ? (
-                        <span>历史工时保留，不能再用于打卡</span>
+                        <span>{m.projectArchivedNote}</span>
                       ) : null}
                     </span>
                   </div>
@@ -399,18 +405,18 @@ export function ProjectsPage() {
                     {p.status === "active" ? (
                       <>
                         <button type="button" className="btn ghost sm" disabled={isBusy} onClick={() => setSheet({ kind: "members", project: p })}>
-                          指派成员
+                          {m.projectAssign}
                         </button>
                         <button type="button" className="btn ghost sm" disabled={isBusy} onClick={() => setSheet({ kind: "edit", project: p })}>
-                          编辑
+                          {m.projectEditBtn}
                         </button>
                         <button type="button" className="btn ghost sm" disabled={isBusy} onClick={() => void setStatus(p, "archived")}>
-                          归档
+                          {m.projectArchiveBtn}
                         </button>
                       </>
                     ) : (
                       <button type="button" className="btn ghost sm" disabled={isBusy} onClick={() => void setStatus(p, "active")}>
-                        恢复
+                        {m.projectRestoreBtn}
                       </button>
                     )}
                   </div>
