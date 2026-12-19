@@ -5,4 +5,4 @@ edition = "2021"
 description = "v2.0 Rust single-binary HTTP backend for client-timesheet backed by ledger-store"
 
 [dependencies]
-ledger-store = { git = "https://github.com/PandaQuQ/ledger-store.git", rev = "a2a34ee" }
+ledger-store = { git = "https://github.com/PandaQuQ/ledger-store.git", rev = "5c64f508931bddce34a85b870c8410be8d5445f8" }
