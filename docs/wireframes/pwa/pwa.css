@@ -1,0 +1,53 @@
+/* Hallmark · v2.0.0 · shape: app screen · copy: Panda request (PWA desktop install, platform-tiered Android / HarmonyOS native app in v2.0) · theme: custom (by request: the shipped UKSEV x postmodern client of PandaQuQ/client-timesheet, every colour from client/src/styles.css) · posture: restrained · nav: the client's own nav · footer: none · hero: settled · surface: absolute */
+/* critique: incremental wireframes inside the shipped UKSEV system; nothing is re-themed. The install notice, guide sheet and account row reuse the client's 0px corners, 1px ink hairlines, 3px amber accent and inverted app mark. */
+/* Hallmark · answered · 15: the client's own CSS (client.css) is copied untouched and carries no stamp; this file holds the stamp. */
+
+/* local self-hosted fonts: the same Syne and Sora variable fonts the client ships via @fontsource-variable (no CDN) */
+@font-face { font-family: "Sora Variable"; src: url("../../../node_modules/@fontsource-variable/sora/files/sora-latin-wght-normal.woff2") format("woff2-variations"); font-weight: 100 800; font-display: block; }
+@font-face { font-family: "Syne Variable"; src: url("../../../node_modules/@fontsource-variable/syne/files/syne-latin-wght-normal.woff2") format("woff2-variations"); font-weight: 400 800; font-display: block; }
+@font-face { font-family: "Noto Sans Devanagari"; src: url("/usr/share/fonts/truetype/sand-box/google/Noto Sans Devanagari/NotoSansDevanagari-VariableFont_wdth,wght.ttf") format("truetype"); font-weight: 100 900; font-display: block; }
+:root { --pwa-mark-edge: #0a0c0e; }
+html, body { overflow-x: clip; }
+
+.pwa-mark { flex: none; display: block; border: var(--u-hair) solid var(--line); }
+
+/* 41a: dismissible install notice, built on the client's .notice (0px border, 3px amber left accent) */
+.pwa-notice { align-items: center; gap: 16px; margin: 0 0 24px; padding: 12px 0 12px 16px; }
+.pwa-notice .pwa-mark { border-color: var(--line-strong); }
+.pwa-notice-txt { display: grid; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.pwa-notice-txt b { font-size: 15px; }
+.pwa-notice-txt span { font-size: 13px; }
+.pwa-notice-act { display: flex; gap: 8px; flex: none; }
+@media (max-width: 719px) {
+  .pwa-notice { flex-wrap: wrap; margin-bottom: 20px; padding-left: 16px; }
+  .pwa-notice-txt { flex: 1 1 0; }
+  .pwa-notice-act { flex: 1 1 100%; padding-left: 44px; }
+  .pwa-notice-act .btn { flex: 1 1 0; }
+}
+
+/* 41b: WebKit guide sheet (bottom drawer on phones, centred 0px dialog on desktop) */
+.dialog.pwa-guide { width: min(460px, calc(100% - 32px)); }
+.pwa-guide-head { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; }
+.pwa-guide-head .pwa-mark { border-color: var(--line-strong); }
+.dialog.pwa-guide h2 { font-size: 22px; }
+.pwa-guide-lede { color: var(--ink-2); font-size: 14px; }
+.pwa-steps { list-style: none; margin: 0; padding: 0; display: grid; border-top: var(--u-hair) solid var(--line-strong); }
+.pwa-steps li { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 16px; align-items: center; padding: 16px 0; border-bottom: var(--u-hair) solid var(--line); }
+.pwa-step-ico { display: grid; place-items: center; width: 44px; height: 44px; border: var(--u-hair) solid var(--ink); color: var(--ink); }
+.pwa-step-txt { display: grid; gap: 2px; font-size: 16px; font-weight: 600; min-width: 0; }
+.pwa-step-n { font-size: 13px; font-weight: 500; color: var(--muted); }
+.pwa-mac { font-size: 13px; color: var(--ink-2); padding: 12px 0 12px 16px; border-left: var(--u-edge) solid var(--amber); }
+.dialog.pwa-guide .actions.end { justify-content: flex-end; }
+@media (max-width: 719px) {
+  .dialog.pwa-guide { width: 100%; }
+  .dialog.pwa-guide .actions.end .btn { flex: 1 1 auto; }
+}
+
+/* 41c: permanent desktop-app row under preferences, plus the standalone-state spec note */
+.pwa-row .note { font-size: 13px; color: var(--muted); line-height: 1.55; }
+.pwa-standalone { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 8px; padding: 8px 0 8px 12px; border-left: var(--u-edge) solid var(--line); font-size: 13px; color: var(--ink-2); }
+.pwa-standalone-k { font-size: 12px; color: var(--muted); }
+
+.dialog.pwa-guide h2 { text-wrap: balance; }
+.pwa-notice-act .btn:focus-visible, .pwa-row .btn:focus-visible, .dialog.pwa-guide .btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.pwa-notice-act .btn:active, .pwa-row .btn:active, .dialog.pwa-guide .btn:active { background: var(--ink); color: var(--paper); }

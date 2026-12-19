@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="UKSEV timesheet">
+  <title>UKSEV timesheet app icon</title>
+  <!-- background layer: solid #0A0C0E, full bleed -->
+  <g id="background"><rect width="512" height="512" fill="#0A0C0E"/></g>
+  <!-- foreground layer: bone architectural frame with dial ticks + amber clock hands -->
+  <g id="foreground">
+    <path d="M84 84H428V428H84Z" fill="none" stroke="#F4F4F2" stroke-width="24"/>
+    <path d="M256 96V128M256 384V416M96 256H128M384 256H416" stroke="#F4F4F2" stroke-width="16"/>
+    <path d="M256 256V160M256 256H336" fill="none" stroke="#E8913C" stroke-width="32"/>
+    <rect x="238" y="238" width="36" height="36" fill="#F4F4F2"/>
+  </g>
+</svg>

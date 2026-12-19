@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="description" content="UKSEV 桌面应用图标套组预览：180、192、512 与 maskable 图标在深浅底色上的效果，以及 iOS、Android 裁切和 favicon 小尺寸效果。"><title>UKSEV PWA icon showcase</title>
+<style>
+/* Hallmark · v2.0.0 · shape: app screen · copy: Panda request (PWA icon pack preview) · theme: custom (by request: UKSEV x postmodern, #0a0c0e / #111417 / #f4f4f2 / #ede7dc / #e8913c) · posture: restrained · nav: none · footer: none · hero: settled · surface: absolute */
+/* critique: a specimen sheet for the icon pack: flat surfaces, hairline frames, 0px corners, tabular sizes, no decoration beyond the icons themselves. */
+@font-face { font-family: "Sora Variable"; src: url("../../../../node_modules/@fontsource-variable/sora/files/sora-latin-wght-normal.woff2") format("woff2-variations"); font-weight: 100 800; font-display: block; }
+@font-face { font-family: "Syne Variable"; src: url("../../../../node_modules/@fontsource-variable/syne/files/syne-latin-wght-normal.woff2") format("woff2-variations"); font-weight: 400 800; font-display: block; }
+:root {
+  --ink: #0a0c0e; --ink-2: #111417; --bone: #ede7dc; --paper: #f4f4f2; --amber: #e8913c;
+  --d-text: #f4f4f2; --d-muted: #9aa1a6; --d-line: #f4f4f229;
+  --l-text: #0a0c0e; --l-muted: #5c6366; --l-line: #0a0c0e29;
+  --display: "Syne Variable", "Noto Sans CJK SC", sans-serif; --font: "Sora Variable", "Noto Sans CJK SC", sans-serif;
+  --guide: #e8913c8c;
+}
+html, body { margin: 0; overflow-x: clip; }
+body { width: 1440px; font: 14px/1.5 var(--font); font-variant-numeric: tabular-nums; }
+.band { padding: 36px 48px 44px; }
+.band.dark { background: var(--ink); color: var(--d-text); }
+.band.light { background: var(--paper); color: var(--l-text); }
+.head { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; padding-bottom: 16px; border-bottom: 1px solid; }
+.dark .head { border-color: var(--d-text); }
+.light .head { border-color: var(--l-text); }
+h1, h2 { text-wrap: balance; }
+h1 { font: 700 30px/1.1 var(--display); margin: 0; }
+.head p { margin: 0; font-size: 14px; }
+.dark .head p, .dark .cap small, .dark .sub { color: var(--d-muted); }
+.light .head p, .light .cap small, .light .sub { color: var(--l-muted); }
+h2 { font: 700 18px/1.2 var(--display); margin: 28px 0 4px; }
+.sub { margin: 0 0 16px; font-size: 13px; }
+.row { display: flex; align-items: flex-end; gap: 40px; }
+.cell { display: grid; gap: 12px; justify-items: start; }
+.cell img, .cell .shape { display: block; }
+.dark .cell > img, .dark .fav .hair img { outline: 1px solid var(--d-line); outline-offset: -1px; }
+.cap { display: grid; gap: 1px; font-size: 13px; }
+.cap small { font-size: 12px; }
+.sq { border-radius: 22.37%; overflow: hidden; }
+.sq img { display: block; width: 100%; height: 100%; }
+.circ { border-radius: 50%; overflow: hidden; position: relative; }
+.circ img { display: block; width: 100%; height: 100%; }
+.guide { position: absolute; inset: 17%; border: 1px dashed var(--guide); border-radius: 50%; }
+.fav { display: flex; align-items: flex-end; gap: 16px; }
+.hair { padding: 8px; border: 1px solid; }
+.dark .hair { border-color: var(--d-line); }
+.light .hair { border-color: var(--l-line); }
+.sep { width: 1px; align-self: stretch; }
+.dark .sep { background: var(--d-line); }
+.light .sep { background: var(--l-line); }
+.foot { margin-top: 32px; padding-top: 12px; border-top: 1px solid; font-size: 13px; display: flex; gap: 28px; flex-wrap: wrap; }
+.dark .foot { border-color: var(--d-line); color: var(--d-muted); }
+.light .foot { border-color: var(--l-line); color: var(--l-muted); }
+.foot i.sw-ink { background: var(--ink); }
+.foot i.sw-bone { background: var(--paper); }
+.foot i.sw-amber { background: var(--amber); }
+.foot i { display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: -1px; border: 1px solid; }
+</style></head>
+<body>
+<script>
+const band = (tone) => `
+<section class="band ${tone}">
+  <div class="head"><h1>UKSEV 桌面应用图标</h1><p>${tone === "dark" ? "深色底" : "浅色底"}，图标预览</p></div>
+  <h2>应用图标</h2>
+  <p class="sub">apple-touch-icon 180、manifest 192 与 512、maskable 512，按原始比例缩放显示；深色底上用发丝线标出图标边界</p>
+  <div class="row">
+    <div class="cell"><img src="apple-touch-icon-180.png" width="180" height="180" alt=""><div class="cap">apple-touch-icon<small>180 × 180</small></div></div>
+    <div class="cell"><img src="icon-192.png" width="192" height="192" alt=""><div class="cap">icon-192<small>192 × 192</small></div></div>
+    <div class="cell"><img src="icon-512.png" width="256" height="256" alt=""><div class="cap">icon-512<small>512 × 512，显示为 256</small></div></div>
+    <div class="cell"><img src="icon-512-maskable.png" width="256" height="256" alt=""><div class="cap">icon-512-maskable<small>512 × 512，显示为 256</small></div></div>
+  </div>
+  <h2>系统裁切与小尺寸</h2>
+  <p class="sub">iOS 圆角方形裁切，Android 圆形裁切（虚线圆为 66% 安全区），favicon 按 32px 与 16px 显示</p>
+  <div class="row">
+    <div class="cell"><div class="shape sq" style="width:180px;height:180px"><img src="apple-touch-icon-180.png" alt=""></div><div class="cap">iOS 圆角方形<small>apple-touch-icon 180</small></div></div>
+    <div class="cell"><div class="shape sq" style="width:120px;height:120px"><img src="icon-192.png" alt=""></div><div class="cap">iOS 圆角方形<small>icon-192</small></div></div>
+    <div class="cell"><div class="shape circ" style="width:192px;height:192px"><img src="icon-512-maskable.png" alt=""><div class="guide"></div></div><div class="cap">Android 圆形<small>maskable 512</small></div></div>
+    <div class="cell"><div class="shape sq" style="width:192px;height:192px;border-radius:32%"><img src="icon-512-maskable.png" alt=""></div><div class="cap">Android 圆角方形<small>maskable 512</small></div></div>
+    <div class="sep"></div>
+    <div class="cell"><div class="fav"><div class="hair"><img src="favicon.svg" width="32" height="32" alt=""></div><div class="hair"><img src="favicon.svg" width="16" height="16" alt=""></div></div><div class="cap">favicon.svg<small>32px 与 16px</small></div></div>
+    <div class="cell"><div class="fav"><div class="hair"><img src="icon-192.png" width="32" height="32" alt=""></div><div class="hair"><img src="icon-192.png" width="16" height="16" alt=""></div></div><div class="cap">icon-192 缩小<small>32px 与 16px</small></div></div>
+  </div>
+  <div class="foot"><span><i class="sw-ink"></i>#0A0C0E 底色</span><span><i class="sw-bone"></i>#F4F4F2 框架与轴心</span><span><i class="sw-amber"></i>#E8913C 指针</span><span>0px 直角，无渐变</span></div>
+</section>`;
+document.write(band("dark") + band("light"));
+</script>
+</body></html>

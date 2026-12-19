@@ -1,0 +1,17 @@
+[
+  {
+    "id": "pwa-41a",
+    "label": "打卡页：可关闭的添加到桌面提示条",
+    "sheet": false
+  },
+  {
+    "id": "pwa-41b",
+    "label": "WebKit 两步添加到主屏幕引导（iOS 抽屉，桌面弹层）",
+    "sheet": true
+  },
+  {
+    "id": "pwa-41c",
+    "label": "个人账号：偏好设置下常驻桌面应用入口",
+    "sheet": false
+  }
+]
