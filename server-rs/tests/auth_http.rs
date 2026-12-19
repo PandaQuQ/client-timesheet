@@ -112,6 +112,12 @@ fn end_to_end_http_bootstrap_totp_rotation_csrf_and_preferences() {
         data_dir: dir.join("ledger"),
         files_dir: dir.join("files"),
         static_dir,
+        totp_enc_key: [0x42u8; 32],
+        turnstile_secret: None,
+        trusted_proxies: timesheet_server::trusted_proxies::TrustedProxies::parse("127.0.0.1,::1").unwrap(),
+        webauthn_rp_id: "127.0.0.1".into(),
+        webauthn_rp_name: "Test".into(),
+        turnstile_verify_url: None,
     };
 
     let state = Arc::new(AppState::open(cfg).unwrap());

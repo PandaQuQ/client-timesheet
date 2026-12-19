@@ -6,6 +6,7 @@ pub mod files;
 pub mod me;
 pub mod projects;
 pub mod shares;
+pub mod webauthn;
 pub mod work;
 
 use std::fs;
@@ -115,6 +116,12 @@ fn dispatch_api(state: &AppState, req: &Request) -> Result<Response, ApiError> {
         ("POST", "/api/auth/totp/enroll") => auth::post_totp_enroll(state, req),
         ("POST", "/api/auth/totp/confirm") => auth::post_totp_confirm(state, req),
         ("POST", "/api/auth/totp/verify") => auth::post_totp_verify(state, req),
+        ("DELETE", "/api/auth/totp") => auth::delete_totp(state, req),
+        ("GET", "/api/auth/webauthn/credentials") => webauthn::get_credentials(state, req),
+        ("POST", "/api/auth/webauthn/register/options") => webauthn::post_register_options(state, req),
+        ("POST", "/api/auth/webauthn/register/verify") => webauthn::post_register_verify(state, req),
+        ("POST", "/api/auth/webauthn/authenticate/options") => webauthn::post_authenticate_options(state, req),
+        ("POST", "/api/auth/webauthn/authenticate/verify") => webauthn::post_authenticate_verify(state, req),
         ("POST", "/api/auth/recovery-code/verify") | ("POST", "/api/auth/mfa/recovery") => {
             auth::post_recovery_verify(state, req)
         }
@@ -183,6 +190,20 @@ fn dispatch_dynamic(
             if method == "PUT" && !id.contains('/') {
                 return projects::put_project_members(state, req, id);
             }
+        }
+    }
+
+    // DELETE /api/auth/webauthn/credentials/:id
+    if let Some(id) = path.strip_prefix("/api/auth/webauthn/credentials/") {
+        if method == "DELETE" && !id.contains('/') {
+            return webauthn::delete_credential(state, req, id);
+        }
+    }
+
+    // PATCH /api/time-entries/:id
+    if let Some(id) = path.strip_prefix("/api/time-entries/") {
+        if method == "PATCH" && !id.contains('/') {
+            return work::patch_time_entry(state, req, id);
         }
     }
 

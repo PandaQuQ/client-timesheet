@@ -158,5 +158,26 @@ pub fn register_all_tables(store: &mut LedgerStore) -> Result<()> {
         vec!["user_id".into(), "endpoint".into(), "key".into()],
     ))?;
 
+    // 17. settings (v1.15 compatibility table alongside app_settings)
+    store.register_table(TableSchema::new("settings", vec!["key".into()]))?;
+
+    // 18. webauthn_credentials
+    store.register_table(
+        TableSchema::new("webauthn_credentials", vec!["id".into()]).with_secondary_index(
+            "webauthn_user_idx",
+            vec!["user_id".into()],
+            None,
+        ),
+    )?;
+
+    // 19. auth_challenges
+    store.register_table(
+        TableSchema::new("auth_challenges", vec!["id".into()]).with_secondary_index(
+            "challenges_user_idx",
+            vec!["user_id".into()],
+            None,
+        ),
+    )?;
+
     Ok(())
 }
