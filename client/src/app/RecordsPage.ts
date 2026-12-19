@@ -24,6 +24,7 @@ import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, splitByDay, s
 import { Back, Diff, entryTag, LoadError, Loading, Notice, Sheet, SplitIcon, Tag, UndoIcon } from "./ui";
 import { CustomRangeFields } from "./CustomRangeFields";
 import { clampTotalsWindow, presetRange, RANGE_COPY, validateRange, type DateRange, type HistoryRange } from "./historyRange";
+import type { LiveText } from "./errors";
 
 type Filter = "all" | "pending" | "rejected";
 
@@ -43,17 +44,17 @@ export function RecordsPage() {
   const isAdmin = env.me.user.role === "admin";
   const entries = signal<TimeEntry[] | null>(null);
   const totals = signal<UserTotals | null>(null);
-  const error = signal<string | null>(null);
+  const error = signal<LiveText | null>(null);
   const filter = signal<Filter>("all");
   const projects = signal<MyProjectsResponse["projects"]>([]);
   const projectFilter = signal<string>("");
   const range = signal<HistoryRange>("all");
   const applied = signal<DateRange | null>(null);
   const draft = signal<DateRange>(presetRange("month", serverToday(env))!);
-  const hint = signal<string | null>(null);
+  const hint = signal<LiveText | null>(null);
   const nextCursor = signal<string | null>(null);
   const moreBusy = signal(false);
-  const moreError = signal<string | null>(null);
+  const moreError = signal<LiveText | null>(null);
   const totalsWindow = signal<DateRange | null>(null);
   let seq = 0;
   let disposed = false;
@@ -101,7 +102,7 @@ export function RecordsPage() {
     } catch (e) {
       if (disposed || mine !== seq) return;
       const t = pageErrorText(e);
-      if (t) error.set(t);
+      if (t) error.set(() => pageErrorText(e) ?? "");
     }
   };
 
@@ -113,7 +114,7 @@ export function RecordsPage() {
 
   const applyCustom = (r: DateRange) => {
     const problem = validateRange(r.from, r.to);
-    hint.set(problem);
+    hint.set(problem ? () => validateRange(r.from, r.to) ?? "" : null);
     if (!problem) {
       const cur = applied.peek();
       if (!cur || cur.from !== r.from || cur.to !== r.to) applied.set(r);
@@ -164,7 +165,7 @@ export function RecordsPage() {
         totalsWindow.set(t.window);
       }
     } catch (e) {
-      if (!disposed && mine === seq && pageErrorText(e)) moreError.set(APP_COPY.generic);
+      if (!disposed && mine === seq && pageErrorText(e)) moreError.set(() => APP_COPY.generic);
     } finally {
       moreBusy.set(false);
     }
@@ -210,7 +211,7 @@ export function RecordsPage() {
         CustomRangeFields({
           from: () => draft().from,
           to: () => draft().to,
-          hint,
+          hint: () => hint()?.() ?? null,
           onFrom: (v) => changeDraft({ from: v }),
           onTo: (v) => changeDraft({ to: v }),
           onApply: () => applyCustom(draft.peek()),
@@ -371,9 +372,9 @@ export function RecordDetail({ id }: { id: string }) {
   const env = useEnv();
   const entry = signal<TimeEntry | null>(null);
   const cr = signal<ChangeRequest | null>(null);
-  const error = signal<string | null>(null);
-  const notice = signal<string | null>(null);
-  const expiredNotice = signal<string | null>(null);
+  const error = signal<LiveText | null>(null);
+  const notice = signal<LiveText | null>(null);
+  const expiredNotice = signal<LiveText | null>(null);
   const voidExpired = signal(false);
   const sheet = signal(false);
   const voidSheet = signal(false);
@@ -396,7 +397,7 @@ export function RecordDetail({ id }: { id: string }) {
     } catch (e) {
       if (disposed) return;
       const t = pageErrorText(e);
-      if (t) error.set(t);
+      if (t) error.set(() => pageErrorText(e) ?? "");
     }
   };
   void load();
@@ -411,7 +412,7 @@ export function RecordDetail({ id }: { id: string }) {
       await load();
     } catch (e) {
       if (isRedirecting(e)) return;
-      notice.set(pageErrorText(e));
+      notice.set(() => pageErrorText(e) ?? "");
       if (e instanceof ApiError && e.is("change_request_not_pending")) await load();
     } finally {
       busy.set(false);
@@ -433,9 +434,9 @@ export function RecordDetail({ id }: { id: string }) {
       voidSheet.set(false);
       if (e instanceof ApiError && e.is("void_window_expired")) {
         voidExpired.set(true);
-        expiredNotice.set(APP_COPY.voidWindowExpired);
+        expiredNotice.set(() => APP_COPY.voidWindowExpired);
       } else {
-        notice.set(pageErrorText(e));
+        notice.set(() => pageErrorText(e) ?? "");
         if (e instanceof ApiError && (e.is("version_conflict") || e.is("change_request_pending") || e.is("not_found") || e.is("validation_failed"))) {
           await load();
         }

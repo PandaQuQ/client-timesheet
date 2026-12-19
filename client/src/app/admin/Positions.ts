@@ -4,7 +4,7 @@ import { ApiError } from "../../api/errors";
 import { LOCALE_NAMES, RESOLVED_LOCALES, useLocale, type ResolvedLocale } from "../../locale";
 import { APP_COPY } from "../copy";
 import { useEnv } from "../env";
-import { failedField, isRedirecting, pageErrorText } from "../errors";
+import { failedField, isRedirecting, pageErrorText, type LiveText } from "../errors";
 import { cleanPositionI18n, POSITION_NAME_MAX, positionLabel } from "../positions";
 import { Back, FieldMessage, LoadError, Loading, Notice, Sheet, Tag } from "../ui";
 import { M3_COPY } from "./m3copy";
@@ -44,7 +44,7 @@ function CheckIcon(): Node {
 function PositionFormSheet(props: {
   mode: { kind: "create" } | { kind: "edit"; position: Position };
   onClose(): void;
-  onSaved(noticeText: string): void;
+  onSaved(noticeText: LiveText): void;
 }): Node {
   const env = useEnv();
   const pos = props.mode.kind === "edit" ? props.mode.position : null;
@@ -62,8 +62,8 @@ function PositionFormSheet(props: {
   const i18n = signal<Record<ResolvedLocale, string>>(initialI18n);
   const hasInitialI18n = Object.values(initialI18n).some((v) => v.trim().length > 0);
   const showI18n = signal(hasInitialI18n);
-  const nameError = signal<string | null>(null);
-  const notice = signal<string | null>(null);
+  const nameError = signal<LiveText | null>(null);
+  const notice = signal<LiveText | null>(null);
   const busy = signal(false);
 
   const setLocaleName = (loc: ResolvedLocale, val: string) => {
@@ -75,7 +75,7 @@ function PositionFormSheet(props: {
     if (busy()) return;
     const trimmed = name().trim();
     if (trimmed.length < 1 || trimmed.length > POSITION_NAME_MAX) {
-      nameError.set(M3_COPY.positionNameInvalid);
+      nameError.set(() => M3_COPY.positionNameInvalid);
       return;
     }
     nameError.set(null);
@@ -89,23 +89,23 @@ function PositionFormSheet(props: {
           nameI18n: cleanedI18n ?? {},
           allowChargingFuel: allowChargingFuel(),
         });
-        props.onSaved(M3_COPY.positionUpdatedNotice);
+        props.onSaved(() => M3_COPY.positionUpdatedNotice);
       } else {
         await env.admin.createPosition({
           name: trimmed,
           ...(cleanedI18n ? { nameI18n: cleanedI18n } : {}),
           allowChargingFuel: allowChargingFuel(),
         });
-        props.onSaved(M3_COPY.positionCreatedNotice);
+        props.onSaved(() => M3_COPY.positionCreatedNotice);
       }
     } catch (e) {
       if (isRedirecting(e)) return;
       if (e instanceof ApiError && e.code === "position_name_taken") {
-        nameError.set(M3_COPY.positionNameTaken);
+        nameError.set(() => M3_COPY.positionNameTaken);
       } else if (failedField(e) === "name") {
-        nameError.set(M3_COPY.positionNameInvalid);
+        nameError.set(() => M3_COPY.positionNameInvalid);
       } else {
-        notice.set(pageErrorText(e) ?? APP_COPY.generic);
+        notice.set(() => pageErrorText(e) ?? APP_COPY.generic);
       }
     } finally {
       busy.set(false);
@@ -214,8 +214,8 @@ export function PositionsPage(): Node {
   const env = useEnv();
   const status = signal<PositionStatusFilter>("active");
   const positions = signal<Position[] | null>(null);
-  const error = signal<string | null>(null);
-  const notice = signal<string | null>(null);
+  const error = signal<LiveText | null>(null);
+  const notice = signal<LiveText | null>(null);
   const sheet = signal<SheetMode>(null);
   const busyId = signal<string | null>(null);
 
@@ -229,7 +229,7 @@ export function PositionsPage(): Node {
     } catch (e) {
       if (seq !== loadSeq) return;
       const t = pageErrorText(e);
-      if (t) error.set(t);
+      if (t) error.set(() => pageErrorText(e) ?? "");
     }
   };
 
@@ -250,12 +250,12 @@ export function PositionsPage(): Node {
     try {
       const archived = p.archivedAt === null;
       await env.admin.patchPosition(p.id, { archived });
-      notice.set(archived ? M3_COPY.positionArchivedNotice : M3_COPY.positionRestoredNotice);
+      notice.set(() => (archived ? M3_COPY.positionArchivedNotice : M3_COPY.positionRestoredNotice));
       await load();
     } catch (e) {
       if (!isRedirecting(e)) {
         const t = pageErrorText(e);
-        if (t) notice.set(t);
+        if (t) notice.set(() => pageErrorText(e) ?? "");
       }
     } finally {
       busyId.set(null);

@@ -107,3 +107,9 @@ export function v112TimeErrorText(err: unknown): string {
   if (reason === "too_long") return APP_COPY.entryTooLong;
   return APP_COPY.fieldInvalid;
 }
+
+/**
+ * A message computed when it is rendered. Error and notice signals store a LiveText instead of an already translated
+ * string, so a message on screen follows a later language change.
+ */
+export type LiveText = () => string;

@@ -29,6 +29,7 @@ import { InstallGuide } from "./PwaInstallUi";
 import { initPwa, setAppDownloadUrl } from "./pwaInstall";
 import { applyDocumentLang, noteHash, resolveLocale, useLocale } from "../locale";
 import { useGlobalMotion } from "./motion";
+import type { LiveText } from "./errors";
 
 export type Route =
   | { name: "clock" }
@@ -201,7 +202,7 @@ export function App({ deps }: { deps: AppDeps }) {
     .catch(() => undefined);
 
   const me = signal<MeResponse | null>(null);
-  const error = signal<string | null>(null);
+  const error = signal<LiveText | null>(null);
   const hash = signal<string>(deps.hash());
   const unsubHash = deps.onHashChange(() => hash.set(deps.hash()));
   onCleanup(unsubHash);
@@ -223,7 +224,7 @@ export function App({ deps }: { deps: AppDeps }) {
       .catch((e: unknown) => {
         if (disposed) return;
         const t = pageErrorText(e);
-        if (t) error.set(t);
+        if (t) error.set(() => pageErrorText(e) ?? "");
       });
   };
   load();

@@ -5,6 +5,7 @@ import { useCountdown } from "./countdown";
 import type { AuthEnv } from "./env";
 import { readInviteCode, saveSignup } from "./handoff";
 import { AuthShell, Head, Notice, Steps, TextField } from "./ui";
+import { authErrorText, type AuthErrorKey } from "./errors";
 
 export function RedeemPage({ env }: { env: AuthEnv }) {
   const { Turnstile } = env;
@@ -16,10 +17,10 @@ export function RedeemPage({ env }: { env: AuthEnv }) {
   const token = signal<string | null>(null);
   const resetSignal = signal(0);
   const busy = signal(false);
-  const codeError = signal<string | null>(null);
-  const pwError = signal<string | null>(null);
-  const pw2Error = signal<string | null>(null);
-  const notice = signal<{ tone: "info" | "bad"; text: string } | null>(null);
+  const codeError = signal<AuthErrorKey | null>(null);
+  const pwError = signal<AuthErrorKey | null>(null);
+  const pw2Error = signal<AuthErrorKey | null>(null);
+  const notice = signal<{ tone: "info" | "bad"; text: AuthErrorKey } | null>(null);
   const countdown = useCountdown(env.now);
 
   const clearErrors = () => {
@@ -32,12 +33,12 @@ export function RedeemPage({ env }: { env: AuthEnv }) {
 
   const handleFailure = (e: unknown, where: "code" | "notice") => {
     if (e instanceof ApiError && e.code === "invalid_code") {
-      if (where === "code") codeError.set(COPY.invalidCode);
-      else notice.set({ tone: "bad", text: COPY.invalidCode });
-    } else if (e instanceof ApiError && e.code === "turnstile_failed") notice.set({ tone: "bad", text: COPY.turnstileFailed });
+      if (where === "code") codeError.set("invalidCode");
+      else notice.set({ tone: "bad", text: "invalidCode" });
+    } else if (e instanceof ApiError && e.code === "turnstile_failed") notice.set({ tone: "bad", text: "turnstileFailed" });
     else if (e instanceof ApiError && e.code === "too_many_attempts") countdown.start(e.retryAfterSeconds);
-    else if (e instanceof ApiError && e.code === "weak_password") pwError.set(COPY.weakPassword);
-    else notice.set({ tone: "bad", text: COPY.generic });
+    else if (e instanceof ApiError && e.code === "weak_password") pwError.set("weakPassword");
+    else notice.set({ tone: "bad", text: "generic" });
   };
 
   const check = async () => {
@@ -57,7 +58,7 @@ export function RedeemPage({ env }: { env: AuthEnv }) {
         return;
       }
       reset.set(true);
-      notice.set({ tone: "info", text: COPY.resetCodeNotice });
+      notice.set({ tone: "info", text: "resetCodeNotice" });
     } catch (e) {
       handleFailure(e, "code");
     } finally {
@@ -73,11 +74,11 @@ export function RedeemPage({ env }: { env: AuthEnv }) {
     clearErrors();
     let bad = false;
     if (pw.peek().length < 12) {
-      pwError.set(COPY.weakPassword);
+      pwError.set("weakPassword");
       bad = true;
     }
     if (pw2.peek() !== pw.peek()) {
-      pw2Error.set(COPY.passwordMismatch);
+      pw2Error.set("passwordMismatch");
       bad = true;
     }
     if (bad) return;
@@ -98,7 +99,7 @@ export function RedeemPage({ env }: { env: AuthEnv }) {
   const canSubmit = () =>
     code().trim() !== "" && token() !== null && !busy() && !countdown.locked && (!reset() || (pw() !== "" && pw2() !== ""));
   const limitInField = () => !reset() && countdown.text !== "";
-  const codeErr = () => (limitInField() ? countdown.text : codeError());
+  const codeErr = () => (limitInField() ? countdown.text : authErrorText(codeError()));
 
   return AuthShell({
     children: [
@@ -123,7 +124,7 @@ export function RedeemPage({ env }: { env: AuthEnv }) {
         },
         Show({
           when: () => notice(),
-          children: (n) => Notice({ tone: n.tone, children: h("b", n.text) }),
+          children: (n) => Notice({ tone: n.tone, children: h("b", () => authErrorText(n.text)) }),
         }),
         Show({
           when: () => reset() && countdown.text !== "",
@@ -167,7 +168,7 @@ export function RedeemPage({ env }: { env: AuthEnv }) {
               value: pw,
               onChange: (v) => pw.set(v),
               hint: () => AUTH_COPY.passwordMinHint,
-              error: () => pwError(),
+              error: () => authErrorText(pwError()),
             }),
             TextField({
               label: () => AUTH_COPY.newPasswordAgainLabel,
@@ -175,7 +176,7 @@ export function RedeemPage({ env }: { env: AuthEnv }) {
               autoComplete: "new-password",
               value: pw2,
               onChange: (v) => pw2.set(v),
-              error: () => pw2Error(),
+              error: () => authErrorText(pw2Error()),
             }),
           ],
         }),

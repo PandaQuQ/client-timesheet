@@ -7,6 +7,7 @@ import { useEnv } from "../env";
 import { isRedirecting, pageErrorText } from "../errors";
 import { Back, FieldMessage, LoadError, Loading, Notice, Sheet, Tag } from "../ui";
 import { Chips } from "./m3ui";
+import type { LiveText } from "../errors";
 
 export const projectsHref = "#/projects";
 
@@ -97,7 +98,7 @@ function ProjectFormSheet(props: {
   mode: { kind: "create" } | { kind: "edit"; project: Project };
   users: UserSummary[];
   onClose(): void;
-  onSaved(noticeText: string): void;
+  onSaved(noticeText: LiveText): void;
 }): Node {
   const env = useEnv();
   const proj = props.mode.kind === "edit" ? props.mode.project : null;
@@ -105,9 +106,9 @@ function ProjectFormSheet(props: {
   const name = signal(proj?.name ?? "");
   const description = signal(proj?.description ?? "");
   const selected = signal<Set<string>>(new Set(proj?.memberIds ?? []));
-  const nameError = signal<string | null>(null);
-  const descError = signal<string | null>(null);
-  const notice = signal<string | null>(null);
+  const nameError = signal<LiveText | null>(null);
+  const descError = signal<LiveText | null>(null);
+  const notice = signal<LiveText | null>(null);
   const busy = signal(false);
 
   const assignees = sortAssignees(props.users);
@@ -125,13 +126,13 @@ function ProjectFormSheet(props: {
     const trimmedDesc = description().trim();
     let bad = false;
     if ([...trimmedName].length < 1 || [...trimmedName].length > PROJECT_NAME_MAX) {
-      nameError.set(APP_COPY.projectNameInvalid);
+      nameError.set(() => APP_COPY.projectNameInvalid);
       bad = true;
     } else {
       nameError.set(null);
     }
     if ([...trimmedDesc].length > PROJECT_DESCRIPTION_MAX) {
-      descError.set(M3_COPY.projectDescTooLong);
+      descError.set(() => M3_COPY.projectDescTooLong);
       bad = true;
     } else {
       descError.set(null);
@@ -148,7 +149,7 @@ function ProjectFormSheet(props: {
           description: trimmedDesc || null,
           memberIds,
         });
-        props.onSaved(M3_COPY.projectCreatedNotice);
+        props.onSaved(() => M3_COPY.projectCreatedNotice);
       } else {
         const nextDesc = trimmedDesc || null;
         const metaChanged = trimmedName !== proj.name || nextDesc !== (proj.description ?? null);
@@ -161,14 +162,14 @@ function ProjectFormSheet(props: {
         if (membersChanged) {
           await env.admin.putProjectMembers(proj.id, memberIds);
         }
-        props.onSaved(M3_COPY.projectUpdatedNotice);
+        props.onSaved(() => M3_COPY.projectUpdatedNotice);
       }
     } catch (err) {
       if (isRedirecting(err)) return;
       if (err instanceof ApiError && err.is("project_name_taken")) {
-        nameError.set(APP_COPY.projectNameTaken);
+        nameError.set(() => APP_COPY.projectNameTaken);
       } else {
-        notice.set(pageErrorText(err));
+        notice.set(() => pageErrorText(err) ?? "");
       }
     } finally {
       busy.set(false);
@@ -258,11 +259,11 @@ function AssignMembersSheet(props: {
   project: Project;
   users: UserSummary[];
   onClose(): void;
-  onSaved(noticeText: string): void;
+  onSaved(noticeText: LiveText): void;
 }): Node {
   const env = useEnv();
   const selected = signal<Set<string>>(new Set(props.project.memberIds));
-  const notice = signal<string | null>(null);
+  const notice = signal<LiveText | null>(null);
   const busy = signal(false);
 
   const assignees = sortAssignees(props.users);
@@ -280,10 +281,10 @@ function AssignMembersSheet(props: {
     notice.set(null);
     try {
       await env.admin.putProjectMembers(props.project.id, [...selected()]);
-      props.onSaved(M3_COPY.projectMembersSavedNotice);
+      props.onSaved(() => M3_COPY.projectMembersSavedNotice);
     } catch (err) {
       if (isRedirecting(err)) return;
-      notice.set(pageErrorText(err));
+      notice.set(() => pageErrorText(err) ?? "");
     } finally {
       busy.set(false);
     }
@@ -326,8 +327,8 @@ export function ProjectsPage(): Node {
   const tab = signal<ProjectStatus>("active");
   const projects = signal<Project[] | null>(null);
   const users = signal<UserSummary[]>([]);
-  const error = signal<string | null>(null);
-  const notice = signal<string | null>(null);
+  const error = signal<LiveText | null>(null);
+  const notice = signal<LiveText | null>(null);
   const sheet = signal<SheetMode>(null);
   const busyId = signal<string | null>(null);
 
@@ -339,7 +340,7 @@ export function ProjectsPage(): Node {
       users.set(us.items);
     } catch (e) {
       const t = pageErrorText(e);
-      if (t) error.set(t);
+      if (t) error.set(() => pageErrorText(e) ?? "");
     }
   };
 
@@ -352,12 +353,12 @@ export function ProjectsPage(): Node {
     notice.set(null);
     try {
       await env.admin.patchProject(p.id, { status });
-      notice.set(status === "archived" ? M3_COPY.projectArchivedNotice : M3_COPY.projectRestoredNotice);
+      notice.set(() => (status === "archived" ? M3_COPY.projectArchivedNotice : M3_COPY.projectRestoredNotice));
       await load();
     } catch (e) {
       if (isRedirecting(e)) return;
       const t = pageErrorText(e);
-      if (t) error.set(t);
+      if (t) error.set(() => pageErrorText(e) ?? "");
     } finally {
       busyId.set(null);
     }

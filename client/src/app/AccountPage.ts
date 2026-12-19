@@ -26,6 +26,7 @@ import { useEnv } from "./env";
 import { isRedirecting } from "./errors";
 import { Back, Notice, Sheet } from "./ui";
 import { DesktopAppRow } from "./PwaInstallUi";
+import type { LiveText } from "./errors";
 
 /** v1.11 + v1.14 account page copy in 4 languages (zh-CN, zh-HK, en-GB, hi). */
 const V111_ZH_CN = {
@@ -340,7 +341,7 @@ export function splitDuration(h: number): { text: string; unit: Unit } {
   return h >= 24 && h % 24 === 0 ? { text: String(h / 24), unit: "days" } : { text: String(h), unit: "hours" };
 }
 
-type Note = { tone: "info" | "bad"; text: string } | null;
+type Note = { tone: "info" | "bad"; text: LiveText } | null;
 
 export function AccountPage() {
   const env = useEnv();
@@ -368,9 +369,9 @@ export function AccountPage() {
     note.set(null);
     try {
       await save({ locale });
-      note.set({ tone: "info", text: V111_COPY.localeSaved });
+      note.set({ tone: "info", text: () => V111_COPY.localeSaved });
     } catch (e) {
-      if (!isRedirecting(e)) note.set({ tone: "bad", text: APP_COPY.generic });
+      if (!isRedirecting(e)) note.set({ tone: "bad", text: () => APP_COPY.generic });
     } finally {
       savingLocale.set(false);
     }
@@ -488,7 +489,7 @@ export function AccountPage() {
           onSave: async (hours) => {
             await save({ sessionTimeoutHours: hours });
             sheet.set(null);
-            note.set({ tone: "info", text: V111_COPY.timeoutSaved });
+            note.set({ tone: "info", text: () => V111_COPY.timeoutSaved });
           },
         }),
     }),
@@ -499,7 +500,7 @@ export function AccountPage() {
           onClose: () => sheet.set(null),
           onSaved: () => {
             sheet.set(null);
-            note.set({ tone: "info", text: V111_COPY.nameSaved });
+            note.set({ tone: "info", text: () => V111_COPY.nameSaved });
           },
         }),
     }),
@@ -510,7 +511,7 @@ export function AccountPage() {
           onClose: () => sheet.set(null),
           onSaved: () => {
             sheet.set(null);
-            note.set({ tone: "info", text: V111_COPY.passwordSaved });
+            note.set({ tone: "info", text: () => V111_COPY.passwordSaved });
           },
         }),
     }),
@@ -575,7 +576,7 @@ export function TimeoutSheet({
   const text = signal(init.text);
   const unit = signal<Unit>(init.unit);
   const busy = signal(false);
-  const error = signal<string | null>(null);
+  const error = signal<LiveText | null>(null);
 
   const hours = () => parseDuration(text(), unit());
   const invalid = () => hours() === null;
@@ -593,7 +594,7 @@ export function TimeoutSheet({
     try {
       await onSave(hv);
     } catch (err) {
-      if (!isRedirecting(err)) error.set(APP_COPY.generic);
+      if (!isRedirecting(err)) error.set(() => APP_COPY.generic);
       busy.set(false);
     }
   };
@@ -687,15 +688,15 @@ function NameSheet({ onClose, onSaved }: { onClose(): void; onSaved(): void }) {
   const env = useEnv();
   const name = signal(env.me.user.displayName);
   const busy = signal(false);
-  const fieldErr = signal<string | null>(null);
-  const error = signal<string | null>(null);
+  const fieldErr = signal<LiveText | null>(null);
+  const error = signal<LiveText | null>(null);
 
   const submit = async (e: Event) => {
     e.preventDefault();
     const trimmed = name.peek().trim();
     if (busy.peek()) return;
     if (trimmed.length < 1 || trimmed.length > 60) {
-      fieldErr.set(V111_COPY.nameInvalid);
+      fieldErr.set(() => V111_COPY.nameInvalid);
       return;
     }
     busy.set(true);
@@ -707,8 +708,8 @@ function NameSheet({ onClose, onSaved }: { onClose(): void; onSaved(): void }) {
       onSaved();
     } catch (err) {
       if (isRedirecting(err)) return;
-      if (err instanceof ApiError && err.code === "display_name_taken") fieldErr.set(V111_COPY.nameTaken);
-      else error.set(APP_COPY.generic);
+      if (err instanceof ApiError && err.code === "display_name_taken") fieldErr.set(() => V111_COPY.nameTaken);
+      else error.set(() => APP_COPY.generic);
       busy.set(false);
     }
   };
@@ -752,15 +753,15 @@ function PasswordSheet({ onClose, onSaved }: { onClose(): void; onSaved(): void 
   const pw = signal("");
   const again = signal("");
   const busy = signal(false);
-  const errs = signal<{ cur?: string; pw?: string; again?: string }>({});
-  const error = signal<string | null>(null);
+  const errs = signal<{ cur?: LiveText; pw?: LiveText; again?: LiveText }>({});
+  const error = signal<LiveText | null>(null);
 
   const submit = async (e: Event) => {
     e.preventDefault();
     if (busy.peek()) return;
-    const next: { cur?: string; pw?: string; again?: string } = {};
-    if (pw.peek().length < 12) next.pw = V111_COPY.weakPassword;
-    if (again.peek() !== pw.peek()) next.again = V111_COPY.passwordMismatch;
+    const next: { cur?: LiveText; pw?: LiveText; again?: LiveText } = {};
+    if (pw.peek().length < 12) next.pw = () => V111_COPY.weakPassword;
+    if (again.peek() !== pw.peek()) next.again = () => V111_COPY.passwordMismatch;
     errs.set(next);
     if (next.pw || next.again || cur.peek() === "") return;
     busy.set(true);
@@ -770,9 +771,9 @@ function PasswordSheet({ onClose, onSaved }: { onClose(): void; onSaved(): void 
       onSaved();
     } catch (err) {
       if (isRedirecting(err)) return;
-      if (err instanceof ApiError && err.code === "invalid_credentials") errs.set({ cur: V111_COPY.wrongPassword });
-      else if (err instanceof ApiError && err.code === "weak_password") errs.set({ pw: V111_COPY.weakPassword });
-      else error.set(APP_COPY.generic);
+      if (err instanceof ApiError && err.code === "invalid_credentials") errs.set({ cur: () => V111_COPY.wrongPassword });
+      else if (err instanceof ApiError && err.code === "weak_password") errs.set({ pw: () => V111_COPY.weakPassword });
+      else error.set(() => APP_COPY.generic);
       busy.set(false);
     }
   };
@@ -781,7 +782,7 @@ function PasswordSheet({ onClose, onSaved }: { onClose(): void; onSaved(): void 
     id: string,
     label: () => string,
     sig: ReturnType<typeof signal<string>>,
-    getErr: () => string | undefined,
+    getErr: () => LiveText | undefined,
     auto: string,
   ) =>
     h(

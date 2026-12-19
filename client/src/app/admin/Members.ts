@@ -34,6 +34,10 @@ import {
 import { POSITIONS_ENTRY_SUB, PROJECTS_ENTRY_SUB } from "./copy";
 import { useLocale } from "../../locale";
 import { ChevR, Chips, ConfirmSheet, CopyButton, Lines, OnceCode, PanelSheet, Seg } from "./m3ui";
+import type { LiveText } from "../errors";
+
+/** Stable thunk so the notice can be recognised (and translated) later. */
+const lastAdminNotice: LiveText = () => M3_COPY.lastAdminNotice;
 
 export const manageHref = (userId: string) => "#/members/" + encodeURIComponent(userId) + "/manage";
 export const settingsHref = "#/settings";
@@ -69,8 +73,8 @@ function keep(u: UserSummaryWithPosition, f: Filter): boolean {
 export function MembersPage(): Node {
   const env = useEnv();
   const users = signal<UserSummaryWithPosition[] | null>(null);
-  const error = signal<string | null>(null);
-  const notice = signal<string | null>(null);
+  const error = signal<LiveText | null>(null);
+  const notice = signal<LiveText | null>(null);
   const filter = signal<Filter>("all");
   const adding = signal(false);
   const busyId = signal<string | null>(null);
@@ -89,7 +93,7 @@ export function MembersPage(): Node {
       .catch((e: unknown) => {
         if (seq !== loadSeq) return;
         const t = pageErrorText(e);
-        if (t) error.set(t);
+        if (t) error.set(() => pageErrorText(e) ?? "");
       });
   };
 
@@ -108,11 +112,11 @@ export function MembersPage(): Node {
       load();
     } catch (e) {
       if (e instanceof ApiError && e.code === "user_deleted") {
-        notice.set(M3_COPY.userDeletedNotice);
+        notice.set(() => M3_COPY.userDeletedNotice);
         load();
       } else {
         const t = pageErrorText(e);
-        if (t) notice.set(t);
+        if (t) notice.set(() => pageErrorText(e) ?? "");
       }
     } finally {
       busyId.set(null);
@@ -128,14 +132,14 @@ export function MembersPage(): Node {
       load();
     } catch (e) {
       deleteTarget.set(null);
-      if (e instanceof ApiError && e.code === "cannot_delete_self") notice.set(M3_COPY.cannotDeleteSelfNotice);
-      else if (e instanceof ApiError && e.code === "last_admin") notice.set(M3_COPY.lastAdminNotice);
+      if (e instanceof ApiError && e.code === "cannot_delete_self") notice.set(() => M3_COPY.cannotDeleteSelfNotice);
+      else if (e instanceof ApiError && e.code === "last_admin") notice.set(lastAdminNotice);
       else if (e instanceof ApiError && e.code === "user_deleted") {
-        notice.set(M3_COPY.userDeletedNotice);
+        notice.set(() => M3_COPY.userDeletedNotice);
         load();
       } else {
         const t = pageErrorText(e);
-        if (t) notice.set(t);
+        if (t) notice.set(() => pageErrorText(e) ?? "");
       }
     } finally {
       busyId.set(null);
@@ -453,13 +457,13 @@ export function MemberDetail(props: { userId: string }): Node {
   const env = useEnv();
   const users = signal<UserSummaryWithPosition[] | null>(null);
   const positions = signal<Position[]>([]);
-  const error = signal<string | null>(null);
+  const error = signal<LiveText | null>(null);
   const name = signal("");
-  const nameError = signal<string | null>(null);
+  const nameError = signal<LiveText | null>(null);
   const selectedPositionId = signal<string>("");
-  const positionError = signal<string | null>(null);
-  const positionSaved = signal<string | null>(null);
-  const notice = signal<string | null>(null);
+  const positionError = signal<LiveText | null>(null);
+  const positionSaved = signal<LiveText | null>(null);
+  const notice = signal<LiveText | null>(null);
   const dialog = signal<Dialog | null>(null);
   const busy = signal(false);
 
@@ -479,7 +483,7 @@ export function MemberDetail(props: { userId: string }): Node {
       }
     } catch (e) {
       const t = pageErrorText(e);
-      if (t) error.set(t);
+      if (t) error.set(() => pageErrorText(e) ?? "");
     }
   };
 
@@ -509,15 +513,15 @@ export function MemberDetail(props: { userId: string }): Node {
     } catch (e) {
       dialog.set(null);
       if (e instanceof ApiError && e.code === "last_admin") {
-        notice.set(M3_COPY.lastAdminNotice);
+        notice.set(lastAdminNotice);
         return;
       }
       if (e instanceof ApiError && e.code === "cannot_delete_self") {
-        notice.set(M3_COPY.cannotDeleteSelfNotice);
+        notice.set(() => M3_COPY.cannotDeleteSelfNotice);
         return;
       }
       if (e instanceof ApiError && e.code === "user_deleted") {
-        notice.set(M3_COPY.userDeletedNotice);
+        notice.set(() => M3_COPY.userDeletedNotice);
         await load();
         return;
       }
@@ -527,7 +531,7 @@ export function MemberDetail(props: { userId: string }): Node {
         return;
       }
       const t = pageErrorText(e);
-      if (t) notice.set(t);
+      if (t) notice.set(() => pageErrorText(e) ?? "");
     } finally {
       busy.set(false);
     }
@@ -543,19 +547,19 @@ export function MemberDetail(props: { userId: string }): Node {
       const res = await env.admin.patchUser(user.id, { positionId: nextPosId });
       replace(res);
       selectedPositionId.set(res.positionId ?? "");
-      positionSaved.set(M3_COPY.positionSavedNotice);
+      positionSaved.set(() => M3_COPY.positionSavedNotice);
       if (res.id === env.me.user.id) {
         env.setUser({ ...env.me.user, positionId: res.positionId ?? null, position: res.position ?? null } as typeof env.me.user);
       }
     } catch (e) {
       if (e instanceof ApiError && e.code === "position_archived") {
-        positionError.set(M3_COPY.positionArchivedAssignError);
+        positionError.set(() => M3_COPY.positionArchivedAssignError);
       } else if (e instanceof ApiError && e.code === "user_deleted") {
-        notice.set(M3_COPY.userDeletedNotice);
+        notice.set(() => M3_COPY.userDeletedNotice);
         await load();
       } else {
         const t = pageErrorText(e);
-        if (t) positionError.set(t);
+        if (t) positionError.set(() => pageErrorText(e) ?? "");
       }
     } finally {
       busy.set(false);
@@ -565,7 +569,7 @@ export function MemberDetail(props: { userId: string }): Node {
   const saveName = async (user: UserSummaryWithPosition) => {
     const next = name().trim();
     if (next.length < 1 || next.length > 60) {
-      nameError.set(M3_COPY.nameInvalid);
+      nameError.set(() => M3_COPY.nameInvalid);
       return;
     }
     busy.set(true);
@@ -576,14 +580,14 @@ export function MemberDetail(props: { userId: string }): Node {
       replace(res);
       name.set(res.displayName);
     } catch (e) {
-      if (e instanceof ApiError && e.code === "display_name_taken") nameError.set(M3_COPY.nameTaken);
+      if (e instanceof ApiError && e.code === "display_name_taken") nameError.set(() => M3_COPY.nameTaken);
       else if (e instanceof ApiError && e.code === "user_deleted") {
-        notice.set(M3_COPY.userDeletedNotice);
+        notice.set(() => M3_COPY.userDeletedNotice);
         await load();
-      } else if (failedField(e) === "displayName") nameError.set(M3_COPY.nameInvalid);
+      } else if (failedField(e) === "displayName") nameError.set(() => M3_COPY.nameInvalid);
       else {
         const t = pageErrorText(e);
-        if (t) notice.set(t);
+        if (t) notice.set(() => pageErrorText(e) ?? "");
       }
     } finally {
       busy.set(false);
@@ -651,7 +655,7 @@ export function MemberDetail(props: { userId: string }): Node {
               const mfaLine = () =>
                 user.mfaEnrolled ? M3_COPY.mfaOnLine : user.role === "admin" ? M3_COPY.mfaPendingLine : M3_COPY.mfaOffLine;
               const n = user.displayName;
-              const isLastAdminNotice = () => notice() === M3_COPY.lastAdminNotice;
+              const isLastAdminNotice = () => notice() === lastAdminNotice;
 
               return h(
                 "main",
@@ -1146,7 +1150,7 @@ function ResetCodeSheet(props: { user: UserSummaryWithPosition; onClose(): void;
   const env = useEnv();
   const hours = signal<(typeof RESET_HOURS)[number]>(24);
   const busy = signal(false);
-  const error = signal<string | null>(null);
+  const error = signal<LiveText | null>(null);
   const made = signal<PasswordResetCodeResponse | null>(null);
 
   const generate = async () => {
@@ -1161,7 +1165,7 @@ function ResetCodeSheet(props: { user: UserSummaryWithPosition; onClose(): void;
         props.onStale();
         return;
       }
-      error.set(pageErrorText(e));
+      error.set(() => pageErrorText(e) ?? "");
     } finally {
       busy.set(false);
     }
