@@ -43,7 +43,7 @@ impl AppConfig {
         let app_name = env::var("APP_NAME")
             .ok()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "工时账本".into());
+            .unwrap_or_else(|| "MKPM 账本".into());
         let app_origin = env::var("APP_ORIGIN")
             .ok()
             .filter(|s| !s.trim().is_empty())
