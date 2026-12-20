@@ -218,7 +218,7 @@ const ZH_CN = {
 export type AppCopy = { [K in keyof typeof ZH_CN]: string };
 
 const ZH_HK: AppCopy = {
-  brand: "MKPM 账本",
+  brand: "MKPM 帳本",
   brandSub: "團隊版",
   mainNavLabel: "主導覽",
   navToday: "今天",
@@ -404,7 +404,7 @@ const ZH_HK: AppCopy = {
   pwaClose: "關閉",
   pwaInstallApp: "安裝應用",
   pwaAddHome: "加至主畫面",
-  pwaBannerTitle: "將 MKPM 账本加至桌面",
+  pwaBannerTitle: "將 MKPM 帳本加至桌面",
   pwaBannerSub: "像原生應用一樣快速打卡，不佔儲存空間。",
   pwaDismiss: "暫不",
   pwaNativeTitle: "下載獨立 App",
@@ -420,7 +420,7 @@ const ZH_HK: AppCopy = {
 };
 
 const EN_GB: AppCopy = {
-  brand: "MKPM 账本",
+  brand: "MKPM Timesheet",
   brandSub: "Team",
   mainNavLabel: "Main navigation",
   navToday: "Today",
@@ -574,7 +574,7 @@ const EN_GB: AppCopy = {
   photoTooLarge: "Photo exceeds the size limit. Please compress or choose another.",
   photoUploadFailed: "Photo upload failed. Retry or remove it before submitting.",
   saveRecord: "Save entry",
-  recordSaved: "MKPM 账本 entry saved.",
+  recordSaved: "MKPM Timesheet entry saved.",
   manualSourceMeta: "Custom time entry",
   photoSectionTitle: "Photo proofs",
   photoPrivacyHint: "Visible only to you and admins; hidden on share pages by default.",
@@ -606,7 +606,7 @@ const EN_GB: AppCopy = {
   pwaClose: "Close",
   pwaInstallApp: "Install app",
   pwaAddHome: "Add to Home Screen",
-  pwaBannerTitle: "Install MKPM 账本",
+  pwaBannerTitle: "Install MKPM Timesheet",
   pwaBannerSub: "Quick access from your home screen with minimal storage.",
   pwaDismiss: "Not now",
   pwaNativeTitle: "Download native app",
@@ -622,7 +622,7 @@ const EN_GB: AppCopy = {
 };
 
 const HI: AppCopy = {
-  brand: "MKPM 账本",
+  brand: "MKPM कार्य समय बही",
   brandSub: "टीम",
   mainNavLabel: "मुख्य नेविगेशन",
   navToday: "आज",
@@ -824,7 +824,7 @@ const HI: AppCopy = {
 };
 
 const UR: AppCopy = {
-  brand: "MKPM 账本",
+  brand: "MKPM ٹائم شیٹ",
   brandSub: "ٹیم",
   mainNavLabel: "مرکزی نیویگیشن",
   navToday: "آج",
@@ -978,7 +978,7 @@ const UR: AppCopy = {
   photoTooLarge: "تصویر حد سے بڑی ہے۔ براہِ کرم چھوٹی تصویر منتخب کریں۔",
   photoUploadFailed: "تصویر اپ لوڈ ناکام رہی۔ جمع کرانے سے پہلے دوبارہ کوشش کریں یا ہٹائیں۔",
   saveRecord: "اندراج محفوظ کریں",
-  recordSaved: "MKPM 账本 اندراج محفوظ ہو گیا۔",
+  recordSaved: "MKPM ٹائم شیٹ اندراج محفوظ ہو گیا۔",
   manualSourceMeta: "مخصوص وقت اندراج",
   photoSectionTitle: "تصویری شہادت",
   photoPrivacyHint: "صرف آپ اور ایڈمن کو نظر آتی ہے؛ شیئر صفحات پر بطورِ ڈیفالٹ پوشیدہ ہے۔",
@@ -1010,7 +1010,7 @@ const UR: AppCopy = {
   pwaClose: "بند کریں",
   pwaInstallApp: "ایپ انسٹال کریں",
   pwaAddHome: "ہوم اسکرین پر شامل کریں",
-  pwaBannerTitle: "MKPM 账本 انسٹال کریں",
+  pwaBannerTitle: "MKPM ٹائم شیٹ انسٹال کریں",
   pwaBannerSub: "ہوم اسکرین سے فوری رسائی، کم جگہ کے ساتھ۔",
   pwaDismiss: "ابھی نہیں",
   pwaNativeTitle: "موبائل ایپ ڈاؤن لوڈ کریں",

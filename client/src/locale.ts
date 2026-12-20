@@ -1,8 +1,11 @@
 /**
  * v1.11 + v1.14 + v2.1 interface language (zh-CN, zh-HK, en-GB, hi, ur + RTL).
- * Signal-backed reactive locale store (zero runtime @shared/contract dependency so /s/ stays lean).
+ * Language switching, direction, dictionary lookup and document title updates come from the
+ * generic i18n module in signal-dom (createI18n). This file only adds the app's languages and copy.
+ * Zero runtime @shared/contract dependency so /s/ stays lean.
  */
 import { effect, signal, type ReadonlySignal } from "signal-dom";
+import { createI18n } from "signal-dom/i18n";
 // Type-only import: the /s/ share bundle must not pull runtime values from the contract module (client/build.test.ts).
 import type { ContractLocale, UserLocale } from "@shared/contract";
 
@@ -37,11 +40,39 @@ export const AUTO_LABELS: Record<ResolvedLocale, string> = {
 /** Localized product title for document.title (GLOSSARY #1). */
 export const BRAND_TITLES: Record<ResolvedLocale, string> = {
   "zh-CN": "MKPM 账本",
-  "zh-HK": "MKPM 账本",
-  "en-GB": "MKPM 账本",
-  hi: "MKPM 账本",
-  ur: "MKPM 账本",
+  "zh-HK": "MKPM 帳本",
+  "en-GB": "MKPM Timesheet",
+  hi: "MKPM कार्य समय बही",
+  ur: "MKPM ٹائم شیٹ",
 };
+
+/**
+ * Page name placed before the product name in document.title, in each language.
+ * The wording matches the heading shown on that page. The separator is a space, never "·".
+ */
+export const PAGE_TITLE_PREFIXES: Record<"login" | "register" | "redeem" | "share", Record<ResolvedLocale, string>> = {
+  login: { "zh-CN": "登录", "zh-HK": "登入", "en-GB": "Sign in", hi: "लॉग इन", ur: "لاگ ان" },
+  register: { "zh-CN": "设置账号", "zh-HK": "設定帳戶", "en-GB": "Set up your account", hi: "अपना खाता सेट करें", ur: "اپنا اکاؤنٹ بنائیں" },
+  redeem: { "zh-CN": "输入码", "zh-HK": "輸入碼", "en-GB": "Enter code", hi: "कोड दर्ज करें", ur: "کوڈ درج کریں" },
+  share: { "zh-CN": "展示页", "zh-HK": "展示頁", "en-GB": "Share pages", hi: "साझा पृष्ठ", ur: "شیئر صفحات" },
+};
+
+/** Which page the current path belongs to, for the document title. Other paths use the product name alone. */
+export function pageTitleKind(pathname: string): keyof typeof PAGE_TITLE_PREFIXES | null {
+  const path = pathname.replace(/\/index\.html$/, "/").replace(/\/+$/, "") || "/";
+  if (path === "/login") return "login";
+  if (path === "/register") return "register";
+  if (path === "/redeem") return "redeem";
+  if (path === "/s" || path.startsWith("/s/")) return "share";
+  return null;
+}
+
+/** Browser tab title: the page name followed by the product name in the same language. */
+export function documentTitleFor(locale: ResolvedLocale, pathname: string): string {
+  const kind = pageTitleKind(pathname);
+  const brand = BRAND_TITLES[locale];
+  return kind ? `${PAGE_TITLE_PREFIXES[kind][locale]} ${brand}` : brand;
+}
 
 /** Text direction for a resolved locale: RTL for Urdu (ur), LTR for all other locales. */
 export function localeDir(locale: ResolvedLocale): "rtl" | "ltr" {
@@ -113,13 +144,29 @@ export function writeLocalLocale(locale: UserLocale): void {
   }
 }
 
-// ---------- Reactive active locale store (signal-dom) ----------
+// ---------- Reactive locale store, backed by signal-dom/i18n ----------
 
-const activeLocaleSig = signal<ResolvedLocale>(FALLBACK_LOCALE);
+const i18n = createI18n<ResolvedLocale>({
+  locales: RESOLVED_LOCALES,
+  fallbackLocale: FALLBACK_LOCALE,
+  // Copy is read through createLocaleProxy below; the module only needs the locale list here.
+  messages: { "zh-CN": {}, "zh-HK": {}, "en-GB": {}, hi: {}, ur: {} },
+  // Signed-out pages persist their choice through readLocalLocale/writeLocalLocale, as before.
+  direction: localeDir,
+  matchLanguage: mapLanguageTag,
+  initialLocale: FALLBACK_LOCALE,
+  followBrowserLanguage: false,
+  title: ({ locale }) => documentTitleFor(locale, typeof location !== "undefined" ? location.pathname : "/"),
+});
+
 const localeListeners = new Set<() => void>();
+effect(() => {
+  i18n.locale();
+  for (const cb of localeListeners) cb();
+});
 
 export function getActiveLocale(): ResolvedLocale {
-  return activeLocaleSig.peek();
+  return i18n.locale.peek();
 }
 
 export function subscribeLocale(listener: () => void): () => void {
@@ -130,15 +177,29 @@ export function subscribeLocale(listener: () => void): () => void {
 }
 
 export function applyDocumentLang(locale: ResolvedLocale): void {
-  if (typeof document !== "undefined") {
-    document.documentElement.lang = locale;
-    document.documentElement.dir = localeDir(locale);
-    document.title = BRAND_TITLES[locale];
+  if (i18n.locale.peek() !== locale) i18n.setLocale(locale);
+  else i18n.applyDocument();
+  applyInstalledAppName(locale);
+}
+
+/** Manifest file for each language. The default /manifest.webmanifest is the zh-CN one. */
+export const MANIFEST_PATHS: Record<ResolvedLocale, string> = {
+  "zh-CN": "/manifest.webmanifest",
+  "zh-HK": "/manifest.zh-HK.webmanifest",
+  "en-GB": "/manifest.en-GB.webmanifest",
+  hi: "/manifest.hi.webmanifest",
+  ur: "/manifest.ur.webmanifest",
+};
+
+/** Points the manifest link and the iOS home screen title at the product name for this language. */
+export function applyInstalledAppName(locale: ResolvedLocale): void {
+  if (typeof document === "undefined") return;
+  const manifest = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+  if (manifest && manifest.getAttribute("href") !== MANIFEST_PATHS[locale]) {
+    manifest.setAttribute("href", MANIFEST_PATHS[locale]);
   }
-  if (activeLocaleSig.peek() !== locale) {
-    activeLocaleSig.set(locale);
-    for (const cb of localeListeners) cb();
-  }
+  const appleTitle = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
+  if (appleTitle) appleTitle.setAttribute("content", BRAND_TITLES[locale]);
 }
 
 export function setActiveLocale(locale: ResolvedLocale): void {
@@ -147,7 +208,7 @@ export function setActiveLocale(locale: ResolvedLocale): void {
 
 /** Reactive read of the active locale. Inside a signal-dom effect or getter, tracks language changes automatically. */
 export function useLocale(): ResolvedLocale {
-  return activeLocaleSig();
+  return i18n.locale();
 }
 
 /**
@@ -155,17 +216,7 @@ export function useLocale(): ResolvedLocale {
  * and subscribes any active signal-dom computation/effect to locale changes.
  */
 export function createLocaleProxy<T extends Record<string, unknown>>(byLocale: Record<ResolvedLocale, T>): T {
-  return new Proxy(byLocale["zh-CN"], {
-    get(_target, prop, receiver) {
-      return Reflect.get(byLocale[activeLocaleSig()], prop, receiver);
-    },
-    ownKeys() {
-      return Reflect.ownKeys(byLocale["zh-CN"]);
-    },
-    getOwnPropertyDescriptor(_target, prop) {
-      return Reflect.getOwnPropertyDescriptor(byLocale[activeLocaleSig()], prop);
-    },
-  });
+  return i18n.dictionary(byLocale);
 }
 
 /** Signed-out pages: the locally stored choice as a reactive signal, applied immediately to <html lang dir>. */

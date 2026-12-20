@@ -93,7 +93,7 @@ const ZH_CN = {
 export type ShareCopy = { [K in keyof typeof ZH_CN]: string };
 
 const ZH_HK: ShareCopy = {
-  brand: "MKPM 账本",
+  brand: "MKPM 帳本",
   totalsTab: "總計",
   perUser: "每人合計",
   byDay: "按日明細",
@@ -177,7 +177,7 @@ const ZH_HK: ShareCopy = {
 };
 
 const EN_GB: ShareCopy = {
-  brand: "MKPM 账本",
+  brand: "MKPM Timesheet",
   totalsTab: "Totals",
   perUser: "Totals by person",
   byDay: "Daily breakdown",
@@ -261,7 +261,7 @@ const EN_GB: ShareCopy = {
 };
 
 const HI: ShareCopy = {
-  brand: "MKPM 账本",
+  brand: "MKPM कार्य समय बही",
   totalsTab: "कुल",
   perUser: "प्रत्येक सदस्य का कुल",
   byDay: "दैनिक विवरण",
@@ -345,7 +345,7 @@ const HI: ShareCopy = {
 };
 
 const UR: ShareCopy = {
-  brand: "MKPM 账本",
+  brand: "MKPM ٹائم شیٹ",
   totalsTab: "کل اوقات",
   perUser: "فی فرد کل اوقات",
   byDay: "روزانہ تفصیل",
@@ -370,7 +370,7 @@ const UR: ShareCopy = {
   entryLine: "کلائنٹس کے لیے صرف پڑھنے کے لنکس: بنائیں، دیکھیں اور منسوخ کریں۔",
   listTitle: "شیئر صفحات",
   create: "نیا شیئر صفحہ",
-  listLine: "بیرونی ناظرین کے لیے صرف پڑھنے کے MKPM 账本 لنکس بنائیں۔ فعال لنکس کسی بھی وقت کاپی یا پیش منظر دیکھے جا سکتے ہیں۔",
+  listLine: "بیرونی ناظرین کے لیے صرف پڑھنے کے MKPM ٹائم شیٹ لنکس بنائیں۔ فعال لنکس کسی بھی وقت کاپی یا پیش منظر دیکھے جا سکتے ہیں۔",
   all: "سب",
   active: "فعال",
   expired: "زائد المیعاد",
