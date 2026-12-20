@@ -410,6 +410,7 @@ export function MembersPage(): Node {
         ConfirmSheet({
           title: () => deleteUserTitle(dt.displayName),
           action: () => M3_COPY.deleteAccount,
+          hold: true,
           danger: true,
           busy: () => busyId() === dt.id,
           onClose: () => deleteTarget.set(null),
@@ -1051,6 +1052,7 @@ export function MemberDetail(props: { userId: string }): Node {
                     ConfirmSheet({
                       title: () => deleteUserTitle(n),
                       action: () => M3_COPY.deleteAccount,
+                      hold: true,
                       danger: true,
                       busy,
                       onClose: () => dialog.set(null),

@@ -13,6 +13,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.view.View
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
@@ -63,6 +64,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         webView = WebView(this)
+        // Turn off the system edge glow; the page draws its own overscroll bounce.
+        webView.overScrollMode = View.OVER_SCROLL_NEVER
         // Match the page background so the system-bar padding does not show as white strips.
         webView.setBackgroundColor(Color.parseColor("#0A0C0E"))
 

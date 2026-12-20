@@ -9,6 +9,13 @@ import { pendingCount } from "./pending";
 import { deleteCancel, SHARE_COPY_BY_LOCALE } from "../../share/copy";
 import { dedupeIds, expiresAtOk, expiryAfterDays, titleOk, userIdsOk } from "./shareRules";
 
+async function holdFor(el: Element, ms: number) {
+  fireEvent.pointerDown(el, { button: 0, pointerId: 1 });
+  await new Promise((r) => setTimeout(r, ms));
+  fireEvent.pointerUp(el, { button: 0, pointerId: 1 });
+}
+
+
 afterEach(() => {
   cleanup();
   pendingCount.set(null);
@@ -248,7 +255,7 @@ test("v2.2: deleting a revoked share page asks for confirmation, calls DELETE an
   assert.ok(within(d).getByText("删除后不能恢复。"));
   assert.equal(within(d).queryByRole("button", { name: "确定" }), null);
   const before = t.backend.state.shares.length;
-  fireEvent.click(within(d).getByRole("button", { name: "删除" }));
+  await holdFor(within(d).getByRole("button", { name: "删除" }), 1300);
   await waitFor(() => assert.equal(screen.queryByText("9 月试用期工时"), null));
   assert.equal(t.backend.state.shares.length, before - 1);
   assert.equal(rows().length, 3);
@@ -276,7 +283,7 @@ test("v2.2: the list delete button uses the neutral ghost style, while the confi
   const revoke = within(rows()[0]).getByRole("button", { name: "撤销" });
   assert.equal(revoke.className, "btn danger sm");
   fireEvent.click(within(rows()[0]).getByRole("button", { name: "删除" }));
-  assert.equal(within(dialog()).getByRole("button", { name: "删除" }).className, "btn danger");
+  assert.equal(within(dialog()).getByRole("button", { name: "删除" }).className, "btn danger hold");
 });
 
 test("v2.2: the Hindi delete confirmation cancel button reads वापस जाएँ, not रद्द करें", () => {
@@ -286,4 +293,56 @@ test("v2.2: the Hindi delete confirmation cancel button reads वापस ज�
   assert.equal(deleteCancel("en-GB"), "Cancel");
   assert.equal(deleteCancel("ur"), "منسوخ");
   assert.equal(SHARE_COPY_BY_LOCALE.hi.revoke, "रद्द करें");
+});
+
+test("hold to confirm: a click or a hold shorter than 1.2 seconds does not delete the share page", async () => {
+  const t = renderApp("m4-26a");
+  await screen.findByText("9 月试用期工时");
+  fireEvent.click(within(rows()[3]).getByRole("button", { name: "删除" }));
+  const d = dialog();
+  const confirm = within(d).getByRole("button", { name: "删除" });
+  const before = t.backend.state.shares.length;
+  const hint = document.getElementById(confirm.getAttribute("aria-describedby")!);
+  assert.equal(hint?.textContent, "按住 1.2 秒以确认");
+  fireEvent.click(confirm);
+  await holdFor(confirm, 400);
+  await new Promise((r) => setTimeout(r, 1000));
+  assert.equal(t.backend.state.shares.length, before);
+  assert.ok(screen.getByText("9 月试用期工时"));
+  assert.ok(screen.getByRole("dialog"));
+
+  fireEvent.keyDown(confirm, { key: " " });
+  await new Promise((r) => setTimeout(r, 300));
+  fireEvent.keyUp(confirm, { key: " " });
+  await new Promise((r) => setTimeout(r, 1100));
+  assert.equal(t.backend.state.shares.length, before);
+
+  fireEvent.keyDown(confirm, { key: "Enter" });
+  await new Promise((r) => setTimeout(r, 1300));
+  fireEvent.keyUp(confirm, { key: "Enter" });
+  await waitFor(() => assert.equal(screen.queryByText("9 月试用期工时"), null));
+  assert.equal(t.backend.state.shares.length, before - 1);
+});
+
+test("hold to confirm: revoking a share page still confirms with a single click", async () => {
+  renderApp("m4-26a");
+  await screen.findByText("12 月第 2 周工时");
+  fireEvent.click(within(rows()[0]).getByRole("button", { name: "撤销" }));
+  const confirm = within(dialog()).getByRole("button", { name: "撤销" });
+  assert.equal(confirm.classList.contains("hold"), false);
+});
+
+test("hold to confirm: resets after a failed delete so the user can hold again to retry", async () => {
+  const t = renderApp("m4-26a");
+  await screen.findByText("9 月试用期工时");
+  const target = t.backend.state.shares.find((x) => x.title === "9 月试用期工时")!;
+  t.backend.failNext(`DELETE /api/share-pages/${target.id}`, { status: 500, code: "internal_error" });
+  fireEvent.click(within(rows()[3]).getByRole("button", { name: "删除" }));
+  const confirm = within(dialog()).getByRole("button", { name: "删除" });
+  await holdFor(confirm, 1300);
+  await waitFor(() => assert.equal((confirm as HTMLButtonElement).disabled, false));
+  assert.ok(screen.getByRole("dialog"));
+  await waitFor(() => assert.equal(confirm.getAttribute("style"), "--hold: 0.0000"));
+  await holdFor(confirm, 1300);
+  await waitFor(() => assert.equal(screen.queryByText("9 月试用期工时"), null));
 });
