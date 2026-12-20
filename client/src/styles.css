@@ -928,3 +928,39 @@ code.iana,
     white-space: nowrap;
   }
 }
+
+/* Screens narrower than 340px: the Cloudflare Turnstile widget in its flexible size is at least 300px wide.
+   With 20px of padding on each side that needs 340px, so at 320px it pushed the form column to 340px and
+   the right side of the form was cut off. Keep the grid columns within the screen and scale the widget
+   down to the width left between the two 20px side paddings. */
+@media (max-width: 339px) {
+  .login,
+  .login .form-col,
+  .login .form-wrap,
+  .shell.narrow,
+  .form {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .login .form-col,
+  .shell.narrow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ts-host,
+  .ts-slot {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+  }
+  .ts-host > div {
+    width: 300px;
+    transform: scale(calc((100vw - 40px) / 300px));
+    transform-origin: left top;
+  }
+  [dir="rtl"] .ts-host > div {
+    transform-origin: right top;
+  }
+  .ts-host {
+    min-height: calc(65px * (100vw - 40px) / 300px);
+  }
+}
