@@ -1,8 +1,11 @@
 /**
  * v1.11 + v1.14 + v2.1 interface language (zh-CN, zh-HK, en-GB, hi, ur + RTL).
- * Signal-backed reactive locale store (zero runtime @shared/contract dependency so /s/ stays lean).
+ * Language switching, direction, dictionary lookup and document title updates come from the
+ * generic i18n module in signal-dom (createI18n). This file only adds the app's languages and copy.
+ * Zero runtime @shared/contract dependency so /s/ stays lean.
  */
 import { effect, signal, type ReadonlySignal } from "signal-dom";
+import { createI18n } from "signal-dom/i18n";
 // Type-only import: the /s/ share bundle must not pull runtime values from the contract module (client/build.test.ts).
 import type { ContractLocale, UserLocale } from "@shared/contract";
 
@@ -141,13 +144,29 @@ export function writeLocalLocale(locale: UserLocale): void {
   }
 }
 
-// ---------- Reactive active locale store (signal-dom) ----------
+// ---------- Reactive locale store, backed by signal-dom/i18n ----------
 
-const activeLocaleSig = signal<ResolvedLocale>(FALLBACK_LOCALE);
+const i18n = createI18n<ResolvedLocale>({
+  locales: RESOLVED_LOCALES,
+  fallbackLocale: FALLBACK_LOCALE,
+  // Copy is read through createLocaleProxy below; the module only needs the locale list here.
+  messages: { "zh-CN": {}, "zh-HK": {}, "en-GB": {}, hi: {}, ur: {} },
+  // Signed-out pages persist their choice through readLocalLocale/writeLocalLocale, as before.
+  direction: localeDir,
+  matchLanguage: mapLanguageTag,
+  initialLocale: FALLBACK_LOCALE,
+  followBrowserLanguage: false,
+  title: ({ locale }) => documentTitleFor(locale, typeof location !== "undefined" ? location.pathname : "/"),
+});
+
 const localeListeners = new Set<() => void>();
+effect(() => {
+  i18n.locale();
+  for (const cb of localeListeners) cb();
+});
 
 export function getActiveLocale(): ResolvedLocale {
-  return activeLocaleSig.peek();
+  return i18n.locale.peek();
 }
 
 export function subscribeLocale(listener: () => void): () => void {
@@ -158,15 +177,8 @@ export function subscribeLocale(listener: () => void): () => void {
 }
 
 export function applyDocumentLang(locale: ResolvedLocale): void {
-  if (typeof document !== "undefined") {
-    document.documentElement.lang = locale;
-    document.documentElement.dir = localeDir(locale);
-    document.title = documentTitleFor(locale, typeof location !== "undefined" ? location.pathname : "/");
-  }
-  if (activeLocaleSig.peek() !== locale) {
-    activeLocaleSig.set(locale);
-    for (const cb of localeListeners) cb();
-  }
+  if (i18n.locale.peek() !== locale) i18n.setLocale(locale);
+  else i18n.applyDocument();
 }
 
 export function setActiveLocale(locale: ResolvedLocale): void {
@@ -175,7 +187,7 @@ export function setActiveLocale(locale: ResolvedLocale): void {
 
 /** Reactive read of the active locale. Inside a signal-dom effect or getter, tracks language changes automatically. */
 export function useLocale(): ResolvedLocale {
-  return activeLocaleSig();
+  return i18n.locale();
 }
 
 /**
@@ -183,17 +195,7 @@ export function useLocale(): ResolvedLocale {
  * and subscribes any active signal-dom computation/effect to locale changes.
  */
 export function createLocaleProxy<T extends Record<string, unknown>>(byLocale: Record<ResolvedLocale, T>): T {
-  return new Proxy(byLocale["zh-CN"], {
-    get(_target, prop, receiver) {
-      return Reflect.get(byLocale[activeLocaleSig()], prop, receiver);
-    },
-    ownKeys() {
-      return Reflect.ownKeys(byLocale["zh-CN"]);
-    },
-    getOwnPropertyDescriptor(_target, prop) {
-      return Reflect.getOwnPropertyDescriptor(byLocale[activeLocaleSig()], prop);
-    },
-  });
+  return i18n.dictionary(byLocale);
 }
 
 /** Signed-out pages: the locally stored choice as a reactive signal, applied immediately to <html lang dir>. */
