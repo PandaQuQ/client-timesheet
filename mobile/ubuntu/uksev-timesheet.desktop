@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=工时账本
-Comment=UKSEV Timesheet
+Name=MKPM 账本
+Comment=MKPM 账本
 Exec=webapp-container --store-session-cookies --enable-media-hub-audio --webappUrlPatterns=https://log.uksev.co.uk/* https://log.uksev.co.uk
 Icon=icon.png
 Terminal=false
