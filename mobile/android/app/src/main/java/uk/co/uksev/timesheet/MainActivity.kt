@@ -14,6 +14,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -64,12 +65,25 @@ class MainActivity : ComponentActivity() {
         webView = WebView(this)
         // Match the page background so the system-bar padding does not show as white strips.
         webView.setBackgroundColor(Color.parseColor("#0A0C0E"))
-        setContentView(webView)
 
-        // targetSdk 35 draws edge-to-edge, so the WebView extends under the status bar and
+        // WebView ignores padding set on itself, so padding the WebView directly left the
+        // page under the status bar. Put it in a container and pad the container instead,
+        // which moves and shrinks the WebView to the area inside the system bars.
+        val container = FrameLayout(this)
+        container.setBackgroundColor(Color.parseColor("#0A0C0E"))
+        container.addView(
+            webView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        setContentView(container)
+
+        // targetSdk 35 draws edge-to-edge, so the content extends under the status bar and
         // navigation bar. Android WebView reports env(safe-area-inset-*) as 0 to the page,
         // so keep the WebView inside the system bars and display cutout here instead.
-        ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(container) { view, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or
                     WindowInsetsCompat.Type.displayCutout() or
@@ -78,7 +92,7 @@ class MainActivity : ComponentActivity() {
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             WindowInsetsCompat.CONSUMED
         }
-        ViewCompat.requestApplyInsets(webView)
+        ViewCompat.requestApplyInsets(container)
 
         val cookies = CookieManager.getInstance()
         cookies.setAcceptCookie(true)

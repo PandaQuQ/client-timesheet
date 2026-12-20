@@ -16,7 +16,7 @@ android {
         applicationId = "uk.co.uksev.timesheet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20002
+        versionCode = 20003
         versionName = "2.0.0"
 
         buildConfigField("String", "APP_ORIGIN", "\"$appOrigin\"")
