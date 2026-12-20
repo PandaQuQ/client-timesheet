@@ -3,16 +3,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { documentTitleFor, pageTitleKind, PAGE_TITLE_PREFIXES, BRAND_TITLES, RESOLVED_LOCALES } from "./locale";
 
-test("page titles: the page name follows the language and the product name stays MKPM 账本", () => {
-  assert.equal(documentTitleFor("en-GB", "/login/"), "Sign in MKPM 账本");
+test("page titles: the page name and the product name both follow the language", () => {
+  assert.equal(documentTitleFor("en-GB", "/login/"), "Sign in MKPM Timesheet");
   assert.equal(documentTitleFor("zh-CN", "/login"), "登录 MKPM 账本");
-  assert.equal(documentTitleFor("zh-HK", "/login/index.html"), "登入 MKPM 账本");
-  assert.equal(documentTitleFor("hi", "/login/"), "लॉग इन MKPM 账本");
-  assert.equal(documentTitleFor("ur", "/login/"), "لاگ ان MKPM 账本");
-  assert.equal(documentTitleFor("en-GB", "/register/"), "Set up your account MKPM 账本");
-  assert.equal(documentTitleFor("en-GB", "/redeem/"), "Enter code MKPM 账本");
-  assert.equal(documentTitleFor("en-GB", "/s/abc123"), "Share pages MKPM 账本");
-  assert.equal(documentTitleFor("en-GB", "/"), "MKPM 账本");
+  assert.equal(documentTitleFor("zh-HK", "/login/index.html"), "登入 MKPM 帳本");
+  assert.equal(documentTitleFor("hi", "/login/"), "लॉग इन MKPM कार्य समय बही");
+  assert.equal(documentTitleFor("ur", "/login/"), "لاگ ان MKPM ٹائم شیٹ");
+  assert.equal(documentTitleFor("en-GB", "/register/"), "Set up your account MKPM Timesheet");
+  assert.equal(documentTitleFor("en-GB", "/redeem/"), "Enter code MKPM Timesheet");
+  assert.equal(documentTitleFor("en-GB", "/s/abc123"), "Share pages MKPM Timesheet");
+  assert.equal(documentTitleFor("en-GB", "/"), "MKPM Timesheet");
   assert.equal(pageTitleKind("/records"), null);
 });
 
@@ -21,7 +21,13 @@ test("page titles: every language has a page name, and no title uses the middle 
     for (const locale of RESOLVED_LOCALES) {
       assert.ok(byLocale[locale], `${kind} ${locale}`);
       assert.ok(!byLocale[locale].includes("·"), `${kind} ${locale}`);
-      assert.equal(BRAND_TITLES[locale], "MKPM 账本");
+      assert.equal(BRAND_TITLES[locale], {
+        "zh-CN": "MKPM 账本",
+        "zh-HK": "MKPM 帳本",
+        "en-GB": "MKPM Timesheet",
+        hi: "MKPM कार्य समय बही",
+        ur: "MKPM ٹائم شیٹ",
+      }[locale]);
     }
   }
 });

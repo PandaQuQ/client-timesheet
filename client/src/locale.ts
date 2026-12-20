@@ -37,10 +37,10 @@ export const AUTO_LABELS: Record<ResolvedLocale, string> = {
 /** Localized product title for document.title (GLOSSARY #1). */
 export const BRAND_TITLES: Record<ResolvedLocale, string> = {
   "zh-CN": "MKPM 账本",
-  "zh-HK": "MKPM 账本",
-  "en-GB": "MKPM 账本",
-  hi: "MKPM 账本",
-  ur: "MKPM 账本",
+  "zh-HK": "MKPM 帳本",
+  "en-GB": "MKPM Timesheet",
+  hi: "MKPM कार्य समय बही",
+  ur: "MKPM ٹائم شیٹ",
 };
 
 /**
@@ -64,7 +64,7 @@ export function pageTitleKind(pathname: string): keyof typeof PAGE_TITLE_PREFIXE
   return null;
 }
 
-/** Browser tab title: "<page name> MKPM 账本" on pages that have a page name, otherwise "MKPM 账本". */
+/** Browser tab title: the page name followed by the product name in the same language. */
 export function documentTitleFor(locale: ResolvedLocale, pathname: string): string {
   const kind = pageTitleKind(pathname);
   const brand = BRAND_TITLES[locale];

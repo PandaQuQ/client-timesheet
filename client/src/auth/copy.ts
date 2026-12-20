@@ -155,7 +155,7 @@ const ZH_HK: AuthCopy = {
   passkeyAddFailed: "未能新增通行密鑰，請再試一次。",
   copied: "已複製",
   copyFailed: "複製失敗，請手動選取複製。",
-  brand: "MKPM 账本",
+  brand: "MKPM 帳本",
   brandSub: "團隊版",
   posterTop: "工時",
   posterBottom: "帳本",
@@ -246,7 +246,7 @@ const ZH_HK: AuthCopy = {
   shownOnceDesc: "請存入密碼管理器或列印保存。關閉後無法再看，只能重新產生。",
   copyAllBtn: "複製全部",
   downloadTxtBtn: "下載 .txt",
-  downloadHeader: "MKPM 账本 恢復碼（每個只能使用一次）",
+  downloadHeader: "MKPM 帳本 恢復碼（每個只能使用一次）",
   savedBtn: "我已儲存",
 };
 
@@ -275,7 +275,7 @@ const EN_GB: AuthCopy = {
   passkeyAddFailed: "Could not add passkey. Please try again.",
   copied: "Copied",
   copyFailed: "Could not copy automatically. Please select and copy manually.",
-  brand: "MKPM 账本",
+  brand: "MKPM Timesheet",
   brandSub: "Team",
   posterTop: "Time",
   posterBottom: "sheet",
@@ -366,7 +366,7 @@ const EN_GB: AuthCopy = {
   shownOnceDesc: "Save them in a password manager or print them out. Once closed, they cannot be viewed again.",
   copyAllBtn: "Copy all",
   downloadTxtBtn: "Download .txt",
-  downloadHeader: "MKPM 账本 recovery codes (single-use)",
+  downloadHeader: "MKPM Timesheet recovery codes (single-use)",
   savedBtn: "I have saved them",
 };
 
@@ -395,7 +395,7 @@ const HI: AuthCopy = {
   passkeyAddFailed: "पासकी जोड़ी नहीं जा सकी, कृपया फिर कोशिश करें।",
   copied: "कॉपी हो गया",
   copyFailed: "कॉपी नहीं हो सका, कृपया मैन्युअल रूप से चुनकर कॉपी करें।",
-  brand: "MKPM 账本",
+  brand: "MKPM कार्य समय बही",
   brandSub: "टीम",
   posterTop: "कार्य",
   posterBottom: "बही",
@@ -486,7 +486,7 @@ const HI: AuthCopy = {
   shownOnceDesc: "इन्हें पासवर्ड मैनेजर में सहेजें या प्रिंट कर लें। बंद करने के बाद फिर नहीं दिखेंगे।",
   copyAllBtn: "सभी कॉपी करें",
   downloadTxtBtn: ".txt डाउनलोड करें",
-  downloadHeader: "MKPM 账本 रिकवरी कोड (केवल एक बार उपयोग)",
+  downloadHeader: "MKPM कार्य समय बही रिकवरी कोड (केवल एक बार उपयोग)",
   savedBtn: "मैंने सहेज लिए हैं",
 };
 
@@ -515,7 +515,7 @@ const UR: AuthCopy = {
   passkeyAddFailed: "پاس کی شامل نہ ہو سکی۔ دوبارہ کوشش کریں۔",
   copied: "کاپی ہو گیا",
   copyFailed: "خودکار کاپی نہ ہو سکی۔ براہِ کرم دستی طور پر منتخب کر کے کاپی کریں۔",
-  brand: "MKPM 账本",
+  brand: "MKPM ٹائم شیٹ",
   brandSub: "ٹیم",
   posterTop: "ٹائم",
   posterBottom: "شیٹ",
@@ -568,7 +568,7 @@ const UR: AuthCopy = {
   reenterCodeLink: "دوسرا کوڈ درج کریں",
   emailLoginHint: "لاگ ان کے لیے استعمال ہوگا۔",
   displayNameLabel: "ظاہری نام",
-  displayNameHint: "MKPM 账本 اندراجات اور شیئر صفحات پر نظر آتا ہے۔",
+  displayNameHint: "MKPM ٹائم شیٹ اندراجات اور شیئر صفحات پر نظر آتا ہے۔",
   passwordAgainLabel: "پاس ورڈ دوبارہ لکھیں",
   tzLabel: "ٹائم زون",
   tzHint: "صرف آپ کے نظارے پر اثر ڈالتا ہے؛ تمام درج اوقات کھاتے کے ٹائم زون میں ہوتے ہیں۔",
@@ -606,7 +606,7 @@ const UR: AuthCopy = {
   shownOnceDesc: "انہیں پاس ورڈ مینیجر میں محفوظ کریں یا پرنٹ کریں۔ بند کرنے کے بعد دوبارہ نہیں دیکھے جا سکتے۔",
   copyAllBtn: "سب کاپی کریں",
   downloadTxtBtn: ".txt ڈاؤن لوڈ کریں",
-  downloadHeader: "MKPM 账本 بحالی کوڈ (ایک بار استعمال)",
+  downloadHeader: "MKPM ٹائم شیٹ بحالی کوڈ (ایک بار استعمال)",
   savedBtn: "میں نے محفوظ کر لیے",
 };
 

@@ -83,11 +83,7 @@ test("v1.14 dictionaries: zh-HK is Traditional, hi is Devanagari, en-GB is Latin
   const cjk = /[\u4e00-\u9fff]/;
   const hi = flatten(APP_COPY_BY_LOCALE.hi);
   assert.ok(Object.values(hi).filter((v) => deva.test(String(v))).length > Object.keys(hi).length * 0.8);
-  // The product name "MKPM 账本" is the same in every language, so it is exempt from the Latin-only check.
-  for (const v of Object.values(flatten(APP_COPY_BY_LOCALE["en-GB"]))) {
-    const text = String(v).replaceAll("MKPM 账本", "");
-    assert.ok(!cjk.test(text) && !deva.test(text), String(v));
-  }
+  for (const v of Object.values(flatten(APP_COPY_BY_LOCALE["en-GB"]))) assert.ok(!cjk.test(String(v)) && !deva.test(String(v)), String(v));
   assert.equal(APP_COPY_BY_LOCALE["zh-HK"].navRecords, "紀錄");
   assert.equal(APP_COPY_BY_LOCALE["en-GB"].clockIn, "Clock in");
   assert.equal(APP_COPY_BY_LOCALE.hi.clockIn, "शिफ़्ट शुरू करें");
