@@ -333,30 +333,16 @@ test("hold to confirm: revoking a share page still confirms with a single click"
 });
 
 test("hold to confirm: resets after a failed delete so the user can hold again to retry", async () => {
-  renderApp("m4-26a");
+  const t = renderApp("m4-26a");
   await screen.findByText("9 月试用期工时");
-  let attempts = 0;
-  const origFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (init?.method === "DELETE" && url.includes("/api/share-pages/")) {
-      attempts++;
-      if (attempts === 1) {
-        return new Response(JSON.stringify({ code: "INTERNAL", message: "boom" }), {
-          status: 500,
-          headers: { "content-type": "application/json" },
-        });
-      }
-    }
-    return origFetch(input, init);
-  }) as typeof fetch;
+  const target = t.backend.state.shares.find((x) => x.title === "9 月试用期工时")!;
+  t.backend.failNext(`DELETE /api/share-pages/${target.id}`, { status: 500, code: "internal_error" });
   fireEvent.click(within(rows()[3]).getByRole("button", { name: "删除" }));
   const confirm = within(dialog()).getByRole("button", { name: "删除" });
   await holdFor(confirm, 1300);
-  await waitFor(() => assert.equal(attempts, 1));
   await waitFor(() => assert.equal((confirm as HTMLButtonElement).disabled, false));
-  assert.equal(confirm.getAttribute("style"), "--hold: 0.0000");
+  assert.ok(screen.getByRole("dialog"));
+  await waitFor(() => assert.equal(confirm.getAttribute("style"), "--hold: 0.0000"));
   await holdFor(confirm, 1300);
   await waitFor(() => assert.equal(screen.queryByText("9 月试用期工时"), null));
-  assert.equal(attempts, 2);
 });
