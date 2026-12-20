@@ -764,6 +764,11 @@ export function createMockBackend(opts: MockBackendOptions) {
       audit("share.updated" satisfies AuditAction, "share_page", p.id, null, { title: p.title, expiresAt: p.expiresAt, showPhotos: p.showPhotos });
       return [200, shareItem(p)];
     }
+    if (method === "DELETE" && (m = /^\/api\/share-pages\/([^/]+)$/.exec(path))) {
+      const p = find(m[1]);
+      state.shares = state.shares.filter((x) => x.id !== p.id);
+      return [204, null];
+    }
     if (method === "POST" && (m = /^\/api\/share-pages\/([^/]+)\/revoke$/.exec(path))) {
       const p = find(m[1]);
       if (!p.revokedAt) {

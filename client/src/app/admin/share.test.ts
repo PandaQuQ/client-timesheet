@@ -26,17 +26,17 @@ test("20a: the members page ends with a 「展示页」 entry and the bottom nav
   assert.deepEqual([...document.querySelectorAll(".entries .t")].map((e) => e.textContent), ["注册码", "账本设置", "项目管理", "职位管理", "展示页"]);
 });
 
-test("26a: list rows show status, members, range, expiry and opens; revoked has no actions, expired only 编辑", async () => {
+test("26a: list rows show status, members, range, expiry and opens; every row including revoked has 删除, expired has 编辑 and 删除", async () => {
   renderApp("m4-26a");
   await screen.findByText("12 月第 2 周工时");
   const r = rows();
   assert.equal(r.length, 4);
-  assert.match(r[0].textContent!, /12 月第 2 周工时有效成员 B、成员 C、成员 D12-07 至 12-1301-12 11:40 前有效（伦敦时间）最近打开 12-13 09:12复制链接打开预览编辑撤销/);
-  assert.match(r[1].textContent!, /11 月工时有效.*永不过期最近打开 12-02 16:20复制链接打开预览编辑撤销/);
-  assert.match(r[2].textContent!, /10 月工时已过期.*11-30 11:40 已过期（伦敦时间）还没人打开过编辑$/);
-  assert.match(r[3].textContent!, /9 月试用期工时已撤销.*成员 A 在 10-05 15:08 撤销（伦敦时间）最近打开 10-04 11:15$/);
+  assert.match(r[0].textContent!, /12 月第 2 周工时有效成员 B、成员 C、成员 D12-07 至 12-1301-12 11:40 前有效（伦敦时间）最近打开 12-13 09:12复制链接打开预览编辑撤销删除/);
+  assert.match(r[1].textContent!, /11 月工时有效.*永不过期最近打开 12-02 16:20复制链接打开预览编辑撤销删除/);
+  assert.match(r[2].textContent!, /10 月工时已过期.*11-30 11:40 已过期（伦敦时间）还没人打开过编辑删除$/);
+  assert.match(r[3].textContent!, /9 月试用期工时已撤销.*成员 A 在 10-05 15:08 撤销（伦敦时间）最近打开 10-04 11:15删除$/);
   assert.ok(r[3].classList.contains("faded"));
-  assert.ok(!r[3].querySelector("button"));
+  assert.deepEqual([...r[3].querySelectorAll("button")].map((b) => b.textContent), ["删除"]);
   assert.equal(document.body.textContent!.includes("·"), false);
   assert.doesNotMatch(document.body.textContent!, /tokentok|log\.uksev|已打开 \d+ 次/);
 });
@@ -162,7 +162,7 @@ test("expiry choices: 永不过期 sends null, 7 days sends a whole-minute insta
   assert.equal(t.backend.state.shares[0].expiresAt, "2026-12-20T11:00:00Z");
 });
 
-test("28a: revoke asks first, then the row turns revoked with no actions and a calm notice; repeat revoke is 204", async () => {
+test("28a: revoke asks first, then the row turns revoked with only 删除 and a calm notice; repeat revoke is 204", async () => {
   const t = renderApp("m4-26a");
   await screen.findByText("12 月第 2 周工时");
   fireEvent.click(within(rows()[0]).getByRole("button", { name: "撤销" }));
@@ -177,7 +177,7 @@ test("28a: revoke asks first, then the row turns revoked with no actions and a c
   fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "撤销" }));
   await screen.findByText("已撤销。这个链接现在打不开了。");
   await waitFor(() => assert.ok(rows()[0].classList.contains("faded")));
-  assert.ok(!rows()[0].querySelector("button"));
+  assert.deepEqual([...rows()[0].querySelectorAll("button")].map((b) => b.textContent), ["删除"]);
   const first = t.backend.state.shares[0].revokedAt;
   const res = await t.backend.fetch("/api/share-pages/" + t.backend.state.shares[0].id + "/revoke", { method: "POST" });
   assert.equal(res.status, 204);
@@ -234,4 +234,33 @@ test("form rules mirror contract v1.9", () => {
   assert.ok(expiresAtOk(null, now) && expiresAtOk("2026-12-13T11:01:00Z", now));
   assert.ok(!expiresAtOk("2026-12-13T11:00:00Z", now) && !expiresAtOk("2026-12-13T11:01:30Z", now) && !expiresAtOk("nope", now));
   assert.equal(expiryAfterDays(now, 30), "2027-01-12T11:00:00Z");
+});
+
+test("v2.2: deleting a revoked share page asks for confirmation, calls DELETE and removes it from the list", async () => {
+  const t = renderApp("m4-26a");
+  await screen.findByText("9 月试用期工时");
+  const revoked = rows()[3];
+  fireEvent.click(within(revoked).getByRole("button", { name: "删除" }));
+  const d = dialog();
+  assert.ok(within(d).getByText("删除 9 月试用期工时？"));
+  assert.ok(within(d).getByText("删除后这条展示页会从列表中移除，原来的链接马上打不开。"));
+  assert.ok(within(d).getByText("删除后不能恢复。"));
+  assert.equal(within(d).queryByRole("button", { name: "确定" }), null);
+  const before = t.backend.state.shares.length;
+  fireEvent.click(within(d).getByRole("button", { name: "删除" }));
+  await waitFor(() => assert.equal(screen.queryByText("9 月试用期工时"), null));
+  assert.equal(t.backend.state.shares.length, before - 1);
+  assert.equal(rows().length, 3);
+  assert.equal(screen.queryByRole("dialog"), null);
+});
+
+test("v2.2: cancelling the delete confirmation keeps the share page", async () => {
+  const t = renderApp("m4-26a");
+  await screen.findByText("12 月第 2 周工时");
+  const before = t.backend.state.shares.length;
+  fireEvent.click(within(rows()[0]).getByRole("button", { name: "删除" }));
+  fireEvent.click(within(dialog()).getByRole("button", { name: "取消" }));
+  await waitFor(() => assert.equal(screen.queryByRole("dialog"), null));
+  assert.equal(t.backend.state.shares.length, before);
+  assert.ok(screen.getByText("12 月第 2 周工时"));
 });

@@ -8,7 +8,7 @@ import { failedField, pageErrorText } from "../errors";
 import { hm, localDate, mdLabel, stampLabel, toIsoMinute, zonedToUtcMs } from "../time";
 import { tzDisplayName, tzTimeLabel } from "../tz";
 import { Back, FieldMessage, LoadError, Loading, Notice, Sheet, Tag, type Tone } from "../ui";
-import { expiredLine, nowValidLine, openedLine, rangeHint, rangeLine, revokedLine, revokeTitle, SHARE_COPY as C, validUntilLine } from "../../share/copy";
+import { deleteTitle, expiredLine, nowValidLine, openedLine, rangeHint, rangeLine, revokedLine, revokeTitle, SHARE_COPY as C, validUntilLine } from "../../share/copy";
 import { Chips, ConfirmSheet, CopyButton, Lines, PanelSheet, Seg, Svg } from "./m3ui";
 import { dedupeIds, expiresAtOk, expiryAfterDays, SHARE_DEFAULT_EXPIRY_DAYS, titleOk, userIdsOk } from "./shareRules";
 import type { LiveText } from "../errors";
@@ -36,6 +36,7 @@ type SheetState =
   | { kind: "create" }
   | { kind: "edit"; page: SharePageItem }
   | { kind: "revoke"; page: SharePageItem }
+  | { kind: "delete"; page: SharePageItem }
   | null;
 
 function CopyIcon(): Node {
@@ -89,6 +90,7 @@ export function SharePagesPage(): Node {
   const notice = signal<LiveText | null>(null);
   const sheet = signal<SheetState>(null);
   const revokeError = signal<LiveText | null>(null);
+  const deleteError = signal<LiveText | null>(null);
   const busy = signal(false);
 
   let loadSeq = 0;
@@ -146,6 +148,25 @@ export function SharePagesPage(): Node {
       await load();
     } catch (e) {
       revokeError.set(() => pageErrorText(e) ?? "");
+    } finally {
+      busy.set(false);
+    }
+  };
+
+  const remove = async (p: SharePageItem) => {
+    busy.set(true);
+    deleteError.set(null);
+    try {
+      await env.admin.deleteSharePage(p.id);
+      sheet.set(null);
+      await load();
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "not_found") {
+        sheet.set(null);
+        await load();
+        return;
+      }
+      deleteError.set(() => pageErrorText(e) ?? "");
     } finally {
       busy.set(false);
     }
@@ -291,11 +312,13 @@ export function SharePagesPage(): Node {
                             ),
                             isLegacy ? h("p", { class: "legacy-note" }, () => C.legacyLinkNote) : null,
                           ),
-                          // A revoked page cannot be brought back (v1.9: PATCH leaves it revoked), so it has no actions.
-                          p.status !== "revoked"
-                            ? h(
+                          // v2.2: every row, including a revoked one, can be deleted.
+                          h(
                                 "div",
                                 { class: "row-act" },
+                                p.status === "revoked"
+                                  ? null
+                                  : [
                                 hasLink
                                   ? [
                                       ShareCopyButton({ text: p.shareUrl!, variant: "ghost sm" }),
@@ -326,8 +349,20 @@ export function SharePagesPage(): Node {
                                       () => C.revoke,
                                     )
                                   : null,
-                              )
-                            : null,
+                              ],
+                                h(
+                                  "button",
+                                  {
+                                    type: "button",
+                                    class: "btn danger sm",
+                                    onClick: () => {
+                                      deleteError.set(null);
+                                      sheet.set({ kind: "delete", page: p });
+                                    },
+                                  },
+                                  () => C.delete,
+                                ),
+                              ),
                         );
                       },
                     }),
@@ -390,6 +425,26 @@ export function SharePagesPage(): Node {
           onConfirm: () => void revoke(page),
           onClose: () => sheet.set(null),
           children: Lines({ lines: [C.revokeLine1, C.revokeLine2] }),
+        }),
+    }),
+    Show({
+      when: () => {
+        const s = sheet();
+        return s?.kind === "delete" ? s.page : null;
+      },
+      children: (page) =>
+        ConfirmSheet({
+          title: () => deleteTitle(page.title),
+          action: () => C.delete,
+          danger: true,
+          busy,
+          error: () => {
+            const de = deleteError();
+            return de ? Notice({ tone: "bad", children: h("b", null, de) }) : null;
+          },
+          onConfirm: () => void remove(page),
+          onClose: () => sheet.set(null),
+          children: Lines({ lines: () => [C.deleteLine1, C.deleteLine2] }),
         }),
     }),
   );

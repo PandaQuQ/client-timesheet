@@ -99,6 +99,8 @@ export function createAdminApi(api: ApiClient) {
       api.patch<SharePageItem>("/api/share-pages/" + seg(id), body.title === undefined ? body : { ...body, title: body.title.trim() }),
     /** 204; revoking an already revoked page is 204 too (v1.9). */
     revokeSharePage: (id: Id) => api.post<void>("/api/share-pages/" + seg(id) + "/revoke"),
+    /** v2.2: 204; removes an active, expired or revoked share page. Missing or already deleted: 404 not_found. */
+    deleteSharePage: (id: Id) => api.delete<void>("/api/share-pages/" + seg(id)),
     // ---- v1.13 projects ----
     projects: (status?: ProjectStatus) =>
       api.get<AdminProjectsResponse>("/api/admin/projects", { query: status ? { status } : {} }),
