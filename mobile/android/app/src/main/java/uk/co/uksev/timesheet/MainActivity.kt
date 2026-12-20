@@ -3,6 +3,7 @@ package uk.co.uksev.timesheet
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
@@ -61,6 +62,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         webView = WebView(this)
+        // Match the page background so the system-bar padding does not show as white strips.
+        webView.setBackgroundColor(Color.parseColor("#0A0C0E"))
         setContentView(webView)
 
         // targetSdk 35 draws edge-to-edge, so the WebView extends under the status bar and
