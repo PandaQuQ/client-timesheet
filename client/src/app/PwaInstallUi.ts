@@ -256,7 +256,7 @@ export function DesktopAppRow() {
             native
               ? [
                   NativeDownloadLink({ url: downloadUrl! }),
-                  h("button", { type: "button", class: "btn ghost sm", onClick: declineNative }, PWA_COPY.skipNative),
+                  h("button", { type: "button", class: "btn ghost sm", onClick: () => void runWebInstall() }, PWA_COPY.addToDesktop),
                 ]
               : h("button", { type: "button", class: "btn ghost sm", onClick: () => void runWebInstall() }, PWA_COPY.addToDesktop),
           )
