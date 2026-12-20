@@ -390,6 +390,8 @@ fn dispatch_dynamic(
             }
         } else if method == "PATCH" && !rest.contains('/') {
             return shares::patch_share_page(state, req, rest);
+        } else if method == "DELETE" && !rest.contains('/') {
+            return shares::delete_share_page(state, req, rest);
         }
     }
 
