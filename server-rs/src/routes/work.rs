@@ -7,7 +7,30 @@ use crate::error::ApiError;
 use crate::http::{Request, Response};
 use crate::json::{parse_json, JsonValue};
 use crate::routes::positions::assert_charging_fuel_allowed;
-use crate::state::{row_i64, row_str, AppState};
+use crate::state::{row_bool, row_i64, row_str, AppState};
+
+/// Validate optional `isOvertime` field (contract v2.3).
+/// Omitted => Ok(None). Boolean => Ok(Some(b)). Anything else (including null) => 422 validation_failed(isOvertime).
+pub fn parse_optional_is_overtime(raw: Option<&JsonValue>) -> Result<Option<bool>, ApiError> {
+    match raw {
+        None => Ok(None),
+        Some(JsonValue::Bool(b)) => Ok(Some(*b)),
+        Some(_) => Err(ApiError::validation("isOvertime")),
+    }
+}
+
+/// Snapshot of mutable time_entry fields for audit before/after and change_request appliedBefore/appliedAfter.
+pub fn entry_audit_snapshot(row: &Row) -> JsonValue {
+    JsonValue::obj(vec![
+        ("startedAt", JsonValue::from(row_str(row, "started_at"))),
+        ("endedAt", opt_str_or_null(row_str(row, "ended_at"))),
+        ("project", opt_str_or_null(row_str(row, "project"))),
+        ("projectId", opt_str_or_null(row_str(row, "project_id"))),
+        ("note", opt_str_or_null(row_str(row, "note"))),
+        ("status", JsonValue::from(row_str(row, "status"))),
+        ("isOvertime", JsonValue::Bool(row_bool(row, "is_overtime"))),
+    ])
+}
 use crate::time::{now_iso, parse_iso_unix};
 
 pub fn post_manual_time_entry(state: &AppState, req: &Request) -> Result<Response, ApiError> {
@@ -57,6 +80,7 @@ pub fn post_manual_time_entry(state: &AppState, req: &Request) -> Result<Respons
         .get("projectId")
         .and_then(JsonValue::as_str)
         .filter(|s| !s.is_empty());
+    let is_overtime = parse_optional_is_overtime(json.get("isOvertime"))?.unwrap_or(false);
 
     if let Some(pid) = project_id {
         let _proj = store
@@ -109,6 +133,7 @@ pub fn post_manual_time_entry(state: &AppState, req: &Request) -> Result<Respons
         "project_id".into(),
         project_id.map(|s| Value::Text(s.into())).unwrap_or(Value::Null),
     );
+    row.insert("is_overtime".into(), Value::Int(i64::from(is_overtime)));
     row.insert("status".into(), Value::Text("closed".into()));
     row.insert("source".into(), Value::Text("manual".into()));
     row.insert("version".into(), Value::Int(1));
@@ -139,7 +164,10 @@ pub fn post_manual_time_entry(state: &AppState, req: &Request) -> Result<Respons
         "time_entry.manual_created",
         "time_entry",
         &id,
-        JsonValue::obj(vec![("startedAt", JsonValue::from(started_at))]),
+        JsonValue::obj(vec![
+            ("startedAt", JsonValue::from(started_at)),
+            ("after", entry_audit_snapshot(&row)),
+        ]),
     );
 
     let body = JsonValue::obj(vec![("entry", entry_json(&row, &photo_ids))]);
@@ -460,6 +488,10 @@ pub fn post_change_request(state: &AppState, req: &Request) -> Result<Response, 
         .get("targetKind")
         .and_then(JsonValue::as_str)
         .unwrap_or("time_entry");
+    let op = json
+        .get("op")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("update");
     let mut store = state.lock_store();
     if target_kind == "reimbursement" {
         let reimb = store
@@ -485,10 +517,55 @@ pub fn post_change_request(state: &AppState, req: &Request) -> Result<Response, 
         };
         assert_charging_fuel_allowed(&store, row_str(&reimb, "user_id"), eff_cat, eff_receipt.as_deref())?;
     } else {
-        let _entry = store
+        let entry = store
             .get_row("time_entries", &[Value::Text(entry_id.into())])
             .map_err(|_| ApiError::new("internal_error"))?
             .ok_or_else(|| ApiError::new("not_found"))?;
+        let diff_is_ot = parse_optional_is_overtime(diff.get("isOvertime"))?;
+        if op == "update" {
+            let mut changed = false;
+            if let Some(s) = diff.get("startedAt").and_then(JsonValue::as_str) {
+                if s != row_str(&entry, "started_at") {
+                    changed = true;
+                }
+            }
+            if let Some(e) = diff.get("endedAt") {
+                let cur_e = row_str(&entry, "ended_at");
+                let next_e = e.as_str().unwrap_or("");
+                if next_e != cur_e {
+                    changed = true;
+                }
+            }
+            if let Some(pr) = diff.get("project") {
+                let cur_pr = row_str(&entry, "project");
+                let next_pr = pr.as_str().map(str::trim).unwrap_or("");
+                if next_pr != cur_pr {
+                    changed = true;
+                }
+            }
+            if let Some(pid) = diff.get("projectId") {
+                let cur_pid = row_str(&entry, "project_id");
+                let next_pid = pid.as_str().map(str::trim).unwrap_or("");
+                if next_pid != cur_pid {
+                    changed = true;
+                }
+            }
+            if let Some(n) = diff.get("note") {
+                let cur_n = row_str(&entry, "note");
+                let next_n = n.as_str().map(str::trim).unwrap_or("");
+                if next_n != cur_n {
+                    changed = true;
+                }
+            }
+            if let Some(b) = diff_is_ot {
+                if b != row_bool(&entry, "is_overtime") {
+                    changed = true;
+                }
+            }
+            if !changed {
+                return Err(ApiError::validation("body"));
+            }
+        }
     }
 
     let id = new_id();
@@ -496,7 +573,9 @@ pub fn post_change_request(state: &AppState, req: &Request) -> Result<Response, 
     let mut row = Row::new();
     row.insert("id".into(), Value::Text(id.clone()));
     row.insert("target_kind".into(), Value::Text(target_kind.into()));
+    row.insert("target_id".into(), Value::Text(entry_id.into()));
     row.insert("time_entry_id".into(), Value::Text(entry_id.into()));
+    row.insert("op".into(), Value::Text(op.into()));
     row.insert("requester_user_id".into(), Value::Text(uid.into()));
     row.insert("reason".into(), Value::Text(reason.into()));
     row.insert("proposed_diff_json".into(), Value::Text(diff.to_json_string()));
@@ -517,7 +596,15 @@ pub fn post_change_request(state: &AppState, req: &Request) -> Result<Response, 
         "change_request.created",
         "change_request",
         &id,
-        JsonValue::obj(vec![("timeEntryId", JsonValue::from(entry_id))]),
+        JsonValue::obj(vec![
+            ("timeEntryId", JsonValue::from(entry_id)),
+            ("after", JsonValue::obj(vec![
+                ("targetKind", JsonValue::from(target_kind)),
+                ("targetId", JsonValue::from(entry_id)),
+                ("op", JsonValue::from(op)),
+                ("proposedDiff", diff.clone()),
+            ])),
+        ]),
     );
 
     Ok(Response::json(
@@ -596,9 +683,14 @@ pub fn post_approve_change_request(
             .get_row("time_entries", &[Value::Text(entry_id.clone())])
             .map_err(|_| ApiError::new("internal_error"))?
             .ok_or_else(|| ApiError::new("not_found"))?;
+        let before_snap = entry_audit_snapshot(&entry);
 
-        if let Some(note) = diff.get("note").and_then(JsonValue::as_str) {
-            entry.insert("note".into(), Value::Text(note.into()));
+        if let Some(v) = diff.get("note") {
+            match v {
+                JsonValue::Null => { entry.insert("note".into(), Value::Null); }
+                JsonValue::String(s) => { entry.insert("note".into(), Value::Text(s.clone())); }
+                _ => {}
+            }
         }
         if let Some(s) = diff.get("startedAt").and_then(JsonValue::as_str) {
             entry.insert("started_at".into(), Value::Text(s.into()));
@@ -606,8 +698,39 @@ pub fn post_approve_change_request(
         if let Some(e) = diff.get("endedAt").and_then(JsonValue::as_str) {
             entry.insert("ended_at".into(), Value::Text(e.into()));
         }
+        if let Some(v) = diff.get("project") {
+            match v {
+                JsonValue::Null => { entry.insert("project".into(), Value::Null); }
+                JsonValue::String(s) => {
+                    let t = s.trim();
+                    entry.insert("project".into(), if t.is_empty() { Value::Null } else { Value::Text(t.into()) });
+                }
+                _ => {}
+            }
+        }
+        if let Some(v) = diff.get("projectId") {
+            match v {
+                JsonValue::Null => { entry.insert("project_id".into(), Value::Null); }
+                JsonValue::String(s) => {
+                    let t = s.trim();
+                    entry.insert("project_id".into(), if t.is_empty() { Value::Null } else { Value::Text(t.into()) });
+                }
+                _ => {}
+            }
+        }
+        if let Some(b) = parse_optional_is_overtime(diff.get("isOvertime"))? {
+            entry.insert("is_overtime".into(), Value::Int(i64::from(b)));
+        }
+        let cur_ver = row_i64(&entry, "version").unwrap_or(1);
+        entry.insert("version".into(), Value::Int(cur_ver + 1));
         entry.insert("updated_at".into(), Value::Text(now.clone()));
+        let after_snap = entry_audit_snapshot(&entry);
+
         cr.insert("status".into(), Value::Text("approved".into()));
+        cr.insert("reviewer_id".into(), Value::Text(row_str(&authed.user, "id").into()));
+        cr.insert("decided_at".into(), Value::Text(now.clone()));
+        cr.insert("applied_before".into(), Value::Text(before_snap.to_json_string()));
+        cr.insert("applied_after".into(), Value::Text(after_snap.to_json_string()));
         cr.insert("updated_at".into(), Value::Text(now));
         let u = cr.clone();
         let mut tx = store.begin_write();
@@ -619,20 +742,32 @@ pub fn post_approve_change_request(
         state.sync_wal_len();
         u
     };
+    let audit_before = {
+        let raw = row_str(&updated_cr, "applied_before");
+        if raw.is_empty() { JsonValue::Null } else { parse_json(raw).unwrap_or(JsonValue::Null) }
+    };
+    let audit_after = {
+        let raw = row_str(&updated_cr, "applied_after");
+        if raw.is_empty() { JsonValue::Null } else { parse_json(raw).unwrap_or(JsonValue::Null) }
+    };
     state.append_audit(
         &mut store,
         Some(row_str(&authed.user, "id")),
         "change_request.approved",
         "change_request",
         id,
-        JsonValue::obj(vec![("timeEntryId", JsonValue::from(entry_id))]),
+        JsonValue::obj(vec![
+            ("timeEntryId", JsonValue::from(entry_id)),
+            ("before", audit_before),
+            ("after", audit_after),
+        ]),
     );
 
     Ok(Response::json(
         200,
         &JsonValue::obj(vec![
             ("status", JsonValue::from("approved")),
-            ("changeRequest", change_request_json(&updated_cr)),
+            ("changeRequest", change_request_json_full(&updated_cr)),
         ]),
     ))
 }
@@ -645,6 +780,7 @@ fn entry_json(row: &Row, photo_ids: &[String]) -> JsonValue {
         ("startedAt", JsonValue::from(row_str(row, "started_at"))),
         ("endedAt", JsonValue::from(row_str(row, "ended_at"))),
         ("note", JsonValue::from(row_str(row, "note"))),
+        ("isOvertime", JsonValue::Bool(row_bool(row, "is_overtime"))),
         (
             "projectId",
             if pid.is_empty() {
@@ -783,6 +919,9 @@ pub fn patch_time_entry(
     if let Some(note) = json.get("note").and_then(JsonValue::as_str) {
         entry.insert("note".into(), Value::Text(note.into()));
     }
+    if let Some(b) = parse_optional_is_overtime(json.get("isOvertime"))? {
+        entry.insert("is_overtime".into(), Value::Int(i64::from(b)));
+    }
     entry.insert("updated_at".into(), Value::Text(now_iso()));
 
     {
@@ -915,7 +1054,7 @@ pub fn attach_entry_photos(
     let existing = store
         .query_index_eq(
             "time_entry_photos",
-            "entry_photos_entry_idx",
+            "photos_entry_idx",
             &[Value::Text(entry_id.into())],
         )
         .unwrap_or_default();
@@ -1028,7 +1167,7 @@ pub fn entry_json_with_store(store: &ledger_store::LedgerStore, row: &Row) -> Js
     let mut photo_rows = store
         .query_index_eq(
             "time_entry_photos",
-            "entry_photos_entry_idx",
+            "photos_entry_idx",
             &[Value::Text(id.into())],
         )
         .unwrap_or_default();
@@ -1094,6 +1233,7 @@ pub fn entry_json_with_store(store: &ledger_store::LedgerStore, row: &Row) -> Js
         ("durationMinutes", duration_minutes),
         ("project", opt_str_or_null(row_str(row, "project"))),
         ("note", opt_str_or_null(row_str(row, "note"))),
+        ("isOvertime", JsonValue::Bool(row_bool(row, "is_overtime"))),
         ("status", JsonValue::from(status)),
         ("source", JsonValue::from(source)),
         ("version", JsonValue::Int(row_i64(row, "version").unwrap_or(1))),
@@ -1523,6 +1663,7 @@ pub fn post_admin_time_entry(state: &AppState, req: &Request) -> Result<Response
         Some(JsonValue::String(s)) if !s.trim().is_empty() => Some(s.trim().to_string()),
         Some(_) => return Err(ApiError::validation("projectId")),
     };
+    let is_overtime = parse_optional_is_overtime(json.get("isOvertime"))?.unwrap_or(false);
 
     let mut store = state.lock_store();
     if store
@@ -1563,6 +1704,7 @@ pub fn post_admin_time_entry(state: &AppState, req: &Request) -> Result<Response
         "note".into(),
         note.map(|s| Value::Text(s.into())).unwrap_or(Value::Null),
     );
+    row.insert("is_overtime".into(), Value::Int(i64::from(is_overtime)));
     row.insert("status".into(), Value::Text("closed".into()));
     row.insert("source".into(), Value::Text("admin".into()));
     row.insert("version".into(), Value::Int(1));
@@ -1584,7 +1726,10 @@ pub fn post_admin_time_entry(state: &AppState, req: &Request) -> Result<Response
         "time_entry.admin_created",
         "time_entry",
         &id,
-        JsonValue::obj(vec![("reason", JsonValue::from(reason))]),
+        JsonValue::obj(vec![
+            ("reason", JsonValue::from(reason)),
+            ("after", entry_audit_snapshot(&row)),
+        ]),
     );
 
     Ok(Response::json(201, &entry_json_with_store(&store, &row)))
@@ -1615,11 +1760,13 @@ pub fn patch_admin_time_entry(
         ),
     };
 
+    let next_is_overtime = parse_optional_is_overtime(obj.get("isOvertime"))?;
     let has_any = obj.contains_key("startedAt")
         || obj.contains_key("endedAt")
         || obj.contains_key("project")
         || obj.contains_key("projectId")
-        || obj.contains_key("note");
+        || obj.contains_key("note")
+        || obj.contains_key("isOvertime");
     if !has_any {
         return Err(ApiError::validation("body"));
     }
@@ -1737,8 +1884,22 @@ pub fn patch_admin_time_entry(
             _ => return Err(ApiError::validation("note")),
         }
     }
+    if let Some(b) = next_is_overtime {
+        next.insert("is_overtime".into(), Value::Int(i64::from(b)));
+    }
+    let unchanged = row_str(&next, "started_at") == row_str(&row, "started_at")
+        && row_str(&next, "ended_at") == row_str(&row, "ended_at")
+        && row_str(&next, "project") == row_str(&row, "project")
+        && row_str(&next, "project_id") == row_str(&row, "project_id")
+        && row_str(&next, "note") == row_str(&row, "note")
+        && row_bool(&next, "is_overtime") == row_bool(&row, "is_overtime");
+    if unchanged {
+        return Err(ApiError::validation("body"));
+    }
+    let before_snap = entry_audit_snapshot(&row);
     next.insert("version".into(), Value::Int(cur_ver + 1));
     next.insert("updated_at".into(), Value::Text(now_iso()));
+    let after_snap = entry_audit_snapshot(&next);
 
     {
         let mut tx = store.begin_write();
@@ -1754,7 +1915,11 @@ pub fn patch_admin_time_entry(
         "time_entry.admin_edited",
         "time_entry",
         entry_id,
-        JsonValue::obj(vec![("reason", JsonValue::from(reason))]),
+        JsonValue::obj(vec![
+            ("reason", JsonValue::from(reason)),
+            ("before", before_snap),
+            ("after", after_snap),
+        ]),
     );
 
     Ok(Response::json(200, &entry_json_with_store(&store, &next)))

@@ -10,8 +10,12 @@ use crate::crypto::{base64url_encode, hmac_sha256, new_id, random_bytes, sha256_
 use crate::error::ApiError;
 use crate::http::{Request, Response};
 use crate::json::{parse_json, JsonValue};
-use crate::state::{row_i64, row_str, AppState};
-use crate::time::{floor_minute, format_iso, now_iso, now_unix_secs, parse_iso_unix};
+use crate::state::{row_bool, row_i64, row_str, AppState};
+use crate::routes::common::ledger_timezone;
+use crate::time::{
+    add_days, date_to_days, days_to_date, floor_minute, format_iso, format_iso_minute,
+    local_midnight_utc, now_iso, now_iso_minute, now_unix_secs, parse_iso_unix, slice_by_local_day,
+};
 
 const SHARE_TOKEN_HKDF_INFO: &[u8] = b"share-token-enc-v1";
 const SHARE_DEFAULT_EXPIRY_SECS: i64 = 30 * 24 * 3600;
@@ -153,9 +157,24 @@ pub fn post_share_page(state: &AppState, req: &Request) -> Result<Response, ApiE
     ))
 }
 
+fn parse_id_list(raw: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    if let Ok(JsonValue::Array(arr)) = parse_json(raw) {
+        for v in arr {
+            if let Some(s) = v.as_str() {
+                if !s.is_empty() && seen.insert(s.to_string()) {
+                    out.push(s.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn get_public_share(state: &AppState, token: &str) -> Response {
     let token_hash = sha256_hex(token.as_bytes());
-    let store = state.lock_store();
+    let mut store = state.lock_store();
     let Ok(pages) = store.query_index_eq(
         "share_pages",
         "share_token_uniq",
@@ -163,7 +182,7 @@ pub fn get_public_share(state: &AppState, token: &str) -> Response {
     ) else {
         return uniform_share_not_found();
     };
-    let Some(page) = pages.into_iter().next() else {
+    let Some(mut page) = pages.into_iter().next() else {
         return uniform_share_not_found();
     };
     let now = now_iso();
@@ -174,11 +193,25 @@ pub fn get_public_share(state: &AppState, token: &str) -> Response {
         return uniform_share_not_found();
     }
 
+    // Best-effort access counter bump.
+    let next_count = row_i64(&page, "access_count").unwrap_or(0) + 1;
+    page.insert("access_count".into(), Value::Int(next_count));
+    page.insert("last_accessed_at".into(), Value::Text(now.clone()));
+    {
+        let mut tx = store.begin_write();
+        if tx.put_row("share_pages", page.clone()).is_ok() && tx.commit().is_ok() {
+            state.sync_wal_len();
+        }
+    }
+
+    let tz = ledger_timezone(&store);
     let show_photos = row_i64(&page, "show_photos").unwrap_or(0) != 0;
-    let from_date = row_str(&page, "from_date");
-    let to_date = row_str(&page, "to_date");
-    let allowed_users = parse_id_set(row_str(&page, "user_ids_json"));
-    let allowed_projects = parse_id_set(row_str(&page, "project_ids_json"));
+    let from_date = row_str(&page, "from_date").to_string();
+    let to_date = row_str(&page, "to_date").to_string();
+    let user_id_order = parse_id_list(row_str(&page, "user_ids_json"));
+    let allowed_users: BTreeSet<String> = user_id_order.iter().cloned().collect();
+    let project_id_order = parse_id_list(row_str(&page, "project_ids_json"));
+    let allowed_projects: BTreeSet<String> = project_id_order.iter().cloned().collect();
 
     let projects_by_id: BTreeMap<String, String> = store
         .scan_rows("projects")
@@ -199,18 +232,43 @@ pub fn get_public_share(state: &AppState, token: &str) -> Response {
         })
         .collect();
 
-    let mut photos_by_entry: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut files_mime: BTreeMap<String, String> = BTreeMap::new();
+    let mut photos_by_entry: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
     if show_photos {
-        for p in store.scan_rows("time_entry_photos").unwrap_or_default() {
-            photos_by_entry
-                .entry(row_str(&p, "time_entry_id").to_string())
-                .or_default()
-                .push(row_str(&p, "file_id").to_string());
+        for f in store.scan_rows("files").unwrap_or_default() {
+            let fid = row_str(&f, "id").to_string();
+            let mt = row_str(&f, "mime_type");
+            let mime = if !mt.is_empty() {
+                mt.to_string()
+            } else {
+                let m = row_str(&f, "mime");
+                if m.is_empty() { "image/jpeg".to_string() } else { m.to_string() }
+            };
+            files_mime.insert(fid, mime);
+        }
+        let mut p_rows = store.scan_rows("time_entry_photos").unwrap_or_default();
+        p_rows.sort_by_key(|r| row_i64(r, "sort_order").unwrap_or(0));
+        for p in p_rows {
+            let eid = row_str(&p, "time_entry_id").to_string();
+            let fid = row_str(&p, "file_id").to_string();
+            let mime = files_mime
+                .get(&fid)
+                .cloned()
+                .unwrap_or_else(|| "image/jpeg".to_string());
+            photos_by_entry.entry(eid).or_default().push((fid, mime));
         }
     }
 
-    // Group visible entries by user -> date -> slices (ZERO internal IDs or emails leaked).
-    let mut grouped: BTreeMap<String, BTreeMap<String, Vec<JsonValue>>> = BTreeMap::new();
+    // Map each allowed real user_id -> opaque page-local key "u1", "u2", ...
+    let mut uid_to_key: BTreeMap<String, String> = BTreeMap::new();
+    for (idx, uid) in user_id_order.iter().enumerate() {
+        uid_to_key.insert(uid.clone(), format!("u{}", idx + 1));
+    }
+
+    // key -> date -> (total_minutes, slices)
+    let mut user_days: BTreeMap<String, BTreeMap<String, (i64, Vec<JsonValue>)>> = BTreeMap::new();
+    let mut user_totals: BTreeMap<String, i64> = BTreeMap::new();
+
     for e in store.scan_rows("time_entries").unwrap_or_default() {
         if !row_str(&e, "deleted_at").is_empty() || row_str(&e, "status") == "void" {
             continue;
@@ -220,20 +278,23 @@ pub fn get_public_share(state: &AppState, token: &str) -> Response {
         if !allowed_users.contains(uid) {
             continue;
         }
+        let Some(ukey) = uid_to_key.get(uid) else {
+            continue;
+        };
         let pid = row_str(&e, "project_id");
         if !allowed_projects.is_empty() && (pid.is_empty() || !allowed_projects.contains(pid)) {
             continue;
         }
         let started_at = row_str(&e, "started_at");
         let ended_at = row_str(&e, "ended_at");
-        let date = started_at.get(0..10).unwrap_or("");
-        if date < from_date || date > to_date {
+        let (Some(start_s), Some(end_s)) = (parse_iso_unix(started_at), parse_iso_unix(ended_at))
+        else {
+            continue;
+        };
+        if end_s <= start_s {
             continue;
         }
-        let minutes = match (parse_iso_unix(started_at), parse_iso_unix(ended_at)) {
-            (Some(s), Some(t)) if t > s => (t - s) / 60,
-            _ => 0,
-        };
+
         let project_name = if pid.is_empty() {
             JsonValue::Null
         } else {
@@ -242,56 +303,143 @@ pub fn get_public_share(state: &AppState, token: &str) -> Response {
                 .map(|n| JsonValue::from(n.as_str()))
                 .unwrap_or(JsonValue::Null)
         };
-        let photos = if show_photos {
+        let is_overtime = row_bool(&e, "is_overtime");
+        let entry_photos: Vec<JsonValue> = if show_photos {
             photos_by_entry
                 .get(row_str(&e, "id"))
                 .cloned()
                 .unwrap_or_default()
                 .into_iter()
-                .map(|fid| JsonValue::obj(vec![("id", JsonValue::from(fid))]))
+                .map(|(fid, mime)| {
+                    JsonValue::obj(vec![
+                        ("id", JsonValue::from(fid)),
+                        ("mime", JsonValue::from(mime)),
+                    ])
+                })
                 .collect()
         } else {
             Vec::new()
         };
 
-        let slice = JsonValue::obj(vec![
-            ("startedAt", JsonValue::from(started_at)),
-            ("endedAt", JsonValue::from(ended_at)),
-            ("minutes", JsonValue::Int(minutes)),
-            ("note", JsonValue::from(row_str(&e, "note"))),
-            ("projectName", project_name),
-            ("photos", JsonValue::Array(photos)),
-        ]);
+        let parts = slice_by_local_day(start_s, end_s, &tz);
+        let total_parts = parts.len();
+        for (pidx, (date, mins)) in parts.into_iter().enumerate() {
+            if mins <= 0 || date < from_date || date > to_date {
+                continue;
+            }
+            let continues_from_prev = pidx > 0;
+            let continues_to_next = pidx + 1 < total_parts;
+            let slice_start = if continues_from_prev {
+                local_midnight_utc(&date, &tz).unwrap_or(start_s)
+            } else {
+                start_s
+            };
+            let slice_end = if continues_to_next {
+                add_days(&date, 1)
+                    .and_then(|nd| local_midnight_utc(&nd, &tz))
+                    .unwrap_or(end_s)
+            } else {
+                end_s
+            };
 
+            let mut fields = vec![
+                ("startedAt", JsonValue::from(format_iso_minute(slice_start))),
+                ("endedAt", JsonValue::from(format_iso_minute(slice_end))),
+                ("minutes", JsonValue::Int(mins)),
+                ("continuesFromPrev", JsonValue::Bool(continues_from_prev)),
+                ("continuesToNext", JsonValue::Bool(continues_to_next)),
+                ("projectName", project_name.clone()),
+                ("isOvertime", JsonValue::Bool(is_overtime)),
+            ];
+            if show_photos {
+                fields.push(("photos", JsonValue::Array(entry_photos.clone())));
+            }
+            let slice = JsonValue::obj(fields);
+
+            let entry = user_days
+                .entry(ukey.clone())
+                .or_default()
+                .entry(date)
+                .or_insert_with(|| (0, Vec::new()));
+            entry.0 += mins;
+            entry.1.push(slice);
+            *user_totals.entry(ukey.clone()).or_insert(0) += mins;
+        }
+    }
+
+    let mut users_json = Vec::with_capacity(user_id_order.len());
+    let mut per_user_json = Vec::with_capacity(user_id_order.len());
+    let mut grand_total: i64 = 0;
+
+    for uid in &user_id_order {
+        let ukey = uid_to_key.get(uid).cloned().unwrap_or_default();
         let display_name = users_by_id
             .get(uid)
             .cloned()
             .unwrap_or_else(|| "Member".into());
-        grouped
-            .entry(display_name)
-            .or_default()
-            .entry(date.to_string())
-            .or_default()
-            .push(slice);
+        let total_minutes = *user_totals.get(&ukey).unwrap_or(&0);
+        grand_total += total_minutes;
+
+        let days_vec: Vec<JsonValue> = user_days
+            .get(&ukey)
+            .map(|dm| {
+                dm.iter()
+                    .filter(|(_, (m, _))| *m > 0)
+                    .map(|(date, (m, slices))| {
+                        JsonValue::obj(vec![
+                            ("date", JsonValue::from(date.as_str())),
+                            ("minutes", JsonValue::Int(*m)),
+                            ("slices", JsonValue::Array(slices.clone())),
+                        ])
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        users_json.push(JsonValue::obj(vec![
+            ("key", JsonValue::from(ukey.as_str())),
+            ("displayName", JsonValue::from(display_name)),
+            ("totalMinutes", JsonValue::Int(total_minutes)),
+            ("days", JsonValue::Array(days_vec)),
+        ]));
+        per_user_json.push(JsonValue::obj(vec![
+            ("key", JsonValue::from(ukey)),
+            ("totalMinutes", JsonValue::Int(total_minutes)),
+        ]));
     }
 
-    let users_json: Vec<JsonValue> = grouped
-        .into_iter()
-        .map(|(display_name, days_map)| {
-            let days: Vec<JsonValue> = days_map
-                .into_iter()
-                .map(|(date, slices)| {
-                    JsonValue::obj(vec![
-                        ("date", JsonValue::from(date)),
-                        ("slices", JsonValue::Array(slices)),
-                    ])
-                })
-                .collect();
-            JsonValue::obj(vec![
-                ("displayName", JsonValue::from(display_name)),
-                ("days", JsonValue::Array(days)),
-            ])
-        })
+    // Build totals.days covering EVERY day in [from_date, to_date] inclusive.
+    let mut totals_days_json = Vec::new();
+    if let (Some(d0), Some(d1)) = (date_to_days(&from_date), date_to_days(&to_date)) {
+        if d1 >= d0 && d1 - d0 <= 3660 {
+            for d in d0..=d1 {
+                let date = days_to_date(d);
+                let mut by_user = Vec::with_capacity(user_id_order.len());
+                let mut day_sum: i64 = 0;
+                for uid in &user_id_order {
+                    if let Some(ukey) = uid_to_key.get(uid) {
+                        let m = user_days
+                            .get(ukey)
+                            .and_then(|dm| dm.get(&date))
+                            .map(|(m, _)| *m)
+                            .unwrap_or(0);
+                        day_sum += m;
+                        by_user.push((ukey.as_str(), JsonValue::Int(m)));
+                    }
+                }
+                totals_days_json.push(JsonValue::obj(vec![
+                    ("date", JsonValue::from(date)),
+                    ("byUser", JsonValue::obj(by_user)),
+                    ("totalMinutes", JsonValue::Int(day_sum)),
+                ]));
+            }
+        }
+    }
+
+    let page_projects: Vec<JsonValue> = project_id_order
+        .iter()
+        .filter_map(|pid| projects_by_id.get(pid))
+        .map(|name| JsonValue::obj(vec![("name", JsonValue::from(name.as_str()))]))
         .collect();
 
     Response::json(
@@ -303,10 +451,21 @@ pub fn get_public_share(state: &AppState, token: &str) -> Response {
                     ("title", JsonValue::from(row_str(&page, "title"))),
                     ("from", JsonValue::from(from_date)),
                     ("to", JsonValue::from(to_date)),
+                    ("timezone", JsonValue::from(tz)),
+                    ("generatedAt", JsonValue::from(now_iso_minute())),
                     ("showPhotos", JsonValue::Bool(show_photos)),
+                    ("projects", JsonValue::Array(page_projects)),
                 ]),
             ),
             ("users", JsonValue::Array(users_json)),
+            (
+                "totals",
+                JsonValue::obj(vec![
+                    ("perUser", JsonValue::Array(per_user_json)),
+                    ("days", JsonValue::Array(totals_days_json)),
+                    ("grandTotalMinutes", JsonValue::Int(grand_total)),
+                ]),
+            ),
         ]),
     )
 }
