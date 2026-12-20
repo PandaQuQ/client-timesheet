@@ -1,4 +1,4 @@
-import { Show, h, onCleanup, signal, type Child, type ReadonlySignal } from "signal-dom";
+import { Show, effect, h, onCleanup, signal, type Child, type ReadonlySignal } from "signal-dom";
 import { useLocale, type ResolvedLocale } from "../../locale";
 import { prefersReducedMotion } from "../motion";
 import { useSlidingIndicator } from "../../components/useSlidingIndicator";
@@ -318,6 +318,12 @@ export function HoldButton({
       if (!done) {
         done = true;
         onConfirm();
+        queueMicrotask(() => {
+          if (done && !disabled()) {
+            done = false;
+            progress.set(0);
+          }
+        });
       }
       return;
     }
@@ -345,6 +351,14 @@ export function HoldButton({
     progress.set(0);
     releaseTimer = window.setTimeout(() => releasing.set(false), 160);
   };
+  effect(() => {
+    if (!disabled() && done) {
+      done = false;
+      holding.set(false);
+      releasing.set(false);
+      progress.set(0);
+    }
+  });
   onCleanup(() => {
     stopFrames();
     window.clearTimeout(releaseTimer);

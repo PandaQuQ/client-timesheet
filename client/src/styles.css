@@ -982,7 +982,7 @@ code.iana,
 @media (prefers-reduced-motion: reduce) {
   .origin-menu:not(.is-closing) { animation: uksev-origin-fade-in 180ms linear both; }
   .origin-menu.is-closing { animation: uksev-origin-fade-out 120ms linear both; }
-  .dialog, .dialog *, .tzlist, .tzlist *, #root { translate: none !important; }
+  .dialog, .dialog *, .tzlist, .tzlist *, main, #root { translate: none !important; }
 }
 @keyframes uksev-origin-fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes uksev-origin-fade-out { from { opacity: 1; } to { opacity: 0; } }

@@ -1550,7 +1550,9 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
 .btn.hold.is-reduced .hold-fill { display: none; }
 
 /* Tap pill glide: navigation */
-.nav { position: relative; }
+@media (min-width: 720px) {
+  .nav { position: relative; }
+}
 .nav > a { z-index: 1; }
 .nav.has-glide a.on::after { display: none; }
 .nav > .glide-ind {

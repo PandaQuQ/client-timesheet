@@ -313,7 +313,7 @@ export function useOverscrollBounce() {
   let offset = 0;
   let springTimer = 0;
 
-  const pageTarget = () => document.getElementById("root") ?? document.body;
+  const pageTarget = () => document.querySelector<HTMLElement>("main") ?? document.getElementById("root") ?? document.body;
 
   const apply = (px: number, transition: string) => {
     for (const t of targets) {
