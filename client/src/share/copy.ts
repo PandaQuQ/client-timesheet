@@ -551,6 +551,12 @@ export function deleteTitle(title: string, locale: ResolvedLocale = getActiveLoc
   return "删除 " + title + "？";
 }
 
+/** Cancel button of the delete confirmation. Hindi "रद्द करें" also means "revoke", so that dialog uses "वापस जाएँ". */
+export function deleteCancel(locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "hi") return "वापस जाएँ";
+  return SHARE_COPY_BY_LOCALE[locale].cancel;
+}
+
 export function sharePhotoCap(count: number, locale: ResolvedLocale = getActiveLocale()): string {
   if (locale === "zh-HK") return "打卡照片 " + count + " 張，點擊檢視大圖";
   if (locale === "en-GB") return count + " clock-in photo" + (count === 1 ? "" : "s") + ", tap to view";

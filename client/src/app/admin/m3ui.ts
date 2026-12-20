@@ -19,6 +19,7 @@ export function ConfirmSheet({
   sub,
   children,
   action,
+  cancel,
   danger,
   busy,
   error,
@@ -29,6 +30,8 @@ export function ConfirmSheet({
   sub?: string;
   children?: Child;
   action: string | (() => string);
+  /** Label of the cancel button. Defaults to the shared "cancel" copy. */
+  cancel?: string | (() => string);
   danger?: boolean;
   busy?: boolean | ReadonlySignal<boolean> | (() => boolean);
   error?: Child;
@@ -46,7 +49,9 @@ export function ConfirmSheet({
       h(
         "div",
         { class: "actions end" },
-        h("button", { type: "button", class: "btn ghost", onClick: onClose }, () => M3_COPY.cancel),
+        h("button", { type: "button", class: "btn ghost", onClick: onClose }, () =>
+          cancel === undefined ? M3_COPY.cancel : typeof cancel === "function" ? cancel() : cancel,
+        ),
         h(
           "button",
           { type: "button", class: danger ? "btn danger" : "btn", disabled: isBusy, onClick: onConfirm },

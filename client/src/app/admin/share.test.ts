@@ -6,6 +6,7 @@ import { MOCK_APP_ORIGIN } from "../../mock/backend";
 import { U_B, U_C } from "../../mock/scenarios";
 import { renderApp } from "../test-support";
 import { pendingCount } from "./pending";
+import { deleteCancel, SHARE_COPY_BY_LOCALE } from "../../share/copy";
 import { dedupeIds, expiresAtOk, expiryAfterDays, titleOk, userIdsOk } from "./shareRules";
 
 afterEach(() => {
@@ -263,4 +264,26 @@ test("v2.2: cancelling the delete confirmation keeps the share page", async () =
   await waitFor(() => assert.equal(screen.queryByRole("dialog"), null));
   assert.equal(t.backend.state.shares.length, before);
   assert.ok(screen.getByText("12 月第 2 周工时"));
+});
+
+test("v2.2: the list delete button uses the neutral ghost style, while the confirmation delete button stays red", async () => {
+  renderApp("m4-26a");
+  await screen.findByText("12 月第 2 周工时");
+  for (const row of rows()) {
+    const del = within(row).getByRole("button", { name: "删除" });
+    assert.equal(del.className, "btn ghost sm");
+  }
+  const revoke = within(rows()[0]).getByRole("button", { name: "撤销" });
+  assert.equal(revoke.className, "btn danger sm");
+  fireEvent.click(within(rows()[0]).getByRole("button", { name: "删除" }));
+  assert.equal(within(dialog()).getByRole("button", { name: "删除" }).className, "btn danger");
+});
+
+test("v2.2: the Hindi delete confirmation cancel button reads वापस जाएँ, not रद्द करें", () => {
+  assert.equal(deleteCancel("hi"), "वापस जाएँ");
+  assert.equal(deleteCancel("zh-CN"), "取消");
+  assert.equal(deleteCancel("zh-HK"), "取消");
+  assert.equal(deleteCancel("en-GB"), "Cancel");
+  assert.equal(deleteCancel("ur"), "منسوخ");
+  assert.equal(SHARE_COPY_BY_LOCALE.hi.revoke, "रद्द करें");
 });

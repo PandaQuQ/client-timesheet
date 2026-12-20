@@ -8,7 +8,7 @@ import { failedField, pageErrorText } from "../errors";
 import { hm, localDate, mdLabel, stampLabel, toIsoMinute, zonedToUtcMs } from "../time";
 import { tzDisplayName, tzTimeLabel } from "../tz";
 import { Back, FieldMessage, LoadError, Loading, Notice, Sheet, Tag, type Tone } from "../ui";
-import { deleteTitle, expiredLine, nowValidLine, openedLine, rangeHint, rangeLine, revokedLine, revokeTitle, SHARE_COPY as C, validUntilLine } from "../../share/copy";
+import { deleteCancel, deleteTitle, expiredLine, nowValidLine, openedLine, rangeHint, rangeLine, revokedLine, revokeTitle, SHARE_COPY as C, validUntilLine } from "../../share/copy";
 import { Chips, ConfirmSheet, CopyButton, Lines, PanelSheet, Seg, Svg } from "./m3ui";
 import { dedupeIds, expiresAtOk, expiryAfterDays, SHARE_DEFAULT_EXPIRY_DAYS, titleOk, userIdsOk } from "./shareRules";
 import type { LiveText } from "../errors";
@@ -354,7 +354,8 @@ export function SharePagesPage(): Node {
                                   "button",
                                   {
                                     type: "button",
-                                    class: "btn danger sm",
+                                    // Neutral style, same as Edit, so it is not mistaken for the red Revoke button.
+                                    class: "btn ghost sm",
                                     onClick: () => {
                                       deleteError.set(null);
                                       sheet.set({ kind: "delete", page: p });
@@ -436,6 +437,7 @@ export function SharePagesPage(): Node {
         ConfirmSheet({
           title: () => deleteTitle(page.title),
           action: () => C.delete,
+          cancel: () => deleteCancel(),
           danger: true,
           busy,
           error: () => {
