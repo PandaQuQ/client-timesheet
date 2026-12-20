@@ -107,7 +107,7 @@ function TimezoneSelect({ zones, value, onChange }: { zones: string[]; value: ()
       children: () =>
         h(
           "ul",
-          { class: "tzsel-list", role: "listbox", "aria-labelledby": "tz-label" },
+          { class: "tzsel-list origin-menu", role: "listbox", "aria-labelledby": "tz-label" },
           zones.map((z) => {
             const d = tzDisplayName(z);
             return h(

@@ -116,7 +116,7 @@ export function LanguageSwitcher({
         h(
           "div",
           {
-            class: "langmenu",
+            class: "langmenu origin-menu",
             role: "menu",
             "aria-label": () => SWITCHER_COPY[useLocale()].label,
             id: menuId,

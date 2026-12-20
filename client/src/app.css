@@ -930,6 +930,13 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
   .punch-sweep, .live i::after, .list > li.is-new::before { display: none !important; }
   .clock-actions .btn:active { transform: none; }
   .dialog, .layer.closing .dialog { transform: translate(-50%, -50%); }
+  .nav > .glide-ind, .seg > .glide-ind, .utabs > .ind { transition: none !important; }
+  .btn.hold .hold-fill, .sk-ghost, .sk-in {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+  .sk-in { animation: none !important; }
+  .sk-ghost { display: none !important; }
 }
 @media (prefers-reduced-motion: reduce) and (max-width: 719px) {
   .dialog, .layer.closing .dialog, .layer.open .dialog { transform: none; }
@@ -1506,3 +1513,85 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
 .dt-label { display: block; font-size: 13px; font-weight: 500; color: var(--ink-2); margin-bottom: 6px; }
 .dt-pair { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 8px; min-width: 0; }
 .dt-pair > input { min-width: 0; max-width: 100%; font-variant-numeric: tabular-nums; }
+
+/* ---------- UI interactions: hold to confirm, tap pill glide, skeleton hand off, origin aware menu ---------- */
+
+/* Hold to confirm */
+.btn.hold { position: relative; overflow: hidden; isolation: isolate; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.btn.hold .hold-fill {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--danger);
+  transform: scaleX(var(--hold, 0));
+  transform-origin: left center;
+  transition: none;
+  pointer-events: none;
+}
+[dir="rtl"] .btn.hold .hold-fill { transform-origin: right center; }
+.btn.hold.is-releasing .hold-fill { transition: transform 160ms var(--ease-snap); }
+.btn.hold:not(.is-holding):not(.is-releasing) .hold-fill { transition: none; }
+.btn.hold.danger.is-holding > .hold-label:not(.hold-label-over),
+.btn.hold.danger.is-releasing > .hold-label:not(.hold-label-over) { color: var(--danger); }
+.btn.hold .hold-label-over {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--paper);
+  clip-path: inset(0 calc((1 - var(--hold, 0)) * 100%) 0 0);
+  pointer-events: none;
+}
+[dir="rtl"] .btn.hold .hold-label-over { clip-path: inset(0 0 0 calc((1 - var(--hold, 0)) * 100%)); }
+.btn.hold.is-releasing .hold-label-over { transition: clip-path 160ms var(--ease-snap); }
+.btn.hold.is-reduced .hold-label-over { display: none; }
+.btn.hold.is-holding { background: transparent; }
+.btn.hold.is-reduced .hold-fill { display: none; }
+
+/* Tap pill glide: navigation */
+.nav { position: relative; }
+.nav > a { z-index: 1; }
+.nav.has-glide a.on::after { display: none; }
+.nav > .glide-ind {
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  width: var(--gw, 0px);
+  height: var(--u-edge);
+  background: var(--ink);
+  transform: translateX(var(--gx, 0px));
+  transition: transform 220ms var(--ease-snap), width 220ms var(--ease-snap);
+  pointer-events: none;
+}
+@media (max-width: 719px) {
+  .nav > .glide-ind { top: -1px; bottom: auto; }
+}
+
+/* Tap pill glide: segmented options */
+.seg { position: relative; isolation: isolate; }
+.seg > * { position: relative; z-index: 1; }
+.seg.has-glide > .on,
+.seg.has-glide > button.on { background: transparent; color: var(--on-navy); }
+.seg > .glide-ind {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  width: var(--gw, 0px);
+  height: var(--gh, 100%);
+  background: var(--navy);
+  transform: translate(var(--gx, 0px), var(--gy, 0px));
+  transition: transform 220ms var(--ease-snap), width 220ms var(--ease-snap);
+  pointer-events: none;
+}
+
+/* Existing underline tabs keep the 220ms slide */
+.utabs > .ind { transition: transform 220ms var(--ease-snap); }
+
+/* Skeleton hand off */
+.sk-host { position: relative; }
+.sk-ghost { animation: uksev-sk-out 160ms var(--ease-snap) both; }
+.sk-in { animation: uksev-sk-in 160ms var(--ease-snap) both !important; }
+@keyframes uksev-sk-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes uksev-sk-in { from { opacity: 0; } to { opacity: 1; } }

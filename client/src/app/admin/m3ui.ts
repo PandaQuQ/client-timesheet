@@ -1,4 +1,6 @@
 import { Show, h, onCleanup, signal, type Child, type ReadonlySignal } from "signal-dom";
+import { useLocale, type ResolvedLocale } from "../../locale";
+import { prefersReducedMotion } from "../motion";
 import { useSlidingIndicator } from "../../components/useSlidingIndicator";
 import { Notice, Sheet, Tag } from "../ui";
 import { M3_COPY } from "./m3copy";
@@ -20,6 +22,7 @@ export function ConfirmSheet({
   children,
   action,
   cancel,
+  hold,
   danger,
   busy,
   error,
@@ -32,6 +35,8 @@ export function ConfirmSheet({
   action: string | (() => string);
   /** Label of the cancel button. Defaults to the shared "cancel" copy. */
   cancel?: string | (() => string);
+  /** Hold to confirm: the action only runs after the button is held for 1.2 seconds. Used for deletions. */
+  hold?: boolean;
   danger?: boolean;
   busy?: boolean | ReadonlySignal<boolean> | (() => boolean);
   error?: Child;
@@ -52,11 +57,13 @@ export function ConfirmSheet({
         h("button", { type: "button", class: "btn ghost", onClick: onClose }, () =>
           cancel === undefined ? M3_COPY.cancel : typeof cancel === "function" ? cancel() : cancel,
         ),
-        h(
-          "button",
-          { type: "button", class: danger ? "btn danger" : "btn", disabled: isBusy, onClick: onConfirm },
-          action,
-        ),
+        hold
+          ? HoldButton({ label: action, danger, disabled: isBusy, onConfirm })
+          : h(
+              "button",
+              { type: "button", class: danger ? "btn danger" : "btn", disabled: isBusy, onClick: onConfirm },
+              action,
+            ),
       ),
     ],
   });
@@ -261,4 +268,151 @@ export function Seg<T extends string | number>({
         ),
       ),
   );
+}
+
+export const HOLD_MS = 1200;
+
+const HOLD_COPY: Record<ResolvedLocale, { hint: string; remaining(s: string): string }> = {
+  "zh-CN": { hint: "按住 1.2 秒以确认", remaining: (s) => "继续按住 " + s + " 秒" },
+  "zh-HK": { hint: "按住 1.2 秒以確認", remaining: (s) => "繼續按住 " + s + " 秒" },
+  "en-GB": { hint: "Press and hold for 1.2 seconds to confirm", remaining: (s) => "Keep holding, " + s + " s" },
+  hi: { hint: "पुष्टि के लिए 1.2 सेकंड तक दबाकर रखें", remaining: (s) => "दबाए रखें, " + s + " सेकंड" },
+  ur: { hint: "تصدیق کے لیے 1.2 سیکنڈ تک دبائے رکھیں", remaining: (s) => "دبائے رکھیں، " + s + " سیکنڈ" },
+};
+
+let holdSeq = 0;
+
+/** Danger confirmation that runs only after the button has been held for HOLD_MS. Releasing early cancels. */
+export function HoldButton({
+  label,
+  danger,
+  disabled,
+  onConfirm,
+}: {
+  label: string | (() => string);
+  danger?: boolean;
+  disabled: () => boolean;
+  onConfirm(): void;
+}) {
+  const hintId = "hold-hint-" + ++holdSeq;
+  const progress = signal(0);
+  const holding = signal(false);
+  const releasing = signal(false);
+  const reduce = signal(prefersReducedMotion());
+  let start = 0;
+  let raf = 0;
+  let releaseTimer = 0;
+  let done = false;
+  let key: string | null = null;
+
+  const stopFrames = () => {
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+  };
+  const tick = () => {
+    const elapsed = performance.now() - start;
+    if (elapsed >= HOLD_MS) {
+      stopFrames();
+      holding.set(false);
+      progress.set(1);
+      if (!done) {
+        done = true;
+        onConfirm();
+      }
+      return;
+    }
+    progress.set(elapsed / HOLD_MS);
+    raf = requestAnimationFrame(tick);
+  };
+  const begin = () => {
+    if (holding() || done || disabled()) return;
+    window.clearTimeout(releaseTimer);
+    releasing.set(false);
+    reduce.set(prefersReducedMotion());
+    holding.set(true);
+    progress.set(0);
+    start = performance.now();
+    stopFrames();
+    raf = requestAnimationFrame(tick);
+  };
+  const cancel = () => {
+    key = null;
+    if (!holding()) return;
+    stopFrames();
+    holding.set(false);
+    if (done) return;
+    releasing.set(true);
+    progress.set(0);
+    releaseTimer = window.setTimeout(() => releasing.set(false), 160);
+  };
+  onCleanup(() => {
+    stopFrames();
+    window.clearTimeout(releaseTimer);
+  });
+
+  const text = () => {
+    const base = typeof label === "function" ? label() : label;
+    if (reduce() && holding()) {
+      const left = Math.max(0, HOLD_MS * (1 - progress())) / 1000;
+      return HOLD_COPY[useLocale()].remaining(left.toFixed(1));
+    }
+    return base;
+  };
+
+  return [
+    h(
+      "button",
+      {
+        type: "button",
+        class: () =>
+          ["btn", danger ? "danger" : "", "hold", holding() ? "is-holding" : "", releasing() ? "is-releasing" : "", reduce() ? "is-reduced" : ""]
+            .filter(Boolean)
+            .join(" "),
+        disabled,
+        "aria-describedby": hintId,
+        style: () => "--hold: " + progress().toFixed(4),
+        onPointerDown: (e: PointerEvent) => {
+          if (e.button !== 0) return;
+          const el = e.currentTarget as HTMLElement;
+          try {
+            el.setPointerCapture(e.pointerId);
+          } catch {
+            /* pointer capture is optional */
+          }
+          begin();
+        },
+        onPointerUp: () => cancel(),
+        onPointerCancel: () => cancel(),
+        onPointerLeave: (e: PointerEvent) => {
+          if (!(e.currentTarget as HTMLElement).hasPointerCapture?.(e.pointerId)) cancel();
+        },
+        onKeyDown: (e: KeyboardEvent) => {
+          if (e.key !== " " && e.key !== "Enter") return;
+          e.preventDefault();
+          if (e.repeat) return;
+          key = e.key;
+          begin();
+        },
+        onKeyUp: (e: KeyboardEvent) => {
+          if (e.key !== " " && e.key !== "Enter") return;
+          e.preventDefault();
+          if (key === e.key || holding()) cancel();
+        },
+        onBlur: () => cancel(),
+        onClick: (e: MouseEvent) => {
+          // A click (including assistive technology activation) must not confirm without the full hold.
+          e.preventDefault();
+        },
+        onContextMenu: (e: Event) => e.preventDefault(),
+      },
+      h("span", { class: "hold-fill", "aria-hidden": "true" }),
+      h("span", { class: "hold-label" }, text),
+      h(
+        "span",
+        { class: "hold-label hold-label-over", "aria-hidden": "true" },
+        h("span", { class: "hold-label-over-text" }, text),
+      ),
+    ),
+    h("span", { id: hintId, class: "sr-only" }, () => HOLD_COPY[useLocale()].hint),
+  ];
 }

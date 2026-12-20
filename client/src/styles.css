@@ -964,3 +964,29 @@ code.iana,
     min-height: calc(65px * (100vw - 40px) / 300px);
   }
 }
+
+/* Origin aware menu: opens from the corner next to its trigger and closes back into it. */
+.origin-menu { transform-origin: top right; }
+.origin-menu:not(.is-closing) { animation: uksev-origin-in 180ms var(--ease-snap) both; }
+.origin-menu.is-closing { animation: uksev-origin-out 120ms var(--ease-snap) both; pointer-events: none; }
+[dir="rtl"] .origin-menu.langmenu { transform-origin: top left; }
+.origin-menu.tzsel-list { transform-origin: top center; }
+@keyframes uksev-origin-in {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes uksev-origin-out {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(0.96); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .origin-menu:not(.is-closing) { animation: uksev-origin-fade-in 180ms linear both; }
+  .origin-menu.is-closing { animation: uksev-origin-fade-out 120ms linear both; }
+  .dialog, .dialog *, .tzlist, .tzlist *, #root { translate: none !important; }
+}
+@keyframes uksev-origin-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes uksev-origin-fade-out { from { opacity: 1; } to { opacity: 0; } }
+
+/* Vertical overscroll: no pull-to-refresh on the page, and inner scroll areas do not pass scrolling to the page. */
+html, body { overscroll-behavior-y: contain; }
+.dialog, .tzlist, .tzsel-list, .lightbox-stage, .share-form-body { overscroll-behavior: contain; }

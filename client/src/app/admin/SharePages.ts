@@ -437,6 +437,7 @@ export function SharePagesPage(): Node {
         ConfirmSheet({
           title: () => deleteTitle(page.title),
           action: () => C.delete,
+          hold: true,
           cancel: () => deleteCancel(),
           danger: true,
           busy,
