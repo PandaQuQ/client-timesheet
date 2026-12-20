@@ -711,30 +711,37 @@ pub fn delete_share_page(
     let status = share_page_status(&existing, &now_iso());
     let title = row_str(&existing, "title").to_string();
 
+    // The deletion and its audit record are committed in one transaction.
+    let detail = JsonValue::obj(vec![
+        (
+            "before",
+            JsonValue::obj(vec![
+                ("title", JsonValue::from(title)),
+                ("status", JsonValue::from(status)),
+            ]),
+        ),
+        ("after", JsonValue::Null),
+    ]);
+    let mut audit = Row::new();
+    audit.insert("id".into(), Value::Text(new_id()));
+    audit.insert(
+        "actor_user_id".into(),
+        Value::Text(row_str(&authed.user, "id").to_string()),
+    );
+    audit.insert("action".into(), Value::Text("share.deleted".into()));
+    audit.insert("target_kind".into(), Value::Text("share_page".into()));
+    audit.insert("target_id".into(), Value::Text(share_id.into()));
+    audit.insert("detail_json".into(), Value::Text(detail.to_json_string()));
+    audit.insert("created_at".into(), Value::Text(now_iso()));
     {
         let mut tx = store.begin_write();
         tx.delete_row("share_pages", &[Value::Text(share_id.into())])
             .map_err(|_| ApiError::new("internal_error"))?;
+        tx.put_row("audit_log", audit)
+            .map_err(|_| ApiError::new("internal_error"))?;
         tx.commit().map_err(|_| ApiError::new("internal_error"))?;
         state.sync_wal_len();
     }
-    state.append_audit(
-        &mut store,
-        Some(row_str(&authed.user, "id")),
-        "share.deleted",
-        "share_page",
-        share_id,
-        JsonValue::obj(vec![
-            (
-                "before",
-                JsonValue::obj(vec![
-                    ("title", JsonValue::from(title)),
-                    ("status", JsonValue::from(status)),
-                ]),
-            ),
-            ("after", JsonValue::Null),
-        ]),
-    );
     Ok(Response::no_content())
 }
 

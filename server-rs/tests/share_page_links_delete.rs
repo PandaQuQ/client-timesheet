@@ -302,7 +302,11 @@ fn admin_can_delete_active_and_revoked_share_pages() {
 
     // Employee cannot delete.
     let denied = call(&state, "DELETE", &format!("/api/share-pages/{active_id}"), Some(&emp_sess), None);
-    assert!(denied.status == 404 || denied.status == 403 || denied.status == 401, "employee got {}", denied.status);
+    assert_eq!(denied.status, 404, "employee must get 404, got {}", denied.status);
+    assert_eq!(
+        resp_json(&denied).get("error").and_then(|e| e.get("code")).and_then(JsonValue::as_str),
+        Some("not_found")
+    );
     assert!(list_item(&state, &admin_sess, &active_id).is_some());
     let anon = call(&state, "DELETE", &format!("/api/share-pages/{active_id}"), None, None);
     assert_eq!(anon.status, 401);
@@ -318,11 +322,29 @@ fn admin_can_delete_active_and_revoked_share_pages() {
     assert!(list_item(&state, &admin_sess, &revoked_id).is_none());
     assert_eq!(call(&state, "GET", &format!("/api/share/{revoked_tok}"), None, None).status, 404);
 
-    assert_eq!(call(&state, "DELETE", &format!("/api/share-pages/{active_id}"), Some(&admin_sess), None).status, 404);
+    let audits_before_repeat = state.lock_store().scan_rows("audit_log").unwrap().len();
+    let repeat = call(&state, "DELETE", &format!("/api/share-pages/{active_id}"), Some(&admin_sess), None);
+    assert_eq!(repeat.status, 404);
+    assert_eq!(
+        resp_json(&repeat).get("error").and_then(|e| e.get("code")).and_then(JsonValue::as_str),
+        Some("not_found")
+    );
+    assert_eq!(state.lock_store().scan_rows("audit_log").unwrap().len(), audits_before_repeat);
 
     let store = state.lock_store();
     let audits = store.scan_rows("audit_log").unwrap();
     let deleted: Vec<_> = audits.iter().filter(|a| row_str(a, "action") == "share.deleted").collect();
     assert_eq!(deleted.len(), 2);
     assert!(deleted.iter().all(|a| row_str(a, "target_kind") == "share_page"));
+    for a in &deleted {
+        let detail = parse_json(row_str(a, "detail_json")).unwrap();
+        let before = detail.get("before").unwrap();
+        assert!(before.get("title").and_then(JsonValue::as_str).is_some());
+        let status = before.get("status").and_then(JsonValue::as_str).unwrap();
+        assert!(matches!(status, "active" | "revoked"));
+        assert!(matches!(detail.get("after"), Some(JsonValue::Null)));
+        let raw = row_str(a, "detail_json");
+        assert!(!raw.contains("token"));
+        assert!(!raw.contains(&active_tok) && !raw.contains(&revoked_tok));
+    }
 }
