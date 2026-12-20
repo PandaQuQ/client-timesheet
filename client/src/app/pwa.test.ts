@@ -392,3 +392,19 @@ test("App wires valid HTTPS harmonyDownloadUrl from GET /api/config and rejects 
   await waitFor(() => assert.ok(document.querySelector("main.shell h1")));
   assert.equal(PWA_CONFIG.harmonyDownloadUrl, null);
 });
+
+test("settings DesktopAppRow offers Download app and Add to home screen directly without Not now", async () => {
+  resetPwaForTests();
+  setUA(UA.android);
+  setAppDownloadUrl("/download/uksev.apk");
+  renderApp("10a", { hash: "#/account" });
+  await screen.findByText("桌面应用");
+  const row = document.querySelector(".pwa-row") as HTMLElement;
+  assert.ok(row);
+  const link = row.querySelector('a[href="/download/uksev.apk"]');
+  assert.ok(link);
+  assert.equal(link.textContent, "下载应用");
+  const buttons = [...row.querySelectorAll("button")].map((b) => b.textContent);
+  assert.deepEqual(buttons, ["添加到桌面"]);
+  assert.equal(row.textContent?.includes("暂不安装"), false);
+});
