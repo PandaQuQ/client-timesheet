@@ -1,4 +1,4 @@
-# client-timesheet 后端数据模型与 API 契约（v2.2）
+# client-timesheet 后端数据模型与 API 契约（v2.3）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
 状态：**v1.10**（v1.9 已随 #56 合入 main `7f55474`；v1.10 由 PM 2026-12-18 定，待 PM 审批。v1.9 起草时：待 PM 审批；在 v1.8 基础上为 M4 展示页只增不改补充审计 action、targetKind 和展示页规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
@@ -1013,3 +1013,41 @@ Panda 2026-12-20 要求展示页除了撤销，还要能删除。撤销保留不
 - `share.deleted` 加入 `AUDIT_ACTIONS`，审计 action 从 59 个增加到 60 个。
 - 撤销的规则不变：`POST /api/share-pages/:id/revoke` 让链接立即失效，记录留在列表里，状态为 `revoked`。
 - 前端：展示页列表的每一行都显示「删除」，包括已撤销的行。点「删除」后先弹出确认框，写明展示页标题和删除后不能恢复。5 种语言 `zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur` 都要有按钮和确认框的文案，乌尔都语按从右到左排版。
+---
+
+## v2.3 增补：工时类型（正常 / 加班）
+
+Panda 2026-12-20 要求落地加班逻辑，PM 定案升级为契约 v2.3（只增不改）。只记工时类型、不算钱：系统仍不存时薪、加班倍率或任何金额，公开展示页也仍零金额、零倍率、零邮箱、零备注、零内部 ID。
+
+### 1. 请求与响应字段（`isOvertime: boolean`）
+
+- **全入口请求**：
+  - `POST /api/clock/in`、`POST /api/time-entries/manual`、`POST /api/admin/time-entries` 请求体均增加可选字段 `isOvertime?: boolean`。缺省为 `false`；传非布尔值（如字符串、数字、`null`）返回 `422 validation_failed`，`details` 为 `{ field: "isOvertime" }`。
+  - `PATCH /api/admin/time-entries/:id` 与 `POST /api/change-requests`（`targetKind = "time_entry"`、`op = "update"`）的 `TimeEntryDiff` / `proposedDiff` 白名单增加 `isOvertime?: boolean`；传非布尔值同样返回 `422 validation_failed`（`details: { field: "isOvertime" }`）。
+  - 修改申请和管理员直接修改继续遵守 v1.5 空修改规则：如果带上来的 `isOvertime` 与当前记录值相同且没有其他字段变化，返回 `422 validation_failed`（`details: { field: "body" }`）；如果有变化，修改申请批准后更新目标工时记录的 `is_overtime`，`appliedBefore` / `appliedAfter` 记录变更前后的 `isOvertime`。
+- **响应与展示页**：
+  - `TimeEntry` JSON 统一返回 `isOvertime: boolean`（默认 `false`），覆盖所有返回 `TimeEntry` 的接口（打卡状态、上班/下班、补记、工时列表、单条详情、管理员新建/修改等）。`shared/contract.ts` 中暂标为可选 `isOvertime?: boolean`，保证前后端分步合入期间类型检查通过。
+  - `GET /api/share/:token` 的每个 `ShareSlice` 统一返回 `isOvertime: boolean`（默认 `false`）。所有汇总字段（`totalMinutes`、`grandTotalMinutes` 及按日分钟数）计算方式不变，仍为全部非作废记录的整数分钟之和，不乘任何倍率。
+
+### 2. 存储与 `ledger-store` 兼容
+
+- Rust 后端（`server-rs` + `ledger-store`）：`time_entries` 记录新增 `is_overtime` 字段，API 层统一序列化为 JSON 布尔 `isOvertime`。历史记录缺少 `is_overtime` 字段时按 `false` 读取，无需破坏性迁移或停机回填。
+- `timesheet-server sqlite-import` 导入未含 `is_overtime` 列的旧 SQLite 库时，自动按 `false` 补齐。
+- 若存在仍使用 SQLite 关系表的参考实现：`time_entries` 新增列 `is_overtime INTEGER NOT NULL DEFAULT 0 CHECK (is_overtime IN (0, 1))`。
+- `change_requests` 存储结构不变，`proposed_diff_json`、`applied_before_json`、`applied_after_json` 的白名单增加 `isOvertime`。
+
+### 3. 审计日志
+
+- 不新增审计 action，`AUDIT_ACTIONS` 维持 **60 个**（与 v2.2 一致）。
+- 现有的 `time_entry.clock_in`、`time_entry.manual_created`、`time_entry.admin_created`、`time_entry.admin_edited`、`change_request.created`、`change_request.approved` 的 `before` / `after` 快照自动包含 `isOvertime`。
+
+### 4. 五语前端文案与展示边界（含乌尔都语 `ur`）
+
+- 打卡、补记工时、管理员新建/修改工时、员工发起修改申请统一使用 `Seg` 两段切换（默认「正常」；管理员改记录与员工修改申请默认回填原记录的 `isOvertime`）。打卡进行中状态条仅在当前班次为加班时挂标签。
+- 内部工时列表与公开展示页 `/s/<token>` 仅在 `isOvertime === true` 的条目上挂 `.tag.warn` 琥珀细框方角标签（无图标、无金额/倍率），正常班不挂标签。审批 diff 仅在 `isOvertime` 有变化时显示一行（`字段：旧值 → 新值`，用五语全词），未改不显示。
+- 五语文案对照（乌尔都语按 RTL 排版）：
+  - `zh-CN`：字段 `工时类型`｜选项 `正常` / `加班`｜标签 `加班`
+  - `zh-HK`：字段 `工時類型`｜选项 `正常` / `加班`｜标签 `加班`
+  - `en-GB`：字段 `Work type`｜选项 `Regular` / `Overtime`｜标签 `Overtime`
+  - `hi`：字段 `कार्य प्रकार`｜选项 `सामान्य` / `ओवरटाइम`｜标签 `ओवरटाइम`
+  - `ur`：字段 `کام کی قسم`｜选项 `معمول` / `اوور ٹائم`｜标签 `اوور ٹائم`

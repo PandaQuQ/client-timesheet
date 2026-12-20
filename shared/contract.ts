@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v2.2 (docs/contract.md, sha256 prefix ad30b1e8dae3).
+ * TypeScript types for the backend contract v2.3 (docs/contract.md, sha256 prefix f863e32ccd50).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -163,6 +163,8 @@ export interface ManualTimeEntryRequest {
   photoIds?: Id[];
   /** v1.13: required once the backend implements v1.13; optional here so current code still typechecks. */
   projectId?: Id;
+  /** v2.3: whether this entry is overtime. Default false. */
+  isOvertime?: boolean;
 }
 export const TIME_ENTRY_MAX_PHOTOS = 3;
 export const MANUAL_ENTRY_LOOKBACK_DAYS = 30;
@@ -192,6 +194,8 @@ export interface TimeEntry {
   projectId?: Id | null;
   /** v1.13: current name of the project; null when projectId is null. */
   projectName?: string | null;
+  /** v2.3: whether this entry is overtime (default false). Optional here during transition. */
+  isOvertime?: boolean;
   /** v1.1: present on every endpoint that returns an entry (lists, detail, clock in/out, clock/status open, admin create/patch). */
   latestChangeRequest: LatestChangeRequest | null;
   createdAt: IsoMinute;
@@ -546,6 +550,8 @@ export interface ClockInRequest {
   photoIds?: Id[];
   /** v1.13: required once the backend implements v1.13; optional here so current code still typechecks. */
   projectId?: Id;
+  /** v2.3: whether this entry is overtime. Default false. */
+  isOvertime?: boolean;
 }
 export interface ClockOutRequest {
   /** Written only when the entry's note is empty. */
@@ -609,7 +615,7 @@ export type UploadReceiptFieldName = "file";
 
 // ---------- 5.5 change requests ----------
 export type ChangeRequestStatus = "pending" | "approved" | "rejected" | "withdrawn";
-export type TimeEntryDiff = Partial<Pick<TimeEntry, "startedAt" | "endedAt" | "project" | "note">>;
+export type TimeEntryDiff = Partial<Pick<TimeEntry, "startedAt" | "endedAt" | "project" | "note" | "isOvertime">>;
 export type ReimbursementDiff = Partial<
   Pick<
     Reimbursement,
@@ -674,6 +680,8 @@ export interface AdminCreateTimeEntryRequest {
   reason: string;
   /** v1.13: any project; not limited by assignment. */
   projectId?: Id | null;
+  /** v2.3: whether this entry is overtime. Default false. */
+  isOvertime?: boolean;
 }
 export interface AdminPatchTimeEntryRequest extends TimeEntryDiff {
   reason: string;
@@ -757,6 +765,8 @@ export interface ShareSlice {
   photos?: { id: Id; mime: "image/jpeg" | "image/png" | "image/webp" }[];
   /** v1.13: project name of the entry; null when it has no project. No project id is exposed. */
   projectName?: string | null;
+  /** v2.3: whether the entry is overtime (default false). */
+  isOvertime?: boolean;
 }
 export interface ShareDay {
   date: DateString;
