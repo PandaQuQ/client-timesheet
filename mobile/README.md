@@ -44,3 +44,18 @@ Once a release package is uploaded (e.g. GitHub Release), set `APP_DOWNLOAD_URL=
 
 - `https://log.uksev.co.uk/download/uksev-timesheet.apk`
 - `https://log.uksev.co.uk/download/uksev-timesheet.click`
+
+## 应用名的多语言
+安装包的应用名按系统语言显示：
+
+| 语言 | 应用名 |
+|---|---|
+| 简体中文 `zh-CN` | MKPM 账本 |
+| 繁体中文 `zh-HK` | MKPM 帳本 |
+| 英语 `en-GB` | MKPM Timesheet |
+| 印地语 `hi` | MKPM कार्य समय बही |
+| 乌尔都语 `ur` | MKPM ٹائم شیٹ |
+
+- Android：`mobile/android/app/src/main/res/values-*/strings.xml`。默认资源 `values/strings.xml` 是「MKPM 账本」。
+- HarmonyOS NEXT：`mobile/harmony/AppScope/resources/<语言>/element/string.json`。默认资源 `base` 是「MKPM 账本」。
+- Ubuntu Touch：`mobile/ubuntu/uksev-timesheet.desktop` 的 `Name[语言]`。`manifest.json` 的 `title` 只能写一个值，保持「MKPM 账本」。
