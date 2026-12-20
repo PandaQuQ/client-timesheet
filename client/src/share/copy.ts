@@ -39,6 +39,9 @@ const ZH_CN = {
   withPhotosTag: "含照片",
   edit: "编辑",
   revoke: "撤销",
+  delete: "删除",
+  deleteLine1: "删除后这条展示页会从列表中移除，原来的链接马上打不开。",
+  deleteLine2: "删除后不能恢复。",
   openPreview: "打开预览",
   legacyLinkNote: "历史链接未留存原文，如需查看可新建",
   never: "永不过期",
@@ -126,6 +129,9 @@ const ZH_HK: ShareCopy = {
   withPhotosTag: "含照片",
   edit: "編輯",
   revoke: "撤銷",
+  delete: "刪除",
+  deleteLine1: "刪除後此展示頁會從列表中移除，原來的連結會立即失效。",
+  deleteLine2: "刪除後無法恢復。",
   openPreview: "打開預覽",
   legacyLinkNote: "歷史連結未保留原文，如需查看可新建",
   never: "永不過期",
@@ -210,6 +216,9 @@ const EN_GB: ShareCopy = {
   withPhotosTag: "With photos",
   edit: "Edit",
   revoke: "Revoke",
+  delete: "Delete",
+  deleteLine1: "Deleting removes this share page from the list, and its link stops working immediately.",
+  deleteLine2: "This cannot be undone.",
   openPreview: "Open preview",
   legacyLinkNote: "Older links did not store the URL. Create a new link to view or copy it.",
   never: "Never expires",
@@ -294,6 +303,9 @@ const HI: ShareCopy = {
   withPhotosTag: "फ़ोटो सहित",
   edit: "बदलें",
   revoke: "रद्द करें",
+  delete: "हटाएँ",
+  deleteLine1: "हटाने के बाद यह शेयर पेज सूची से हट जाएगा, और इसका लिंक तुरंत बंद हो जाएगा।",
+  deleteLine2: "हटाने के बाद वापस नहीं लाया जा सकता।",
   openPreview: "प्रीव्यू खोलें",
   legacyLinkNote: "पुराने लिंक का पूरा पता सहेजा नहीं गया था। देखने के लिए नया लिंक बनाएँ।",
   never: "कभी समाप्त नहीं",
@@ -378,6 +390,9 @@ const UR: ShareCopy = {
   withPhotosTag: "تصاویر سمیت",
   edit: "تبدیل کریں",
   revoke: "منسوخ کریں",
+  delete: "حذف کریں",
+  deleteLine1: "حذف کرنے کے بعد یہ شیئر صفحہ فہرست سے ہٹ جائے گا، اور اس کا لنک فوراً بند ہو جائے گا۔",
+  deleteLine2: "حذف کرنے کے بعد واپس نہیں لایا جا سکتا۔",
   openPreview: "پیش منظر کھولیں",
   legacyLinkNote: "پرانے لنکس میں مکمل پتہ محفوظ نہیں تھا۔ دیکھنے یا کاپی کرنے کے لیے نیا لنک بنائیں۔",
   never: "کبھی ختم نہیں ہوتا",
@@ -526,6 +541,20 @@ export function revokeTitle(title: string, locale: ResolvedLocale = getActiveLoc
   if (locale === "hi") return title + " रद्द करें?";
   if (locale === "ur") return title + " منسوخ کریں؟";
   return "撤销 " + title + "？";
+}
+
+export function deleteTitle(title: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return "刪除 " + title + "？";
+  if (locale === "en-GB") return "Delete " + title + "?";
+  if (locale === "hi") return title + " हटाएँ?";
+  if (locale === "ur") return title + " حذف کریں؟";
+  return "删除 " + title + "？";
+}
+
+/** Cancel button of the delete confirmation. Hindi "रद्द करें" also means "revoke", so that dialog uses "वापस जाएँ". */
+export function deleteCancel(locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "hi") return "वापस जाएँ";
+  return SHARE_COPY_BY_LOCALE[locale].cancel;
 }
 
 export function sharePhotoCap(count: number, locale: ResolvedLocale = getActiveLocale()): string {
