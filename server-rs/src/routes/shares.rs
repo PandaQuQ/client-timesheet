@@ -5,12 +5,54 @@ use std::fs;
 
 use ledger_store::{Row, Value};
 
-use crate::crypto::{new_id, random_hex, sha256_hex};
+use crate::aes_gcm::{decrypt_totp_secret, encrypt_totp_secret};
+use crate::crypto::{base64url_encode, hmac_sha256, new_id, random_bytes, sha256_hex};
 use crate::error::ApiError;
 use crate::http::{Request, Response};
 use crate::json::{parse_json, JsonValue};
 use crate::state::{row_i64, row_str, AppState};
-use crate::time::{now_iso, parse_iso_unix};
+use crate::time::{floor_minute, format_iso, now_iso, now_unix_secs, parse_iso_unix};
+
+const SHARE_TOKEN_HKDF_INFO: &[u8] = b"share-token-enc-v1";
+const SHARE_DEFAULT_EXPIRY_SECS: i64 = 30 * 24 * 3600;
+
+/// HKDF-SHA256 with an empty salt, matching Node `hkdfSync("sha256", key, Buffer.alloc(0), info, 32)`.
+fn share_token_key(totp_enc_key: &[u8; 32]) -> [u8; 32] {
+    let prk = hmac_sha256(&[0u8; 32], totp_enc_key);
+    let mut input = SHARE_TOKEN_HKDF_INFO.to_vec();
+    input.push(0x01);
+    hmac_sha256(&prk, &input)
+}
+
+fn encrypt_share_token(totp_enc_key: &[u8; 32], page_id: &str, token: &str) -> String {
+    encrypt_totp_secret(&share_token_key(totp_enc_key), token.as_bytes(), page_id.as_bytes())
+}
+
+fn decrypt_share_token(totp_enc_key: &[u8; 32], page_id: &str, stored: &str) -> Option<String> {
+    let plain = decrypt_totp_secret(&share_token_key(totp_enc_key), stored, page_id.as_bytes())?;
+    String::from_utf8(plain).ok()
+}
+
+/// `expiresAt` must be a future UTC instant on a whole minute, or null. Returns the normalized value.
+fn parse_expires_at(value: &JsonValue, now: &str) -> Result<Option<String>, ApiError> {
+    match value {
+        JsonValue::Null => Ok(None),
+        JsonValue::String(s) => {
+            let Some(secs) = parse_iso_unix(s) else {
+                return Err(ApiError::validation("expiresAt"));
+            };
+            if !s.ends_with('Z') || s.get(17..19) != Some("00") || secs % 60 != 0 {
+                return Err(ApiError::validation("expiresAt"));
+            }
+            let normalized = format_iso(secs);
+            if normalized.as_str() <= now {
+                return Err(ApiError::validation("expiresAt"));
+            }
+            Ok(Some(normalized))
+        }
+        _ => Err(ApiError::validation("expiresAt")),
+    }
+}
 
 pub fn post_share_page(state: &AppState, req: &Request) -> Result<Response, ApiError> {
     let authed = state.require_admin(req)?;
@@ -41,14 +83,30 @@ pub fn post_share_page(state: &AppState, req: &Request) -> Result<Response, ApiE
         .cloned()
         .unwrap_or_else(|| JsonValue::Array(vec![]));
 
-    let id = new_id();
-    let raw_token = random_hex(24);
-    let token_hash = sha256_hex(raw_token.as_bytes());
     let now = now_iso();
+    let expires_at: Option<String> = match json.get("expiresAt") {
+        None => Some(format_iso(floor_minute(now_unix_secs() + SHARE_DEFAULT_EXPIRY_SECS))),
+        Some(v) => parse_expires_at(v, &now)?,
+    };
+
+    let id = new_id();
+    // Contract: token is 32 random bytes encoded as base64url.
+    let raw_token = base64url_encode(&random_bytes(32));
+    let token_hash = sha256_hex(raw_token.as_bytes());
+    let token_enc = encrypt_share_token(&state.config.totp_enc_key, &id, &raw_token);
 
     let mut row = Row::new();
     row.insert("id".into(), Value::Text(id.clone()));
     row.insert("token_hash".into(), Value::Text(token_hash));
+    row.insert("token_enc".into(), Value::Text(token_enc));
+    row.insert(
+        "expires_at".into(),
+        expires_at.clone().map(Value::Text).unwrap_or(Value::Null),
+    );
+    row.insert(
+        "created_by".into(),
+        Value::Text(row_str(&authed.user, "id").to_string()),
+    );
     row.insert("title".into(), Value::Text(title.into()));
     row.insert("from_date".into(), Value::Text(from.into()));
     row.insert("to_date".into(), Value::Text(to.into()));
@@ -85,6 +143,10 @@ pub fn post_share_page(state: &AppState, req: &Request) -> Result<Response, ApiE
             ("id", JsonValue::from(id)),
             ("token", JsonValue::from(raw_token)),
             ("url", JsonValue::from(url)),
+            (
+                "expiresAt",
+                expires_at.clone().map(JsonValue::from).unwrap_or(JsonValue::Null),
+            ),
             ("title", JsonValue::from(title)),
             ("showPhotos", JsonValue::Bool(show_photos)),
         ]),
@@ -477,12 +539,7 @@ pub fn patch_share_page(
     let next_expires: Option<Option<String>> = if let Some(v) = expires_field {
         match v {
             JsonValue::Null => Some(None),
-            JsonValue::String(s) => {
-                if parse_iso_unix(s).is_none() || s.as_str() <= now.as_str() {
-                    return Err(ApiError::validation("expiresAt"));
-                }
-                Some(Some(s.clone()))
-            }
+            JsonValue::String(_) => Some(parse_expires_at(v, &now)?),
             _ => return Err(ApiError::validation("expiresAt")),
         }
     } else {
@@ -638,6 +695,56 @@ pub fn post_revoke_share_page(
     Ok(Response::no_content())
 }
 
+/// DELETE /api/share-pages/:id. Removes an active, expired, or revoked share page from the list.
+/// The public link stops working because the row and its token hash index entry are removed.
+pub fn delete_share_page(
+    state: &AppState,
+    req: &Request,
+    share_id: &str,
+) -> Result<Response, ApiError> {
+    let authed = state.require_admin(req)?;
+    let mut store = state.lock_store();
+    let existing = store
+        .get_row("share_pages", &[Value::Text(share_id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("not_found"))?;
+    let status = share_page_status(&existing, &now_iso());
+    let title = row_str(&existing, "title").to_string();
+
+    // The deletion and its audit record are committed in one transaction.
+    let detail = JsonValue::obj(vec![
+        (
+            "before",
+            JsonValue::obj(vec![
+                ("title", JsonValue::from(title)),
+                ("status", JsonValue::from(status)),
+            ]),
+        ),
+        ("after", JsonValue::Null),
+    ]);
+    let mut audit = Row::new();
+    audit.insert("id".into(), Value::Text(new_id()));
+    audit.insert(
+        "actor_user_id".into(),
+        Value::Text(row_str(&authed.user, "id").to_string()),
+    );
+    audit.insert("action".into(), Value::Text("share.deleted".into()));
+    audit.insert("target_kind".into(), Value::Text("share_page".into()));
+    audit.insert("target_id".into(), Value::Text(share_id.into()));
+    audit.insert("detail_json".into(), Value::Text(detail.to_json_string()));
+    audit.insert("created_at".into(), Value::Text(now_iso()));
+    {
+        let mut tx = store.begin_write();
+        tx.delete_row("share_pages", &[Value::Text(share_id.into())])
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.put_row("audit_log", audit)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.commit().map_err(|_| ApiError::new("internal_error"))?;
+        state.sync_wal_len();
+    }
+    Ok(Response::no_content())
+}
+
 fn share_page_status(row: &Row, now: &str) -> &'static str {
     if !row_str(row, "revoked_at").is_empty() {
         "revoked"
@@ -700,11 +807,14 @@ fn share_page_item_json(
             })
         })
         .collect();
-    let raw_tok = row_str(row, "token");
-    let share_url = if raw_tok.is_empty() {
+    let token_enc = row_str(row, "token_enc");
+    let share_url = if token_enc.is_empty() {
         JsonValue::Null
     } else {
-        JsonValue::from(format!("{}/s/{raw_tok}", state.config.app_origin))
+        match decrypt_share_token(&state.config.totp_enc_key, row_str(row, "id"), token_enc) {
+            Some(token) => JsonValue::from(format!("{}/s/{token}", state.config.app_origin)),
+            None => JsonValue::Null,
+        }
     };
 
     JsonValue::obj(vec![
