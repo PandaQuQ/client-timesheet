@@ -179,6 +179,27 @@ export function subscribeLocale(listener: () => void): () => void {
 export function applyDocumentLang(locale: ResolvedLocale): void {
   if (i18n.locale.peek() !== locale) i18n.setLocale(locale);
   else i18n.applyDocument();
+  applyInstalledAppName(locale);
+}
+
+/** Manifest file for each language. The default /manifest.webmanifest is the zh-CN one. */
+export const MANIFEST_PATHS: Record<ResolvedLocale, string> = {
+  "zh-CN": "/manifest.webmanifest",
+  "zh-HK": "/manifest.zh-HK.webmanifest",
+  "en-GB": "/manifest.en-GB.webmanifest",
+  hi: "/manifest.hi.webmanifest",
+  ur: "/manifest.ur.webmanifest",
+};
+
+/** Points the manifest link and the iOS home screen title at the product name for this language. */
+export function applyInstalledAppName(locale: ResolvedLocale): void {
+  if (typeof document === "undefined") return;
+  const manifest = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+  if (manifest && manifest.getAttribute("href") !== MANIFEST_PATHS[locale]) {
+    manifest.setAttribute("href", MANIFEST_PATHS[locale]);
+  }
+  const appleTitle = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
+  if (appleTitle) appleTitle.setAttribute("content", BRAND_TITLES[locale]);
 }
 
 export function setActiveLocale(locale: ResolvedLocale): void {

@@ -42,3 +42,21 @@ test("page titles: static HTML titles and the favicon use MKPM 账本", () => {
   assert.match(favicon, /<title>MKPM 账本<\/title>/);
   assert.doesNotMatch(favicon, /UKSEV|timesheet/i);
 });
+
+test("installed app name: each language has a manifest with its own product name", async () => {
+  const { MANIFEST_PATHS } = await import("./locale");
+  const expected: Record<string, string> = {
+    "zh-CN": "MKPM 账本",
+    "zh-HK": "MKPM 帳本",
+    "en-GB": "MKPM Timesheet",
+    hi: "MKPM कार्य समय बही",
+    ur: "MKPM ٹائم شیٹ",
+  };
+  for (const [locale, path] of Object.entries(MANIFEST_PATHS)) {
+    const manifest = JSON.parse(readFileSync(new URL(`../../client/public${path}`, import.meta.url), "utf8"));
+    assert.equal(manifest.name, expected[locale]);
+    assert.equal(manifest.short_name, expected[locale]);
+    assert.equal(manifest.lang, locale);
+    assert.equal(manifest.start_url, "/");
+  }
+});
