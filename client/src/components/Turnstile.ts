@@ -1,4 +1,4 @@
-import { Show, effect, h, onCleanup, signal, type ReadonlySignal } from "signal-dom";
+import { Show, effect, h, onCleanup, signal, untrack, type ReadonlySignal } from "signal-dom";
 import type { PublicConfig } from "@shared/contract";
 import { getConfig } from "../api";
 import { loadTurnstileScript, type TurnstileApi } from "./turnstile-loader";
@@ -75,7 +75,11 @@ export function Turnstile({ onToken, resetSignal = 0, loadConfig = getConfig }: 
     };
   });
 
-  let lastReset = getReset();
+  // Read the initial value without subscribing. This component is created while the
+  // login page's children function is running, so a tracked read would make that
+  // function depend on resetSignal. Every submit bumps resetSignal, which would then
+  // rebuild the credentials form and discard the error message and the entered email.
+  let lastReset = untrack(getReset);
   effect(() => {
     const next = getReset();
     if (lastReset === next) return;
