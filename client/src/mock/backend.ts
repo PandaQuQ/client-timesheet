@@ -198,6 +198,7 @@ export function createMockBackend(opts: MockBackendOptions) {
     ...e,
     projectId: e.projectId ?? null,
     projectName: e.projectId ? (projectNameOf(e.projectId) ?? e.projectName ?? null) : null,
+    isOvertime: Boolean(e.isOvertime),
     latestChangeRequest: latest("time_entry", e.id),
   });
   /** v1.5 receipt meta follows receiptFileId (seeded rows may carry their own meta for files not in state.files). */
@@ -304,7 +305,7 @@ export function createMockBackend(opts: MockBackendOptions) {
     });
   }
 
-  const ENTRY_DIFF = ["startedAt", "endedAt", "project", "note"];
+  const ENTRY_DIFF = ["startedAt", "endedAt", "project", "note", "isOvertime"];
   const REIMB_DIFF = ["amountMinor", "currency", "expenseDate", "description", "receiptFileId", "category"];
   const CATEGORY_VALUES = ["transport", "meals", "lodging", "supplies", "other", "charging", "fuel"];
 
@@ -666,6 +667,7 @@ export function createMockBackend(opts: MockBackendOptions) {
             minutes: part.minutes,
             continuesFromPrev: startMs < sMs,
             continuesToNext: endMs > eMs,
+            isOvertime: Boolean(e.isOvertime),
             ...(p.showPhotos ? { photos: (e.photos ?? []).map((ph) => ({ id: ph.id, mime: ph.mime })) } : {}),
             projectName: e.projectId ? (projectNameOf(e.projectId) ?? e.projectName ?? null) : null,
           });
@@ -1087,6 +1089,7 @@ export function createMockBackend(opts: MockBackendOptions) {
           projectId: proj.id,
           projectName: proj.name,
           note: b.note ?? null,
+          isOvertime: Boolean((b as { isOvertime?: boolean }).isOvertime),
           status: "open",
           source: "clock",
           version: 1,
@@ -1151,6 +1154,7 @@ export function createMockBackend(opts: MockBackendOptions) {
           projectId: proj.id,
           projectName: proj.name,
           note: b.note ?? null,
+          isOvertime: Boolean((b as { isOvertime?: boolean }).isOvertime),
           status: "closed",
           source: "manual",
           version: 1,
@@ -1285,7 +1289,7 @@ export function createMockBackend(opts: MockBackendOptions) {
         const allowed = b.targetKind === "time_entry" ? ENTRY_DIFF : REIMB_DIFF;
         const keys = Object.keys(diff);
         for (const k of keys) if (!allowed.includes(k)) throw new HttpError("validation_failed", { field: k });
-        const changed = keys.filter((k) => (target as unknown as Record<string, unknown>)[k] !== diff[k]);
+        const changed = keys.filter((k) => { const cur = (target as unknown as Record<string, unknown>)[k]; return (k === "isOvertime" ? Boolean(cur) : cur) !== diff[k]; });
         if (changed.length === 0) throw new HttpError("validation_failed", { field: "proposedDiff" });
         if (b.targetKind === "time_entry") {
           const e = target as TimeEntry;
@@ -1393,7 +1397,7 @@ export function createMockBackend(opts: MockBackendOptions) {
       if (c) throw overlapError(c);
       // v1.5: nothing that actually changes -> 422 {field:'body'}, no audit row
       if (b.projectId !== undefined && b.projectId !== null && !state.projects.some((p) => p.id === b.projectId)) throw new HttpError("validation_failed", { field: "projectId" });
-      const changedKeys = [...ENTRY_DIFF, "projectId"].filter((k) => b[k] !== undefined && b[k] !== ((e as unknown as Record<string, unknown>)[k] ?? null));
+      const changedKeys = [...ENTRY_DIFF, "projectId"].filter((k) => b[k] !== undefined && b[k] !== ((e as unknown as Record<string, unknown>)[k] ?? (k === "isOvertime" ? false : null)));
       if (changedKeys.length === 0) throw new HttpError("validation_failed", { field: "body" });
       const prev = { ...e } as unknown as Record<string, unknown>;
       for (const k of changedKeys) (e as unknown as Record<string, unknown>)[k] = b[k];

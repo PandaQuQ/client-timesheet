@@ -12,7 +12,7 @@ import { isRedirecting, pageErrorText } from "./errors";
 import { ManualEntrySheet, type EntrySheetMode } from "./ManualEntrySheet";
 import { PhotoUploader, type PendingPhoto } from "./PhotoProofs";
 import { addDays, durationDisplay, fmtHoursShort, fmtMinutes, hm, longDayLabel, rangeLabel, weekChars, weekStart, zonedToUtcMs } from "./time";
-import { entryTag, LoadError, Loading, Notice, Sheet, Tag } from "./ui";
+import { entryTag, LoadError, Loading, Notice, Sheet, Tag, WorkTypeSeg } from "./ui";
 import { InstallBanner } from "./PwaInstallUi";
 import { useChangePulse } from "./motion";
 import type { LiveText } from "./errors";
@@ -135,6 +135,7 @@ export function ClockPage() {
   const loadError = signal<LiveText | null>(null);
   const busy = signal(false);
   const note = signal("");
+  const isOvertime = signal(false);
   const photos = signal<PendingPhoto[]>([]);
   const notice = signal<LiveText | null>(null);
   const infoNotice = signal<LiveText | null>(null);
@@ -207,12 +208,13 @@ export function ClockPage() {
           notice.set(() => APP_COPY.noAssignedProjects);
           return;
         }
-        await env.clock.clockIn({ ...basePayload, projectId: effectivePid });
+        await env.clock.clockIn({ ...basePayload, projectId: effectivePid, isOvertime: isOvertime.peek() });
       } else {
         await env.clock.clockOut(basePayload);
       }
       note.set("");
       photos.set([]);
+      isOvertime.set(false);
       await load();
     } catch (e) {
       if (isRedirecting(e)) return;
@@ -348,7 +350,16 @@ export function ClockPage() {
                   }),
                   Show({
                     when: () => Boolean(getOpen()),
-                    children: () => h("span", { class: "live" }, h("i", { "aria-hidden": "true" }), () => APP_COPY.runningTag),
+                    children: () =>
+                      h(
+                        "span",
+                        { class: "clock-top-tags" },
+                        Show({
+                          when: () => Boolean(getOpen()?.isOvertime),
+                          children: () => Tag({ tone: "warn", children: () => APP_COPY.overtimeTag }),
+                        }),
+                        h("span", { class: "live" }, h("i", { "aria-hidden": "true" }), () => APP_COPY.runningTag),
+                      ),
                   }),
                 ),
                 h("div", { class: "time", "aria-label": () => APP_COPY.currentTimeAria }, () => hm(nowMs(), env.tz)),
@@ -447,6 +458,20 @@ export function ClockPage() {
                         : null,
                     );
                   },
+                  Show({
+                    when: () => !getOpen() && !noProjects(),
+                    children: () =>
+                      h(
+                        "div",
+                        { class: "worktype-row" },
+                        h("span", { class: "proj-k" }, () => APP_COPY.workType),
+                        WorkTypeSeg({
+                          value: isOvertime,
+                          onChange: (v) => isOvertime.set(v),
+                          disabled: () => busy() || countdown.locked,
+                        }),
+                      ),
+                  }),
                   () => {
                     useLocale();
                     const open = getOpen();

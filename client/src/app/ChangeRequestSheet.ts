@@ -9,7 +9,7 @@ import { serverNowMs, useEnv } from "./env";
 import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "./errors";
 import { dayLabel, fmtMinutes, hm, localDate, rangeLabel, toIsoMinute } from "./time";
 import { DateTimeRangeFields, dateTimeToUtcMs } from "./DateTimeRangeFields";
-import { Diff, entryTag, FieldMessage, money, Notice, Sheet, Tag } from "./ui";
+import { Diff, entryTag, FieldMessage, money, Notice, Sheet, Tag , WorkTypeSeg } from "./ui";
 import type { LiveText } from "./errors";
 
 let fldSeq = 0;
@@ -82,6 +82,7 @@ export function EntryChangeSheet({
   const start = signal(hm(entry.startedAt, tz));
   const endDate = signal(localDate(entry.endedAt ?? entry.startedAt, tz));
   const end = signal(entry.endedAt ? hm(entry.endedAt, tz) : "");
+  const isOvertime = signal(Boolean(entry.isOvertime));
   const reason = signal("");
   const errors = signal<{ start?: Child; end?: Child; reason?: LiveText; form?: LiveText }>({});
   const busy = signal(false);
@@ -114,9 +115,10 @@ export function EntryChangeSheet({
     if (!Number.isFinite(endMs)) next.end = () => APP_COPY.fieldInvalid;
     else if (rangeInvalid) next.end = () => APP_COPY.endBeforeStart;
     else if (endMs > nowMinute) next.end = () => APP_COPY.notInFuture;
-    const diff: { startedAt?: string; endedAt?: string } = {};
+    const diff: { startedAt?: string; endedAt?: string; isOvertime?: boolean } = {};
     if (Number.isFinite(startMs) && toIsoMinute(startMs) !== entry.startedAt) diff.startedAt = toIsoMinute(startMs);
     if (Number.isFinite(endMs) && toIsoMinute(endMs) !== entry.endedAt) diff.endedAt = toIsoMinute(endMs);
+    if (isOvertime.peek() !== Boolean(entry.isOvertime)) diff.isOvertime = isOvertime.peek();
     if (!next.start && !next.end && Object.keys(diff).length === 0) next.form = () => APP_COPY.noChange;
     errors.set(next);
     if (Object.keys(next).length) return;
@@ -186,6 +188,19 @@ export function EntryChangeSheet({
         endError,
         onEdit: () => errors.set({}),
       }),
+      h(
+        "div",
+        { class: "fld" },
+        h("span", { class: "lab" }, () => APP_COPY.workType),
+        WorkTypeSeg({
+          value: isOvertime,
+          onChange: (v) => {
+            isOvertime.set(v);
+            errors.set({});
+          },
+          disabled: busy,
+        }),
+      ),
       Fld({
         label: () => APP_COPY.reasonFieldLabel,
         error: () => errors().reason,

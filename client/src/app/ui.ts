@@ -1,3 +1,4 @@
+import { useSlidingIndicator } from "../components/useSlidingIndicator";
 import { Portal, Show, h, onCleanup, signal, type Child } from "signal-dom";
 import type { LatestChangeRequest } from "@shared/contract";
 import { Icon } from "../components/Icon";
@@ -284,4 +285,56 @@ export function money(minor: number, currency: string): string {
   } catch {
     return currency + " " + (minor / 100).toFixed(2);
   }
+}
+
+/** Localized work-type label (v2.3): Regular / Overtime. */
+export function workTypeLabel(isOvertime?: boolean): string {
+  return isOvertime ? APP_COPY.workTypeOvertime : APP_COPY.workTypeRegular;
+}
+
+/** v2.3 two-segment Regular / Overtime toggle reusing .seg (with #133 sliding pill marker). */
+export function WorkTypeSeg({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: () => boolean;
+  onChange(isOvertime: boolean): void;
+  disabled?: () => boolean;
+}) {
+  let refEl: HTMLElement | null = null;
+  useSlidingIndicator(() => refEl, () => (value() ? 1 : 0));
+  return h(
+    "div",
+    {
+      ref: (el) => { refEl = el as HTMLElement; },
+      class: "seg",
+      role: "radiogroup",
+      "aria-label": () => APP_COPY.workType,
+    },
+    h(
+      "button",
+      {
+        type: "button",
+        role: "radio",
+        "aria-checked": () => String(!value()),
+        class: () => (!value() ? "on" : ""),
+        disabled,
+        onClick: () => onChange(false),
+      },
+      () => APP_COPY.workTypeRegular,
+    ),
+    h(
+      "button",
+      {
+        type: "button",
+        role: "radio",
+        "aria-checked": () => String(value()),
+        class: () => (value() ? "on" : ""),
+        disabled,
+        onClick: () => onChange(true),
+      },
+      () => APP_COPY.workTypeOvertime,
+    ),
+  );
 }

@@ -259,6 +259,7 @@ function sliceText(s: ShareSlice, tz: string) {
   return h(
     "span",
     rangeLabel(s.startedAt, s.endedAt, tz),
+    s.isOvertime ? h("span", { class: "tag warn cont" }, C.overtimeTag) : null,
     s.continuesToNext ? h("span", { class: "tag mute cont" }, C.continuesToNext) : null,
     s.continuesFromPrev ? h("span", { class: "tag mute cont" }, C.continuesFromPrev) : null,
   );

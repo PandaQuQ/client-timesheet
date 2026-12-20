@@ -253,7 +253,12 @@ export function MemberHours({ userId }: { userId: string }) {
                         "span",
                         { class: "t" },
                         dayLabel(localDate(e.startedAt, env.tz)),
-                        open ? Tag({ tone: "warn", children: ADMIN_COPY.running }) : Tag({ tone: tag.tone, children: tag.text }),
+                        h(
+                          "span",
+                          { class: "tag-row" },
+                          e.isOvertime ? Tag({ tone: "warn", children: APP_COPY.overtimeTag }) : null,
+                          open ? Tag({ tone: "warn", children: ADMIN_COPY.running }) : Tag({ tone: tag.tone, children: tag.text }),
+                        ),
                       ),
                       h(
                         "span",

@@ -1597,3 +1597,35 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
 .sk-in { animation: uksev-sk-in 160ms var(--ease-snap) both !important; }
 @keyframes uksev-sk-out { from { opacity: 1; } to { opacity: 0; } }
 @keyframes uksev-sk-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* ── v2.3 overtime work-type controls & tags ─────────────────────────────────────────── */
+.clock-top-tags { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.worktype-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.inv .seg {
+  background: transparent;
+  border-color: var(--u-inv-line);
+  color: var(--u-inv-ink);
+}
+.inv .seg > * + *,
+.inv .seg > button + button {
+  border-inline-start-color: var(--u-inv-line);
+}
+.inv .seg > .on,
+.inv .seg > button.on {
+  background: var(--u-inv-ink);
+  color: var(--u-inv-bg);
+}
+.inv .seg.has-glide > .on,
+.inv .seg.has-glide > button.on {
+  background: transparent;
+  color: var(--u-inv-bg);
+}
+.inv .seg > .glide-ind {
+  background: var(--u-inv-ink);
+}

@@ -7,7 +7,7 @@ import { APP_COPY, CATEGORY_LABEL, receiptLine, submittedStamp } from "../copy";
 import { useEnv } from "../env";
 import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "../errors";
 import { dayLabel, fmtMinutes, hm, localDate, mdLabel, rangeLabel, stampLabel } from "../time";
-import { Diff, LoadError, Loading, money, Notice, Tag } from "../ui";
+import { Diff, LoadError, Loading, money, Notice, Tag , workTypeLabel } from "../ui";
 import { useLocale } from "../../locale";
 import {
   ADMIN_COPY,
@@ -49,6 +49,8 @@ function diffRows(cr: ChangeRequest, target: Target, tz: string): { k: string; b
     const end = typeof d.endedAt === "string" ? d.endedAt : e.endedAt;
     if (typeof d.startedAt === "string") rows.push({ k: ADMIN_COPY.start, before: hm(e.startedAt, tz), after: hm(d.startedAt, tz) });
     if (typeof d.endedAt === "string") rows.push({ k: ADMIN_COPY.end, before: e.endedAt ? hm(e.endedAt, tz) : "—", after: hm(d.endedAt, tz) });
+    if (typeof d.isOvertime === "boolean" && d.isOvertime !== Boolean(e.isOvertime))
+      rows.push({ k: APP_COPY.workType, before: workTypeLabel(e.isOvertime), after: workTypeLabel(d.isOvertime) });
     if ("note" in d) rows.push({ k: ADMIN_COPY.note, before: e.note || "—", after: typeof d.note === "string" && d.note ? d.note : "—" });
     if (("startedAt" in d || "endedAt" in d) && end)
       rows.push({ k: ADMIN_COPY.duration, before: fmtMinutes(e.durationMinutes ?? 0), after: fmtMinutes(minutesBetween(start, end)) });
