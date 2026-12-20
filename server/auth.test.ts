@@ -21,7 +21,7 @@ test("GET /api/config returns only public values", () =>
   withHarness(async (h) => {
     const r = await new Client(h).get("/api/config");
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body, { turnstileSiteKey: "site-key-public", appName: "工时账本", appDownloadUrl: null });
+    assert.deepEqual(r.body, { turnstileSiteKey: "site-key-public", appName: "MKPM 账本", appDownloadUrl: null });
     assert.ok(!JSON.stringify(r.body).includes("turnstile-secret-test"));
   }));
 
