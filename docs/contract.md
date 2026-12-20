@@ -1005,7 +1005,7 @@ Panda 2026-12-20 要求展示页除了撤销，还要能删除。撤销保留不
 
 - 有效（`active`）、已过期（`expired`）和已撤销（`revoked`）的展示页都可以删除。删除前不需要先撤销。
 - 展示页不存在，或已经被删除：返回 `404 not_found`，不写审计。重复删除不作为幂等成功。
-- 删除是物理删除。同一事务内删除 `share_pages` 中的这一行，以及 `share_page_users` 和 `share_page_projects` 中属于这个展示页的关联行。删除后不能恢复。
+- 删除是物理删除，删除 `share_pages` 中的这一行，删除后不能恢复。Rust 后端把选定成员和选定项目存在这一行的 `user_ids_json` 和 `project_ids_json` 字段里（v2.0 迁移把原来的关联表 `share_page_users` 和 `share_page_projects` 并入了这两个字段，见 `server-rs/src/migrate.rs`），所以删除这一行时，选定成员和选定项目随之删除。仍使用关联表 `share_page_users` 和 `share_page_projects` 的实现（如 Node 参考后端），在同一事务内删除其中属于这个展示页的关联行。
 - 删除后，这条展示页不再出现在 `GET /api/share-pages` 的任何 `status` 筛选结果里。对它调用 `PATCH /api/share-pages/:id` 或 `POST /api/share-pages/:id/revoke` 返回 `404 not_found`。
 - 删除有效的展示页后，原来的公开链接立即失效。`GET /api/share/:token` 和 `GET /api/share/:token/photos/:photoId` 返回与未知、已撤销、已过期链接相同的 `404 not_found`，响应体为 `{"error":{"code":"not_found","message":"链接无效或已撤销"}}`，响应头也相同。
 - 判断顺序：会话与 CSRF → 管理员权限 → `404 not_found`。检查、删除和写审计在同一个事务内。
