@@ -43,6 +43,34 @@ export const BRAND_TITLES: Record<ResolvedLocale, string> = {
   ur: "MKPM 账本",
 };
 
+/**
+ * Page name placed before the product name in document.title, in each language.
+ * The wording matches the heading shown on that page. The separator is a space, never "·".
+ */
+export const PAGE_TITLE_PREFIXES: Record<"login" | "register" | "redeem" | "share", Record<ResolvedLocale, string>> = {
+  login: { "zh-CN": "登录", "zh-HK": "登入", "en-GB": "Sign in", hi: "लॉग इन", ur: "لاگ ان" },
+  register: { "zh-CN": "设置账号", "zh-HK": "設定帳戶", "en-GB": "Set up your account", hi: "अपना खाता सेट करें", ur: "اپنا اکاؤنٹ بنائیں" },
+  redeem: { "zh-CN": "输入码", "zh-HK": "輸入碼", "en-GB": "Enter code", hi: "कोड दर्ज करें", ur: "کوڈ درج کریں" },
+  share: { "zh-CN": "展示页", "zh-HK": "展示頁", "en-GB": "Share pages", hi: "साझा पृष्ठ", ur: "شیئر صفحات" },
+};
+
+/** Which page the current path belongs to, for the document title. Other paths use the product name alone. */
+export function pageTitleKind(pathname: string): keyof typeof PAGE_TITLE_PREFIXES | null {
+  const path = pathname.replace(/\/index\.html$/, "/").replace(/\/+$/, "") || "/";
+  if (path === "/login") return "login";
+  if (path === "/register") return "register";
+  if (path === "/redeem") return "redeem";
+  if (path === "/s" || path.startsWith("/s/")) return "share";
+  return null;
+}
+
+/** Browser tab title: "<page name> MKPM 账本" on pages that have a page name, otherwise "MKPM 账本". */
+export function documentTitleFor(locale: ResolvedLocale, pathname: string): string {
+  const kind = pageTitleKind(pathname);
+  const brand = BRAND_TITLES[locale];
+  return kind ? `${PAGE_TITLE_PREFIXES[kind][locale]} ${brand}` : brand;
+}
+
 /** Text direction for a resolved locale: RTL for Urdu (ur), LTR for all other locales. */
 export function localeDir(locale: ResolvedLocale): "rtl" | "ltr" {
   return locale === "ur" ? "rtl" : "ltr";
@@ -133,7 +161,7 @@ export function applyDocumentLang(locale: ResolvedLocale): void {
   if (typeof document !== "undefined") {
     document.documentElement.lang = locale;
     document.documentElement.dir = localeDir(locale);
-    document.title = BRAND_TITLES[locale];
+    document.title = documentTitleFor(locale, typeof location !== "undefined" ? location.pathname : "/");
   }
   if (activeLocaleSig.peek() !== locale) {
     activeLocaleSig.set(locale);
