@@ -1,4 +1,4 @@
-import { Show, h, onCleanup, signal, type Child } from "signal-dom";
+import { Show, batch, h, onCleanup, signal, type Child } from "signal-dom";
 import type { AuditRow, Project, TimeEntry, UserSummary } from "@shared/contract";
 import { ApiError } from "../../api/errors";
 import { useCountdown } from "../../auth/countdown";
@@ -46,6 +46,12 @@ function show(key: string, v: unknown, tz: string): string {
   return String(v);
 }
 
+function auditStamp(row: AuditRow, tz: string): string {
+  const raw = row.at ?? (row as unknown as { createdAt?: unknown }).createdAt;
+  if (typeof raw !== "string" || !Number.isFinite(Date.parse(raw))) return "—";
+  return stampLabel(raw, tz);
+}
+
 function AuditItem({ row, users, tz }: { row: AuditRow; users: Map<string, UserSummary>; tz: string }) {
   const actor =
     row.actorKind === "user"
@@ -70,7 +76,7 @@ function AuditItem({ row, users, tz }: { row: AuditRow; users: Map<string, UserS
 
   return h(
     "li",
-    h("div", { class: "when" }, h("span", stampLabel(row.at, tz)), h("span", actor)),
+    h("div", { class: "when" }, h("span", auditStamp(row, tz)), h("span", actor)),
     label ? h("div", { class: "ch act" }, h("span", label)) : null,
     created ? h("div", { class: "ch" }, h("span", auditSubmitted(created))) : null,
     changes.map((c) => h("div", { class: "ch" }, h("span", c.l), h("s", c.from), h("span", c.to))),
@@ -111,9 +117,15 @@ export function EditEntry({
   onCleanup(() => { disposed = true; });
 
   const load = async () => {
-    loadError.set(null);
-    notice.set(null);
-    errors.set({});
+    batch(() => {
+      if (loadError.peek()) {
+        entry.set(null);
+        audit.set([]);
+      }
+      loadError.set(null);
+      notice.set(null);
+      errors.set({});
+    });
     try {
       const tz = env.tz;
       const [e, us, log, pr] = await Promise.all([
@@ -123,17 +135,19 @@ export function EditEntry({
         env.admin.projects().catch(() => ({ projects: [] as Project[] })),
       ]);
       if (disposed) return;
-      entry.set(e);
-      projects.set(pr.projects);
-      voided.set(e.status === "void");
-      startDate.set(localDate(e.startedAt, tz));
-      start.set(hm(e.startedAt, tz));
-      endDate.set(localDate(e.endedAt ?? e.startedAt, tz));
-      end.set(e.endedAt ? hm(e.endedAt, tz) : "");
-      projectId.set(e.projectId ?? "");
-      reason.set("");
-      users.set(new Map(us.items.map((u) => [u.id, u])));
-      audit.set(log.items.filter((r) => isRecordTimelineAction(r.action)));
+      batch(() => {
+        entry.set(e);
+        projects.set(pr.projects);
+        voided.set(e.status === "void");
+        startDate.set(localDate(e.startedAt, tz));
+        start.set(hm(e.startedAt, tz));
+        endDate.set(localDate(e.endedAt ?? e.startedAt, tz));
+        end.set(e.endedAt ? hm(e.endedAt, tz) : "");
+        projectId.set(e.projectId ?? "");
+        reason.set("");
+        users.set(new Map(us.items.map((u) => [u.id, u])));
+        audit.set(log.items.filter((r) => isRecordTimelineAction(r.action)));
+      });
     } catch (err) {
       if (disposed) return;
       const t = pageErrorText(err);
