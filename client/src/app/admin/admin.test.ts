@@ -236,7 +236,7 @@ test("25a/25b: the admin edit form has no bottom nav (form page), 24a keeps it",
 test("audit actions: every AUDIT_ACTIONS value has a Chinese name, and isAuditAction rejects unknown values", async () => {
   const { AUDIT_ACTIONS } = await import("@shared/contract");
   const { AUDIT_ACTION_LABEL, isAuditAction, auditActionLabel } = await import("./auditActions");
-  assert.equal(AUDIT_ACTIONS.length, 59);
+  assert.equal(AUDIT_ACTIONS.length, 60);
   for (const a of AUDIT_ACTIONS) {
     assert.ok(isAuditAction(a), a);
     assert.ok(typeof AUDIT_ACTION_LABEL[a] === "string" && AUDIT_ACTION_LABEL[a].length > 0, "no name for " + a);

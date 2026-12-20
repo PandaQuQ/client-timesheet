@@ -1,4 +1,4 @@
-# client-timesheet 后端数据模型与 API 契约（v2.1）
+# client-timesheet 后端数据模型与 API 契约（v2.2）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
 状态：**v1.10**（v1.9 已随 #56 合入 main `7f55474`；v1.10 由 PM 2026-12-18 定，待 PM 审批。v1.9 起草时：待 PM 审批；在 v1.8 基础上为 M4 展示页只增不改补充审计 action、targetKind 和展示页规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
@@ -423,6 +423,7 @@
 | 申请 | `change_request.created/withdrawn/approved/rejected`（approved 带 applied_before/after） |
 | 报销 | `reimbursement.submitted/approved/rejected/admin_edited` |
 | 展示链接 | `share.created`、`share.revoked`、`share.updated` |
+| 展示链接（**v2.2**） | `share.deleted`（删除展示页，`target_kind` 为 `share_page`，`target_id` 为展示页 id） |
 | 设置 | `settings.ledger_timezone_changed` |
 | 个人偏好（**v1.11**） | `user.session_timeout_changed`、`user.locale_changed`（`target_kind` 为 `user`，`target_id` 为调用者自己的 id） |
 | 工时（**v1.12**） | `time_entry.manual_created`（手动补录一段过去的工时，`after` 为新记录快照） |
@@ -514,6 +515,7 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 | 查看成员列表 | ●（全部） | ○（只有自己）→ **v1.3 改为 —**（见下） | — |
 | 注册码：生成 / 查看 / 撤销 | ● | — | — |
 | 展示页：创建 / 查看列表 / 改标题和过期 / 撤销 | ● | — | — |
+| 展示页：删除（**v2.2**） | ● | — | — |
 | 读展示页内容 | — | — | ◐（只读，仅时长） |
 | 读审计日志 | ● | — | — |
 | 管理自己的二步 / 会话 / 密码 | ● | ● | — |
@@ -793,6 +795,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 | GET /api/share-pages | admin | `?status=active|expired|revoked&limit&cursor` | 元数据 + `accessCount` + `lastAccessedAt`；**不含 token**。**v1.2**：`{items:[sharePage], nextCursor}`，列表项见下 |
 | PATCH /api/share-pages/:id | admin | `{title?, expiresAt?}`（**v1.12**：另可带 `showPhotos?`；**v1.13**：另可带 `projectIds?`） | 更新后的元数据 |
 | POST /api/share-pages/:id/revoke | admin | — | `204`，立即生效 |
+| DELETE /api/share-pages/:id | admin | — | **v2.2**：`204`；展示页不存在或已删除 → `404 not_found`；员工调用 → `404 not_found`。规则见文末「v2.2 增补：删除展示页」 |
 
 **v1.9 新增（M4，PM 2026-12-13 定）**：
 - `POST /api/share-pages`：`userIds` 必须是字符串数组，去重后为 1–200 个；重复的 id 去掉，保留第一次出现的位置和顺序，上限按去重后的个数计算。`title` 去掉首尾空白后为 1–80 个字符（按 Unicode 码点计），存去掉首尾空白后的值。不满足时返回 `422 validation_failed`，`details.field` 为 `userIds` 或 `title`。
@@ -991,3 +994,22 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 - HarmonyOS NEXT 的安装弹窗只读取 `harmonyDownloadUrl`。该字段为 `null` 或省略时，弹窗直接退回网页的「添加到桌面」，不提供 APK 下载，因为 HarmonyOS NEXT 不能安装 APK。
 - Ubuntu Phone 的安装弹窗只读取 `ubuntuDownloadUrl`。该字段为 `null` 或省略时，弹窗直接退回网页的「添加到桌面」，不提供 APK 或 HAP 下载。
 - 安装包分发方式与 APK 相同，挂在 GitHub Release 上直接下载。签名材料放在仓库外，不进 git。
+
+---
+
+## v2.2 增补：删除展示页
+
+Panda 2026-12-20 要求展示页除了撤销，还要能删除。撤销保留不变，删除和撤销并存。
+
+新增 `DELETE /api/share-pages/:id`，只允许管理员调用。员工调用返回 `404 not_found`，与其他管理员接口一致。请求没有请求体，照常带 CSRF。成功返回 `204`，没有响应体，与 `POST /api/share-pages/:id/revoke` 一致。
+
+- 有效（`active`）、已过期（`expired`）和已撤销（`revoked`）的展示页都可以删除。删除前不需要先撤销。
+- 展示页不存在，或已经被删除：返回 `404 not_found`，不写审计。重复删除不作为幂等成功。
+- 删除是物理删除，删除 `share_pages` 中的这一行，删除后不能恢复。Rust 后端把选定成员和选定项目存在这一行的 `user_ids_json` 和 `project_ids_json` 字段里（v2.0 迁移把原来的关联表 `share_page_users` 和 `share_page_projects` 并入了这两个字段，见 `server-rs/src/migrate.rs`），所以删除这一行时，选定成员和选定项目随之删除。仍使用关联表 `share_page_users` 和 `share_page_projects` 的实现（如 Node 参考后端），在同一事务内删除其中属于这个展示页的关联行。
+- 删除后，这条展示页不再出现在 `GET /api/share-pages` 的任何 `status` 筛选结果里。对它调用 `PATCH /api/share-pages/:id` 或 `POST /api/share-pages/:id/revoke` 返回 `404 not_found`。
+- 删除有效的展示页后，原来的公开链接立即失效。`GET /api/share/:token` 和 `GET /api/share/:token/photos/:photoId` 返回与未知、已撤销、已过期链接相同的 `404 not_found`，响应体为 `{"error":{"code":"not_found","message":"链接无效或已撤销"}}`，响应头也相同。
+- 判断顺序：会话与 CSRF → 管理员权限 → `404 not_found`。检查、删除和写审计在同一个事务内。
+- 审计：写一条 `share.deleted`，`target_kind` 为 `share_page`，`target_id` 为展示页 id。`before` 为 `{title, status}`，`status` 是删除前的 `active`、`expired` 或 `revoked`；`after` 为 `null`。审计行不包含 token、`token_hash`、`token_enc` 和链接。该展示页之前的 `share.created`、`share.updated`、`share.revoked` 审计行保留。
+- `share.deleted` 加入 `AUDIT_ACTIONS`，审计 action 从 59 个增加到 60 个。
+- 撤销的规则不变：`POST /api/share-pages/:id/revoke` 让链接立即失效，记录留在列表里，状态为 `revoked`。
+- 前端：展示页列表的每一行都显示「删除」，包括已撤销的行。点「删除」后先弹出确认框，写明展示页标题和删除后不能恢复。5 种语言 `zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur` 都要有按钮和确认框的文案，乌尔都语按从右到左排版。

@@ -1,5 +1,5 @@
 /**
- * Localized names for all 59 audit-log actions (zh-CN, zh-HK, en-GB, hi).
+ * Localized names for all 60 audit-log actions (zh-CN, zh-HK, en-GB, hi).
  * Typed by AuditAction so any new contract value without a translation fails typecheck.
  */
 import { AUDIT_ACTIONS, type AuditAction } from "@shared/contract";
@@ -59,6 +59,7 @@ const ZH_CN: Record<AuditAction, string> = {
   "share.created": "新建展示页",
   "share.updated": "修改展示页",
   "share.revoked": "撤销展示页",
+  "share.deleted": "删除展示页",
   "user.session_timeout_changed": "修改登录超时",
   "user.locale_changed": "切换界面语言",
   "position.created": "新建职位",
@@ -121,6 +122,7 @@ const ZH_HK: Record<AuditAction, string> = {
   "share.created": "新建展示頁",
   "share.updated": "修改展示頁",
   "share.revoked": "撤銷展示頁",
+  "share.deleted": "刪除展示頁",
   "user.session_timeout_changed": "修改登入狀態逾時",
   "user.locale_changed": "切換介面語言",
   "position.created": "新增職位",
@@ -183,6 +185,7 @@ const EN_GB: Record<AuditAction, string> = {
   "share.created": "Created share page",
   "share.updated": "Updated share page",
   "share.revoked": "Revoked share page",
+  "share.deleted": "Deleted share page",
   "user.session_timeout_changed": "Changed session timeout",
   "user.locale_changed": "Changed language",
   "position.created": "Created position",
@@ -245,6 +248,7 @@ const HI: Record<AuditAction, string> = {
   "share.created": "साझा पृष्ठ बनाया",
   "share.updated": "साझा पृष्ठ बदला",
   "share.revoked": "साझा पृष्ठ रद्द किया",
+  "share.deleted": "साझा पृष्ठ हटाया",
   "user.session_timeout_changed": "सत्र समय-सीमा बदली",
   "user.locale_changed": "भाषा बदली",
   "position.created": "पद बनाया",
@@ -307,6 +311,7 @@ const UR: Record<AuditAction, string> = {
   "share.created": "شیئر صفحہ بنایا",
   "share.updated": "شیئر صفحہ تبدیل کیا",
   "share.revoked": "شیئر صفحہ منسوخ کیا",
+  "share.deleted": "شیئر صفحہ حذف کیا",
   "user.session_timeout_changed": "سیشن کی مدت بدلی",
   "user.locale_changed": "زبان تبدیل کی",
   "position.created": "عہدہ بنایا",
