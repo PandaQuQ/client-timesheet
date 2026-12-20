@@ -242,6 +242,16 @@ a { color: var(--ink); }
   border-bottom: var(--u-hair) solid var(--line-strong);
   background: var(--paper);
 }
+/* Keep the top bar clear of the system status bar when the page draws under it
+   (viewport-fit=cover in standalone windows and in the Android app WebView).
+   Lives in styles.css so login, register and redeem, which do not load app.css, get it too.
+   The inset is 0 in a normal browser tab, so the layout there is unchanged. */
+.top {
+  height: calc(56px + env(safe-area-inset-top, 0px));
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: max(20px, env(safe-area-inset-left, 0px));
+  padding-right: max(20px, env(safe-area-inset-right, 0px));
+}
 .brand {
   display: flex;
   align-items: baseline;
