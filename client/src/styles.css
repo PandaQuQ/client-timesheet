@@ -908,3 +908,23 @@ code.iana,
   direction: ltr;
   unicode-bidi: isolate;
 }
+
+/* Narrow screens: keep the translated product name in the top bar on one line,
+   clear of the language switcher. The longer names such as "MKPM Timesheet"
+   otherwise run under the switcher. The "Team" subtitle is hidden here to leave room. */
+@media (max-width: 719px) {
+  .top {
+    gap: 8px;
+  }
+  .top .brand {
+    font-size: clamp(12px, 3.9vw, 19px);
+    gap: 6px;
+  }
+  .top .brand small {
+    display: none;
+  }
+  .top .langbtn {
+    padding: 0 8px;
+    white-space: nowrap;
+  }
+}
