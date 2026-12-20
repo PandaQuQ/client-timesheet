@@ -398,7 +398,7 @@ test("settings DesktopAppRow offers Download app and Add to home screen directly
   setUA(UA.android);
   setAppDownloadUrl("/download/uksev.apk");
   renderApp("10a", { hash: "#/account" });
-  await screen.findByText("软件安装");
+  await screen.findByText("桌面应用");
   const row = document.querySelector(".pwa-row") as HTMLElement;
   assert.ok(row);
   const link = row.querySelector('a[href="/download/uksev.apk"]');
