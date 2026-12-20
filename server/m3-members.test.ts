@@ -125,7 +125,7 @@ test("B3: a role change on a disabled member, also together with restoring them,
 
 test("B4 and v1.6 item 6: PATCH returns the UserSummary; a no-op is 200 without audit; an empty body is 422 body", () =>
   withM2(async (t) => {
-    const keys = ["createdAt", "deletedAt", "displayName", "email", "hasOpenEntry", "id", "mfaEnrolled", "role", "status"];
+    const keys = ["createdAt", "deletedAt", "displayName", "email", "hasOpenEntry", "id", "mfaEnrolled", "position", "positionId", "role", "status"];
     const r = await patchUser(t, t.amy.userId, { displayName: "Amy Two" });
     assert.equal(r.status, 200);
     assert.deepEqual(Object.keys(r.body).sort(), keys);

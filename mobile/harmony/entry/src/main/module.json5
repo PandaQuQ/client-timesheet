@@ -2,7 +2,7 @@
   "module": {
     "name": "entry",
     "type": "entry",
-    "description": "UKSEV Timesheet HarmonyOS NEXT Web shell",
+    "description": "MKPM 账本 HarmonyOS NEXT Web shell",
     "mainElement": "EntryAbility",
     "deviceTypes": ["phone", "tablet"],
     "deliveryWithInstall": true,

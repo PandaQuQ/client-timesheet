@@ -4,13 +4,12 @@ import type {
   AdminProjectsResponse,
   AdminSettings,
   AdminTimezonesResponse,
+  CreatePositionRequest,
   CreateProjectRequest,
-  CreateRegistrationCodeRequest,
   CreateRegistrationCodeResponse,
   PasswordResetCodeRequest,
   PasswordResetCodeResponse,
-  PatchUserRequest,
-  RegistrationCodeItem,
+  PatchPositionRequest,
   CreateSharePageRequest,
   CreateSharePageResponse,
   PatchProjectRequest,
@@ -29,9 +28,16 @@ import type {
   ReviewRequest,
   TimeEntry,
   UserStatus,
-  UserSummary,
   UserTotals,
 } from "@shared/contract";
+import type {
+  AdminPositionsResponse,
+  CreateRegistrationCodeRequestV21,
+  PatchUserRequestV21,
+  PositionResponse,
+  RegistrationCodeItemV21,
+  UserSummaryWithPosition,
+} from "../app/positions";
 import type { ApiClient } from "./client";
 import { unwrapChangeRequest } from "./timesheet";
 
@@ -49,19 +55,19 @@ const seg = (id: string) => encodeURIComponent(id);
 /** M2 admin endpoints: §5.5 approve / reject, §5.6 time-entry edit, audit log, admin totals, and GET /api/users for names. */
 export function createAdminApi(api: ApiClient) {
   return {
-    users: (status?: UserStatus | "all") => api.get<Paged<UserSummary>>("/api/users", { query: { status, limit: 200 } }),
+    users: (status?: UserStatus | "all") => api.get<Paged<UserSummaryWithPosition>>("/api/users", { query: { status, limit: 200 } }),
     // ---- M3 (contract v1.6 / v1.7, §5.2 and §5.6) ----
-    /** v1.7 (B4): the response is the updated UserSummary. */
-    patchUser: (id: Id, body: PatchUserRequest) => api.patch<UserSummary>("/api/users/" + seg(id), body),
+    /** v1.7 (B4) + v2.1 positionId: the response is the updated UserSummary. */
+    patchUser: (id: Id, body: PatchUserRequestV21) => api.patch<UserSummaryWithPosition>("/api/users/" + seg(id), body),
     /** v1.15: soft-delete a member account (204). */
     deleteUser: (id: Id) => api.delete<void>("/api/users/" + seg(id)),
     /** 204. On yourself the session ends after the response (v1.7 B7). */
     resetMfa: (id: Id) => api.post<void>("/api/users/" + seg(id) + "/mfa/reset"),
     revokeSessions: (id: Id) => api.post<void>("/api/users/" + seg(id) + "/sessions/revoke"),
     passwordResetCode: (id: Id, body: PasswordResetCodeRequest) => api.post<PasswordResetCodeResponse>("/api/users/" + seg(id) + "/password-reset-code", body),
-    createCode: (body: CreateRegistrationCodeRequest) => api.post<CreateRegistrationCodeResponse>("/api/registration-codes", body),
-    codes: (kind: RegistrationCodeItem["kind"], status?: RegistrationCodeStatus) =>
-      api.get<Paged<RegistrationCodeItem>>("/api/registration-codes", { query: { kind, status, limit: 200 } }),
+    createCode: (body: CreateRegistrationCodeRequestV21) => api.post<CreateRegistrationCodeResponse>("/api/registration-codes", body),
+    codes: (kind: RegistrationCodeItemV21["kind"], status?: RegistrationCodeStatus) =>
+      api.get<Paged<RegistrationCodeItemV21>>("/api/registration-codes", { query: { kind, status, limit: 200 } }),
     revokeCode: (id: Id) => api.post<void>("/api/registration-codes/" + seg(id) + "/revoke"),
     /** v1.15: delete an expired or revoked registration/reset code (204). */
     deleteCode: (id: Id) => api.delete<void>("/api/registration-codes/" + seg(id)),
@@ -78,7 +84,7 @@ export function createAdminApi(api: ApiClient) {
     createEntry: (body: AdminCreateTimeEntryRequest) => api.post<TimeEntry>("/api/admin/time-entries", body),
     patchEntry: (id: Id, body: AdminPatchTimeEntryRequest) => api.patch<TimeEntry>("/api/admin/time-entries/" + seg(id), body),
     auditLog: (q: AuditQuery) => api.get<Paged<AuditRow>>("/api/admin/audit-log", { query: { ...q } }),
-    /** Never sends an empty \`?userIds=\`: no ids (null or []) means "all", so the param is omitted. Ids are de-duplicated and capped at 200. */
+    /** Never sends an empty `?userIds=`: no ids (null or []) means "all", so the param is omitted. Ids are de-duplicated and capped at 200. */
     totals: (userIds: Id[] | null, from: DateString, to: DateString, projectId?: Id | "none") => {
       const ids = userIds ? [...new Set(userIds.filter(Boolean))].slice(0, 200) : [];
       return api.get<UserTotals>("/api/admin/totals", { query: { userIds: ids.length ? ids.join(",") : undefined, from, to, ...(projectId ? { projectId } : {}) } });
@@ -93,6 +99,8 @@ export function createAdminApi(api: ApiClient) {
       api.patch<SharePageItem>("/api/share-pages/" + seg(id), body.title === undefined ? body : { ...body, title: body.title.trim() }),
     /** 204; revoking an already revoked page is 204 too (v1.9). */
     revokeSharePage: (id: Id) => api.post<void>("/api/share-pages/" + seg(id) + "/revoke"),
+    /** v2.2: 204; removes an active, expired or revoked share page. Missing or already deleted: 404 not_found. */
+    deleteSharePage: (id: Id) => api.delete<void>("/api/share-pages/" + seg(id)),
     // ---- v1.13 projects ----
     projects: (status?: ProjectStatus) =>
       api.get<AdminProjectsResponse>("/api/admin/projects", { query: status ? { status } : {} }),
@@ -100,6 +108,11 @@ export function createAdminApi(api: ApiClient) {
     patchProject: (id: Id, body: PatchProjectRequest) => api.patch<ProjectResponse>("/api/admin/projects/" + seg(id), body),
     putProjectMembers: (id: Id, userIds: Id[]) =>
       api.put<ProjectResponse>("/api/admin/projects/" + seg(id) + "/members", { userIds: [...new Set(userIds)] }),
+    // ---- v2.1 custom member positions ----
+    positions: (opts?: { includeArchived?: boolean }) =>
+      api.get<AdminPositionsResponse>("/api/admin/positions", { query: opts?.includeArchived === false ? { includeArchived: 0 } : {} }),
+    createPosition: (body: CreatePositionRequest) => api.post<PositionResponse>("/api/admin/positions", body),
+    patchPosition: (id: Id, body: PatchPositionRequest) => api.patch<PositionResponse>("/api/admin/positions/" + seg(id), body),
   };
 }
 

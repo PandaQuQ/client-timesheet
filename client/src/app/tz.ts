@@ -454,8 +454,7 @@ export const ZH_CITY: Readonly<Record<string, string>> = {
 
 export const DEFAULT_TZ = "Europe/London";
 
-import type { ResolvedLocale } from "@shared/contract";
-import { getActiveLocale } from "../locale";
+import { getActiveLocale, type ResolvedLocale } from "../locale";
 
 const ZH_HK_CITY: Readonly<Record<string, string>> = {
   "Europe/London": "倫敦",
@@ -536,6 +535,44 @@ const HI_CITY: Readonly<Record<string, string>> = {
   "Africa/Cairo": "काहिरा",
 };
 
+const UR_CITY: Readonly<Record<string, string>> = {
+  "Europe/London": "لندن",
+  "Europe/Dublin": "ڈبلن",
+  "Europe/Paris": "پیرس",
+  "Europe/Berlin": "برلن",
+  "Europe/Madrid": "میڈرڈ",
+  "Europe/Rome": "روم",
+  "Europe/Amsterdam": "ایمسٹرڈیم",
+  "Europe/Zurich": "زیورخ",
+  "Europe/Kyiv": "کیف",
+  "Europe/Moscow": "ماسکو",
+  "Europe/Istanbul": "استنبول",
+  "Asia/Shanghai": "شنگھائی",
+  "Asia/Hong_Kong": "ہانگ کانگ",
+  "Asia/Macau": "مکاؤ",
+  "Asia/Taipei": "تائپے",
+  "Asia/Tokyo": "ٹوکیو",
+  "Asia/Seoul": "سیول",
+  "Asia/Singapore": "سنگاپور",
+  "Asia/Bangkok": "بنکاک",
+  "Asia/Dubai": "دبئی",
+  "Asia/Karachi": "کراچی",
+  "Asia/Kolkata": "کولکتہ",
+  "Asia/Kathmandu": "کھٹمنڈو",
+  "Asia/Jakarta": "جکارتہ",
+  "Asia/Kuala_Lumpur": "کوالالمپور",
+  "Asia/Manila": "منیلا",
+  "America/New_York": "نیویارک",
+  "America/Los_Angeles": "لاس اینجلس",
+  "America/Chicago": "شکاگو",
+  "America/Toronto": "ٹورنٹو",
+  "America/Vancouver": "وینکوور",
+  "Australia/Sydney": "سڈنی",
+  "Australia/Melbourne": "میلبورن",
+  "Pacific/Auckland": "آکلینڈ",
+  "Africa/Cairo": "قاہرہ",
+};
+
 /** IANA name with the current spelling: "Europe/Kiev" -> "Europe/Kyiv". Unknown names come back unchanged. */
 export function tzIana(name: string): string {
   return LEGACY_TZ[name] ?? name;
@@ -550,6 +587,11 @@ export function tzCity(name: string, locale: ResolvedLocale = getActiveLocale())
   }
   if (locale === "hi") {
     if (HI_CITY[iana]) return HI_CITY[iana];
+    const last = iana.split("/").pop() ?? iana;
+    return last.replace(/_/g, " ");
+  }
+  if (locale === "ur") {
+    if (UR_CITY[iana]) return UR_CITY[iana];
     const last = iana.split("/").pop() ?? iana;
     return last.replace(/_/g, " ");
   }
@@ -598,6 +640,7 @@ export function tzTimeLabel(name: string, locale: ResolvedLocale = getActiveLoca
   if (locale === "zh-HK") return city + "時間";
   if (locale === "en-GB") return city + " time";
   if (locale === "hi") return city + " समय";
+  if (locale === "ur") return city + " وقت";
   return city + "时间";
 }
 

@@ -6,6 +6,13 @@ import type { MockBackend } from "./mock/backend";
 import { renderApp } from "./app/test-support";
 import { setActiveLocale } from "./locale";
 
+async function holdFor(el: Element, ms: number) {
+  fireEvent.pointerDown(el, { button: 0, pointerId: 1 });
+  await new Promise((r) => setTimeout(r, ms));
+  fireEvent.pointerUp(el, { button: 0, pointerId: 1 });
+}
+
+
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
@@ -252,7 +259,7 @@ test("v1.15 members page: default excludes deleted, 已删除 filter shows read-
   const d = dialog();
   assert.match(d.textContent!, /删除 成员 E 的账号？/);
   assert.equal(within(d).queryByRole("button", { name: "确定" }), null);
-  fireEvent.click(within(d).getByRole("button", { name: "删除账号" }));
+  await holdFor(within(d).getByRole("button", { name: "删除账号" }), 1300);
   await waitFor(() => assert.ok(!screen.queryByText("成员 E")));
 
   // Switch to 已删除 filter: shows both 赵敏 and newly deleted 成员 E as read-only
@@ -279,7 +286,7 @@ test("v1.15 member detail: self has no delete button, non-self soft-delete trans
   await screen.findByText("登录邮箱 member.b@example.test");
   fireEvent.click(screen.getByRole("button", { name: "删除账号" }));
   const d = dialog();
-  fireEvent.click(within(d).getByRole("button", { name: "删除账号" }));
+  await holdFor(within(d).getByRole("button", { name: "删除账号" }), 1300);
   await screen.findByText(/这个账号已删除/);
   assert.equal(screen.queryByRole("button", { name: "保存" }), null);
   assert.equal(screen.queryByRole("button", { name: "生成重置码" }), null);

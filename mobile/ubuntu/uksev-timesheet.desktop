@@ -1,0 +1,23 @@
+[Desktop Entry]
+Name=MKPM 账本
+Comment=MKPM 账本
+Name[zh_CN]=MKPM 账本
+Name[zh_HK]=MKPM 帳本
+Name[zh_TW]=MKPM 帳本
+Name[en]=MKPM Timesheet
+Name[en_GB]=MKPM Timesheet
+Name[hi]=MKPM कार्य समय बही
+Name[ur]=MKPM ٹائم شیٹ
+Comment[zh_CN]=MKPM 账本
+Comment[zh_HK]=MKPM 帳本
+Comment[zh_TW]=MKPM 帳本
+Comment[en]=MKPM Timesheet
+Comment[en_GB]=MKPM Timesheet
+Comment[hi]=MKPM कार्य समय बही
+Comment[ur]=MKPM ٹائم شیٹ
+Exec=webapp-container --store-session-cookies --enable-media-hub-audio --webappUrlPatterns=https://log.uksev.co.uk/* https://log.uksev.co.uk
+Icon=icon.png
+Terminal=false
+Type=Application
+X-Ubuntu-Touch=true
+X-Ubuntu-Default-Department-ID=productivity

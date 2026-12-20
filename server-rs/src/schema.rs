@@ -89,13 +89,16 @@ pub fn register_all_tables(store: &mut LedgerStore) -> Result<()> {
             .with_secondary_index("pm_user_idx", vec!["user_id".into()], None),
     )?;
 
-    // 8. time_entries (partial unique: at most one open entry per user)
+    // 8. time_entries (partial unique: at most one live open entry per user)
     store.register_table(
         TableSchema::new("time_entries", vec!["id".into()])
             .with_unique_index(
                 "time_entries_one_open",
                 vec!["user_id".into()],
-                Some(Predicate::IsNull("ended_at".into())),
+                Some(Predicate::And(vec![
+                    Predicate::IsNull("ended_at".into()),
+                    Predicate::IsNull("deleted_at".into()),
+                ])),
             )
             .with_secondary_index(
                 "time_entries_user_start",
@@ -152,11 +155,43 @@ pub fn register_all_tables(store: &mut LedgerStore) -> Result<()> {
         ),
     )?;
 
+    // 15b. positions (v2.1: admin-defined member positions + 3 built-in codes)
+    store.register_table(
+        TableSchema::new("positions", vec!["id".into()])
+            .with_unique_index("positions_name_norm_uniq", vec!["name_norm".into()], None)
+            .with_unique_index(
+                "positions_code_uniq",
+                vec!["code".into()],
+                Some(Predicate::IsNotNull("code".into())),
+            ),
+    )?;
+
     // 16. idempotency_keys
     store.register_table(TableSchema::new(
         "idempotency_keys",
         vec!["user_id".into(), "endpoint".into(), "key".into()],
     ))?;
+
+    // 17. settings (v1.15 compatibility table alongside app_settings)
+    store.register_table(TableSchema::new("settings", vec!["key".into()]))?;
+
+    // 18. webauthn_credentials
+    store.register_table(
+        TableSchema::new("webauthn_credentials", vec!["id".into()]).with_secondary_index(
+            "webauthn_user_idx",
+            vec!["user_id".into()],
+            None,
+        ),
+    )?;
+
+    // 19. auth_challenges
+    store.register_table(
+        TableSchema::new("auth_challenges", vec!["id".into()]).with_secondary_index(
+            "challenges_user_idx",
+            vec!["user_id".into()],
+            None,
+        ),
+    )?;
 
     Ok(())
 }

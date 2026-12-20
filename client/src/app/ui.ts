@@ -78,7 +78,7 @@ export function Diff({
 }
 
 /** A page that could not load: the generic sentence (or not-found) plus 重试. */
-export function LoadError({ text, onRetry }: { text: string; onRetry(): void }) {
+export function LoadError({ text, onRetry }: { text: Child; onRetry(): void }) {
   return Notice({
     tone: "bad",
     children: [h("b", text), h("button", { type: "button", class: "link", onClick: onRetry }, () => APP_COPY.retry)],

@@ -1,4 +1,6 @@
 import { mount } from "signal-dom";
+import { useMenuExit, useOverscrollBounce } from "../components/interactions";
+import { useSkeletonHandoff, useGlideMarkers } from "../components/interactions";
 import { SharePage } from "../share/SharePage";
 import "@fontsource-variable/syne";
 import "@fontsource-variable/sora";
@@ -16,3 +18,9 @@ async function boot() {
 }
 
 void boot();
+
+useGlideMarkers();
+useSkeletonHandoff();
+
+useMenuExit();
+useOverscrollBounce();

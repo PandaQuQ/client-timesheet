@@ -1,4 +1,4 @@
-# client-timesheet 后端数据模型与 API 契约（v1.16）
+# client-timesheet 后端数据模型与 API 契约（v2.3）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
 状态：**v1.10**（v1.9 已随 #56 合入 main `7f55474`；v1.10 由 PM 2026-12-18 定，待 PM 审批。v1.9 起草时：待 PM 审批；在 v1.8 基础上为 M4 展示页只增不改补充审计 action、targetKind 和展示页规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
@@ -227,21 +227,6 @@
 8. **审计**：新增 `user.deleted`（「删除账号」）和 `regcode.deleted`（「删除过期码」）。`AUDIT_ACTIONS` 从 53 个增加到 55 个。审计日志的 `targetKind` 取值不变。
 9. **新错误码**：`409 cannot_delete_self`、`409 user_deleted`、`409 code_not_deletable`。
 
-**v1.16 变更**（工时记录支持加班标记 `isOvertime`；只增不改，PM 2026-12-19 拍板直接进 v2.0）：
-1. **数据库与迁移 v8**：
-   - `time_entries` 新增列 `is_overtime INTEGER NOT NULL DEFAULT 0 CHECK (is_overtime IN (0, 1))`。
-   - 迁移 v8 为现有行自动补 `0`（`false`），历史数据不变、不丢。`server-rs` 的 `sqlite-import` 导入未含 `is_overtime` 列的旧库（v1.15 及以前）时，同样按 `false` 补齐。
-   - `change_requests` 表结构不变；`proposed_diff_json`、`applied_before_json`、`applied_after_json` 为 JSON 对象，白名单直接增加 `isOvertime`。
-2. **工时记录与请求字段（`isOvertime: boolean`）**：
-   - `TimeEntry` JSON 增加 `isOvertime: boolean`（默认 `false`），所有返回 `TimeEntry` 的接口均带此字段。`shared/contract.ts` 中暂标为可选字段，保证前后端合入前现有代码仍能通过类型检查。
-   - `POST /api/clock/in`、`POST /api/time-entries/manual`、`POST /api/admin/time-entries` 请求体均增加可选字段 `isOvertime?: boolean`（缺省 `false`；传非布尔值返回 `422 validation_failed {field:'isOvertime'}`）。
-   - `PATCH /api/admin/time-entries/:id` 与 `POST /api/change-requests`（`targetKind='time_entry'`、`op='update'`）的 `TimeEntryDiff` / `proposedDiff` 白名单增加 `isOvertime?: boolean`（传非布尔值返回 `422 validation_failed {field:'isOvertime'}`）。修改申请批准后更新 `time_entries.is_overtime`，`appliedBefore`/`appliedAfter` 记录变更前后的 `isOvertime`。
-3. **展示页 `/s/<token>`（`ShareSlice`）**：
-   - `GET /api/share/:token` 的每个 `ShareSlice` 增加 `isOvertime: boolean`（默认 `false`），供公开展示页仅在加班条目上展示克制加班标签；仍不含任何金额、时薪、加班倍率、邮箱、备注或内部 ID。
-   - 各汇总字段（`totalMinutes`、`grandTotalMinutes`）计算方式不变，仍为全部非 void 记录的整数分钟之和。
-4. **审计日志**：
-   - 不新增审计 action，`AUDIT_ACTIONS` 维持 55 个。现有的 `time_entry.clock_in`、`time_entry.manual_created`、`time_entry.admin_created`、`time_entry.admin_edited`、`change_request.created`、`change_request.approved` 的 `before`/`after` 快照自动包含 `isOvertime`。
-
 ## 0. 已定事项与约定
 
 | 项 | 定案 |
@@ -438,6 +423,7 @@
 | 申请 | `change_request.created/withdrawn/approved/rejected`（approved 带 applied_before/after） |
 | 报销 | `reimbursement.submitted/approved/rejected/admin_edited` |
 | 展示链接 | `share.created`、`share.revoked`、`share.updated` |
+| 展示链接（**v2.2**） | `share.deleted`（删除展示页，`target_kind` 为 `share_page`，`target_id` 为展示页 id） |
 | 设置 | `settings.ledger_timezone_changed` |
 | 个人偏好（**v1.11**） | `user.session_timeout_changed`、`user.locale_changed`（`target_kind` 为 `user`，`target_id` 为调用者自己的 id） |
 | 工时（**v1.12**） | `time_entry.manual_created`（手动补录一段过去的工时，`after` 为新记录快照） |
@@ -529,6 +515,7 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 | 查看成员列表 | ●（全部） | ○（只有自己）→ **v1.3 改为 —**（见下） | — |
 | 注册码：生成 / 查看 / 撤销 | ● | — | — |
 | 展示页：创建 / 查看列表 / 改标题和过期 / 撤销 | ● | — | — |
+| 展示页：删除（**v2.2**） | ● | — | — |
 | 读展示页内容 | — | — | ◐（只读，仅时长） |
 | 读审计日志 | ● | — | — |
 | 管理自己的二步 / 会话 / 密码 | ● | ● | — |
@@ -548,7 +535,7 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 ### 5.1 认证（M1）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
-| GET /api/config | — | — | `{turnstileSiteKey, appName}`（只放公开值） |
+| GET /api/config | — | — | `{turnstileSiteKey, appName}`（只放公开值）；**v2.0**：可含 `appDownloadUrl`；**v2.1 增补**：可含 `harmonyDownloadUrl` 和 `ubuntuDownloadUrl`（见文末「安装包下载地址」） |
 | POST /api/auth/register/check | — | `{code, turnstileToken}` | `{presetRole, presetDisplayName}`；`invalid_code`、`turnstile_failed`、`too_many_attempts`。**v1.1**：响应增加 `kind: 'signup'|'password_reset'`；`presetRole`、`presetDisplayName` 只在 `kind='signup'` 时出现（`password_reset` 时省略，不返回 null）。本接口接受两种码；两种码的未知、已用、已撤、已过期仍统一 `400 invalid_code`，不区分；两种码的失败计入同一个按 IP 的限频。`kind` 只有持有效码的人才能看到 |
 | POST /api/auth/register | — | `{code, email, displayName, password, timezone, turnstileToken}` | `201 {user, session:{state}, csrfToken}`（**v1.2**：`user` = `{id,email,displayName,role,timezone}`，与 `GET /api/me` 的 `user` 相同）；`400 invalid_code`、`409 email_taken`、`422 weak_password`、`422 validation_failed`；**v1.1** `409 display_name_taken` |
 | POST /api/auth/login | — | `{email, password, turnstileToken}` | `{state:'active'|'mfa_pending'|'enroll_required', methods:['totp','webauthn','recovery'], csrfToken}`；`invalid_credentials`、`turnstile_failed`、`too_many_attempts` |
@@ -808,6 +795,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 | GET /api/share-pages | admin | `?status=active|expired|revoked&limit&cursor` | 元数据 + `accessCount` + `lastAccessedAt`；**不含 token**。**v1.2**：`{items:[sharePage], nextCursor}`，列表项见下 |
 | PATCH /api/share-pages/:id | admin | `{title?, expiresAt?}`（**v1.12**：另可带 `showPhotos?`；**v1.13**：另可带 `projectIds?`） | 更新后的元数据 |
 | POST /api/share-pages/:id/revoke | admin | — | `204`，立即生效 |
+| DELETE /api/share-pages/:id | admin | — | **v2.2**：`204`；展示页不存在或已删除 → `404 not_found`；员工调用 → `404 not_found`。规则见文末「v2.2 增补：删除展示页」 |
 
 **v1.9 新增（M4，PM 2026-12-13 定）**：
 - `POST /api/share-pages`：`userIds` 必须是字符串数组，去重后为 1–200 个；重复的 id 去掉，保留第一次出现的位置和顺序，上限按去重后的个数计算。`title` 去掉首尾空白后为 1–80 个字符（按 Unicode 码点计），存去掉首尾空白后的值。不满足时返回 `422 validation_failed`，`details.field` 为 `userIds` 或 `title`。
@@ -946,3 +934,120 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 8. 同一目标同时只能有一条 pending 申请；批准时目标版本变了就报 `target_changed`。
 9. 会话时长（管理员 12h/7d，员工 7d/30d）和限频阈值是建议值。
 10. 同一用户的记录不得时间重叠（`entry_overlap`）；服务端不自动关闭 open 记录。
+
+---
+
+## v2.1 增补：乌尔都语（`ur` + RTL）、自定义成员职位与充电 / 加油报销
+
+### 1. 五语支持（新增乌尔都语 `ur` + RTL）
+
+- 支持语言扩为 5 种：`zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur`（原生名 `اردو`）；用户偏好 `users.locale` 与 `PATCH /api/me/preferences` 枚举同步扩为 `auto` | `zh-CN` | `zh-HK` | `en-GB` | `hi` | `ur`。
+- `Accept-Language` 协商与浏览器 `navigator.languages` 映射放行 `ur` / `ur-*` → `ur`。
+- 客户端切到 `ur` 时设置 `<html lang="ur" dir="rtl">`（其余 4 语为 `dir="ltr"`）；时间段、日期、金额、注册码、邮箱、`/s/` 链接保持 `dir="ltr"` 与 `unicode-bidi: isolate` 防双向倒序；UI 字体优先 `Noto Naskh Arabic` / `Noto Sans Arabic`，`[lang="ur"]` 行高 `1.65`；时长单位沿用「空格 + `.dur-u`」为 `گھنٹے`（时）、`منٹ`（分）。全站文案与 `/s/` 公开展示页补齐自然乌尔都语翻译。
+
+### 2. 数据模型（迁移 v8）
+
+- 新增 `positions` 表（`server-rs` 在 `ledger-store` 建同构表，`sqlite-import` 兼容 v1.15 升级库并自动补建）：
+  - `id`（TEXT PK）、`code`（TEXT NULL UNIQUE，内置职位稳定标识，管理员自定义职位为 `NULL`）、`name`（TEXT NOT NULL，主名兜底）、`name_norm`（TEXT NOT NULL UNIQUE，trim 后小写唯一）、`name_i18n_json`（TEXT NULL，JSON 对象，键为 `zh-CN`/`zh-HK`/`en-GB`/`hi`/`ur` 子集，缺省回退 `name`）、`allow_charging_fuel`（INTEGER NOT NULL DEFAULT 0，是否开放 `charging` / `fuel` 报销）、`archived_at`（TEXT NULL，归档时间戳，未归档为 `NULL`）、`created_at`（TEXT NOT NULL）、`updated_at`（TEXT NOT NULL）。
+- 启动迁移自动幂等预置 3 条内置五语职位（按 `code` 判重，不覆盖管理员后续修改）：
+  - `driver_safety`（`allow_charging_fuel = 1`）：`zh-CN`: `司机 / 安全员`、`zh-HK`: `司機 / 安全員`、`en-GB`: `Driver / Safety Operator`、`hi`: `ड्राइवर / सेफ़्टी ऑपरेटर`、`ur`: `ڈرائیور / سیفٹی آپریٹر`
+  - `test_engineer`（`allow_charging_fuel = 0`）：`zh-CN`: `测试工程师`、`zh-HK`: `測試工程師`、`en-GB`: `Test Engineer`、`hi`: `टेस्ट इंजीनियर`、`ur`: `ٹیسٹ انجینئر`
+  - `field_app_engineer`（`allow_charging_fuel = 0`）：`zh-CN`: `前方应用工程师`、`zh-HK`: `現場應用工程師`、`en-GB`: `Field Application Engineer`、`hi`: `फ़ील्ड एप्लिकेशन इंजीनियर`、`ur`: `فیلڈ ایپلیکیشن انجینئر`
+- `users` 表新增可空列 `position_id TEXT NULL REFERENCES positions(id)`；现网老账号默认 `NULL`（视为 `allowChargingFuel = false`）。
+- `registration_codes` 表新增可空列 `preset_position_id TEXT NULL REFERENCES positions(id)`；成员凭该码注册时自动继承该职位（若注册时该职位已归档，仍保留其历史引用或由管理员后续改配，不阻断注册）。
+- `reimbursements.category` 允许值由 5 项扩为 7 项：`transport` | `meals` | `lodging` | `supplies` | `other` | `charging` | `fuel`。
+
+### 3. 职位接口与用户 / 注册码联动
+
+- `GET /api/admin/positions`（管理员）：返回 `{ positions: Position[] }`，默认含未归档与已归档职位（支持 `?includeArchived=0` 仅返回未归档），每项含 `id`、`code`、`name`、`nameI18n`（可选）、`allowChargingFuel`、`archivedAt`、`createdAt`、`updatedAt`。
+- `POST /api/admin/positions`（管理员）：请求 `{ name, nameI18n?, allowChargingFuel? }`（`name` 必填 1..60 字，`allowChargingFuel` 默认 `false`）；重名返 `409 position_name_taken`；成功返 `201 { position }` 并写审计 `position.created`。
+- `PATCH /api/admin/positions/:id`（管理员）：请求 `{ name?, nameI18n?, allowChargingFuel?, archived? }`（至少一项）；重名返 `409 position_name_taken`，改归档状态（`archived: true` 写 `archivedAt`，`archived: false` 清空为 `null`）分别写审计 `position.archived` / `position.restored`，其余写 `position.updated`；已归档职位保留现成员与历史展示，但不可再新分配给成员或注册码（`409 position_archived`）。
+- `PATCH /api/users/:id`（管理员）：允许传 `positionId?: string | null`（`null` 清空职位；指向不存在职位返 `404 not_found`，指向已归档职位返 `409 position_archived`）。
+- `POST /api/registration-codes`（管理员）：允许传 `presetPositionId?: string | null`（校验同上）；`RegistrationCodeItem` 返回 `presetPositionId: string | null` 与 `presetPosition: PositionBrief | null`。
+- `GET /api/auth/me` 与 `GET /api/users` 返回的 `SessionUser` / `UserSummary` 直接携带 `positionId: string | null` 与 `position: PositionBrief | null`（前端无需二次请求）。
+
+### 4. `charging` / `fuel` 报销强校验与公开页边界
+
+- 报销类别新增 `charging`（`充电` / `充電` / `EV Charging` / `चार्जिंग` / `ای وی چارجنگ`）与 `fuel`（`加油` / `入油` / `Fuel` / `ईंधन` / `ایندھن`）。
+- 以下 3 个写入入口当目标类别为 `charging` 或 `fuel` 时，服务端强制双校验（不依赖前端隐藏）：
+  1. `POST /api/reimbursements`（创建报销）
+  2. `POST /api/reimbursements/:id/change-request`（员工发起修改申请，目标 `category` 为 `charging`/`fuel`，或原单为 `charging`/`fuel` 且试图清空凭证）
+  3. `PATCH /api/reimbursements/:id`（管理员直接修改报销）
+- **职位权限校验**：校验报销归属成员当前职位 `allowChargingFuel === true`；未设职位或为 `false` 一律返 `403 position_reimbursement_not_allowed`。
+- **图片凭证强制校验**：必须提供已入库且归属有效的 `receiptFileId`，并按服务端实测 MIME 校验为 `image/jpeg`、`image/png` 或 `image/webp`（拒绝 `null`、空值与 `application/pdf`），不满足一律返 `422 validation_failed`（`details: { field: "receiptFileId" }`）。
+- `/s/:token` 公开展示页继续保持零金额、零报销，不暴露职位权限或报销凭证。
+
+---
+
+## v2.1 增补：安装包下载地址
+
+`GET /api/config` 的响应可包含以下三个可选下载地址，只放公开值：
+
+| 字段 | 类型 | 来源环境变量 | 用途 |
+|---|---|---|---|
+| `appDownloadUrl` | `string \| null`，可省略 | `APP_DOWNLOAD_URL` | 签名 APK 的下载地址，供 Android 和 HarmonyOS 4 及更早版本使用 |
+| `harmonyDownloadUrl` | `string \| null`，可省略 | `HARMONY_DOWNLOAD_URL` | 签名 HAP（`entry-default-signed.hap`）的下载地址，供 HarmonyOS NEXT（HarmonyOS 5 及以后）使用 |
+| `ubuntuDownloadUrl` | `string \| null`，可省略 | `UBUNTU_DOWNLOAD_URL` | Ubuntu Touch（Ubuntu Phone）`.click` 安装包的下载地址，供 Ubuntu Phone 使用 |
+
+- 三个字段的校验规则相同：只接受 `https://` 地址。环境变量未设置、为空或不是 `https://` 时，对应字段返回 `null`。
+- `appDownloadUrl` 继续只给 APK 使用。
+- HarmonyOS NEXT 的安装弹窗只读取 `harmonyDownloadUrl`。该字段为 `null` 或省略时，弹窗直接退回网页的「添加到桌面」，不提供 APK 下载，因为 HarmonyOS NEXT 不能安装 APK。
+- Ubuntu Phone 的安装弹窗只读取 `ubuntuDownloadUrl`。该字段为 `null` 或省略时，弹窗直接退回网页的「添加到桌面」，不提供 APK 或 HAP 下载。
+- 安装包分发方式与 APK 相同，挂在 GitHub Release 上直接下载。签名材料放在仓库外，不进 git。
+
+---
+
+## v2.2 增补：删除展示页
+
+Panda 2026-12-20 要求展示页除了撤销，还要能删除。撤销保留不变，删除和撤销并存。
+
+新增 `DELETE /api/share-pages/:id`，只允许管理员调用。员工调用返回 `404 not_found`，与其他管理员接口一致。请求没有请求体，照常带 CSRF。成功返回 `204`，没有响应体，与 `POST /api/share-pages/:id/revoke` 一致。
+
+- 有效（`active`）、已过期（`expired`）和已撤销（`revoked`）的展示页都可以删除。删除前不需要先撤销。
+- 展示页不存在，或已经被删除：返回 `404 not_found`，不写审计。重复删除不作为幂等成功。
+- 删除是物理删除，删除 `share_pages` 中的这一行，删除后不能恢复。Rust 后端把选定成员和选定项目存在这一行的 `user_ids_json` 和 `project_ids_json` 字段里（v2.0 迁移把原来的关联表 `share_page_users` 和 `share_page_projects` 并入了这两个字段，见 `server-rs/src/migrate.rs`），所以删除这一行时，选定成员和选定项目随之删除。仍使用关联表 `share_page_users` 和 `share_page_projects` 的实现（如 Node 参考后端），在同一事务内删除其中属于这个展示页的关联行。
+- 删除后，这条展示页不再出现在 `GET /api/share-pages` 的任何 `status` 筛选结果里。对它调用 `PATCH /api/share-pages/:id` 或 `POST /api/share-pages/:id/revoke` 返回 `404 not_found`。
+- 删除有效的展示页后，原来的公开链接立即失效。`GET /api/share/:token` 和 `GET /api/share/:token/photos/:photoId` 返回与未知、已撤销、已过期链接相同的 `404 not_found`，响应体为 `{"error":{"code":"not_found","message":"链接无效或已撤销"}}`，响应头也相同。
+- 判断顺序：会话与 CSRF → 管理员权限 → `404 not_found`。检查、删除和写审计在同一个事务内。
+- 审计：写一条 `share.deleted`，`target_kind` 为 `share_page`，`target_id` 为展示页 id。`before` 为 `{title, status}`，`status` 是删除前的 `active`、`expired` 或 `revoked`；`after` 为 `null`。审计行不包含 token、`token_hash`、`token_enc` 和链接。该展示页之前的 `share.created`、`share.updated`、`share.revoked` 审计行保留。
+- `share.deleted` 加入 `AUDIT_ACTIONS`，审计 action 从 59 个增加到 60 个。
+- 撤销的规则不变：`POST /api/share-pages/:id/revoke` 让链接立即失效，记录留在列表里，状态为 `revoked`。
+- 前端：展示页列表的每一行都显示「删除」，包括已撤销的行。点「删除」后先弹出确认框，写明展示页标题和删除后不能恢复。5 种语言 `zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur` 都要有按钮和确认框的文案，乌尔都语按从右到左排版。
+---
+
+## v2.3 增补：工时类型（正常 / 加班）
+
+Panda 2026-12-20 要求落地加班逻辑，PM 定案升级为契约 v2.3（只增不改）。只记工时类型、不算钱：系统仍不存时薪、加班倍率或任何金额，公开展示页也仍零金额、零倍率、零邮箱、零备注、零内部 ID。
+
+### 1. 请求与响应字段（`isOvertime: boolean`）
+
+- **全入口请求**：
+  - `POST /api/clock/in`、`POST /api/time-entries/manual`、`POST /api/admin/time-entries` 请求体均增加可选字段 `isOvertime?: boolean`。缺省为 `false`；传非布尔值（如字符串、数字、`null`）返回 `422 validation_failed`，`details` 为 `{ field: "isOvertime" }`。
+  - `PATCH /api/admin/time-entries/:id` 与 `POST /api/change-requests`（`targetKind = "time_entry"`、`op = "update"`）的 `TimeEntryDiff` / `proposedDiff` 白名单增加 `isOvertime?: boolean`；传非布尔值同样返回 `422 validation_failed`（`details: { field: "isOvertime" }`）。
+  - 修改申请和管理员直接修改继续遵守 v1.5 空修改规则：如果带上来的 `isOvertime` 与当前记录值相同且没有其他字段变化，返回 `422 validation_failed`（`details: { field: "body" }`）；如果有变化，修改申请批准后更新目标工时记录的 `is_overtime`，`appliedBefore` / `appliedAfter` 记录变更前后的 `isOvertime`。
+- **响应与展示页**：
+  - `TimeEntry` JSON 统一返回 `isOvertime: boolean`（默认 `false`），覆盖所有返回 `TimeEntry` 的接口（打卡状态、上班/下班、补记、工时列表、单条详情、管理员新建/修改等）。`shared/contract.ts` 中暂标为可选 `isOvertime?: boolean`，保证前后端分步合入期间类型检查通过。
+  - `GET /api/share/:token` 的每个 `ShareSlice` 统一返回 `isOvertime: boolean`（默认 `false`）。所有汇总字段（`totalMinutes`、`grandTotalMinutes` 及按日分钟数）计算方式不变，仍为全部非作废记录的整数分钟之和，不乘任何倍率。
+
+### 2. 存储与 `ledger-store` 兼容
+
+- Rust 后端（`server-rs` + `ledger-store`）：`time_entries` 记录新增 `is_overtime` 字段，API 层统一序列化为 JSON 布尔 `isOvertime`。历史记录缺少 `is_overtime` 字段时按 `false` 读取，无需破坏性迁移或停机回填。
+- `timesheet-server sqlite-import` 导入未含 `is_overtime` 列的旧 SQLite 库时，自动按 `false` 补齐。
+- 若存在仍使用 SQLite 关系表的参考实现：`time_entries` 新增列 `is_overtime INTEGER NOT NULL DEFAULT 0 CHECK (is_overtime IN (0, 1))`。
+- `change_requests` 存储结构不变，`proposed_diff_json`、`applied_before_json`、`applied_after_json` 的白名单增加 `isOvertime`。
+
+### 3. 审计日志
+
+- 不新增审计 action，`AUDIT_ACTIONS` 维持 **60 个**（与 v2.2 一致）。
+- 现有的 `time_entry.clock_in`、`time_entry.manual_created`、`time_entry.admin_created`、`time_entry.admin_edited`、`change_request.created`、`change_request.approved` 的 `before` / `after` 快照自动包含 `isOvertime`。
+
+### 4. 五语前端文案与展示边界（含乌尔都语 `ur`）
+
+- 打卡、补记工时、管理员新建/修改工时、员工发起修改申请均提供「正常 / 加班」分段选择（`Seg`，默认「正常」；编辑记录或发起修改申请时默认回填原记录的 `isOvertime`）。
+- 内部工时列表与公开展示页 `/s/<token>` 仅在 `isOvertime === true` 的条目上展示克制加班标签，正常班不挂标签。
+- 五语文案对照（乌尔都语按 RTL 排版）：
+  - `zh-CN`：正常 / 加班
+  - `zh-HK`：正常 / 加班
+  - `en-GB`：Regular / Overtime
+  - `hi`：सामान्य / ओवरटाइम
+  - `ur`：معمول / اوور ٹائم

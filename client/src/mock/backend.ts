@@ -25,6 +25,9 @@ import type {
   MeResponse,
   MyProjectsResponse,
   Paged,
+  Position,
+  PositionBrief,
+  PositionI18n,
   Project,
   ProjectStatus,
   RegistrationCodeItem,
@@ -32,13 +35,13 @@ import type {
   SessionUser,
   TimeEntry,
   UploadedFile,
-  UserSummary,
   UserTotals,
   UserLocale,
   UserPreferences,
 } from "@shared/contract";
 import { ERROR_STATUS } from "@shared/contract";
 import { addDays, localDate, splitByDay, toIsoMinute, zonedToUtcMs } from "../app/time";
+import { BUILT_IN_POSITIONS, isAllowedImageReceiptMime, isVehicleEnergyCategory, type RegistrationCodeItemV21, type UserSummaryWithPosition } from "../app/positions";
 
 /** The production origin the server builds share urls from (written in parts: the hygiene test bans origin literals in code). */
 export const MOCK_APP_ORIGIN = ["https:/", "log.uksev.co.uk"].join("/");
@@ -55,10 +58,12 @@ export interface MockUser extends SessionUser {
   mfaEnrolled?: boolean;
   /** M3: admin promoted without a second step (enroll_required on next login). */
   createdAt?: string;
+  /** v2.1: assigned position id (nullable). */
+  positionId?: string | null;
 }
 
 /** M3: a registration or password reset code as the server stores it (plaintext kept only for the mock). */
-export interface MockCode extends RegistrationCodeItem {
+export interface MockCode extends RegistrationCodeItemV21 {
   code: string;
 }
 
@@ -81,6 +86,8 @@ export interface MockState {
   shares: MockShare[];
   /** v1.13: projects & member assignments. */
   projects?: Project[];
+  /** v2.1: custom member positions (defaults to 3 built-in 5-language positions). */
+  positions?: Position[];
 }
 
 export interface Fault {
@@ -124,7 +131,14 @@ class HttpError extends Error {
 
 export function createMockBackend(opts: MockBackendOptions) {
   let tz = opts.ledgerTimezone ?? "Europe/London";
-  const state: MockState & { projects: Project[] } = {
+  const defaultPositions = (): Position[] =>
+    BUILT_IN_POSITIONS.map((p) => ({
+      ...p,
+      nameI18n: p.nameI18n ? { ...p.nameI18n } : undefined,
+      createdAt: "2026-12-01T00:00:00Z",
+      updatedAt: "2026-12-01T00:00:00Z",
+    }));
+  const state: MockState & { projects: Project[]; positions: Position[] } = {
     users: opts.state?.users ?? [],
     entries: opts.state?.entries ?? [],
     reimbursements: opts.state?.reimbursements ?? [],
@@ -148,6 +162,7 @@ export function createMockBackend(opts: MockBackendOptions) {
               updatedAt: "2026-12-01T00:00:00Z",
             },
           ],
+    positions: opts.state?.positions !== undefined ? opts.state.positions : defaultPositions(),
   };
   /** M3: true after the signed-in admin ended their own sessions (v1.7 B7): every later request is 401. */
   let signedOut = false;
@@ -291,7 +306,7 @@ export function createMockBackend(opts: MockBackendOptions) {
 
   const ENTRY_DIFF = ["startedAt", "endedAt", "project", "note"];
   const REIMB_DIFF = ["amountMinor", "currency", "expenseDate", "description", "receiptFileId", "category"];
-  const CATEGORY_VALUES = ["transport", "meals", "lodging", "supplies", "other"];
+  const CATEGORY_VALUES = ["transport", "meals", "lodging", "supplies", "other", "charging", "fuel"];
 
   function validateReimbFields(r: Partial<MockReimbursement>) {
     if (r.category !== undefined && !CATEGORY_VALUES.includes(r.category)) throw new HttpError("validation_failed", { field: "category" });
@@ -345,7 +360,20 @@ export function createMockBackend(opts: MockBackendOptions) {
   }
 
 
-  const userOut = (u: MockUser): UserSummary => ({
+  const positionBriefOf = (positionId?: string | null): PositionBrief | null => {
+    if (!positionId) return null;
+    const p = state.positions.find((x) => x.id === positionId);
+    if (!p) return null;
+    return {
+      id: p.id,
+      code: p.code,
+      name: p.name,
+      ...(p.nameI18n ? { nameI18n: { ...p.nameI18n } } : {}),
+      allowChargingFuel: p.allowChargingFuel,
+      archivedAt: p.archivedAt,
+    };
+  };
+  const userOut = (u: MockUser): UserSummaryWithPosition => ({
     id: u.id,
     email: u.email,
     displayName: u.displayName,
@@ -355,13 +383,15 @@ export function createMockBackend(opts: MockBackendOptions) {
     createdAt: u.createdAt ?? "2026-11-01T09:00:00Z",
     hasOpenEntry: state.entries.some((e) => e.userId === u.id && e.status === "open"),
     deletedAt: u.status === "deleted" ? (u.deletedAt ?? null) : null,
+    positionId: u.positionId ?? null,
+    position: positionBriefOf(u.positionId),
   });
   const norm = (n: string) => n.trim().normalize("NFKC").toLowerCase();
   const nameTaken = (name: string, exceptId?: Id) => state.users.some((u) => u.status !== "deleted" && u.id !== exceptId && norm(u.displayName) === norm(name));
   const activeAdmins = () => state.users.filter((u) => u.role === "admin" && u.status === "active");
   const codeStatus = (c: MockCode): RegistrationCodeItem["status"] =>
     c.usedAt ? "used" : c.revokedAt ? "revoked" : Date.parse(c.expiresAt) <= opts.now() ? "expired" : "active";
-  const codeOut = (c: MockCode): RegistrationCodeItem => {
+  const codeOut = (c: MockCode): RegistrationCodeItemV21 => {
     const { code: _plain, ...rest } = c;
     const target = c.targetUserId ? state.users.find((u) => u.id === c.targetUserId) : undefined;
     const usedByUser = c.usedBy ? state.users.find((u) => u.id === c.usedBy) : undefined;
@@ -372,6 +402,8 @@ export function createMockBackend(opts: MockBackendOptions) {
       targetUserDisplayName: rest.targetUserDisplayName ?? (target ? target.displayName : null),
       usedByStatus: rest.usedByStatus ?? (usedByUser ? usedByUser.status : null),
       usedByDisplayName: rest.usedByDisplayName ?? (usedByUser ? usedByUser.displayName : null),
+      presetPositionId: rest.presetPositionId ?? null,
+      presetPosition: rest.presetPosition ?? positionBriefOf(rest.presetPositionId),
     };
   };
   const plainCode = () => {
@@ -414,8 +446,14 @@ export function createMockBackend(opts: MockBackendOptions) {
       admin();
       const u = targetUser(m[1]);
       if (u.status === "deleted") throw new HttpError("user_deleted");
-      const b = (body ?? {}) as { role?: unknown; status?: unknown; displayName?: unknown };
-      if (b.role === undefined && b.status === undefined && b.displayName === undefined) throw new HttpError("validation_failed", { field: "body" });
+      const b = (body ?? {}) as { role?: unknown; status?: unknown; displayName?: unknown; positionId?: unknown };
+      if (b.role === undefined && b.status === undefined && b.displayName === undefined && b.positionId === undefined) throw new HttpError("validation_failed", { field: "body" });
+      if (b.positionId !== undefined && b.positionId !== null) {
+        if (typeof b.positionId !== "string" || !b.positionId.trim()) throw new HttpError("validation_failed", { field: "positionId" });
+        const pos = state.positions.find((p) => p.id === b.positionId);
+        if (!pos) throw new HttpError("not_found");
+        if (pos.archivedAt !== null) throw new HttpError("position_archived");
+      }
       if (b.role !== undefined && b.role !== "admin" && b.role !== "employee") throw new HttpError("validation_failed", { field: "role" });
       if (b.status !== undefined && b.status !== "active" && b.status !== "disabled") throw new HttpError("validation_failed", { field: "status" });
       if (b.displayName !== undefined && (typeof b.displayName !== "string" || b.displayName.trim().length < 1 || b.displayName.trim().length > 60))
@@ -435,6 +473,14 @@ export function createMockBackend(opts: MockBackendOptions) {
       u.role = nextRole;
       u.status = nextStatus;
       if (nameChanged) u.displayName = name!;
+      if (b.positionId !== undefined) {
+        const nextPosId = (b.positionId as string | null) ?? null;
+        if (nextPosId !== (u.positionId ?? null)) {
+          const prevPosId = u.positionId ?? null;
+          u.positionId = nextPosId;
+          audit("user.profile_updated", "user", u.id, { positionId: prevPosId }, { positionId: nextPosId });
+        }
+      }
       if (roleChanged) {
         if (nextRole === "admin" && u.mfaEnrolled === undefined) u.mfaEnrolled = false;
         audit("user.role_changed", "user", u.id, { role: before.role }, { role: nextRole });
@@ -502,7 +548,15 @@ export function createMockBackend(opts: MockBackendOptions) {
     }
     if (method === "POST" && path === "/api/registration-codes") {
       admin();
-      const b = (body ?? {}) as { presetRole?: unknown; presetDisplayName?: unknown; expiresInHours?: unknown; note?: unknown };
+      const b = (body ?? {}) as { presetRole?: unknown; presetDisplayName?: unknown; presetPositionId?: unknown; expiresInHours?: unknown; note?: unknown };
+      let presetPositionId: string | null = null;
+      if (b.presetPositionId !== undefined && b.presetPositionId !== null) {
+        if (typeof b.presetPositionId !== "string" || !b.presetPositionId.trim()) throw new HttpError("validation_failed", { field: "presetPositionId" });
+        const pos = state.positions.find((p) => p.id === b.presetPositionId);
+        if (!pos) throw new HttpError("not_found");
+        if (pos.archivedAt !== null) throw new HttpError("position_archived");
+        presetPositionId = pos.id;
+      }
       if (b.presetRole !== undefined && b.presetRole !== "admin" && b.presetRole !== "employee") throw new HttpError("validation_failed", { field: "presetRole" });
       const hours = b.expiresInHours === undefined ? 72 : b.expiresInHours;
       if (typeof hours !== "number" || !Number.isInteger(hours) || hours < 1 || hours > 720) throw new HttpError("validation_failed", { field: "expiresInHours" });
@@ -512,7 +566,7 @@ export function createMockBackend(opts: MockBackendOptions) {
       const note = typeof b.note === "string" && b.note.trim() ? b.note.trim() : null;
       if (note && note.length > 200) throw new HttpError("validation_failed", { field: "note" });
       const code: MockCode = {
-        id: newId(), kind: "signup", status: "active", targetUserId: null, presetRole: (b.presetRole as MockUser["role"]) ?? "employee", presetDisplayName: name, note,
+        id: newId(), kind: "signup", status: "active", targetUserId: null, presetRole: (b.presetRole as MockUser["role"]) ?? "employee", presetDisplayName: name, presetPositionId, note,
         expiresAt: expiryAt(hours), createdBy: meId, createdAt: nowStamp(), usedAt: null, usedBy: null, revokedAt: null, revokedBy: null, code: plainCode(),
       };
       state.codes.unshift(code);
@@ -710,6 +764,11 @@ export function createMockBackend(opts: MockBackendOptions) {
       audit("share.updated" satisfies AuditAction, "share_page", p.id, null, { title: p.title, expiresAt: p.expiresAt, showPhotos: p.showPhotos });
       return [200, shareItem(p)];
     }
+    if (method === "DELETE" && (m = /^\/api\/share-pages\/([^/]+)$/.exec(path))) {
+      const p = find(m[1]);
+      state.shares = state.shares.filter((x) => x.id !== p.id);
+      return [204, null];
+    }
     if (method === "POST" && (m = /^\/api\/share-pages\/([^/]+)\/revoke$/.exec(path))) {
       const p = find(m[1]);
       if (!p.revokedAt) {
@@ -862,6 +921,69 @@ export function createMockBackend(opts: MockBackendOptions) {
     const pr = handleProjects(method, path, q, body);
     if (pr) return pr;
 
+    // v2.1: custom member positions
+    if (method === "GET" && path === "/api/admin/positions") {
+      if (!isAdmin()) throw new HttpError("not_found");
+      const includeArchived = q.get("includeArchived") !== "0";
+      const list = state.positions.filter((p) => includeArchived || p.archivedAt === null);
+      return [200, { positions: list.map((p) => ({ ...p, ...(p.nameI18n ? { nameI18n: { ...p.nameI18n } } : {}) })) }];
+    }
+    if (method === "POST" && path === "/api/admin/positions") {
+      if (!isAdmin()) throw new HttpError("not_found");
+      const b = (body ?? {}) as { name?: unknown; nameI18n?: unknown; allowChargingFuel?: unknown };
+      const name = typeof b.name === "string" ? b.name.trim() : "";
+      if (name.length < 1 || name.length > 60) throw new HttpError("validation_failed", { field: "name" });
+      if (state.positions.some((p) => norm(p.name) === norm(name))) throw new HttpError("position_name_taken");
+      const now = nowMinute();
+      const pos: Position = {
+        id: newId(),
+        code: null,
+        name,
+        ...(b.nameI18n && typeof b.nameI18n === "object" ? { nameI18n: { ...(b.nameI18n as PositionI18n) } } : {}),
+        allowChargingFuel: Boolean(b.allowChargingFuel),
+        archivedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      state.positions.push(pos);
+      audit("position.created", "position", pos.id, null, pos);
+      return [201, { position: pos }];
+    }
+    if (method === "PATCH" && (m = /^\/api\/admin\/positions\/([^/]+)$/.exec(path))) {
+      if (!isAdmin()) throw new HttpError("not_found");
+      const pos = state.positions.find((p) => p.id === decodeURIComponent(m![1]));
+      if (!pos) throw new HttpError("not_found");
+      const b = (body ?? {}) as { name?: unknown; nameI18n?: unknown; allowChargingFuel?: unknown; archived?: unknown };
+      if (b.name === undefined && b.nameI18n === undefined && b.allowChargingFuel === undefined && b.archived === undefined) {
+        throw new HttpError("validation_failed", { field: "body" });
+      }
+      const before = { ...pos };
+      if (b.name !== undefined) {
+        const name = typeof b.name === "string" ? b.name.trim() : "";
+        if (name.length < 1 || name.length > 60) throw new HttpError("validation_failed", { field: "name" });
+        if (state.positions.some((p) => p.id !== pos.id && norm(p.name) === norm(name))) throw new HttpError("position_name_taken");
+        pos.name = name;
+      }
+      if (b.nameI18n !== undefined && b.nameI18n && typeof b.nameI18n === "object") {
+        pos.nameI18n = { ...(b.nameI18n as PositionI18n) };
+      }
+      if (b.allowChargingFuel !== undefined) pos.allowChargingFuel = Boolean(b.allowChargingFuel);
+      let action: AuditAction = "position.updated";
+      if (b.archived !== undefined) {
+        const want = Boolean(b.archived);
+        if (want && pos.archivedAt === null) {
+          pos.archivedAt = nowMinute();
+          action = "position.archived";
+        } else if (!want && pos.archivedAt !== null) {
+          pos.archivedAt = null;
+          action = "position.restored";
+        }
+      }
+      pos.updatedAt = nowMinute();
+      audit(action, "position", pos.id, before, { ...pos });
+      return [200, { position: { ...pos } }];
+    }
+
     // v1.11: own preferences, profile, password and sign-out (contract v1.11 item 5, §5.1).
     if (method === "PATCH" && path === "/api/me/preferences") {
       const b = (body ?? {}) as { sessionTimeoutHours?: unknown; locale?: unknown };
@@ -870,7 +992,7 @@ export function createMockBackend(opts: MockBackendOptions) {
       if (!hasH && !hasL) throw new HttpError("validation_failed", { field: "body" });
       const h = b.sessionTimeoutHours;
       if (hasH && h !== null && !(typeof h === "number" && Number.isInteger(h) && h >= 1 && h <= 720)) throw new HttpError("validation_failed", { field: "sessionTimeoutHours" });
-      if (hasL && !(typeof b.locale === "string" && ["auto", "zh-CN", "zh-HK", "en-GB", "hi"].includes(b.locale))) throw new HttpError("validation_failed", { field: "locale" });
+      if (hasL && !(typeof b.locale === "string" && ["auto", "zh-CN", "zh-HK", "en-GB", "hi", "ur"].includes(b.locale))) throw new HttpError("validation_failed", { field: "locale" });
       const cur = prefs.get(meId) ?? { sessionTimeoutHours: null, locale: "auto" as UserLocale };
       const next: UserPreferences = { sessionTimeoutHours: hasH ? (h as number | null) : cur.sessionTimeoutHours, locale: hasL ? (b.locale as UserLocale) : cur.locale };
       prefs.set(meId, next);
@@ -895,7 +1017,7 @@ export function createMockBackend(opts: MockBackendOptions) {
 
     if (method === "GET" && path === "/api/me") {
       const res: MeResponse = {
-        user: { id: user.id, email: user.email, displayName: user.displayName, role: user.role, timezone: user.timezone },
+        user: { id: user.id, email: user.email, displayName: user.displayName, role: user.role, timezone: user.timezone, positionId: user.positionId ?? null, position: positionBriefOf(user.positionId) } as MeResponse["user"],
         csrfToken: "csrf-mock",
         mfa: { required: user.role === "admin", enrolled: user.role === "admin", methods: user.role === "admin" ? ["totp"] : [] },
         onboarding: { mfaDone: true, hasClockedIn: state.entries.some((e) => e.userId === user.id) },
@@ -1102,7 +1224,15 @@ export function createMockBackend(opts: MockBackendOptions) {
       for (const k of Object.keys(b)) if (!REIMB_DIFF.includes(k)) throw new HttpError("validation_failed", { field: k });
       for (const k of ["amountMinor", "currency", "expenseDate", "description", "category"] as const)
         if (b[k] === undefined) throw new HttpError("validation_failed", { field: k });
+      if (b.category && isVehicleEnergyCategory(b.category)) {
+        const pos = positionBriefOf(user.positionId);
+        if (!pos?.allowChargingFuel) throw new HttpError("position_reimbursement_not_allowed");
+      }
       validateReimbFields(b);
+      if (b.category && isVehicleEnergyCategory(b.category)) {
+        const f = b.receiptFileId ? state.files.find((x) => x.id === b.receiptFileId && x.ownerUserId === meId) : undefined;
+        if (!f || !isAllowedImageReceiptMime(f.mime)) throw new HttpError("validation_failed", { field: "receiptFileId" });
+      }
       const r: MockReimbursement = {
         id: newId(),
         userId: meId,
@@ -1164,7 +1294,20 @@ export function createMockBackend(opts: MockBackendOptions) {
           checkTimes(startedAt, endedAt);
           const c = findOverlap(e.userId, startedAt, endedAt, e.id);
           if (c) throw overlapError(c);
-        } else validateReimbFields(diff as Partial<MockReimbursement>);
+        } else {
+          validateReimbFields(diff as Partial<MockReimbursement>);
+          const orig = target as MockReimbursement;
+          const nextCat = (diff.category as string | undefined) ?? orig.category;
+          const nextFileId = diff.receiptFileId !== undefined ? (diff.receiptFileId as string | null) : orig.receiptFileId;
+          if (isVehicleEnergyCategory(nextCat)) {
+            const owner = state.users.find((u) => u.id === orig.userId);
+            const pos = positionBriefOf(owner?.positionId);
+            if (!pos?.allowChargingFuel) throw new HttpError("position_reimbursement_not_allowed");
+            const f = nextFileId ? state.files.find((x) => x.id === nextFileId) : undefined;
+            const mime = f?.mime ?? orig.receipt?.mime;
+            if (!nextFileId || !isAllowedImageReceiptMime(mime)) throw new HttpError("validation_failed", { field: "receiptFileId" });
+          }
+        }
       }
       const cr: ChangeRequest = {
         id: newId(),

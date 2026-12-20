@@ -20,6 +20,7 @@ pub struct Request {
     pub headers: BTreeMap<String, String>,
     pub cookies: BTreeMap<String, String>,
     pub body: Vec<u8>,
+    pub peer_ip: String,
 }
 
 impl Request {
@@ -361,6 +362,7 @@ where
         headers,
         cookies,
         body,
+        peer_ip: stream.peer_addr().map(|a| a.ip().to_string()).unwrap_or_else(|_| "127.0.0.1".into()),
     };
     let resp = handler(&req);
     write_response(&mut stream, &req.method, &resp)

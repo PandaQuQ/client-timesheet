@@ -9,6 +9,7 @@ import { failedField, isRedirecting, pageErrorText, v112TimeErrorText } from "./
 import { PhotoUploader, type PendingPhoto } from "./PhotoProofs";
 import { fmtMinutes, hm, localDate, toIsoMinute, zonedToUtcMs } from "./time";
 import { FieldMessage, Notice, Sheet } from "./ui";
+import type { LiveText } from "./errors";
 
 export type EntrySheetMode = "manual" | "customClock";
 
@@ -52,8 +53,8 @@ export function ManualEntrySheet({
   const endTime = signal(defaultEndTime);
   const note = signal("");
   const photos = signal<PendingPhoto[]>([]);
-  const fieldErrors = signal<{ start?: string; end?: string }>({});
-  const notice = signal<string | null>(null);
+  const fieldErrors = signal<{ start?: LiveText; end?: LiveText }>({});
+  const notice = signal<LiveText | null>(null);
   const busy = signal(false);
   const countdown = useCountdown(env.now);
 
@@ -85,28 +86,28 @@ export function ManualEntrySheet({
     const eMs = endMs();
     const nowMinute = Math.floor(serverNowMs(env) / 60_000) * 60_000;
     const minMs = nowMinute - LOOKBACK_MS;
-    const nextErr: { start?: string; end?: string } = {};
+    const nextErr: { start?: LiveText; end?: LiveText } = {};
 
     if (m === "manual") {
-      if (!Number.isFinite(sMs)) nextErr.start = APP_COPY.fieldInvalid;
-      else if (sMs > nowMinute) nextErr.start = APP_COPY.futureTime;
-      else if (sMs < minMs) nextErr.start = APP_COPY.beforeLookback;
+      if (!Number.isFinite(sMs)) nextErr.start = () => APP_COPY.fieldInvalid;
+      else if (sMs > nowMinute) nextErr.start = () => APP_COPY.futureTime;
+      else if (sMs < minMs) nextErr.start = () => APP_COPY.beforeLookback;
 
-      if (!Number.isFinite(eMs)) nextErr.end = APP_COPY.fieldInvalid;
-      else if (eMs > nowMinute) nextErr.end = APP_COPY.futureTime;
-      else if (eMs < minMs) nextErr.end = APP_COPY.beforeLookback;
-      else if (Number.isFinite(sMs) && eMs <= sMs) nextErr.end = APP_COPY.endBeforeStartV112;
-      else if (Number.isFinite(sMs) && eMs - sMs > MAX_DURATION_MS) nextErr.end = APP_COPY.entryTooLong;
+      if (!Number.isFinite(eMs)) nextErr.end = () => APP_COPY.fieldInvalid;
+      else if (eMs > nowMinute) nextErr.end = () => APP_COPY.futureTime;
+      else if (eMs < minMs) nextErr.end = () => APP_COPY.beforeLookback;
+      else if (Number.isFinite(sMs) && eMs <= sMs) nextErr.end = () => APP_COPY.endBeforeStartV112;
+      else if (Number.isFinite(sMs) && eMs - sMs > MAX_DURATION_MS) nextErr.end = () => APP_COPY.entryTooLong;
     } else if (openEntry === null) {
-      if (!Number.isFinite(sMs)) nextErr.start = APP_COPY.fieldInvalid;
-      else if (sMs > nowMinute) nextErr.start = APP_COPY.futureTime;
-      else if (sMs < minMs) nextErr.start = APP_COPY.beforeLookback;
+      if (!Number.isFinite(sMs)) nextErr.start = () => APP_COPY.fieldInvalid;
+      else if (sMs > nowMinute) nextErr.start = () => APP_COPY.futureTime;
+      else if (sMs < minMs) nextErr.start = () => APP_COPY.beforeLookback;
     } else {
-      if (!Number.isFinite(eMs)) nextErr.end = APP_COPY.fieldInvalid;
-      else if (eMs > nowMinute) nextErr.end = APP_COPY.futureTime;
-      else if (eMs < minMs) nextErr.end = APP_COPY.beforeLookback;
-      else if (eMs <= sMs) nextErr.end = APP_COPY.endBeforeStartV112;
-      else if (eMs - sMs > MAX_DURATION_MS) nextErr.end = APP_COPY.entryTooLong;
+      if (!Number.isFinite(eMs)) nextErr.end = () => APP_COPY.fieldInvalid;
+      else if (eMs > nowMinute) nextErr.end = () => APP_COPY.futureTime;
+      else if (eMs < minMs) nextErr.end = () => APP_COPY.beforeLookback;
+      else if (eMs <= sMs) nextErr.end = () => APP_COPY.endBeforeStartV112;
+      else if (eMs - sMs > MAX_DURATION_MS) nextErr.end = () => APP_COPY.entryTooLong;
     }
 
     fieldErrors.set(nextErr);
@@ -126,7 +127,7 @@ export function ManualEntrySheet({
 
       if (m === "manual") {
         if (!pid) {
-          notice.set(APP_COPY.noAssignedProjects);
+          notice.set(() => APP_COPY.noAssignedProjects);
           return;
         }
         await env.clock.manualEntry({
@@ -138,7 +139,7 @@ export function ManualEntrySheet({
         });
       } else if (openEntry === null) {
         if (!pid) {
-          notice.set(APP_COPY.noAssignedProjects);
+          notice.set(() => APP_COPY.noAssignedProjects);
           return;
         }
         await env.clock.clockIn({
@@ -160,23 +161,22 @@ export function ManualEntrySheet({
       if (e instanceof ApiError && e.is("too_many_attempts")) {
         countdown.start(e.retryAfterSeconds);
       } else if (e instanceof ApiError && e.is("entry_overlap")) {
-        notice.set(APP_COPY.entryOverlap);
+        notice.set(() => APP_COPY.entryOverlap);
       } else if (e instanceof ApiError && e.is("entry_too_short")) {
-        fieldErrors.set({ end: APP_COPY.endBeforeStartV112 });
+        fieldErrors.set({ end: () => APP_COPY.endBeforeStartV112 });
       } else if (e instanceof ApiError && e.is("validation_failed")) {
         const f = failedField(e);
-        const text = v112TimeErrorText(e);
         if (f === "startedAt" || (f === "at" && isCustomClockIn())) {
-          fieldErrors.set({ start: text });
+          fieldErrors.set({ start: () => v112TimeErrorText(e) });
         } else if (f === "endedAt" || (f === "at" && isCustomClockOut())) {
-          fieldErrors.set({ end: text });
+          fieldErrors.set({ end: () => v112TimeErrorText(e) });
         } else if (f === "photoIds") {
-          notice.set(APP_COPY.photoTooMany);
+          notice.set(() => APP_COPY.photoTooMany);
         } else {
-          notice.set(text);
+          notice.set(() => v112TimeErrorText(e));
         }
       } else {
-        notice.set(pageErrorText(e));
+        notice.set(() => pageErrorText(e) ?? "");
       }
     } finally {
       busy.set(false);
@@ -274,6 +274,7 @@ export function ManualEntrySheet({
                 const dt = localDate(oe.startedAt, tz) + " " + hm(oe.startedAt, tz);
                 if (l === "en-GB") return "Current shift started " + dt + ".";
                 if (l === "hi") return "वर्तमान शिफ़्ट " + dt + " को शुरू हुई।";
+                if (l === "ur") return "موجودہ شفٹ " + dt + " پر شروع ہوئی۔";
                 if (l === "zh-HK") return "目前班次由 " + dt + " 開始。";
                 return "当前班次从 " + dt + " 开始。";
               }),

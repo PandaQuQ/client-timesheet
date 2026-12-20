@@ -521,3 +521,124 @@ test("login: heading and subtitle follow the language switcher live (en-GB -> zh
     window.localStorage.removeItem(LOCAL_LOCALE_KEY);
   }
 });
+
+test("second step: passkey verify rejected with mfa_invalid gets the passkey line, not the generic one", async () => {
+  // The Rust backend answers a failed passkey verification with mfa_invalid (HTTP 500 today).
+  const rejected = { status: 500, json: { error: { code: "mfa_invalid", message: "服务器出错了，请稍后再试", requestId: "REQ-SECRET-123" } } };
+  const t = makeEnv({ replies: [ok({ challenge: "abc" }), rejected], location: { pathname: "/login", search: "?step=mfa" } });
+  await renderRecovered(t.env);
+  fireEvent.click(screen.getByRole("button", { name: "用通行密钥验证" }));
+  assert.equal((await screen.findByRole("alert")).textContent, "通行密钥没有验证通过，请再试一次。");
+  assert.ok(!document.body.textContent!.includes("REQ-SECRET-123"));
+  assert.ok(!document.body.textContent!.includes("服务器出错了"));
+  assert.deepEqual(t.navigations, []);
+});
+
+async function pickLanguage(option: string) {
+  fireEvent.click(document.querySelector(".langbtn")!);
+  const item = Array.from(document.querySelectorAll('[role="menuitemradio"], [role="menuitem"]')).find((el) =>
+    (el.textContent ?? "").includes(option),
+  );
+  assert.ok(item, "language option " + option);
+  fireEvent.click(item!);
+}
+
+test("a shown error follows a later language switch (login, passkey mfa_invalid, TOTP field error, 429 countdown)", async () => {
+  const { LOCAL_LOCALE_KEY } = await import("../locale");
+  const { AUTH_COPY_BY_LOCALE: A } = await import("./copy");
+  const alertText = () => screen.getByRole("alert").textContent;
+  try {
+    // Login failure in Hindi, then switch to Traditional Chinese.
+    window.localStorage.setItem(LOCAL_LOCALE_KEY, "hi");
+    const a = makeEnv({ replies: [errorReply(401, "invalid_credentials")] });
+    render(() => LoginPage({ env: a.env }));
+    type(A.hi.emailLabel, "member.b@example.test");
+    type(A.hi.passwordLabel, "wrong password");
+    await waitFor(() => assert.equal(submitButton(A.hi.loginBtn).disabled, false));
+    fireEvent.click(submitButton(A.hi.loginBtn));
+    await waitFor(() => assert.equal(alertText(), A.hi.invalidCredentials));
+    await pickLanguage("繁體中文");
+    await waitFor(() => assert.equal(alertText(), A["zh-HK"].invalidCredentials));
+    cleanup();
+
+    // Passkey rejected with mfa_invalid, in Hindi, then switch to English.
+    window.localStorage.setItem(LOCAL_LOCALE_KEY, "hi");
+    const rejected = { status: 500, json: { error: { code: "mfa_invalid", message: "x", requestId: "r" } } };
+    const b = makeEnv({ replies: [ok({ challenge: "abc" }), rejected], location: { pathname: "/login", search: "?step=mfa" } });
+    await renderRecovered(b.env);
+    fireEvent.click(screen.getByRole("button", { name: A.hi.verifyPasskeyBtn }));
+    await waitFor(() => assert.equal(alertText(), A.hi.passkeyFailed));
+    await pickLanguage("English");
+    await waitFor(() => assert.equal(alertText(), "Passkey verification failed. Please try again."));
+    cleanup();
+
+    // Wrong 6-digit code: field error in English, then switch to Simplified Chinese.
+    window.localStorage.setItem(LOCAL_LOCALE_KEY, "en-GB");
+    const c = makeEnv({ replies: [errorReply(401, "invalid_mfa_code")], location: { pathname: "/login", search: "?step=mfa" } });
+    await renderRecovered(c.env);
+    fireEvent.change(screen.getByLabelText(A["en-GB"].otpLabel), { target: { value: "123456" } });
+    fireEvent.click(submitButton(A["en-GB"].verifyBtn));
+    await screen.findByText(A["en-GB"].invalidMfaCode);
+    await pickLanguage("简体中文");
+    await screen.findByText(A["zh-CN"].invalidMfaCode);
+    assert.equal(screen.queryByText(A["en-GB"].invalidMfaCode), null);
+    cleanup();
+
+    // 429 countdown text in Simplified Chinese, then switch to English.
+    window.localStorage.setItem(LOCAL_LOCALE_KEY, "zh-CN");
+    const d = makeEnv({ replies: [errorReply(429, "too_many_attempts", { retryAfterSeconds: 258 })] });
+    render(() => LoginPage({ env: d.env }));
+    await fillAndLogin();
+    await waitFor(() => assert.match(alertText()!, /^尝试太频繁，请 5 分钟后再试。/));
+    await pickLanguage("English");
+    await waitFor(() => assert.match(alertText()!, /^Too many attempts\. Please try again in 5 minutes\./));
+  } finally {
+    window.localStorage.removeItem(LOCAL_LOCALE_KEY);
+  }
+});
+
+test("login: invalid_credentials with the real Turnstile widget keeps the error and the entered email", async () => {
+  const resets: string[] = [];
+  let issue: ((token: string) => void) | undefined;
+  let tokenCount = 0;
+  (window as { turnstile?: unknown }).turnstile = {
+    render: (_el: HTMLElement, o: Record<string, unknown>) => {
+      issue = (token: string) => (o.callback as (t: string) => void)(token);
+      issue("real-tok-1");
+      return "w1";
+    },
+    remove: () => {},
+    reset: (id: string) => {
+      resets.push(id);
+      tokenCount += 1;
+      issue?.("real-tok-" + (tokenCount + 1));
+    },
+  };
+  try {
+    const t = makeEnv({
+      replies: [errorReply(401, "invalid_credentials")],
+      Turnstile: (props) => Turnstile({ ...props, loadConfig: async () => ({ turnstileSiteKey: "site-key", appName: "MKPM" }) }),
+    });
+    render(() => LoginPage({ env: t.env }));
+    await waitFor(() => assert.ok(document.head.querySelector('script[src*="challenges.cloudflare.com"]')));
+    await act(async () => {
+      (document.head.querySelector('script[src*="challenges.cloudflare.com"]') as unknown as { onload(): void }).onload();
+    });
+    const formBefore = document.querySelector("form.form");
+    type("邮箱", "member.b@example.test");
+    type("密码", "wrong password");
+    await waitFor(() => assert.equal(submitButton("登录").disabled, false));
+    fireEvent.click(submitButton("登录"));
+    await waitFor(() => assert.equal(t.net.calls.filter((c) => c.url === "/api/auth/login").length, 1));
+    await waitFor(() => assert.deepEqual(resets, ["w1"]));
+    await new Promise((r) => setTimeout(r, 50));
+
+    const alert = document.querySelector('[role="alert"]');
+    assert.equal(alert?.textContent, "账号或密码不对。");
+    assert.equal((screen.getByLabelText("邮箱") as HTMLInputElement).value, "member.b@example.test");
+    assert.equal(document.querySelector("form.form"), formBefore);
+  } finally {
+    delete (window as { turnstile?: unknown }).turnstile;
+    document.head.querySelectorAll('script[src*="challenges.cloudflare.com"]').forEach((s) => s.remove());
+  }
+});

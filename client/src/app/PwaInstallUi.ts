@@ -1,6 +1,6 @@
 import { h, onCleanup, signal, type ReadonlySignal } from "signal-dom";
-import type { ResolvedLocale } from "@shared/contract";
-import { createLocaleProxy, useLocale } from "../locale";
+
+import { createLocaleProxy, useLocale, type ResolvedLocale } from "../locale";
 import { Sheet } from "./ui";
 import {
   bannerStage,
@@ -9,6 +9,7 @@ import {
   dismissBanner,
   entryStage,
   getPwaSnapshot,
+  nativeDownloadUrl,
   runWebInstall,
   subscribePwa,
   type InstallStage,
@@ -25,12 +26,12 @@ const PWA_ZH_CN = {
   download: "下载应用",
   skipNative: "暂不安装",
   rowTitle: "桌面应用",
-  rowNote: "把工时账本添加到桌面，像应用一样从桌面图标打开。",
+  rowNote: "把 MKPM 账本添加到桌面，像应用一样从桌面图标打开。",
   rowNativeNote: "下载原生应用，或添加到桌面，像应用一样从桌面图标打开。",
   addToDesktop: "添加到桌面",
   running: "已作为桌面应用运行",
   guideTitle: "添加到主屏幕",
-  guideLede: "在 Safari 里分两步，把工时账本放到主屏幕。",
+  guideLede: "在 Safari 里分两步，把 MKPM 账本放到主屏幕。",
   step1n: "第 1 步",
   step1: "点底部「分享」按钮",
   step2n: "第 2 步",
@@ -53,12 +54,12 @@ const PWA_ZH_HK: PwaCopy = {
   download: "下載應用",
   skipNative: "暫不安裝",
   rowTitle: "桌面應用",
-  rowNote: "把工時帳本加至桌面，像應用一樣從桌面圖示打開。",
+  rowNote: "把 MKPM 帳本加至桌面，像應用一樣從桌面圖示打開。",
   rowNativeNote: "下載原生應用，或加至桌面，像應用一樣從桌面圖示打開。",
   addToDesktop: "加至桌面",
   running: "已作為桌面應用運行",
   guideTitle: "加至主畫面",
-  guideLede: "在 Safari 內只需兩步，即可把工時帳本放到主畫面。",
+  guideLede: "在 Safari 內只需兩步，即可把 MKPM 帳本放到主畫面。",
   step1n: "第 1 步",
   step1: "點選底部「分享」按鈕",
   step2n: "第 2 步",
@@ -79,12 +80,12 @@ const PWA_EN_GB: PwaCopy = {
   download: "Download app",
   skipNative: "Not now",
   rowTitle: "App installation",
-  rowNote: "Add Timesheet to your home screen to open it like a native app.",
-  rowNativeNote: "Download the native app or add Timesheet to your home screen.",
+  rowNote: "Add MKPM Timesheet to your home screen to open it like a native app.",
+  rowNativeNote: "Download the native app or add MKPM Timesheet to your home screen.",
   addToDesktop: "Add to Home Screen",
   running: "Running as an installed app",
   guideTitle: "Add to Home Screen",
-  guideLede: "Two steps in Safari to put Timesheet on your home screen.",
+  guideLede: "Two steps in Safari to put MKPM Timesheet on your home screen.",
   step1n: "Step 1",
   step1: "Tap the Share button at the bottom",
   step2n: "Step 2",
@@ -105,7 +106,7 @@ const PWA_HI: PwaCopy = {
   download: "ऐप डाउनलोड करें",
   skipNative: "अभी नहीं",
   rowTitle: "डेस्कटॉप ऐप",
-  rowNote: "कार्य समय बही को होम स्क्रीन पर जोड़ें और ऐप की तरह खोलें।",
+  rowNote: "MKPM कार्य समय बही को होम स्क्रीन पर जोड़ें और ऐप की तरह खोलें।",
   rowNativeNote: "मूल ऐप डाउनलोड करें या होम स्क्रीन पर जोड़ें।",
   addToDesktop: "होम स्क्रीन पर जोड़ें",
   running: "इंस्टॉल ऐप के रूप में चल रहा है",
@@ -121,11 +122,38 @@ const PWA_HI: PwaCopy = {
   menuBody: "ब्राउज़र मेनू खोलें और Install app या Add to Home Screen चुनें।",
 };
 
+const PWA_UR: PwaCopy = {
+  bannerTitle: "فوری رسائی کے لیے ہوم اسکرین پر شامل کریں",
+  bannerBody: "براہِ راست حاضری کے صفحے پر کھلنے والی آزاد ایپ کے طور پر چلائیں۔",
+  install: "ایپ انسٹال کریں",
+  never: "بعد میں",
+  nativeTitle: "موبائل ایپ ڈاؤن لوڈ کریں",
+  nativeBody: "موبائل ایپ انسٹال کریں یا ویب ایپ کو ہوم اسکرین پر شامل کریں۔",
+  download: "ایپ ڈاؤن لوڈ کریں",
+  skipNative: "ابھی نہیں",
+  rowTitle: "ایپ انسٹالیشن",
+  rowNote: "MKPM ٹائم شیٹ کو ہوم اسکرین پر شامل کریں اور ایپ کی طرح کھولیں۔",
+  rowNativeNote: "موبائل ایپ ڈاؤن لوڈ کریں یا ہوم اسکرین پر شامل کریں۔",
+  addToDesktop: "ہوم اسکرین پر شامل کریں",
+  running: "انسٹال شدہ ایپ کے طور پر جاری ہے",
+  guideTitle: "ہوم اسکرین پر شامل کریں",
+  guideLede: "Safari میں دو آسان مراحل سے MKPM ٹائم شیٹ کو ہوم اسکرین پر شامل کریں۔",
+  step1n: "مرحلہ 1",
+  step1: "نیچے شیئر بٹن پر ٹیپ کریں",
+  step2n: "مرحلہ 2",
+  step2: "Add to Home Screen منتخب کریں",
+  mac: "macOS Safari: File ← Add to Dock",
+  gotIt: "سمجھ گیا",
+  menuTitle: "ہوم اسکرین پر شامل کریں",
+  menuBody: "براؤزر مینو کھولیں اور Install app یا Add to Home Screen منتخب کریں۔",
+};
+
 export const PWA_COPY_BY_LOCALE: Record<ResolvedLocale, PwaCopy> = {
   "zh-CN": PWA_ZH_CN,
   "zh-HK": PWA_ZH_HK,
   "en-GB": PWA_EN_GB,
   hi: PWA_HI,
+  ur: PWA_UR,
 };
 
 export const PWA_COPY: PwaCopy = createLocaleProxy(PWA_COPY_BY_LOCALE);
@@ -142,6 +170,8 @@ function stageInput(s: PwaSnapshot) {
     platform: s.platform,
     standalone: s.standalone,
     appDownloadUrl: s.appDownloadUrl,
+    harmonyDownloadUrl: s.harmonyDownloadUrl,
+    ubuntuDownloadUrl: s.ubuntuDownloadUrl,
     nativeDeclined: s.nativeDeclined,
     installed: s.installed,
   };
@@ -170,7 +200,8 @@ export function InstallBanner() {
     const s = pwa();
     const stage: InstallStage = bannerStage({ ...stageInput(s), dismissed: s.dismissed });
     if (stage === "hidden") return null;
-    const native = stage === "native" && !!s.appDownloadUrl;
+    const downloadUrl = nativeDownloadUrl(s);
+    const native = stage === "native" && !!downloadUrl;
     return h(
       "aside",
       { class: "notice pwa-notice", role: "region", "aria-label": PWA_COPY.addToDesktop, "data-stage": stage },
@@ -186,7 +217,7 @@ export function InstallBanner() {
         { class: "pwa-notice-act" },
         native
           ? [
-              NativeDownloadLink({ url: s.appDownloadUrl!, small: true }),
+              NativeDownloadLink({ url: downloadUrl!, small: true }),
               h("button", { type: "button", class: "btn ghost sm", onClick: declineNative }, PWA_COPY.skipNative),
             ]
           : [
@@ -205,7 +236,8 @@ export function DesktopAppRow() {
     useLocale();
     const s = pwa();
     const stage = entryStage(stageInput(s));
-    const native = stage === "native" && !!s.appDownloadUrl;
+    const downloadUrl = nativeDownloadUrl(s);
+    const native = stage === "native" && !!downloadUrl;
     return h(
       "div",
       { class: "setrow pwa-row", "data-stage": s.standalone ? "standalone" : stage },
@@ -223,7 +255,7 @@ export function DesktopAppRow() {
             { class: "act pwa-row-act" },
             native
               ? [
-                  NativeDownloadLink({ url: s.appDownloadUrl! }),
+                  NativeDownloadLink({ url: downloadUrl! }),
                   h("button", { type: "button", class: "btn ghost sm", onClick: declineNative }, PWA_COPY.skipNative),
                 ]
               : h("button", { type: "button", class: "btn ghost sm", onClick: () => void runWebInstall() }, PWA_COPY.addToDesktop),

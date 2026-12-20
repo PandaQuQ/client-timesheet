@@ -6,11 +6,16 @@ import { parseAppDownloadUrl } from "../api/config";
  * Platform tiers (docs/wireframes/pwa/README.md):
  * - iOS / iPadOS and macOS Safari (WebKit): the two-step guide sheet.
  * - Chromium (Chrome / Edge, desktop and Android): the saved beforeinstallprompt event, shown with prompt().
- * - Android / HarmonyOS with a native package address (v2.0): offer the native download first; declining it
- *   falls back to the Web install flow above. With no address (v1.x) go straight to the Web install flow.
+ * - Android / HarmonyOS 4 and earlier with a native package address (v2.0): offer the APK download
+ *   (appDownloadUrl) first; declining it falls back to the Web install flow above.
+ * - HarmonyOS NEXT (OpenHarmony / ArkWeb): offer only the HAP download (harmonyDownloadUrl).
+ *   With no HAP address it goes straight to the Web install flow and never offers the APK.
+ * - Ubuntu Touch (Ubuntu Phone): offer only the .click download (ubuntuDownloadUrl).
+ *   With no .click address it goes straight to the Web install flow and never offers the APK or HAP.
+ * - With no address go straight to the Web install flow.
  */
 
-export type PwaPlatform = "ios" | "mac-safari" | "android" | "harmony" | "other";
+export type PwaPlatform = "ios" | "mac-safari" | "android" | "harmony" | "harmony-next" | "ubuntu-touch" | "other";
 
 /** What the install UI offers right now. */
 export type InstallStage = "hidden" | "native" | "web";
@@ -31,11 +36,20 @@ export const PWA_DISMISS_KEY = "uksev.pwa.installDismissed";
  * Android and HarmonyOS go straight to the Web "添加到桌面" flow. Set it (or call setAppDownloadUrl) once
  * the v2.0 release publishes the package.
  */
-export const PWA_CONFIG: { appDownloadUrl: string | null } = { appDownloadUrl: null };
+export const PWA_CONFIG: { appDownloadUrl: string | null; harmonyDownloadUrl: string | null; ubuntuDownloadUrl: string | null } = {
+  appDownloadUrl: null,
+  harmonyDownloadUrl: null,
+  ubuntuDownloadUrl: null,
+};
 
 export function detectPlatform(nav: NavigatorLike): PwaPlatform {
   const ua = nav.userAgent || "";
-  if (/HarmonyOS|OpenHarmony/i.test(ua)) return "harmony";
+  // HarmonyOS NEXT browsers identify as OpenHarmony and/or ArkWeb; they cannot install an APK.
+  if (/OpenHarmony|ArkWeb/i.test(ua)) return "harmony-next";
+  // HarmonyOS 4 and earlier run Android apps, and their user agents also carry "Android".
+  if (/HarmonyOS/i.test(ua)) return "harmony";
+  // Ubuntu Touch user agents look like "Linux; Ubuntu 16.04 like Android 9 ... Mobile", so check before Android.
+  if (/Ubuntu/i.test(ua) && /Mobile|Tablet/.test(ua)) return "ubuntu-touch";
   if (/iPhone|iPad|iPod/.test(ua)) return "ios";
   // iPadOS desktop-mode Safari reports itself as a Mac, but a Mac has no touch points.
   if (/Macintosh/.test(ua) && (nav.maxTouchPoints ?? 0) > 1) return "ios";
@@ -60,18 +74,32 @@ export function isStandalone(win: { matchMedia?(q: string): { matches: boolean }
 export interface StageInput {
   platform: PwaPlatform;
   standalone: boolean;
-  /** Native package address; empty or null means v1.x. */
+  /** APK address for Android and HarmonyOS 4 and earlier; empty or null means v1.x. */
   appDownloadUrl: string | null | undefined;
+  /** HAP address for HarmonyOS NEXT; empty, null or missing means the Web install flow. */
+  harmonyDownloadUrl?: string | null;
+  /** .click address for Ubuntu Touch; empty, null or missing means the Web install flow. */
+  ubuntuDownloadUrl?: string | null;
   /** The user pressed 暂不安装 on the native offer (this page session). */
   nativeDeclined: boolean;
   /** The app was installed from this page (appinstalled). */
   installed: boolean;
 }
 
+/** The native package address offered on this platform, or null when there is none to offer. */
+export function nativeDownloadUrl(
+  s: Pick<StageInput, "platform" | "appDownloadUrl" | "harmonyDownloadUrl" | "ubuntuDownloadUrl">,
+): string | null {
+  if (s.platform === "harmony-next") return s.harmonyDownloadUrl || null;
+  if (s.platform === "ubuntu-touch") return s.ubuntuDownloadUrl || null;
+  if (s.platform === "android" || s.platform === "harmony") return s.appDownloadUrl || null;
+  return null;
+}
+
 /** Stage of the permanent AccountPage entry. */
 export function entryStage(s: StageInput): InstallStage {
   if (s.standalone || s.installed) return "hidden";
-  const native = (s.platform === "android" || s.platform === "harmony") && !!s.appDownloadUrl && !s.nativeDeclined;
+  const native = !!nativeDownloadUrl(s) && !s.nativeDeclined;
   return native ? "native" : "web";
 }
 
@@ -111,6 +139,8 @@ export interface PwaSnapshot {
   canPrompt: boolean;
   guide: GuideKind;
   appDownloadUrl: string | null;
+  harmonyDownloadUrl: string | null;
+  ubuntuDownloadUrl: string | null;
 }
 
 let deferredPrompt: BeforeInstallPromptEvent | null = null;
@@ -138,6 +168,8 @@ function computeSnapshot(): PwaSnapshot {
     canPrompt: deferredPrompt !== null,
     guide: state.guide,
     appDownloadUrl: PWA_CONFIG.appDownloadUrl,
+    harmonyDownloadUrl: PWA_CONFIG.harmonyDownloadUrl,
+    ubuntuDownloadUrl: PWA_CONFIG.ubuntuDownloadUrl,
   };
 }
 
@@ -209,6 +241,18 @@ export function setAppDownloadUrl(url: string | null): void {
   emit();
 }
 
+/** Point HarmonyOS NEXT at the signed HAP. Empty string or null returns to the Web flow. */
+export function setHarmonyDownloadUrl(url: string | null): void {
+  PWA_CONFIG.harmonyDownloadUrl = safeDownloadTarget(url);
+  emit();
+}
+
+/** Point Ubuntu Touch at the .click package. Empty string or null returns to the Web flow. */
+export function setUbuntuDownloadUrl(url: string | null): void {
+  PWA_CONFIG.ubuntuDownloadUrl = safeDownloadTarget(url);
+  emit();
+}
+
 export type WebInstallResult = "prompted" | "guide" | "menu";
 
 /**
@@ -247,6 +291,8 @@ export function resetPwaForTests(opts: { standalone?: boolean | null } = {}): vo
   deferredPrompt = null;
   state = { dismissed: false, nativeDeclined: false, installed: false, guide: null, standaloneOverride: opts.standalone ?? null };
   PWA_CONFIG.appDownloadUrl = null;
+  PWA_CONFIG.harmonyDownloadUrl = null;
+  PWA_CONFIG.ubuntuDownloadUrl = null;
   snapshot = null;
 }
 

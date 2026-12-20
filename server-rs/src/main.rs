@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process;
 use std::sync::Arc;
 
-use ledger_store::{sqlite_export, sqlite_import, LedgerStore};
+use timesheet_server::migrate::{export_v2_sqlite, import_v1_sqlite, verify_ledger_dir};
 use timesheet_server::config::AppConfig;
 use timesheet_server::http::serve_blocking;
 use timesheet_server::routes::dispatch;
@@ -20,7 +20,7 @@ fn main() {
                 eprintln!("usage: timesheet-server sqlite-import <sqlite-path> <ledger-dir>");
                 process::exit(2);
             }
-            match sqlite_import(&args[1], &args[2]) {
+            match import_v1_sqlite(&args[1], &args[2]) {
                 Ok(summary) => {
                     println!("sqlite-import ok ({} tables):", summary.tables.len());
                     for t in &summary.tables {
@@ -39,7 +39,7 @@ fn main() {
                 eprintln!("usage: timesheet-server sqlite-export <ledger-dir> <sqlite-path>");
                 process::exit(2);
             }
-            match sqlite_export(&args[1], &args[2]) {
+            match export_v2_sqlite(&args[1], &args[2]) {
                 Ok(summary) => {
                     println!("sqlite-export ok ({} tables):", summary.tables.len());
                     for t in &summary.tables {
@@ -59,7 +59,7 @@ fn main() {
                 .map(PathBuf::from)
                 .or_else(|| env::var("LEDGER_DIR").ok().map(PathBuf::from))
                 .unwrap_or_else(|| PathBuf::from("data/ledger"));
-            match LedgerStore::verify_dir(&dir) {
+            match verify_ledger_dir(&dir) {
                 Ok(report) => {
                     println!(
                         "verify ok: dir={} snapshot_pages={} wal_frames={} last_lsn={}",

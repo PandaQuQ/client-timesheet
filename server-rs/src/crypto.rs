@@ -60,6 +60,10 @@ pub fn new_id() -> String {
     format!("{secs:012x}{}", hex_encode(&rnd))
 }
 
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    sha256_bytes(data)
+}
+
 pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(data);
@@ -140,6 +144,9 @@ pub fn hash_password(password: &str) -> String {
 }
 
 pub fn verify_password(password: &str, stored: &str) -> bool {
+    if stored.starts_with("$argon2id$") {
+        return crate::argon2id::verify_argon2id(password, stored);
+    }
     let parts: Vec<&str> = stored.split('$').collect();
     if parts.len() != 5 || parts[0] != "pbkdf2" || parts[1] != "sha256" {
         return false;
@@ -346,4 +353,147 @@ pub fn normalize_code(raw: &str) -> String {
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| c.to_ascii_uppercase())
         .collect()
+}
+
+/// Verify RFC 6238 TOTP against raw secret bytes with +/- 1 step skew and optional anti-replay.
+/// Returns `Some(matched_step)` when valid and strictly greater than `last_used_step`.
+fn hotp(key: &[u8], counter: u64) -> u32 {
+    let mac = hmac_sha1(key, &counter.to_be_bytes());
+    let offset = (mac[19] & 0x0F) as usize;
+    u32::from_be_bytes([
+        mac[offset] & 0x7F,
+        mac[offset + 1],
+        mac[offset + 2],
+        mac[offset + 3],
+    ]) % 1_000_000
+}
+
+pub fn totp_step_matches(
+    secret: &[u8],
+    code: &str,
+    unix_secs: u64,
+    last_used_step: Option<i64>,
+) -> Option<i64> {
+    let clean: String = code.chars().filter(char::is_ascii_digit).collect();
+    if clean.len() != 6 || secret.is_empty() {
+        return None;
+    }
+    let step = (unix_secs / 30) as i64;
+    for delta in [-1i64, 0, 1] {
+        let s = step + delta;
+        if s < 0 {
+            continue;
+        }
+        if let Some(last) = last_used_step {
+            if s <= last {
+                continue;
+            }
+        }
+        let expected = format!("{:06}", hotp(secret, s as u64));
+        if constant_time_eq(clean.as_bytes(), expected.as_bytes()) {
+            return Some(s);
+        }
+    }
+    None
+}
+
+/// Generate a 6-digit TOTP code directly from raw secret bytes (used in tests).
+pub fn totp_code_raw(secret: &[u8], unix_secs: u64) -> String {
+    format!("{:06}", hotp(secret, unix_secs / 30))
+}
+
+const B64_STD: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const B64_URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+pub fn base64_encode(input: &[u8]) -> String {
+    b64_encode_impl(input, B64_STD, true)
+}
+
+pub fn base64url_encode(input: &[u8]) -> String {
+    b64_encode_impl(input, B64_URL, false)
+}
+
+fn b64_encode_impl(input: &[u8], alphabet: &[u8; 64], pad: bool) -> String {
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    let mut i = 0;
+    while i + 3 <= input.len() {
+        let n = ((input[i] as u32) << 16) | ((input[i + 1] as u32) << 8) | (input[i + 2] as u32);
+        out.push(alphabet[((n >> 18) & 63) as usize] as char);
+        out.push(alphabet[((n >> 12) & 63) as usize] as char);
+        out.push(alphabet[((n >> 6) & 63) as usize] as char);
+        out.push(alphabet[(n & 63) as usize] as char);
+        i += 3;
+    }
+    let rem = input.len() - i;
+    if rem == 1 {
+        let n = (input[i] as u32) << 16;
+        out.push(alphabet[((n >> 18) & 63) as usize] as char);
+        out.push(alphabet[((n >> 12) & 63) as usize] as char);
+        if pad {
+            out.push_str("==");
+        }
+    } else if rem == 2 {
+        let n = ((input[i] as u32) << 16) | ((input[i + 1] as u32) << 8);
+        out.push(alphabet[((n >> 18) & 63) as usize] as char);
+        out.push(alphabet[((n >> 12) & 63) as usize] as char);
+        out.push(alphabet[((n >> 6) & 63) as usize] as char);
+        if pad {
+            out.push('=');
+        }
+    }
+    out
+}
+
+pub fn base64_decode(input: &str) -> Option<Vec<u8>> {
+    b64_decode_impl(input, false)
+}
+
+pub fn base64_decode_nopad(input: &str) -> Option<Vec<u8>> {
+    b64_decode_impl(input, false)
+}
+
+pub fn base64url_decode(input: &str) -> Option<Vec<u8>> {
+    b64_decode_impl(input, true)
+}
+
+fn b64_decode_impl(input: &str, url: bool) -> Option<Vec<u8>> {
+    let trimmed = input.trim().trim_end_matches('=');
+    let mut out = Vec::with_capacity((trimmed.len() * 3) / 4);
+    let mut acc: u32 = 0;
+    let mut bits: u32 = 0;
+    for b in trimmed.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' if !url => 62,
+            b'/' if !url => 63,
+            b'-' if url => 62,
+            b'_' if url => 63,
+            b'\r' | b'\n' | b' ' | b'\t' => continue,
+            _ => return None,
+        };
+        acc = (acc << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((acc >> bits) & 0xff) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// Decode a 32-byte key from either 64 hex chars or standard/url base64 (matches `server/config.ts`).
+pub fn decode_key_32(raw: &str) -> Option<[u8; 32]> {
+    let s = raw.trim();
+    if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let bytes = hex_decode(s)?;
+        return bytes.try_into().ok();
+    }
+    let bytes = base64_decode(s).or_else(|| base64url_decode(s))?;
+    if bytes.len() == 32 {
+        bytes.try_into().ok()
+    } else {
+        None
+    }
 }

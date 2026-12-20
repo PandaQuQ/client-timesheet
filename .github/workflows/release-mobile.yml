@@ -141,3 +141,23 @@ jobs:
           else
             gh release create "$TAG" "$APK" "$SHA" --title "$TAG" --generate-notes
           fi
+
+  ubuntu-click:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Ubuntu Touch click package
+        run: |
+          set -euo pipefail
+          mobile/ubuntu/scripts/build-click.sh dist-mobile
+          ar t dist-mobile/uksev-timesheet-2.0.0.click
+
+      - name: Upload Ubuntu Touch click artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: uksev-timesheet-ubuntu-${{ github.sha }}
+          path: |
+            dist-mobile/*.click
+            dist-mobile/*.click.sha256
+          retention-days: 30

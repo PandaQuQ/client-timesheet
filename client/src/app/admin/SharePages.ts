@@ -8,9 +8,10 @@ import { failedField, pageErrorText } from "../errors";
 import { hm, localDate, mdLabel, stampLabel, toIsoMinute, zonedToUtcMs } from "../time";
 import { tzDisplayName, tzTimeLabel } from "../tz";
 import { Back, FieldMessage, LoadError, Loading, Notice, Sheet, Tag, type Tone } from "../ui";
-import { expiredLine, nowValidLine, openedLine, rangeHint, rangeLine, revokedLine, revokeTitle, SHARE_COPY as C, validUntilLine } from "../../share/copy";
+import { deleteCancel, deleteTitle, expiredLine, nowValidLine, openedLine, rangeHint, rangeLine, revokedLine, revokeTitle, SHARE_COPY as C, validUntilLine } from "../../share/copy";
 import { Chips, ConfirmSheet, CopyButton, Lines, PanelSheet, Seg, Svg } from "./m3ui";
 import { dedupeIds, expiresAtOk, expiryAfterDays, SHARE_DEFAULT_EXPIRY_DAYS, titleOk, userIdsOk } from "./shareRules";
+import type { LiveText } from "../errors";
 
 /** v1.14: list separator and sentence stop follow the interface language. */
 const listSep = () => (getActiveLocale() === "en-GB" || getActiveLocale() === "hi" ? ", " : "、");
@@ -35,6 +36,7 @@ type SheetState =
   | { kind: "create" }
   | { kind: "edit"; page: SharePageItem }
   | { kind: "revoke"; page: SharePageItem }
+  | { kind: "delete"; page: SharePageItem }
   | null;
 
 function CopyIcon(): Node {
@@ -84,10 +86,11 @@ export function SharePagesPage(): Node {
   const cursor = signal<string | null>(null);
   const users = signal<UserSummary[]>([]);
   const projects = signal<Project[]>([]);
-  const error = signal<string | null>(null);
-  const notice = signal<string | null>(null);
+  const error = signal<LiveText | null>(null);
+  const notice = signal<LiveText | null>(null);
   const sheet = signal<SheetState>(null);
-  const revokeError = signal<string | null>(null);
+  const revokeError = signal<LiveText | null>(null);
+  const deleteError = signal<LiveText | null>(null);
   const busy = signal(false);
 
   let loadSeq = 0;
@@ -108,7 +111,7 @@ export function SharePagesPage(): Node {
     } catch (e) {
       if (seq !== loadSeq) return;
       const t = pageErrorText(e);
-      if (t) error.set(t);
+      if (t) error.set(() => pageErrorText(e) ?? "");
     }
   };
 
@@ -128,7 +131,7 @@ export function SharePagesPage(): Node {
       cursor.set(p.nextCursor);
     } catch (e) {
       const t = pageErrorText(e);
-      if (t) error.set(t);
+      if (t) error.set(() => pageErrorText(e) ?? "");
     }
   };
 
@@ -141,10 +144,29 @@ export function SharePagesPage(): Node {
     try {
       await env.admin.revokeSharePage(p.id);
       sheet.set(null);
-      notice.set(C.revokedNotice);
+      notice.set(() => C.revokedNotice);
       await load();
     } catch (e) {
-      revokeError.set(pageErrorText(e));
+      revokeError.set(() => pageErrorText(e) ?? "");
+    } finally {
+      busy.set(false);
+    }
+  };
+
+  const remove = async (p: SharePageItem) => {
+    busy.set(true);
+    deleteError.set(null);
+    try {
+      await env.admin.deleteSharePage(p.id);
+      sheet.set(null);
+      await load();
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "not_found") {
+        sheet.set(null);
+        await load();
+        return;
+      }
+      deleteError.set(() => pageErrorText(e) ?? "");
     } finally {
       busy.set(false);
     }
@@ -277,7 +299,7 @@ export function SharePagesPage(): Node {
                               "span",
                               { class: "s meta" },
                               h("span", null, () => p.userIds.map((id) => names().get(id) ?? C.dash).join(listSep())),
-                              h("span", null, () => rangeLine(mdLabel(p.from), mdLabel(p.to))),
+                              h("span", { dir: "ltr", class: "ltr-iso" }, () => rangeLine(mdLabel(p.from), mdLabel(p.to))),
                             ),
                             h(
                               "span",
@@ -290,11 +312,13 @@ export function SharePagesPage(): Node {
                             ),
                             isLegacy ? h("p", { class: "legacy-note" }, () => C.legacyLinkNote) : null,
                           ),
-                          // A revoked page cannot be brought back (v1.9: PATCH leaves it revoked), so it has no actions.
-                          p.status !== "revoked"
-                            ? h(
+                          // v2.2: every row, including a revoked one, can be deleted.
+                          h(
                                 "div",
                                 { class: "row-act" },
+                                p.status === "revoked"
+                                  ? null
+                                  : [
                                 hasLink
                                   ? [
                                       ShareCopyButton({ text: p.shareUrl!, variant: "ghost sm" }),
@@ -325,8 +349,21 @@ export function SharePagesPage(): Node {
                                       () => C.revoke,
                                     )
                                   : null,
-                              )
-                            : null,
+                              ],
+                                h(
+                                  "button",
+                                  {
+                                    type: "button",
+                                    // Neutral style, same as Edit, so it is not mistaken for the red Revoke button.
+                                    class: "btn ghost sm",
+                                    onClick: () => {
+                                      deleteError.set(null);
+                                      sheet.set({ kind: "delete", page: p });
+                                    },
+                                  },
+                                  () => C.delete,
+                                ),
+                              ),
                         );
                       },
                     }),
@@ -389,6 +426,28 @@ export function SharePagesPage(): Node {
           onConfirm: () => void revoke(page),
           onClose: () => sheet.set(null),
           children: Lines({ lines: [C.revokeLine1, C.revokeLine2] }),
+        }),
+    }),
+    Show({
+      when: () => {
+        const s = sheet();
+        return s?.kind === "delete" ? s.page : null;
+      },
+      children: (page) =>
+        ConfirmSheet({
+          title: () => deleteTitle(page.title),
+          action: () => C.delete,
+          hold: true,
+          cancel: () => deleteCancel(),
+          danger: true,
+          busy,
+          error: () => {
+            const de = deleteError();
+            return de ? Notice({ tone: "bad", children: h("b", null, de) }) : null;
+          },
+          onConfirm: () => void remove(page),
+          onClose: () => sheet.set(null),
+          children: Lines({ lines: () => [C.deleteLine1, C.deleteLine2] }),
         }),
     }),
   );
@@ -490,17 +549,17 @@ function CreateShareSheet(props: { users: () => UserSummary[]; projects: () => P
   const expiry = signal<ExpiryChoice>(SHARE_DEFAULT_EXPIRY_DAYS as ExpiryChoice);
   const showPhotos = signal(false);
   const pickedProjects = signal<string[]>([]);
-  const errs = signal<{ title?: string; members?: string; range?: string; expiry?: string }>({});
-  const error = signal<string | null>(null);
+  const errs = signal<{ title?: LiveText; members?: LiveText; range?: LiveText; expiry?: LiveText }>({});
+  const error = signal<LiveText | null>(null);
   const busy = signal(false);
   const made = signal<CreateSharePageResponse | null>(null);
 
   const submit = async () => {
-    const next: { title?: string; members?: string; range?: string; expiry?: string } = {};
+    const next: { title?: LiveText; members?: LiveText; range?: LiveText; expiry?: LiveText } = {};
     const ids = dedupeIds(picked());
-    if (!titleOk(title())) next.title = C.titleInvalid;
-    if (!userIdsOk(ids)) next.members = C.membersInvalid;
-    if (!from() || !to() || to() < from()) next.range = C.rangeInvalid;
+    if (!titleOk(title())) next.title = () => C.titleInvalid;
+    if (!userIdsOk(ids)) next.members = () => C.membersInvalid;
+    if (!from() || !to() || to() < from()) next.range = () => C.rangeInvalid;
     if (Object.keys(next).length) {
       errs.set(next);
       return;
@@ -524,11 +583,11 @@ function CreateShareSheet(props: { users: () => UserSummary[]; projects: () => P
       made.set(await env.admin.createSharePage(body));
     } catch (e) {
       const field = failedField(e);
-      if (e instanceof ApiError && e.code === "range_invalid") errs.set({ range: C.rangeInvalid });
-      else if (field === "title") errs.set({ title: C.titleInvalid });
-      else if (field === "userIds") errs.set({ members: C.membersInvalid });
-      else if (field === "expiresAt") errs.set({ expiry: C.expiryInvalid });
-      else error.set(pageErrorText(e));
+      if (e instanceof ApiError && e.code === "range_invalid") errs.set({ range: () => C.rangeInvalid });
+      else if (field === "title") errs.set({ title: () => C.titleInvalid });
+      else if (field === "userIds") errs.set({ members: () => C.membersInvalid });
+      else if (field === "expiresAt") errs.set({ expiry: () => C.expiryInvalid });
+      else error.set(() => pageErrorText(e) ?? "");
     } finally {
       busy.set(false);
     }
@@ -796,20 +855,20 @@ function EditShareSheet(props: { page: SharePageItem; projects: () => Project[];
   const base = page.expiresAt ?? expiryAfterDays(serverNowMs(env), SHARE_DEFAULT_EXPIRY_DAYS);
   const date = signal(localDate(base, env.tz));
   const time = signal(hm(base, env.tz));
-  const errs = signal<{ title?: string; expiry?: string }>({});
-  const error = signal<string | null>(null);
+  const errs = signal<{ title?: LiveText; expiry?: LiveText }>({});
+  const error = signal<LiveText | null>(null);
   const busy = signal(false);
 
   const submit = async () => {
-    const next: { title?: string; expiry?: string } = {};
-    if (!titleOk(title())) next.title = C.titleInvalid;
+    const next: { title?: LiveText; expiry?: LiveText } = {};
+    if (!titleOk(title())) next.title = () => C.titleInvalid;
     let expiresAt: IsoMinute | null | undefined;
     if (never()) expiresAt = null;
     else if (date() && time()) expiresAt = toIsoMinute(zonedToUtcMs(date(), time(), env.tz));
     const unchangedExpiry = never()
       ? page.expiresAt === null
       : expiresAt != null && page.expiresAt !== null && Date.parse(expiresAt) === Date.parse(page.expiresAt);
-    if (!never() && !unchangedExpiry && (expiresAt == null || !expiresAtOk(expiresAt, serverNowMs(env)))) next.expiry = C.expiryInvalid;
+    if (!never() && !unchangedExpiry && (expiresAt == null || !expiresAtOk(expiresAt, serverNowMs(env)))) next.expiry = () => C.expiryInvalid;
     if (Object.keys(next).length) {
       errs.set(next);
       return;
@@ -831,9 +890,9 @@ function EditShareSheet(props: { page: SharePageItem; projects: () => Project[];
       props.onClose();
     } catch (e) {
       const field = failedField(e);
-      if (field === "title") errs.set({ title: C.titleInvalid });
-      else if (field === "expiresAt") errs.set({ expiry: C.expiryInvalid });
-      else error.set(pageErrorText(e));
+      if (field === "title") errs.set({ title: () => C.titleInvalid });
+      else if (field === "expiresAt") errs.set({ expiry: () => C.expiryInvalid });
+      else error.set(() => pageErrorText(e) ?? "");
     } finally {
       busy.set(false);
     }

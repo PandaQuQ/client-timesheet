@@ -1,5 +1,7 @@
 import { effect, For, h, Show, signal } from "signal-dom";
-import type { CreateRegistrationCodeResponse, RegistrationCodeItem, RegistrationCodeStatus, Role, UserSummary } from "@shared/contract";
+import type { CreateRegistrationCodeResponse, Position, RegistrationCodeStatus, Role } from "@shared/contract";
+import { useLocale } from "../../locale";
+import { positionLabel, type RegistrationCodeItemV21, type UserSummaryWithPosition } from "../positions";
 import { ApiError } from "../../api/errors";
 import { useEnv } from "../env";
 import { failedField, pageErrorText } from "../errors";
@@ -24,8 +26,9 @@ import {
   validUntil,
 } from "./m3copy";
 import { Chips, CopyButton, OnceCode, PanelSheet, Seg } from "./m3ui";
+import type { LiveText } from "../errors";
 
-type Kind = RegistrationCodeItem["kind"];
+type Kind = RegistrationCodeItemV21["kind"];
 export const codesHref = (kind: Kind) => "#/codes?kind=" + kind;
 export function codesKind(hash: string): Kind {
   const q = new URLSearchParams(hash.split("?")[1] ?? "");
@@ -58,10 +61,10 @@ type RegeneratedResult =
 export function CodesPage(props: { kind: Kind }): Node {
   const env = useEnv();
   const status = signal<StatusFilter>("all");
-  const items = signal<RegistrationCodeItem[] | null>(null);
-  const users = signal<Map<string, UserSummary>>(new Map());
-  const error = signal<string | null>(null);
-  const rowNotice = signal<{ id: string; text: string } | null>(null);
+  const items = signal<RegistrationCodeItemV21[] | null>(null);
+  const users = signal<Map<string, UserSummaryWithPosition>>(new Map());
+  const error = signal<LiveText | null>(null);
+  const rowNotice = signal<{ id: string; text: LiveText } | null>(null);
   const confirmDeleteId = signal<string | null>(null);
   const busyId = signal<string | null>(null);
   const creating = signal(false);
@@ -82,7 +85,7 @@ export function CodesPage(props: { kind: Kind }): Node {
     } catch (e) {
       if (seq !== loadSeq) return;
       const t = pageErrorText(e);
-      if (t) error.set(t);
+      if (t) error.set(() => pageErrorText(e) ?? "");
     }
   };
 
@@ -94,24 +97,24 @@ export function CodesPage(props: { kind: Kind }): Node {
     void load(st);
   });
 
-  const revoke = async (c: RegistrationCodeItem) => {
+  const revoke = async (c: RegistrationCodeItemV21) => {
     rowNotice.set(null);
     busyId.set(c.id);
     try {
       await env.admin.revokeCode(c.id);
       await load();
     } catch (e) {
-      if (e instanceof ApiError && e.code === "code_not_active") rowNotice.set({ id: c.id, text: M3_COPY.codeNotActive });
+      if (e instanceof ApiError && e.code === "code_not_active") rowNotice.set({ id: c.id, text: () => M3_COPY.codeNotActive });
       else {
         const t = pageErrorText(e);
-        if (t) rowNotice.set({ id: c.id, text: t });
+        if (t) rowNotice.set({ id: c.id, text: () => pageErrorText(e) ?? "" });
       }
     } finally {
       busyId.set(null);
     }
   };
 
-  const confirmDelete = async (c: RegistrationCodeItem) => {
+  const confirmDelete = async (c: RegistrationCodeItemV21) => {
     rowNotice.set(null);
     busyId.set(c.id);
     try {
@@ -121,20 +124,20 @@ export function CodesPage(props: { kind: Kind }): Node {
     } catch (e) {
       confirmDeleteId.set(null);
       if (e instanceof ApiError && e.code === "code_not_deletable") {
-        rowNotice.set({ id: c.id, text: M3_COPY.codeNotDeletableNotice });
+        rowNotice.set({ id: c.id, text: () => M3_COPY.codeNotDeletableNotice });
         await load();
       } else if (e instanceof ApiError && e.code === "not_found") {
         await load();
       } else {
         const t = pageErrorText(e);
-        if (t) rowNotice.set({ id: c.id, text: t });
+        if (t) rowNotice.set({ id: c.id, text: () => pageErrorText(e) ?? "" });
       }
     } finally {
       busyId.set(null);
     }
   };
 
-  const regenerate = async (c: RegistrationCodeItem, linkedName: string | null) => {
+  const regenerate = async (c: RegistrationCodeItemV21, linkedName: string | null) => {
     rowNotice.set(null);
     busyId.set(c.id);
     try {
@@ -143,6 +146,7 @@ export function CodesPage(props: { kind: Kind }): Node {
         const res = await env.admin.createCode({
           presetRole: role,
           presetDisplayName: c.presetDisplayName ?? undefined,
+          ...(c.presetPositionId ? { presetPositionId: c.presetPositionId } : {}),
           expiresInHours: 72,
           note: c.note ?? undefined,
         });
@@ -153,16 +157,16 @@ export function CodesPage(props: { kind: Kind }): Node {
       }
     } catch (e) {
       if (e instanceof ApiError && e.code === "user_deleted") {
-        rowNotice.set({ id: c.id, text: M3_COPY.userDeletedNotice });
+        rowNotice.set({ id: c.id, text: () => M3_COPY.userDeletedNotice });
         await load();
       } else if (e instanceof ApiError && e.code === "display_name_taken") {
-        rowNotice.set({ id: c.id, text: M3_COPY.nameTaken });
+        rowNotice.set({ id: c.id, text: () => M3_COPY.nameTaken });
       } else if (failedField(e) === "status") {
-        rowNotice.set({ id: c.id, text: M3_COPY.resetDisabledNotice });
+        rowNotice.set({ id: c.id, text: () => M3_COPY.resetDisabledNotice });
         await load();
       } else {
         const t = pageErrorText(e);
-        if (t) rowNotice.set({ id: c.id, text: t });
+        if (t) rowNotice.set({ id: c.id, text: () => pageErrorText(e) ?? "" });
       }
     } finally {
       busyId.set(null);
@@ -177,11 +181,11 @@ export function CodesPage(props: { kind: Kind }): Node {
       await load();
     } catch (e) {
       if (e instanceof ApiError && e.code === "user_deleted") {
-        rowNotice.set({ id: codeId, text: M3_COPY.userDeletedNotice });
+        rowNotice.set({ id: codeId, text: () => M3_COPY.userDeletedNotice });
         await load();
       } else {
         const t = pageErrorText(e);
-        if (t) rowNotice.set({ id: codeId, text: t });
+        if (t) rowNotice.set({ id: codeId, text: () => pageErrorText(e) ?? "" });
       }
     } finally {
       busyId.set(null);
@@ -315,6 +319,7 @@ export function CodesPage(props: { kind: Kind }): Node {
                               { class: "t" },
                               h("span", { class: () => (isDeleted() ? "code-name deleted" : "code-name") }, title),
                               c.kind === "signup" ? RoleTag({ role: c.presetRole ?? "employee" }) : null,
+                              c.kind === "signup" && c.presetPosition ? Tag({ tone: "mute", children: () => positionLabel(c.presetPosition, useLocale()) }) : null,
                               Tag({ tone: statusTag()[c.status].tone, children: () => statusTag()[c.status].text }),
                               Show({ when: isDisabled, children: () => Tag({ tone: "warn", children: () => M3_COPY.accountDisabledTag }) }),
                               Show({ when: isDeleted, children: () => Tag({ tone: "deleted", children: () => M3_COPY.accountDeletedTag }) }),
@@ -512,12 +517,21 @@ export function CreateCodeSheet(props: { onClose(): void }): Node {
   const env = useEnv();
   const role = signal<Role>("employee");
   const name = signal("");
+  const presetPositionId = signal<string>("");
+  const positions = signal<Position[]>([]);
   const hours = signal<number>(72);
   const note = signal("");
   const busy = signal(false);
-  const nameError = signal<string | null>(null);
-  const error = signal<string | null>(null);
+  const nameError = signal<LiveText | null>(null);
+  const error = signal<LiveText | null>(null);
   const made = signal<(CreateRegistrationCodeResponse & { role: Role }) | null>(null);
+
+  effect(() => {
+    void env.admin
+      .positions({ includeArchived: false })
+      .then((res) => positions.set(res.positions.filter((p) => p.archivedAt === null)))
+      .catch(() => positions.set([]));
+  });
 
   const submit = async () => {
     busy.set(true);
@@ -527,14 +541,16 @@ export function CreateCodeSheet(props: { onClose(): void }): Node {
       const res = await env.admin.createCode({
         presetRole: role(),
         presetDisplayName: name().trim() || undefined,
+        ...(presetPositionId() ? { presetPositionId: presetPositionId() } : {}),
         expiresInHours: hours(),
         note: note().trim() || undefined,
       });
       made.set({ ...res, role: role() });
     } catch (e) {
-      if (e instanceof ApiError && e.code === "display_name_taken") nameError.set(M3_COPY.nameTaken);
-      else if (failedField(e) === "presetDisplayName") nameError.set(M3_COPY.nameInvalid);
-      else error.set(pageErrorText(e));
+      if (e instanceof ApiError && e.code === "display_name_taken") nameError.set(() => M3_COPY.nameTaken);
+      else if (e instanceof ApiError && e.code === "position_archived") error.set(() => M3_COPY.positionArchivedAssignError);
+      else if (failedField(e) === "presetDisplayName") nameError.set(() => M3_COPY.nameInvalid);
+      else error.set(() => pageErrorText(e) ?? "");
     } finally {
       busy.set(false);
     }
@@ -614,6 +630,30 @@ export function CreateCodeSheet(props: { onClose(): void }): Node {
               children: (err) => FieldMessage({ id: "cc-name-note", children: err }),
               fallback: () => h("div", { class: "hint", id: "cc-name-note" }, () => M3_COPY.presetNameHint),
             }),
+          ),
+          h(
+            "div",
+            { class: "fld" },
+            h("label", { for: "cc-pos" }, () => M3_COPY.presetPosition),
+            h(
+              "select",
+              {
+                id: "cc-pos",
+                value: presetPositionId,
+                onChange: (e: Event) => presetPositionId.set((e.target as HTMLSelectElement).value),
+                "aria-describedby": "cc-pos-note",
+              },
+              () => {
+                const loc = useLocale();
+                return [
+                  h("option", { value: "", selected: presetPositionId() === "" }, M3_COPY.positionNone),
+                  ...positions().map((p) =>
+                    h("option", { value: p.id, selected: presetPositionId() === p.id }, positionLabel(p, loc)),
+                  ),
+                ];
+              },
+            ),
+            h("div", { class: "hint", id: "cc-pos-note" }, () => M3_COPY.presetPositionHint),
           ),
           h(
             "div",

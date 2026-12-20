@@ -6,7 +6,6 @@ import {
   USER_LOCALES,
   type PatchMePreferencesRequest,
   type UserLocale,
-  type ResolvedLocale,
   type UserPreferences,
 } from "@shared/contract";
 import { ApiError } from "../api/errors";
@@ -20,12 +19,14 @@ import {
   optionLang,
   resolveLocale,
   useLocale,
+  type ResolvedLocale,
 } from "../locale";
 import { APP_COPY } from "./copy";
 import { useEnv } from "./env";
 import { isRedirecting } from "./errors";
 import { Back, Notice, Sheet } from "./ui";
 import { DesktopAppRow } from "./PwaInstallUi";
+import type { LiveText } from "./errors";
 
 /** v1.11 + v1.14 account page copy in 4 languages (zh-CN, zh-HK, en-GB, hi). */
 const V111_ZH_CN = {
@@ -242,11 +243,65 @@ const V111_HI: V111Copy = {
   passwordMismatch: "दोनों पासवर्ड मेल नहीं खाते।",
 };
 
+const V111_UR: V111Copy = {
+  title: "آپ کا اکاؤنٹ",
+  back: "واپس",
+  email: "ای میل",
+  roleEmployee: "رکن",
+  roleAdmin: "ایڈمن",
+  profile: "پروفائل",
+  displayName: "ظاہری نام",
+  edit: "تبدیل کریں",
+  preferences: "ترجیحات",
+  language: "زبان",
+  timeout: "سیشن کی مدت",
+  timeoutNote: "بغیر سرگرمی کے اتنی مدت بعد دوبارہ لاگ ان کرنا ہوگا۔ یہ نئے سیشن پر فوراً اور فعال سیشن پر اگلے عمل پر لاگو ہوتا ہے۔",
+  defaultSuffix: " (ڈیفالٹ)",
+  editTimeoutTitle: "سیشن کی مدت تبدیل کریں",
+  presets: "عام مدتیں",
+  custom: "مخصوص",
+  unit: "اکائی",
+  hours: "گھنٹے",
+  days: "دن",
+  rangeHint: "1 گھنٹے سے 30 دن کے درمیان مکمل عدد۔",
+  rangeError: "براہِ کرم 1 گھنٹے سے 30 دن کے درمیان مکمل عدد درج کریں۔",
+  cancel: "منسوخ",
+  save: "ترتیبات محفوظ کریں",
+  timeoutSaved: "سیشن کی مدت اپ ڈیٹ ہو گئی۔",
+  localeSaved: "زبان اپ ڈیٹ ہو گئی۔",
+  localeAllDevices: "محفوظ کرنے کے بعد یہ آپ کے تمام آلات پر لاگو ہوگی۔",
+  security: "لاگ ان اور سیکیورٹی",
+  password: "پاس ورڈ",
+  passwordNote: "پاس ورڈ تبدیل کرنے کے بعد دیگر آلات سے لاگ آؤٹ ہو جائے گا۔",
+  changePassword: "پاس ورڈ تبدیل کریں",
+  currentPassword: "موجودہ پاس ورڈ",
+  newPassword: "نیا پاس ورڈ",
+  newPasswordAgain: "نیا پاس ورڈ دوبارہ لکھیں",
+  savePassword: "پاس ورڈ محفوظ کریں",
+  passwordSaved: "پاس ورڈ اپ ڈیٹ ہو گیا۔ دیگر آلات سے لاگ آؤٹ کر دیا گیا۔",
+  wrongPassword: "موجودہ پاس ورڈ غلط ہے۔",
+  mfa: "دو مرحلہ تصدیق",
+  mfaOn: "دو مرحلہ تصدیق فعال ہے",
+  mfaOff: "دو مرحلہ تصدیق بند ہے",
+  signOut: "لاگ آؤٹ",
+  signOutNote: "اس آلے سے لاگ آؤٹ کریں۔",
+  signOutAll: "تمام آلات سے لاگ آؤٹ کریں",
+  signOutAllNote: "ہر آلے پر دوبارہ لاگ ان کرنا ہوگا۔",
+  editNameTitle: "ظاہری نام تبدیل کریں",
+  saveName: "نام محفوظ کریں",
+  nameSaved: "ظاہری نام اپ ڈیٹ ہو گیا۔",
+  nameInvalid: "ظاہری نام 1 سے 60 حروف پر مشتمل ہونا چاہیے۔",
+  nameTaken: "یہ نام پہلے سے زیرِ استعمال ہے، کوئی دوسرا نام منتخب کریں۔",
+  weakPassword: "یہ پاس ورڈ بہت مختصر یا عام ہے۔ کم از کم 12 حروف کا نیا پاس ورڈ منتخب کریں۔",
+  passwordMismatch: "دونوں پاس ورڈ مماثل نہیں ہیں۔",
+};
+
 export const V111_COPY_BY_LOCALE: Record<ResolvedLocale, V111Copy> = {
   "zh-CN": V111_ZH_CN,
   "zh-HK": V111_ZH_HK,
   "en-GB": V111_EN_GB,
   hi: V111_HI,
+  ur: V111_UR,
 };
 
 export const V111_COPY: V111Copy = createLocaleProxy(V111_COPY_BY_LOCALE);
@@ -255,6 +310,7 @@ function autoLocaleNote(browserName: string, active: ResolvedLocale): string {
   if (active === "zh-HK") return "跟隨瀏覽器語言（目前：" + browserName + "），儲存後在所有裝置生效。";
   if (active === "en-GB") return "Follow browser language (current: " + browserName + "). Applies across all your devices once saved.";
   if (active === "hi") return "ब्राउज़र की भाषा के अनुसार (अभी: " + browserName + "), सहेजने के बाद सभी डिवाइस पर लागू होगा।";
+  if (active === "ur") return "براؤزر کی زبان کے مطابق (فی الحال: " + browserName + ")، محفوظ کرنے پر تمام آلات پر لاگو ہوگا۔";
   return "跟随浏览器语言（当前：" + browserName + "），保存后在所有设备生效。";
 }
 
@@ -285,7 +341,7 @@ export function splitDuration(h: number): { text: string; unit: Unit } {
   return h >= 24 && h % 24 === 0 ? { text: String(h / 24), unit: "days" } : { text: String(h), unit: "hours" };
 }
 
-type Note = { tone: "info" | "bad"; text: string } | null;
+type Note = { tone: "info" | "bad"; text: LiveText } | null;
 
 export function AccountPage() {
   const env = useEnv();
@@ -313,9 +369,9 @@ export function AccountPage() {
     note.set(null);
     try {
       await save({ locale });
-      note.set({ tone: "info", text: V111_COPY.localeSaved });
+      note.set({ tone: "info", text: () => V111_COPY.localeSaved });
     } catch (e) {
-      if (!isRedirecting(e)) note.set({ tone: "bad", text: APP_COPY.generic });
+      if (!isRedirecting(e)) note.set({ tone: "bad", text: () => APP_COPY.generic });
     } finally {
       savingLocale.set(false);
     }
@@ -433,7 +489,7 @@ export function AccountPage() {
           onSave: async (hours) => {
             await save({ sessionTimeoutHours: hours });
             sheet.set(null);
-            note.set({ tone: "info", text: V111_COPY.timeoutSaved });
+            note.set({ tone: "info", text: () => V111_COPY.timeoutSaved });
           },
         }),
     }),
@@ -444,7 +500,7 @@ export function AccountPage() {
           onClose: () => sheet.set(null),
           onSaved: () => {
             sheet.set(null);
-            note.set({ tone: "info", text: V111_COPY.nameSaved });
+            note.set({ tone: "info", text: () => V111_COPY.nameSaved });
           },
         }),
     }),
@@ -455,7 +511,7 @@ export function AccountPage() {
           onClose: () => sheet.set(null),
           onSaved: () => {
             sheet.set(null);
-            note.set({ tone: "info", text: V111_COPY.passwordSaved });
+            note.set({ tone: "info", text: () => V111_COPY.passwordSaved });
           },
         }),
     }),
@@ -520,7 +576,7 @@ export function TimeoutSheet({
   const text = signal(init.text);
   const unit = signal<Unit>(init.unit);
   const busy = signal(false);
-  const error = signal<string | null>(null);
+  const error = signal<LiveText | null>(null);
 
   const hours = () => parseDuration(text(), unit());
   const invalid = () => hours() === null;
@@ -538,7 +594,7 @@ export function TimeoutSheet({
     try {
       await onSave(hv);
     } catch (err) {
-      if (!isRedirecting(err)) error.set(APP_COPY.generic);
+      if (!isRedirecting(err)) error.set(() => APP_COPY.generic);
       busy.set(false);
     }
   };
@@ -632,15 +688,15 @@ function NameSheet({ onClose, onSaved }: { onClose(): void; onSaved(): void }) {
   const env = useEnv();
   const name = signal(env.me.user.displayName);
   const busy = signal(false);
-  const fieldErr = signal<string | null>(null);
-  const error = signal<string | null>(null);
+  const fieldErr = signal<LiveText | null>(null);
+  const error = signal<LiveText | null>(null);
 
   const submit = async (e: Event) => {
     e.preventDefault();
     const trimmed = name.peek().trim();
     if (busy.peek()) return;
     if (trimmed.length < 1 || trimmed.length > 60) {
-      fieldErr.set(V111_COPY.nameInvalid);
+      fieldErr.set(() => V111_COPY.nameInvalid);
       return;
     }
     busy.set(true);
@@ -652,8 +708,8 @@ function NameSheet({ onClose, onSaved }: { onClose(): void; onSaved(): void }) {
       onSaved();
     } catch (err) {
       if (isRedirecting(err)) return;
-      if (err instanceof ApiError && err.code === "display_name_taken") fieldErr.set(V111_COPY.nameTaken);
-      else error.set(APP_COPY.generic);
+      if (err instanceof ApiError && err.code === "display_name_taken") fieldErr.set(() => V111_COPY.nameTaken);
+      else error.set(() => APP_COPY.generic);
       busy.set(false);
     }
   };
@@ -697,15 +753,15 @@ function PasswordSheet({ onClose, onSaved }: { onClose(): void; onSaved(): void 
   const pw = signal("");
   const again = signal("");
   const busy = signal(false);
-  const errs = signal<{ cur?: string; pw?: string; again?: string }>({});
-  const error = signal<string | null>(null);
+  const errs = signal<{ cur?: LiveText; pw?: LiveText; again?: LiveText }>({});
+  const error = signal<LiveText | null>(null);
 
   const submit = async (e: Event) => {
     e.preventDefault();
     if (busy.peek()) return;
-    const next: { cur?: string; pw?: string; again?: string } = {};
-    if (pw.peek().length < 12) next.pw = V111_COPY.weakPassword;
-    if (again.peek() !== pw.peek()) next.again = V111_COPY.passwordMismatch;
+    const next: { cur?: LiveText; pw?: LiveText; again?: LiveText } = {};
+    if (pw.peek().length < 12) next.pw = () => V111_COPY.weakPassword;
+    if (again.peek() !== pw.peek()) next.again = () => V111_COPY.passwordMismatch;
     errs.set(next);
     if (next.pw || next.again || cur.peek() === "") return;
     busy.set(true);
@@ -715,9 +771,9 @@ function PasswordSheet({ onClose, onSaved }: { onClose(): void; onSaved(): void 
       onSaved();
     } catch (err) {
       if (isRedirecting(err)) return;
-      if (err instanceof ApiError && err.code === "invalid_credentials") errs.set({ cur: V111_COPY.wrongPassword });
-      else if (err instanceof ApiError && err.code === "weak_password") errs.set({ pw: V111_COPY.weakPassword });
-      else error.set(APP_COPY.generic);
+      if (err instanceof ApiError && err.code === "invalid_credentials") errs.set({ cur: () => V111_COPY.wrongPassword });
+      else if (err instanceof ApiError && err.code === "weak_password") errs.set({ pw: () => V111_COPY.weakPassword });
+      else error.set(() => APP_COPY.generic);
       busy.set(false);
     }
   };
@@ -726,7 +782,7 @@ function PasswordSheet({ onClose, onSaved }: { onClose(): void; onSaved(): void 
     id: string,
     label: () => string,
     sig: ReturnType<typeof signal<string>>,
-    getErr: () => string | undefined,
+    getErr: () => LiveText | undefined,
     auto: string,
   ) =>
     h(

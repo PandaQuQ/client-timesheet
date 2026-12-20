@@ -1,12 +1,12 @@
 import { h, onCleanup, signal } from "signal-dom";
-import type { ResolvedLocale } from "@shared/contract";
-import { useLocale } from "../locale";
+import { useLocale, type ResolvedLocale } from "../locale";
 
 const LB_COPY: Record<ResolvedLocale, { dialog: string; close: string; prev: string; next: string }> = {
   "zh-CN": { dialog: "查看大图", close: "关闭", prev: "上一张", next: "下一张" },
   "zh-HK": { dialog: "檢視大圖", close: "關閉", prev: "上一張", next: "下一張" },
   "en-GB": { dialog: "View photo", close: "Close", prev: "Previous", next: "Next" },
   hi: { dialog: "बड़ी तस्वीर देखें", close: "बंद करें", prev: "पिछली", next: "अगली" },
+  ur: { dialog: "تصویر دیکھیں", close: "بند کریں", prev: "پچھلی", next: "اگلی" },
 };
 
 export interface LightboxItem {

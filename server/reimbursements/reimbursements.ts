@@ -1,7 +1,8 @@
 import type { ReceiptMeta, Reimbursement, ReimbursementCategory } from "../../shared/contract";
 import { latestChangeRequests } from "../change-requests/latest";
 import { all, get, run, type Db } from "../db";
-import { validationFailed } from "../http/errors";
+import { ApiError, validationFailed } from "../http/errors";
+import { userAllowsChargingFuel } from "../positions/positions";
 import { decodeCursor } from "../http/pagination";
 import { charLength } from "../http/validate";
 import { findFile } from "../files/files";
@@ -12,7 +13,11 @@ import { isoSeconds } from "../lib/time";
 /** reimbursements repository and rules (contract 1.5, 5.4, v1.4 G1/D5/D9, v1.5). Callers own the transaction. */
 
 /** v1.5: expense categories, required on create (shared type ReimbursementCategory). */
-export const CATEGORIES: readonly ReimbursementCategory[] = ["transport", "meals", "lodging", "supplies", "other"];
+export const CATEGORIES: readonly ReimbursementCategory[] = ["transport", "meals", "lodging", "supplies", "other", "charging", "fuel"];
+const CHARGING_FUEL_IMAGE_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
+export function isChargingOrFuel(category: ReimbursementCategory): boolean {
+  return category === "charging" || category === "fuel";
+}
 
 export type ReimbursementStatus = Reimbursement["status"];
 
@@ -140,6 +145,22 @@ export function assertReceiptOwned(db: Db, fileId: string | null | undefined, ow
   const f = findFile(db, fileId);
   if (!f || f.owner_user_id !== ownerId) throw validationFailed("receiptFileId");
   if (get<{ ok: number }>(db, "SELECT 1 AS ok FROM time_entry_photos WHERE file_id = ?", fileId)) throw validationFailed("receiptFileId");
+}
+
+/** v2.1: charging/fuel reimbursements require allowChargingFuel position + image receipt (JPEG/PNG/WebP). */
+export function assertChargingFuelAllowed(
+  db: Db,
+  ownerId: string,
+  category: ReimbursementCategory,
+  receiptFileId: string | null | undefined,
+): void {
+  if (!isChargingOrFuel(category)) return;
+  if (!userAllowsChargingFuel(db, ownerId)) throw new ApiError("position_reimbursement_not_allowed");
+  if (!receiptFileId) throw validationFailed("receiptFileId");
+  const f = findFile(db, receiptFileId);
+  if (!f || f.owner_user_id !== ownerId || !CHARGING_FUEL_IMAGE_MIMES.has(f.mime)) {
+    throw validationFailed("receiptFileId");
+  }
 }
 
 export function insertReimbursement(db: Db, nowMs: number, userId: string, f: ReimbursementFields): ReimbursementRow {

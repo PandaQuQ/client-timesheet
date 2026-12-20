@@ -2,11 +2,10 @@
  * M4 + v1.12 + v1.13 + v1.14 share pages: 4-language copy (zh-CN, zh-HK, en-GB, hi).
  * Zero "·" separators, zero "确定", zero runtime @shared/contract dependency.
  */
-import type { ResolvedLocale } from "@shared/contract";
-import { createLocaleProxy, getActiveLocale, useLocale } from "../locale";
+import { createLocaleProxy, getActiveLocale, useLocale, type ResolvedLocale } from "../locale";
 
 const ZH_CN = {
-  brand: "工时账本",
+  brand: "MKPM 账本",
   totalsTab: "总计",
   perUser: "每人合计",
   byDay: "按天明细",
@@ -40,6 +39,9 @@ const ZH_CN = {
   withPhotosTag: "含照片",
   edit: "编辑",
   revoke: "撤销",
+  delete: "删除",
+  deleteLine1: "删除后这条展示页会从列表中移除，原来的链接马上打不开。",
+  deleteLine2: "删除后不能恢复。",
   openPreview: "打开预览",
   legacyLinkNote: "历史链接未留存原文，如需查看可新建",
   never: "永不过期",
@@ -94,7 +96,7 @@ const ZH_CN = {
 export type ShareCopy = { [K in keyof typeof ZH_CN]: string };
 
 const ZH_HK: ShareCopy = {
-  brand: "工時帳本",
+  brand: "MKPM 帳本",
   totalsTab: "總計",
   perUser: "每人合計",
   byDay: "按日明細",
@@ -127,6 +129,9 @@ const ZH_HK: ShareCopy = {
   withPhotosTag: "含照片",
   edit: "編輯",
   revoke: "撤銷",
+  delete: "刪除",
+  deleteLine1: "刪除後此展示頁會從列表中移除，原來的連結會立即失效。",
+  deleteLine2: "刪除後無法恢復。",
   openPreview: "打開預覽",
   legacyLinkNote: "歷史連結未保留原文，如需查看可新建",
   never: "永不過期",
@@ -178,7 +183,7 @@ const ZH_HK: ShareCopy = {
 };
 
 const EN_GB: ShareCopy = {
-  brand: "Timesheet",
+  brand: "MKPM Timesheet",
   totalsTab: "Totals",
   perUser: "Totals by person",
   byDay: "Daily breakdown",
@@ -211,6 +216,9 @@ const EN_GB: ShareCopy = {
   withPhotosTag: "With photos",
   edit: "Edit",
   revoke: "Revoke",
+  delete: "Delete",
+  deleteLine1: "Deleting removes this share page from the list, and its link stops working immediately.",
+  deleteLine2: "This cannot be undone.",
   openPreview: "Open preview",
   legacyLinkNote: "Older links did not store the URL. Create a new link to view or copy it.",
   never: "Never expires",
@@ -262,7 +270,7 @@ const EN_GB: ShareCopy = {
 };
 
 const HI: ShareCopy = {
-  brand: "कार्य समय बही",
+  brand: "MKPM कार्य समय बही",
   totalsTab: "कुल",
   perUser: "प्रत्येक सदस्य का कुल",
   byDay: "दैनिक विवरण",
@@ -295,6 +303,9 @@ const HI: ShareCopy = {
   withPhotosTag: "फ़ोटो सहित",
   edit: "बदलें",
   revoke: "रद्द करें",
+  delete: "हटाएँ",
+  deleteLine1: "हटाने के बाद यह शेयर पेज सूची से हट जाएगा, और इसका लिंक तुरंत बंद हो जाएगा।",
+  deleteLine2: "हटाने के बाद वापस नहीं लाया जा सकता।",
   openPreview: "प्रीव्यू खोलें",
   legacyLinkNote: "पुराने लिंक का पूरा पता सहेजा नहीं गया था। देखने के लिए नया लिंक बनाएँ।",
   never: "कभी समाप्त नहीं",
@@ -345,11 +356,99 @@ const HI: ShareCopy = {
   projectTagLabel: "प्रोजेक्ट",
 };
 
+const UR: ShareCopy = {
+  brand: "MKPM ٹائم شیٹ",
+  totalsTab: "کل اوقات",
+  perUser: "فی فرد کل اوقات",
+  byDay: "روزانہ تفصیل",
+  grandTotal: "ٹیم کا کل دورانیہ",
+  dateCol: "تاریخ",
+  sum: "کل",
+  userTotal: "کل",
+  continuesToNext: "اگلے دن تک جاری",
+  continuesFromPrev: "پچھلے دن سے جاری",
+  emptyAll: "اس مدت میں کوئی اوقات درج نہیں ہیں",
+  emptyAllLine: "اوقات درج ہونے کے بعد کل دورانیہ اور روزانہ تفصیل یہاں نظر آئے گی۔",
+  emptyUser: "اس مدت میں کوئی اندراج نہیں ہے",
+  invalid: "لنک غلط یا منسوخ ہو چکا ہے",
+  invalidLine: "براہِ کرم اس لنک کو بھیجنے والے سے رابطہ کریں یا نیا لنک حاصل کریں۔",
+  rateLimited: "بہت زیادہ کوششیں ہو گئیں۔ کچھ دیر بعد دوبارہ کوشش کریں۔",
+  rateLimitedLine: "تھوڑا انتظار کریں، پھر یہ صفحہ تازہ کریں۔",
+  generic: "کچھ غلط ہو گیا۔ کچھ دیر بعد دوبارہ کوشش کریں۔",
+  tabsLabel: "شیئر صفحہ ٹیبز",
+  dash: "—",
+  photoStripLabel: "حاضری کی تصویری شہادت",
+  entry: "شیئر صفحات",
+  entryLine: "کلائنٹس کے لیے صرف پڑھنے کے لنکس: بنائیں، دیکھیں اور منسوخ کریں۔",
+  listTitle: "شیئر صفحات",
+  create: "نیا شیئر صفحہ",
+  listLine: "بیرونی ناظرین کے لیے صرف پڑھنے کے MKPM ٹائم شیٹ لنکس بنائیں۔ فعال لنکس کسی بھی وقت کاپی یا پیش منظر دیکھے جا سکتے ہیں۔",
+  all: "سب",
+  active: "فعال",
+  expired: "زائد المیعاد",
+  revoked: "منسوخ",
+  withPhotosTag: "تصاویر سمیت",
+  edit: "تبدیل کریں",
+  revoke: "منسوخ کریں",
+  delete: "حذف کریں",
+  deleteLine1: "حذف کرنے کے بعد یہ شیئر صفحہ فہرست سے ہٹ جائے گا، اور اس کا لنک فوراً بند ہو جائے گا۔",
+  deleteLine2: "حذف کرنے کے بعد واپس نہیں لایا جا سکتا۔",
+  openPreview: "پیش منظر کھولیں",
+  legacyLinkNote: "پرانے لنکس میں مکمل پتہ محفوظ نہیں تھا۔ دیکھنے یا کاپی کرنے کے لیے نیا لنک بنائیں۔",
+  never: "کبھی ختم نہیں ہوتا",
+  neverOpened: "ابھی تک نہیں کھولا گیا",
+  emptyList: "ابھی کوئی شیئر صفحہ نہیں ہے",
+  emptyListLine: "ایک نیا شیئر صفحہ بنائیں اور لنک کلائنٹ کو بھیجیں۔",
+  loadMore: "مزید لوڈ کریں",
+  backMembers: "ارکان",
+  title: "عنوان",
+  titleHint: "بیرونی ناظرین کو دکھائی دینے والی سرخی۔",
+  titleInvalid: "عنوان 1 سے 80 حروف کا ہونا چاہیے۔",
+  members: "ارکان",
+  membersHint: "ٹیبز اسی ترتیب سے نظر آئیں گے۔ بنانے کے بعد ارکان اور تاریخیں تبدیل نہیں ہو سکتیں؛ صرف عنوان، میعاد اور تصاویر بدلی جا سکتی ہیں۔",
+  membersInvalid: "1 سے 200 ارکان منتخب کریں۔",
+  disabled: "غیر فعال",
+  from: "شروع کی تاریخ",
+  to: "آخری تاریخ",
+  rangeInvalid: "آخری تاریخ شروع کی تاریخ سے پہلے نہیں ہو سکتی۔ زیادہ سے زیادہ 366 دن۔",
+  expiry: "میعاد",
+  days7: "7 دن",
+  days30: "30 دن",
+  days90: "90 دن",
+  expiryInvalid: "میعاد آئندہ وقت میں ہونی چاہیے۔",
+  cancel: "منسوخ",
+  generate: "لنک بنائیں",
+  createdTitle: "لنک بن گیا",
+  createdBody: "آپ اس لنک کو کسی بھی وقت شیئر صفحات کی فہرست یا ترمیم صفحے سے کاپی یا کھول سکتے ہیں۔",
+  linkKind: "صرف پڑھنے کا شیئر لنک",
+  shareLinkLabel: "شیئر صفحہ لنک",
+  fullLinkAria: "مکمل لنک",
+  photoSectionLabel: "تصویری شہادت",
+  showPhotosToggle: "حاضری کی تصاویر دکھائیں",
+  showPhotosHint: "فعال کرنے پر بیرونی ناظرین منتخب ارکان کی اس مدت کی حاضری تصاویر دیکھ سکیں گے۔ لنک منسوخ کرتے ہی تصاویر تک رسائی فوری بند ہو جائے گی۔",
+  copyLink: "لنک کاپی کریں",
+  copied: "کاپی ہو گیا",
+  copyFailed: "خودکار کاپی نہ ہو سکی۔ براہِ کرم اوپر والا لنک منتخب کر کے کاپی کریں۔",
+  done: "مکمل",
+  editTitle: "شیئر صفحہ تبدیل کریں",
+  until: "میعاد",
+  editHint: "ارکان یا تاریخیں بدلنے کے لیے نیا لنک بنائیں اور یہ منسوخ کر دیں۔",
+  save: "تبدیلیاں محفوظ کریں",
+  revokeLine1: "منسوخ کرنے پر یہ لنک فوراً غیر فعال ہو جائے گا، بشمول پہلے شیئر کی گئی کاپیوں کے۔",
+  revokeLine2: "یہ عمل واپس نہیں ہو سکتا۔ دوبارہ شیئر کرنے کے لیے نیا لنک بنائیں۔",
+  revokedNotice: "منسوخ ہو چکا ہے۔ یہ لنک اب نہیں کھل سکتا۔",
+  projectsFilterLabel: "پروجیکٹ کے مطابق فلٹر (اختیاری)",
+  projectsFilterHint: "تمام پروجیکٹس شامل کرنے کے لیے خالی چھوڑ دیں",
+  projectPrefix: "پروجیکٹ: ",
+  projectTagLabel: "پروجیکٹ",
+};
+
 export const SHARE_COPY_BY_LOCALE: Record<ResolvedLocale, ShareCopy> = {
   "zh-CN": ZH_CN,
   "zh-HK": ZH_HK,
   "en-GB": EN_GB,
   hi: HI,
+  ur: UR,
 };
 
 export const SHARE_COPY: ShareCopy = createLocaleProxy(SHARE_COPY_BY_LOCALE);
@@ -362,6 +461,7 @@ export function tzLine(city: string, locale: ResolvedLocale = getActiveLocale())
   if (locale === "zh-HK") return "按" + city + "時間";
   if (locale === "en-GB") return city + " time";
   if (locale === "hi") return city + " समय";
+  if (locale === "ur") return city + " کے وقت کے مطابق";
   return "按" + city + "时间";
 }
 
@@ -369,6 +469,7 @@ export function generatedLine(stamp: string, locale: ResolvedLocale = getActiveL
   if (locale === "zh-HK") return "數據截至 " + stamp;
   if (locale === "en-GB") return "Updated " + stamp;
   if (locale === "hi") return "डेटा समय: " + stamp;
+  if (locale === "ur") return "تازہ ترین: " + stamp;
   return "数据截至 " + stamp;
 }
 
@@ -376,6 +477,7 @@ export function rateLimitedMinutes(minutes: number, locale: ResolvedLocale = get
   if (locale === "zh-HK") return "嘗試太頻繁，請 " + minutes + " 分鐘後再試。";
   if (locale === "en-GB") return "Too many attempts. Please try again in " + minutes + " minute" + (minutes === 1 ? "" : "s") + ".";
   if (locale === "hi") return "बहुत अधिक प्रयास हो गए हैं, कृपया " + minutes + " मिनट बाद फिर कोशिश करें।";
+  if (locale === "ur") return "بہت زیادہ کوششیں ہو گئیں۔ براہِ کرم " + minutes + " منٹ بعد دوبارہ کوشش کریں۔";
   return "尝试太频繁，请 " + minutes + " 分钟后再试。";
 }
 
@@ -383,6 +485,7 @@ export function validUntilLine(stamp: string, tzLabel: string, locale: ResolvedL
   if (locale === "zh-HK") return stamp + " 前有效（" + tzLabel + "）";
   if (locale === "en-GB") return "Valid until " + stamp + " (" + tzLabel + ")";
   if (locale === "hi") return stamp + " तक वैध (" + tzLabel + ")";
+  if (locale === "ur") return stamp + " تک کارآمد (" + tzLabel + ")";
   return stamp + " 前有效（" + tzLabel + "）";
 }
 
@@ -390,6 +493,7 @@ export function expiredLine(stamp: string, tzLabel: string, locale: ResolvedLoca
   if (locale === "zh-HK") return stamp + " 已過期（" + tzLabel + "）";
   if (locale === "en-GB") return "Expired " + stamp + " (" + tzLabel + ")";
   if (locale === "hi") return stamp + " को समाप्त (" + tzLabel + ")";
+  if (locale === "ur") return stamp + " کو ختم (" + tzLabel + ")";
   return stamp + " 已过期（" + tzLabel + "）";
 }
 
@@ -397,6 +501,7 @@ export function revokedLine(who: string | undefined, stamp: string, tzLabel: str
   if (locale === "zh-HK") return (who ? who + " 於 " : "") + stamp + " 撤銷（" + tzLabel + "）";
   if (locale === "en-GB") return "Revoked " + (who ? "by " + who + " on " : "") + stamp + " (" + tzLabel + ")";
   if (locale === "hi") return (who ? who + " द्वारा " : "") + stamp + " को रद्द (" + tzLabel + ")";
+  if (locale === "ur") return (who ? who + " کی جانب سے " : "") + stamp + " کو منسوخ (" + tzLabel + ")";
   return (who ? who + " 在 " : "") + stamp + " 撤销（" + tzLabel + "）";
 }
 
@@ -405,11 +510,12 @@ export function openedLine(stamp: string, locale: ResolvedLocale = getActiveLoca
   if (locale === "zh-HK") return "最近打開 " + stamp;
   if (locale === "en-GB") return "Last opened " + stamp;
   if (locale === "hi") return "आख़िरी बार खोला गया " + stamp;
+  if (locale === "ur") return "آخری بار کھولا گیا " + stamp;
   return "最近打开 " + stamp;
 }
 
 export function rangeLine(from: string, to: string, locale: ResolvedLocale = getActiveLocale()): string {
-  if (locale === "en-GB" || locale === "hi") return from + " – " + to;
+  if (locale === "en-GB" || locale === "hi" || locale === "ur") return from + " – " + to;
   return from + " 至 " + to;
 }
 
@@ -417,6 +523,7 @@ export function rangeHint(city: string, locale: ResolvedLocale = getActiveLocale
   if (locale === "zh-HK") return "含首尾兩日，按" + city + "時間分日，最長 366 日。";
   if (locale === "en-GB") return "Inclusive of both dates, grouped by " + city + " time, up to 366 days.";
   if (locale === "hi") return "दोनों तारीखें शामिल, " + city + " समय के अनुसार, अधिकतम 366 दिन।";
+  if (locale === "ur") return "دونوں تاریخیں شامل، " + city + " کے وقت کے مطابق، زیادہ سے زیادہ 366 دن۔";
   return "含首尾两天，按" + city + "时间分天，最长 366 天。";
 }
 
@@ -424,6 +531,7 @@ export function nowValidLine(line: string, locale: ResolvedLocale = getActiveLoc
   if (locale === "zh-HK") return "現在是 " + line + "。";
   if (locale === "en-GB") return "Currently: " + line + ".";
   if (locale === "hi") return "अभी: " + line + "।";
+  if (locale === "ur") return "فی الحال: " + line + "۔";
   return "现在是 " + line + "。";
 }
 
@@ -431,19 +539,36 @@ export function revokeTitle(title: string, locale: ResolvedLocale = getActiveLoc
   if (locale === "zh-HK") return "撤銷 " + title + "？";
   if (locale === "en-GB") return "Revoke " + title + "?";
   if (locale === "hi") return title + " रद्द करें?";
+  if (locale === "ur") return title + " منسوخ کریں؟";
   return "撤销 " + title + "？";
+}
+
+export function deleteTitle(title: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return "刪除 " + title + "？";
+  if (locale === "en-GB") return "Delete " + title + "?";
+  if (locale === "hi") return title + " हटाएँ?";
+  if (locale === "ur") return title + " حذف کریں؟";
+  return "删除 " + title + "？";
+}
+
+/** Cancel button of the delete confirmation. Hindi "रद्द करें" also means "revoke", so that dialog uses "वापस जाएँ". */
+export function deleteCancel(locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "hi") return "वापस जाएँ";
+  return SHARE_COPY_BY_LOCALE[locale].cancel;
 }
 
 export function sharePhotoCap(count: number, locale: ResolvedLocale = getActiveLocale()): string {
   if (locale === "zh-HK") return "打卡照片 " + count + " 張，點擊檢視大圖";
   if (locale === "en-GB") return count + " clock-in photo" + (count === 1 ? "" : "s") + ", tap to view";
   if (locale === "hi") return count + " हाज़िरी फ़ोटो, बड़ा देखने के लिए टैप करें";
+  if (locale === "ur") return "حاضری کی " + count + " تصاویر، بڑا دیکھنے کے لیے ٹیپ کریں";
   return "打卡照片 " + count + " 张，点击查看大图";
 }
 
 export function sharePhotoLabel(idx: number, locale: ResolvedLocale = getActiveLocale()): string {
   if (locale === "en-GB") return "Photo " + (idx + 1);
   if (locale === "hi") return "फ़ोटो " + (idx + 1);
+  if (locale === "ur") return "تصویر " + (idx + 1);
   return "照片 " + (idx + 1);
 }
 
@@ -451,6 +576,7 @@ export function sharePhotoViewAria(idx: number, locale: ResolvedLocale = getActi
   if (locale === "zh-HK") return "檢視照片 " + (idx + 1);
   if (locale === "en-GB") return "View photo " + (idx + 1);
   if (locale === "hi") return "फ़ोटो " + (idx + 1) + " देखें";
+  if (locale === "ur") return "تصویر " + (idx + 1) + " دیکھیں";
   return "查看照片 " + (idx + 1);
 }
 
@@ -458,6 +584,7 @@ export function sharePeopleRange(count: number, range: string, locale: ResolvedL
   if (locale === "zh-HK") return count + " 人，" + range;
   if (locale === "en-GB") return count + " " + (count === 1 ? "person" : "people") + ", " + range;
   if (locale === "hi") return count + " सदस्य, " + range;
+  if (locale === "ur") return count + " ارکان، " + range;
   return count + " 人，" + range;
 }
 
@@ -465,5 +592,6 @@ export function shareSplitNote(city: string, locale: ResolvedLocale = getActiveL
   if (locale === "zh-HK") return "跨過午夜，按" + city + "時間拆成兩日。";
   if (locale === "en-GB") return "Shifts crossing midnight are split across two days in " + city + " time.";
   if (locale === "hi") return "आधी रात पार करने वाली शिफ़्ट " + city + " समय के अनुसार दो दिनों में विभाजित हैं।";
+  if (locale === "ur") return "آدھی رات پار کرنے والی شفٹیں " + city + " کے وقت کے مطابق دو دنوں میں تقسیم ہیں۔";
   return "跨过午夜，按" + city + "时间拆到两天。";
 }

@@ -88,7 +88,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, warn: (msg: str
   const databasePath = env.DATABASE_PATH?.trim() || "data/timesheet.db";
   return {
     production,
-    appName: env.APP_NAME?.trim() || "工时账本",
+    appName: env.APP_NAME?.trim() || "MKPM 账本",
     appOrigin,
     appHost: new URL(appOrigin).hostname.toLowerCase(),
     csrfHmacKey: Buffer.from(csrf),

@@ -2,18 +2,21 @@ import { Show, h, onCleanup, signal, type Child } from "signal-dom";
 import type { ChangeRequest, Reimbursement, ReimbursementCategory } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
-import { APP_COPY, CATEGORIES, CATEGORY_LABEL, receiptLine, sizeLabel, submittedStamp, withdrawnLine } from "./copy";
+import { APP_COPY, CATEGORY_LABEL, receiptLine, sizeLabel, submittedStamp, withdrawnLine } from "./copy";
+import { availableReimbursementCategories, isAllowedImageReceiptMime, isVehicleEnergyCategory, RECEIPT_IMAGE_TYPES, userAllowsChargingFuel } from "./positions";
 import { getActiveLocale, useLocale } from "../locale";
 import { Fld, parseAmount, ReimbursementChangeSheet } from "./ChangeRequestSheet";
 import { serverToday, useEnv } from "./env";
 import { failedField, isRedirecting, pageErrorText } from "./errors";
 import { mdLabel, stampLabel } from "./time";
 import { Back, Diff, FileIcon, LoadError, Loading, money, Notice, PlusIcon, Tag, UndoIcon, type Tone } from "./ui";
+import type { LiveText } from "./errors";
 
 function fieldBefore(label: string) {
   const l = getActiveLocale();
   if (l === "en-GB") return label + " (before)";
   if (l === "hi") return label + " (पहले)";
+  if (l === "ur") return label + " (پہلے)";
   return label + " 改前";
 }
 function fieldAfter(label: string) {
@@ -21,6 +24,7 @@ function fieldAfter(label: string) {
   if (l === "zh-HK") return label + " 改後";
   if (l === "en-GB") return label + " (after)";
   if (l === "hi") return label + " (बाद में)";
+  if (l === "ur") return label + " (بعد میں)";
   return label + " 改后";
 }
 
@@ -46,7 +50,7 @@ export function ReimbursementsPage() {
   const env = useEnv();
   const isAdmin = env.me.user.role === "admin";
   const items = signal<Reimbursement[] | null>(null);
-  const error = signal<string | null>(null);
+  const error = signal<LiveText | null>(null);
 
   let disposed = false;
   onCleanup(() => { disposed = true; });
@@ -59,7 +63,7 @@ export function ReimbursementsPage() {
     } catch (e) {
       if (disposed) return;
       const t = pageErrorText(e);
-      if (t) error.set(t);
+      if (t) error.set(() => pageErrorText(e) ?? "");
     }
   };
   void load();
@@ -130,10 +134,17 @@ export function ReimbursementNew() {
   const date = signal(serverToday(env));
   const amount = signal("");
   const text = signal("");
-  const receipt = signal<{ id: string; name: string; size: number } | null>(null);
+  const receipt = signal<{ id: string; name: string; size: number; mime: string } | null>(null);
+  const allowChargingFuel = () => userAllowsChargingFuel(env.me.user);
+  const needsPhotoReceipt = () => isVehicleEnergyCategory(category());
+  const photoReceiptMissing = () => {
+    if (!needsPhotoReceipt()) return false;
+    const rec = receipt();
+    return !rec || !isAllowedImageReceiptMime(rec.mime);
+  };
   const uploading = signal(false);
   const category = signal<ReimbursementCategory | "">("");
-  const errors = signal<{ date?: string; amount?: string; category?: string; text?: string; receipt?: string; form?: string }>({});
+  const errors = signal<{ date?: LiveText; amount?: LiveText; category?: LiveText; text?: LiveText; receipt?: LiveText; form?: LiveText }>({});
   const busy = signal(false);
   const countdown = useCountdown(env.now);
 
@@ -142,26 +153,32 @@ export function ReimbursementNew() {
     if (!file) return;
     errors.update((e) => ({ ...e, receipt: undefined }));
     if (file.size > MAX_RECEIPT_BYTES) {
-      errors.update((e) => ({ ...e, receipt: APP_COPY.fileTooLarge }));
+      errors.update((e) => ({ ...e, receipt: () => APP_COPY.fileTooLarge }));
       return;
     }
-    if (file.type && !RECEIPT_TYPES.includes(file.type)) {
-      errors.update((e) => ({ ...e, receipt: APP_COPY.unsupportedFileType }));
+    const allowedTypes = needsPhotoReceipt() ? RECEIPT_IMAGE_TYPES : RECEIPT_TYPES;
+    if (file.type && !allowedTypes.includes(file.type)) {
+      errors.update((e) => ({
+        ...e,
+        receipt: needsPhotoReceipt() ? () => APP_COPY.chargingFuelPhotoRequired : () => APP_COPY.unsupportedFileType,
+      }));
       return;
     }
     uploading.set(true);
     try {
       const up = await env.ts.uploadFile(file, file.name);
-      receipt.set({ id: up.id, name: file.name, size: up.sizeBytes });
+      const mime = up.mime || file.type;
+      receipt.set({ id: up.id, name: file.name, size: up.sizeBytes, mime });
     } catch (e) {
       if (isRedirecting(e)) return;
-      const errText =
+      // Translate when drawn, so the message follows a later language change.
+      const receiptError: LiveText =
         e instanceof ApiError && e.is("file_too_large")
-          ? APP_COPY.fileTooLarge
+          ? () => APP_COPY.fileTooLarge
           : e instanceof ApiError && e.is("unsupported_file_type")
-            ? APP_COPY.unsupportedFileType
-            : pageErrorText(e);
-      errors.update((x) => ({ ...x, receipt: errText ?? APP_COPY.generic }));
+            ? () => APP_COPY.unsupportedFileType
+            : () => pageErrorText(e) ?? APP_COPY.generic;
+      errors.update((x) => ({ ...x, receipt: receiptError }));
     } finally {
       uploading.set(false);
     }
@@ -171,11 +188,17 @@ export function ReimbursementNew() {
     ev.preventDefault();
     const minor = parseAmount(amount.peek());
     const cat = category.peek();
-    const next: { date?: string; amount?: string; category?: string; text?: string; receipt?: string; form?: string } = {};
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date.peek())) next.date = APP_COPY.dateRequired;
-    if (minor === null) next.amount = APP_COPY.amountInvalid;
-    if (!cat) next.category = APP_COPY.categoryRequired;
-    if (!text.peek().trim()) next.text = APP_COPY.descriptionRequired;
+    const next: { date?: LiveText; amount?: LiveText; category?: LiveText; text?: LiveText; receipt?: LiveText; form?: LiveText } = {};
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date.peek())) next.date = () => APP_COPY.dateRequired;
+    if (minor === null) next.amount = () => APP_COPY.amountInvalid;
+    if (!cat) next.category = () => APP_COPY.categoryRequired;
+    if (!text.peek().trim()) next.text = () => APP_COPY.descriptionRequired;
+    if (cat && isVehicleEnergyCategory(cat)) {
+      const rec = receipt.peek();
+      if (!rec || !isAllowedImageReceiptMime(rec.mime)) {
+        next.receipt = () => APP_COPY.chargingFuelPhotoRequired;
+      }
+    }
     errors.set(next);
     if (Object.keys(next).length || minor === null || !cat) return;
     busy.set(true);
@@ -193,13 +216,14 @@ export function ReimbursementNew() {
     } catch (e) {
       if (isRedirecting(e)) return;
       const field = failedField(e);
-      if (field === "amountMinor") errors.set({ amount: APP_COPY.amountInvalid });
-      else if (field === "expenseDate") errors.set({ date: APP_COPY.fieldInvalid });
-      else if (field === "description") errors.set({ text: APP_COPY.fieldInvalid });
-      else if (field === "category") errors.set({ category: APP_COPY.categoryRequired });
-      else if (field === "receiptFileId") errors.set({ receipt: APP_COPY.fieldInvalid });
+      if (field === "amountMinor") errors.set({ amount: () => APP_COPY.amountInvalid });
+      else if (field === "expenseDate") errors.set({ date: () => APP_COPY.fieldInvalid });
+      else if (field === "description") errors.set({ text: () => APP_COPY.fieldInvalid });
+      else if (e instanceof ApiError && e.is("position_reimbursement_not_allowed")) errors.set({ category: () => APP_COPY.positionReimbursementNotAllowed });
+      else if (field === "category") errors.set({ category: () => APP_COPY.categoryRequired });
+      else if (field === "receiptFileId") errors.set({ receipt: isVehicleEnergyCategory(cat) ? () => APP_COPY.chargingFuelPhotoRequired : () => APP_COPY.fieldInvalid });
       else if (e instanceof ApiError && e.is("too_many_attempts")) countdown.start(e.retryAfterSeconds);
-      else errors.set({ form: pageErrorText(e) ?? APP_COPY.generic });
+      else errors.set({ form: () => pageErrorText(e) ?? APP_COPY.generic });
     } finally {
       busy.set(false);
     }
@@ -267,7 +291,7 @@ export function ReimbursementNew() {
               useLocale();
               return [
                 h("option", { value: "", disabled: true, selected: category() === "" }, APP_COPY.categoryPick),
-                ...CATEGORIES.map((c) => h("option", { value: c, selected: category() === c }, CATEGORY_LABEL[c])),
+                ...availableReimbursementCategories(allowChargingFuel(), category()).map((c) => h("option", { value: c, selected: category() === c }, CATEGORY_LABEL[c])),
               ];
             },
           ),
@@ -287,8 +311,8 @@ export function ReimbursementNew() {
       }),
       h(
         "div",
-        { class: () => (errors().receipt ? "fld err" : "fld") },
-        h("span", { class: "lab", id: "receipt-label" }, () => APP_COPY.receiptLabel),
+        { class: () => (errors().receipt || photoReceiptMissing() ? "fld err" : "fld") },
+        h("span", { class: "lab", id: "receipt-label" }, () => (needsPhotoReceipt() ? APP_COPY.receiptPhotoRequiredLabel : APP_COPY.receiptLabel)),
         Show({
           when: () => receipt(),
           children: (rec) =>
@@ -304,11 +328,11 @@ export function ReimbursementNew() {
               "label",
               { class: "drop" },
               FileIcon(),
-              () => (uploading() ? APP_COPY.uploading : APP_COPY.addReceipt),
+              () => (uploading() ? APP_COPY.uploading : needsPhotoReceipt() ? APP_COPY.addPhotoReceipt : APP_COPY.addReceipt),
               h("input", {
                 ref: (el) => { fileEl = el as HTMLInputElement; },
                 type: "file",
-                accept: "image/jpeg,image/png,image/webp,application/pdf",
+                accept: () => (needsPhotoReceipt() ? "image/jpeg,image/png,image/webp" : "image/jpeg,image/png,image/webp,application/pdf"),
                 "aria-labelledby": "receipt-label",
                 "aria-describedby": "receipt-note",
                 disabled: uploading,
@@ -317,9 +341,10 @@ export function ReimbursementNew() {
             ),
         }),
         () => {
-          const err = errors().receipt;
+          useLocale();
+          const err = errors().receipt ?? (photoReceiptMissing() ? APP_COPY.chargingFuelPhotoRequired : null);
           if (err) return h("div", { class: "msg", id: "receipt-note", role: "alert" }, err);
-          return h("div", { class: "hint", id: "receipt-note" }, () => APP_COPY.receiptHint);
+          return h("div", { class: "hint", id: "receipt-note" }, () => (needsPhotoReceipt() ? APP_COPY.receiptPhotoHint : APP_COPY.receiptHint));
         },
       ),
       Show({ when: () => errors().form, children: (msg) => Notice({ tone: "bad", children: msg }) }),
@@ -331,7 +356,7 @@ export function ReimbursementNew() {
         "div",
         { class: "actions end" },
         h("a", { class: "btn ghost", href: "#/reimbursements" }, () => APP_COPY.cancel),
-        h("button", { type: "submit", class: "btn", disabled: () => busy() || uploading() || countdown.locked }, () => APP_COPY.newReimbursement),
+        h("button", { type: "submit", class: "btn", disabled: () => busy() || uploading() || countdown.locked || photoReceiptMissing() }, () => APP_COPY.newReimbursement),
       ),
     ),
   );
@@ -360,8 +385,8 @@ export function ReimbursementDetail({ id }: { id: string }) {
   const isAdmin = env.me.user.role === "admin";
   const item = signal<Reimbursement | null>(null);
   const cr = signal<ChangeRequest | null>(null);
-  const error = signal<string | null>(null);
-  const notice = signal<string | null>(null);
+  const error = signal<LiveText | null>(null);
+  const notice = signal<LiveText | null>(null);
   const sheet = signal(false);
   const busy = signal(false);
 
@@ -379,7 +404,7 @@ export function ReimbursementDetail({ id }: { id: string }) {
     } catch (e) {
       if (disposed) return;
       const t = pageErrorText(e);
-      if (t) error.set(t);
+      if (t) error.set(() => pageErrorText(e) ?? "");
     }
   };
   void load();
@@ -394,7 +419,7 @@ export function ReimbursementDetail({ id }: { id: string }) {
       await load();
     } catch (e) {
       if (isRedirecting(e)) return;
-      notice.set(pageErrorText(e));
+      notice.set(() => pageErrorText(e) ?? "");
       if (e instanceof ApiError && e.is("change_request_not_pending")) await load();
     } finally {
       busy.set(false);
@@ -431,7 +456,7 @@ export function ReimbursementDetail({ id }: { id: string }) {
         h(
           "div",
           { class: "head" },
-          h("h1", t.title, activeLocale === "en-GB" || activeLocale === "hi" ? ", " : "，", money(r.amountMinor, r.currency)),
+          h("h1", t.title, activeLocale === "ur" ? "، " : activeLocale === "en-GB" || activeLocale === "hi" ? ", " : "，", h("span", { dir: "ltr", class: "ltr-iso" }, money(r.amountMinor, r.currency))),
           h("p", { class: "lede" }, t.sub),
         ),
         h("span", { class: "row-act" }, Tag({ tone: s.tone, children: s.text }), !isAdmin && pending ? Tag({ tone: "warn", children: APP_COPY.inReview }) : null),

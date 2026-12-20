@@ -14,6 +14,7 @@ import { useLocale } from "../../locale";
 import { M3_COPY } from "./m3copy";
 import { Chips } from "./m3ui";
 import { memberEntryHref } from "./ReviewPage";
+import type { LiveText } from "../errors";
 
 export const memberHref = (userId: string) => "#/members/" + encodeURIComponent(userId);
 
@@ -27,14 +28,14 @@ export function MemberHours({ userId }: { userId: string }) {
   const initialRange = rangeOf("week", serverToday(env));
   const applied = signal<DateRange>(initialRange);
   const draft = signal<DateRange>(initialRange);
-  const hint = signal<string | null>(null);
+  const hint = signal<LiveText | null>(null);
   const nextCursor = signal<string | null>(null);
   const moreBusy = signal(false);
-  const moreError = signal<string | null>(null);
+  const moreError = signal<LiveText | null>(null);
   const projects = signal<Project[]>([]);
   const projectFilter = signal("");
   const data = signal<{ user: UserSummary | null; entries: TimeEntry[]; total: number; from: string; to: string } | null>(null);
-  const error = signal<string | null>(null);
+  const error = signal<LiveText | null>(null);
   const totalsNotice = signal<"gone" | "generic" | null>(null);
   let seq = 0;
   let disposed = false;
@@ -65,7 +66,7 @@ export function MemberHours({ userId }: { userId: string }) {
       } catch (e) {
         if (!(e instanceof ApiError && e.is("validation_failed") && e.details?.field === "userIds")) {
           const t = pageErrorText(e);
-          if (t && !disposed && mine === seq) error.set(t);
+          if (t && !disposed && mine === seq) error.set(() => pageErrorText(e) ?? "");
           return;
         }
         totalsNotice.set(!userId || user ? "generic" : "gone");
@@ -77,7 +78,7 @@ export function MemberHours({ userId }: { userId: string }) {
     } catch (e) {
       if (disposed || mine !== seq) return;
       const t = pageErrorText(e);
-      if (t) error.set(t);
+      if (t) error.set(() => pageErrorText(e) ?? "");
     }
   };
 
@@ -89,7 +90,7 @@ export function MemberHours({ userId }: { userId: string }) {
 
   const applyCustom = (r: DateRange) => {
     const problem = validateRange(r.from, r.to);
-    hint.set(problem);
+    hint.set(problem ? () => validateRange(r.from, r.to) ?? "" : null);
     if (!problem) {
       const cur = applied.peek();
       if (cur.from !== r.from || cur.to !== r.to) applied.set(r);
@@ -125,7 +126,7 @@ export function MemberHours({ userId }: { userId: string }) {
       data.set({ ...d, entries: [...d.entries, ...added].sort(byNewest) });
       nextCursor.set(list.nextCursor);
     } catch (e) {
-      if (!disposed && mine === seq && pageErrorText(e)) moreError.set(APP_COPY.generic);
+      if (!disposed && mine === seq && pageErrorText(e)) moreError.set(() => APP_COPY.generic);
     } finally {
       moreBusy.set(false);
     }
@@ -180,7 +181,7 @@ export function MemberHours({ userId }: { userId: string }) {
         CustomRangeFields({
           from: () => draft().from,
           to: () => draft().to,
-          hint,
+          hint: () => hint()?.() ?? null,
           onFrom: (v) => changeDraft({ from: v }),
           onTo: (v) => changeDraft({ to: v }),
           onApply: () => applyCustom(draft.peek()),
@@ -230,7 +231,7 @@ export function MemberHours({ userId }: { userId: string }) {
           h(
             "div",
             { class: "sec-head" },
-            h("h2", weekRangeText(d.from.slice(5), d.to.slice(5))),
+            h("h2", { dir: "ltr", class: "ltr-iso" }, weekRangeText(d.from.slice(5), d.to.slice(5))),
             h("span", { class: "muted small" }, totalPrefix(fmtMinutes(d.total))),
           ),
           d.entries.length === 0

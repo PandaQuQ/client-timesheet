@@ -1,4 +1,6 @@
 import { mount } from "signal-dom";
+import { useMenuExit, useOverscrollBounce } from "../components/interactions";
+import { useSkeletonHandoff, useGlideMarkers } from "../components/interactions";
 import { api, serverClock } from "../api";
 import { App, type AppDeps } from "../app/App";
 import "@fontsource-variable/syne";
@@ -42,3 +44,9 @@ async function boot() {
 }
 
 void boot();
+
+useGlideMarkers();
+useSkeletonHandoff();
+
+useMenuExit();
+useOverscrollBounce();

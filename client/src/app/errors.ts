@@ -57,7 +57,16 @@ export function pageErrorText(err: unknown): string | null {
       return APP_COPY.userDeleted;
     case "code_not_deletable":
       return APP_COPY.codeNotDeletable;
+    case "position_reimbursement_not_allowed":
+      return APP_COPY.positionReimbursementNotAllowed;
+    case "position_name_taken":
+      return APP_COPY.positionNameTaken;
+    case "position_archived":
+      return APP_COPY.positionArchivedError;
     case "validation_failed":
+      if (err.details && (err.details as { field?: unknown }).field === "receiptFileId") {
+        return APP_COPY.chargingFuelPhotoRequired;
+      }
       return APP_COPY.fieldInvalid;
     default:
       return APP_COPY.generic;
@@ -98,3 +107,9 @@ export function v112TimeErrorText(err: unknown): string {
   if (reason === "too_long") return APP_COPY.entryTooLong;
   return APP_COPY.fieldInvalid;
 }
+
+/**
+ * A message computed when it is rendered. Error and notice signals store a LiveText instead of an already translated
+ * string, so a message on screen follows a later language change.
+ */
+export type LiveText = () => string;

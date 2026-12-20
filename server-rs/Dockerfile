@@ -55,7 +55,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 COPY --from=rust-builder /usr/local/bin/timesheet-server /usr/local/bin/timesheet-server
-COPY --from=frontend-builder /app/dist /app/dist
+COPY --from=frontend-builder /app/dist/client /app/dist
 
 RUN mkdir -p /data/ledger /data/files && chown -R app:app /data /app
 

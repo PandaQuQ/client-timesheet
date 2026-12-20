@@ -21,6 +21,7 @@ import { reportRoutes } from "./routes/reports";
 import { sharePageAdminRoutes } from "./routes/share-pages";
 import { shareRoutes } from "./routes/share";
 import { projectRoutes } from "./routes/projects";
+import { positionRoutes } from "./routes/positions";
 
 /**
  * HTTP entry point: /api (JSON, sessions, CSRF, Turnstile, rate limits) plus the built static files with the
@@ -56,6 +57,7 @@ function apiRouter(s: Services): express.Router {
   api.use(userRoutes(s));
   api.use(registrationCodeRoutes(s));
   api.use(projectRoutes(s));
+  api.use(positionRoutes(s));
   api.use(clockRoutes(s));
   api.use(timeEntryRoutes(s));
   api.use(reimbursementRoutes(s));

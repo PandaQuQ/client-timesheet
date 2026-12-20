@@ -97,9 +97,20 @@ pub fn get_file(state: &AppState, req: &Request, id: &str) -> Result<Response, A
         return Err(ApiError::new("not_found"));
     }
 
-    let data = fs::read(state.config.files_dir.join(id))
+    let disk_name = row_str(&row, "storage_key")
+        .strip_prefix("files/")
+        .filter(|s| is_safe_file_id(s))
+        .unwrap_or(id);
+    let data = fs::read(state.config.files_dir.join(disk_name))
         .map_err(|_| ApiError::new("not_found"))?;
-    let mime = row_str(&row, "mime_type");
+    let mime = {
+        let mt = row_str(&row, "mime_type");
+        if mt.is_empty() {
+            row_str(&row, "mime")
+        } else {
+            mt
+        }
+    };
     Ok(Response::bytes(200, mime, data))
 }
 

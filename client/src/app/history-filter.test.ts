@@ -276,3 +276,30 @@ test("12a: 全部 with history longer than 366 days asks totals only for the lat
   assert.match(newCard.querySelector(".sec-head .muted")!.textContent!, /共 /);
   assert.equal(screen.queryByText("出了点问题，请稍后再试。"), null);
 });
+
+test("12a + 24a: the custom range hint follows a later language change", async () => {
+  const { setActiveLocale } = await import("../locale");
+  const { HISTORY_RANGE_COPY_BY_LOCALE: R } = await import("./historyRange");
+  try {
+    for (const [scenarioId, heading] of [
+      ["12a", "我的记录"],
+      ["24a", "成员 B 的工时"],
+    ] as const) {
+      setActiveLocale("zh-CN");
+      renderApp(scenarioId);
+      await screen.findByRole("heading", { name: heading });
+      fireEvent.click(chip("自定义"));
+      const to = (await screen.findByLabelText("结束日期")) as HTMLInputElement;
+      fireEvent.change(to, { target: { value: "2020-01-01" } });
+      await screen.findByText(R["zh-CN"].order);
+      setActiveLocale("en-GB");
+      await screen.findByText(R["en-GB"].order);
+      assert.equal(screen.queryByText(R["zh-CN"].order), null, scenarioId);
+      setActiveLocale("zh-HK");
+      await screen.findByText(R["zh-HK"].order);
+      cleanup();
+    }
+  } finally {
+    setActiveLocale("zh-CN");
+  }
+});

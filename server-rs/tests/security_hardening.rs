@@ -36,9 +36,17 @@ fn spawn_test_server() -> (std::net::SocketAddr, std::path::PathBuf) {
         csrf_hmac_key: b"0123456789abcdef0123456789abcdef".to_vec(),
         turnstile_site_key: String::new(),
         app_download_url: None,
+        harmony_download_url: None,
+        ubuntu_download_url: None,
         data_dir: dir.join("ledger"),
         files_dir: dir.join("files"),
         static_dir: dir.join("static"),
+        totp_enc_key: [0x42u8; 32],
+        turnstile_secret: None,
+        trusted_proxies: timesheet_server::trusted_proxies::TrustedProxies::parse("127.0.0.1,::1").unwrap(),
+        webauthn_rp_id: "127.0.0.1".into(),
+        webauthn_rp_name: "Test".into(),
+        turnstile_verify_url: None,
     };
     let state = Arc::new(AppState::open(cfg).unwrap());
     let srv = spawn_server(
@@ -136,9 +144,17 @@ fn static_assets_serve_cleanly_and_block_path_traversal() {
         csrf_hmac_key: b"0123456789abcdef0123456789abcdef".to_vec(),
         turnstile_site_key: String::new(),
         app_download_url: None,
+        harmony_download_url: None,
+        ubuntu_download_url: None,
         data_dir,
         files_dir,
         static_dir,
+        totp_enc_key: [0x42u8; 32],
+        turnstile_secret: None,
+        trusted_proxies: timesheet_server::trusted_proxies::TrustedProxies::parse("127.0.0.1,::1").unwrap(),
+        webauthn_rp_id: "127.0.0.1".into(),
+        webauthn_rp_name: "Test".into(),
+        turnstile_verify_url: None,
     };
     let state = Arc::new(timesheet_server::state::AppState::open(cfg).unwrap());
     let state_clone = Arc::clone(&state);

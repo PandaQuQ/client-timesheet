@@ -21,7 +21,7 @@ test("GET /api/config returns only public values", () =>
   withHarness(async (h) => {
     const r = await new Client(h).get("/api/config");
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body, { turnstileSiteKey: "site-key-public", appName: "工时账本", appDownloadUrl: null });
+    assert.deepEqual(r.body, { turnstileSiteKey: "site-key-public", appName: "MKPM 账本", appDownloadUrl: null });
     assert.ok(!JSON.stringify(r.body).includes("turnstile-secret-test"));
   }));
 
@@ -36,7 +36,7 @@ test("admin onboarding: register -> enroll_required (only enrolment endpoints) -
     const reg = await c.post("/api/auth/register", { code: plain, email: "Boss@Example.test", displayName: "Boss", password: PASSWORD, timezone: "Europe/London", turnstileToken: "t" });
     assert.equal(reg.status, 201);
     assert.deepEqual(reg.body.session, { state: "enroll_required" });
-    assert.deepEqual(Object.keys(reg.body.user).sort(), ["displayName", "email", "id", "role", "timezone"]);
+    assert.deepEqual(Object.keys(reg.body.user).sort(), ["displayName", "email", "id", "position", "positionId", "role", "timezone"]);
     assert.equal(reg.body.user.email, "boss@example.test");
     assert.equal(reg.body.user.role, "admin");
 

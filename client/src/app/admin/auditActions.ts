@@ -1,9 +1,9 @@
 /**
- * Localized names for all 55 audit-log actions (zh-CN, zh-HK, en-GB, hi).
+ * Localized names for all 60 audit-log actions (zh-CN, zh-HK, en-GB, hi).
  * Typed by AuditAction so any new contract value without a translation fails typecheck.
  */
-import { AUDIT_ACTIONS, type AuditAction, type ResolvedLocale } from "@shared/contract";
-import { createLocaleProxy, getActiveLocale } from "../../locale";
+import { AUDIT_ACTIONS, type AuditAction } from "@shared/contract";
+import { createLocaleProxy, getActiveLocale, type ResolvedLocale } from "../../locale";
 
 const ZH_CN: Record<AuditAction, string> = {
   "time_entry.clock_in": "上班打卡",
@@ -59,8 +59,13 @@ const ZH_CN: Record<AuditAction, string> = {
   "share.created": "新建展示页",
   "share.updated": "修改展示页",
   "share.revoked": "撤销展示页",
+  "share.deleted": "删除展示页",
   "user.session_timeout_changed": "修改登录超时",
   "user.locale_changed": "切换界面语言",
+  "position.created": "新建职位",
+  "position.updated": "修改职位",
+  "position.archived": "归档职位",
+  "position.restored": "恢复职位",
 };
 
 const ZH_HK: Record<AuditAction, string> = {
@@ -117,8 +122,13 @@ const ZH_HK: Record<AuditAction, string> = {
   "share.created": "新建展示頁",
   "share.updated": "修改展示頁",
   "share.revoked": "撤銷展示頁",
+  "share.deleted": "刪除展示頁",
   "user.session_timeout_changed": "修改登入狀態逾時",
   "user.locale_changed": "切換介面語言",
+  "position.created": "新增職位",
+  "position.updated": "修改職位",
+  "position.archived": "封存職位",
+  "position.restored": "還原職位",
 };
 
 const EN_GB: Record<AuditAction, string> = {
@@ -175,8 +185,13 @@ const EN_GB: Record<AuditAction, string> = {
   "share.created": "Created share page",
   "share.updated": "Updated share page",
   "share.revoked": "Revoked share page",
+  "share.deleted": "Deleted share page",
   "user.session_timeout_changed": "Changed session timeout",
   "user.locale_changed": "Changed language",
+  "position.created": "Created position",
+  "position.updated": "Updated position",
+  "position.archived": "Archived position",
+  "position.restored": "Restored position",
 };
 
 const HI: Record<AuditAction, string> = {
@@ -233,8 +248,76 @@ const HI: Record<AuditAction, string> = {
   "share.created": "साझा पृष्ठ बनाया",
   "share.updated": "साझा पृष्ठ बदला",
   "share.revoked": "साझा पृष्ठ रद्द किया",
+  "share.deleted": "साझा पृष्ठ हटाया",
   "user.session_timeout_changed": "सत्र समय-सीमा बदली",
   "user.locale_changed": "भाषा बदली",
+  "position.created": "पद बनाया",
+  "position.updated": "पद बदला",
+  "position.archived": "पद संग्रहित किया",
+  "position.restored": "पद बहाल किया",
+};
+
+const UR: Record<AuditAction, string> = {
+  "time_entry.clock_in": "حاضری شروع",
+  "time_entry.clock_out": "حاضری ختم",
+  "time_entry.admin_created": "ایڈمن نے اندراج شامل کیا",
+  "time_entry.admin_edited": "ایڈمن نے اندراج تبدیل کیا",
+  "time_entry.voided": "اندراج منسوخ کیا",
+  "time_entry.self_voided": "حاضری واپس لی",
+  "time_entry.manual_created": "دستی اوقات شامل کیے",
+  "project.created": "پروجیکٹ بنایا",
+  "project.updated": "پروجیکٹ تبدیل کیا",
+  "project.archived": "پروجیکٹ محفوظ کیا",
+  "project.restored": "پروجیکٹ بحال کیا",
+  "project.members_updated": "پروجیکٹ ارکان تبدیل کیے",
+  "reimbursement.submitted": "خرچ دعویٰ جمع کرایا",
+  "reimbursement.admin_edited": "ایڈمن نے خرچ دعویٰ تبدیل کیا",
+  "reimbursement.approved": "خرچ دعویٰ منظور کیا",
+  "reimbursement.rejected": "خرچ دعویٰ مسترد کیا",
+  "change_request.created": "تبدیلی کی درخواست دی",
+  "change_request.withdrawn": "درخواست واپس لی",
+  "change_request.approved": "درخواست منظور کی",
+  "change_request.rejected": "درخواست مسترد کی",
+  "auth.login.success": "لاگ ان",
+  "auth.login.failure": "لاگ ان ناکام",
+  "auth.lockout": "اکاؤنٹ عارضی طور پر مقفل",
+  "auth.logout": "لاگ آؤٹ",
+  "auth.logout_all": "تمام آلات سے لاگ آؤٹ",
+  "auth.password_changed": "پاس ورڈ تبدیل کیا",
+  "auth.mfa.success": "دو مرحلہ تصدیق کامیاب",
+  "auth.mfa.failure": "دو مرحلہ تصدیق ناکام",
+  "mfa.totp.enrolled": "تصدیق کنندہ منسلک کیا",
+  "mfa.totp.removed": "تصدیق کنندہ ہٹایا",
+  "mfa.passkey.added": "پاس کی شامل کی",
+  "mfa.passkey.removed": "پاس کی ہٹائی",
+  "mfa.recovery.regenerated": "بحالی کوڈ دوبارہ بنائے",
+  "mfa.recovery.used": "بحالی کوڈ استعمال کیا",
+  "mfa.reset_by_admin": "ایڈمن نے دو مرحلہ تصدیق ری سیٹ کی",
+  "regcode.created": "دعوتی کوڈ بنایا",
+  "regcode.redeemed": "دعوتی کوڈ سے رجسٹر ہوا",
+  "regcode.failed": "غلط دعوتی کوڈ",
+  "regcode.revoked": "دعوتی کوڈ منسوخ کیا",
+  "regcode.deleted": "زائد المیعاد کوڈ حذف کیا",
+  "user.created": "نیا رکن بنایا",
+  "user.display_name_changed": "نام تبدیل کیا",
+  "user.profile_updated": "پروفائل اپ ڈیٹ کی",
+  "user.role_changed": "کردار تبدیل کیا",
+  "user.password_reset": "پاس ورڈ ری سیٹ کیا",
+  "user.sessions_revoked": "زبردستی لاگ آؤٹ کیا",
+  "user.disabled": "رکن غیر فعال کیا",
+  "user.enabled": "رکن دوبارہ فعال کیا",
+  "user.deleted": "اکاؤنٹ حذف کیا",
+  "settings.ledger_timezone_changed": "کھاتے کا ٹائم زون بدلا",
+  "share.created": "شیئر صفحہ بنایا",
+  "share.updated": "شیئر صفحہ تبدیل کیا",
+  "share.revoked": "شیئر صفحہ منسوخ کیا",
+  "share.deleted": "شیئر صفحہ حذف کیا",
+  "user.session_timeout_changed": "سیشن کی مدت بدلی",
+  "user.locale_changed": "زبان تبدیل کی",
+  "position.created": "عہدہ بنایا",
+  "position.updated": "عہدہ تبدیل کیا",
+  "position.archived": "عہدہ محفوظ کیا",
+  "position.restored": "عہدہ بحال کیا",
 };
 
 export const AUDIT_ACTION_LABELS_BY_LOCALE: Record<ResolvedLocale, Record<AuditAction, string>> = {
@@ -242,6 +325,7 @@ export const AUDIT_ACTION_LABELS_BY_LOCALE: Record<ResolvedLocale, Record<AuditA
   "zh-HK": ZH_HK,
   "en-GB": EN_GB,
   hi: HI,
+  ur: UR,
 };
 
 export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = createLocaleProxy(AUDIT_ACTION_LABELS_BY_LOCALE);
@@ -256,6 +340,7 @@ const APPROVED_VOID_LABEL: Record<ResolvedLocale, string> = {
   "zh-HK": "批核申請（作廢此紀錄）",
   "en-GB": "Approved request (void entry)",
   hi: "अनुरोध स्वीकृत (रिकॉर्ड रद्द)",
+  ur: "درخواست منظور (اندراج منسوخ)",
 };
 
 export function auditActionLabel(action: string, meta?: Record<string, unknown> | null, locale: ResolvedLocale = getActiveLocale()): string | null {

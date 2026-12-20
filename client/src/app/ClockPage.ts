@@ -15,6 +15,7 @@ import { addDays, durationDisplay, fmtHoursShort, fmtMinutes, hm, longDayLabel, 
 import { entryTag, LoadError, Loading, Notice, Sheet, Tag } from "./ui";
 import { InstallBanner } from "./PwaInstallUi";
 import { useChangePulse } from "./motion";
+import type { LiveText } from "./errors";
 
 type Data = { open: TimeEntry | null; today: TimeEntry[]; week: UserTotals | null; date: string; projects: MyProjectsResponse };
 
@@ -95,7 +96,7 @@ function Week({
       h("h2", () => APP_COPY.thisWeekHeading),
       h("span", { class: "muted small" }, () => {
         const start = weekStart(today());
-        return weekRangeText(start.slice(5), addDays(start, 6).slice(5));
+        return h("span", { dir: "ltr", class: "ltr-iso" }, weekRangeText(start.slice(5), addDays(start, 6).slice(5)));
       }),
     ),
     h("div", { class: "week" }, () => {
@@ -131,12 +132,12 @@ export function ClockPage() {
   const tick = useTick(1000);
   const isAdmin = env.me.user.role === "admin";
   const data = signal<Data | null>(null);
-  const loadError = signal<string | null>(null);
+  const loadError = signal<LiveText | null>(null);
   const busy = signal(false);
   const note = signal("");
   const photos = signal<PendingPhoto[]>([]);
-  const notice = signal<string | null>(null);
-  const infoNotice = signal<string | null>(null);
+  const notice = signal<LiveText | null>(null);
+  const infoNotice = signal<LiveText | null>(null);
   const voidSheet = signal(false);
   const entrySheet = signal<EntrySheetMode | null>(null);
   const projectSheet = signal(false);
@@ -173,7 +174,7 @@ export function ClockPage() {
     } catch (e) {
       if (disposed) return;
       const text = pageErrorText(e);
-      if (text) loadError.set(text);
+      if (text) loadError.set(() => pageErrorText(e) ?? "");
     }
   };
 
@@ -203,7 +204,7 @@ export function ClockPage() {
     try {
       if (kind === "in") {
         if (!effectivePid) {
-          notice.set(APP_COPY.noAssignedProjects);
+          notice.set(() => APP_COPY.noAssignedProjects);
           return;
         }
         await env.clock.clockIn({ ...basePayload, projectId: effectivePid });
@@ -216,11 +217,11 @@ export function ClockPage() {
     } catch (e) {
       if (isRedirecting(e)) return;
       if (e instanceof ApiError && e.is("entry_too_short")) {
-        toast.set({ id: Date.now(), text: APP_COPY.tooShort });
+        toast.set({ id: Date.now(), text: () => APP_COPY.tooShort });
       } else if (e instanceof ApiError && e.is("too_many_attempts")) {
         countdown.start(e.retryAfterSeconds);
       } else {
-        notice.set(pageErrorText(e));
+        notice.set(() => pageErrorText(e) ?? "");
         if (
           e instanceof ApiError &&
           (e.is("already_clocked_in") || e.is("not_clocked_in") || e.is("project_not_assigned") || e.is("project_archived"))
@@ -244,7 +245,7 @@ export function ClockPage() {
       voidSheet.set(false);
       note.set("");
       photos.set([]);
-      infoNotice.set(APP_COPY.selfVoidDone);
+      infoNotice.set(() => APP_COPY.selfVoidDone);
       await load();
     } catch (e) {
       if (isRedirecting(e)) return;
@@ -252,7 +253,7 @@ export function ClockPage() {
       if (e instanceof ApiError && e.is("too_many_attempts")) {
         countdown.start(e.retryAfterSeconds);
       } else {
-        notice.set(pageErrorText(e));
+        notice.set(() => pageErrorText(e) ?? "");
         if (
           e instanceof ApiError &&
           (e.is("version_conflict") || e.is("change_request_pending") || e.is("not_found") || e.is("validation_failed"))
@@ -343,7 +344,7 @@ export function ClockPage() {
                   { class: "clock-top" },
                   h("span", { class: "k" }, () => {
                     const l = useLocale();
-                    return tzLabel(env.tz) + (l === "en-GB" || l === "hi" ? ", " : "，") + longDayLabel(getData().date);
+                    return tzLabel(env.tz) + (l === "ur" ? "، " : l === "en-GB" || l === "hi" ? ", " : "，") + longDayLabel(getData().date);
                   }),
                   Show({
                     when: () => Boolean(getOpen()),
@@ -368,22 +369,26 @@ export function ClockPage() {
                       const dur = elapsed < 60 ? APP_COPY.underAMinute : fmtMinutes(Math.floor(elapsed / 60));
                       if (l === "en-GB") return ["Started at ", h("b", startHm), ", elapsed ", h("b", dur)];
                       if (l === "hi") return [h("b", startHm), " से शुरू, बीता समय ", h("b", dur)];
+                      if (l === "ur") return [h("b", { dir: "ltr" }, startHm), " سے شروع، گزرا وقت ", h("b", dur)];
                       if (l === "zh-HK") return ["由 ", h("b", startHm), " 開始，已上班 ", h("b", dur)];
                       return ["从 ", h("b", startHm), " 开始，已上班 ", h("b", dur)];
                     }
                     const last = getLast();
                     if (last) {
-                      const rng = rangeLabel(last.startedAt, last.endedAt, env.tz);
+                      const raw = rangeLabel(last.startedAt, last.endedAt, env.tz);
+                      const rng = l === "ur" ? "\u2066" + raw + "\u2069" : raw;
                       const tot = totalPrefix(fmtMinutes(last.durationMinutes ?? 0), l);
                       const tail =
                         l === "en-GB"
                           ? rng + ", " + tot + ", " + APP_COPY.submitted + "."
                           : l === "hi"
                             ? rng + ", " + tot + ", " + APP_COPY.submitted + "।"
-                            : rng + "，" + tot + "，" + APP_COPY.submitted + "。";
+                            : l === "ur"
+                              ? rng + "، " + tot + "، " + APP_COPY.submitted + "۔"
+                              : rng + "，" + tot + "，" + APP_COPY.submitted + "。";
                       return [h("b", APP_COPY.clockedOutTodayBold), tail];
                     }
-                    return [h("b", APP_COPY.notClockedYet), l === "en-GB" || l === "hi" ? " " : "", APP_COPY.systemTime];
+                    return [h("b", APP_COPY.notClockedYet), l === "en-GB" || l === "hi" || l === "ur" ? " " : "", APP_COPY.systemTime];
                   },
                 ),
                 h(
@@ -564,7 +569,7 @@ export function ClockPage() {
                         h(
                           "div",
                           { class: "main" },
-                          h("span", { class: "t" }, rangeLabel(e.startedAt, e.endedAt, env.tz)),
+                          h("span", { class: "t" }, useLocale() === "ur" ? h("bdi", { dir: "ltr", class: "ltr-iso" }, rangeLabel(e.startedAt, e.endedAt, env.tz)) : rangeLabel(e.startedAt, e.endedAt, env.tz)),
                           h("span", { class: "s" }, fmtMinutes(e.durationMinutes ?? 0)),
                         ),
                         Tag({ tone: tag.tone, children: tag.text }),
@@ -632,7 +637,7 @@ export function ClockPage() {
               onClose: () => entrySheet.set(null),
               onSaved: () => {
                 entrySheet.set(null);
-                infoNotice.set(APP_COPY.recordSaved);
+                infoNotice.set(() => APP_COPY.recordSaved);
                 void load();
               },
             }),

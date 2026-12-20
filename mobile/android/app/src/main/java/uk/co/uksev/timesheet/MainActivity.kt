@@ -3,6 +3,7 @@ package uk.co.uksev.timesheet
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
@@ -12,11 +13,15 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.view.View
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import java.io.File
 
 class MainActivity : ComponentActivity() {
@@ -59,7 +64,38 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         webView = WebView(this)
-        setContentView(webView)
+        // Turn off the system edge glow; the page draws its own overscroll bounce.
+        webView.overScrollMode = View.OVER_SCROLL_NEVER
+        // Match the page background so the system-bar padding does not show as white strips.
+        webView.setBackgroundColor(Color.parseColor("#0A0C0E"))
+
+        // WebView ignores padding set on itself, so padding the WebView directly left the
+        // page under the status bar. Put it in a container and pad the container instead,
+        // which moves and shrinks the WebView to the area inside the system bars.
+        val container = FrameLayout(this)
+        container.setBackgroundColor(Color.parseColor("#0A0C0E"))
+        container.addView(
+            webView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        setContentView(container)
+
+        // targetSdk 35 draws edge-to-edge, so the content extends under the status bar and
+        // navigation bar. Android WebView reports env(safe-area-inset-*) as 0 to the page,
+        // so keep the WebView inside the system bars and display cutout here instead.
+        ViewCompat.setOnApplyWindowInsetsListener(container) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime()
+            )
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        ViewCompat.requestApplyInsets(container)
 
         val cookies = CookieManager.getInstance()
         cookies.setAcceptCookie(true)

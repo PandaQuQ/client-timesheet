@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v1.16 (docs/contract.md, sha256 prefix d7d6f78fcb34).
+ * TypeScript types for the backend contract v2.3 (docs/contract.md, sha256 prefix a5b2585d2d86).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -63,6 +63,12 @@ export const ERROR_STATUS = {
   user_deleted: 409,
   /** v1.15: DELETE /api/registration-codes/:id on an active or used code. */
   code_not_deletable: 409,
+  /** v2.1: position name already used (case-insensitive, including archived). */
+  position_name_taken: 409,
+  /** v2.1: assigning an archived position to a user or registration code. */
+  position_archived: 409,
+  /** v2.1: charging/fuel reimbursement when member position has allowChargingFuel=false. */
+  position_reimbursement_not_allowed: 403,
   file_too_large: 413,
   unsupported_file_type: 415,
   weak_password: 422,
@@ -157,7 +163,7 @@ export interface ManualTimeEntryRequest {
   photoIds?: Id[];
   /** v1.13: required once the backend implements v1.13; optional here so current code still typechecks. */
   projectId?: Id;
-  /** v1.16: whether this entry is overtime. Default false. */
+  /** v2.3: whether this entry is overtime. Default false. */
   isOvertime?: boolean;
 }
 export const TIME_ENTRY_MAX_PHOTOS = 3;
@@ -188,7 +194,7 @@ export interface TimeEntry {
   projectId?: Id | null;
   /** v1.13: current name of the project; null when projectId is null. */
   projectName?: string | null;
-  /** v1.16: whether this entry is overtime (default false). Optional here during transition. */
+  /** v2.3: whether this entry is overtime (default false). Optional here during transition. */
   isOvertime?: boolean;
   /** v1.1: present on every endpoint that returns an entry (lists, detail, clock in/out, clock/status open, admin create/patch). */
   latestChangeRequest: LatestChangeRequest | null;
@@ -197,7 +203,7 @@ export interface TimeEntry {
 }
 
 /** v1.5: reimbursement category. Labels: transport 交通, meals 餐饮, lodging 住宿, supplies 办公用品, other 其他. */
-export type ReimbursementCategory = "transport" | "meals" | "lodging" | "supplies" | "other";
+export type ReimbursementCategory = "transport" | "meals" | "lodging" | "supplies" | "other" | "charging" | "fuel";
 
 /** v1.5: metadata of the attached receipt file; mime and sizeBytes as in UploadedFile (POST /api/files). */
 export type ReceiptMeta = Pick<UploadedFile, "mime" | "sizeBytes">;
@@ -245,6 +251,18 @@ export interface PublicConfig {
   appName: string;
   /** Optional HTTPS URL for native mobile app download (v2.0); null falls back to PWA install. */
   appDownloadUrl?: string | null;
+  /**
+   * Optional HTTPS URL for the signed HarmonyOS NEXT HAP download (v2.1), from HARMONY_DOWNLOAD_URL.
+   * Only https:// is accepted; otherwise null. The HarmonyOS NEXT install prompt reads only this field;
+   * null falls back to the web "add to home screen" flow and never offers the APK.
+   */
+  harmonyDownloadUrl?: string | null;
+  /**
+   * Optional HTTPS URL for the Ubuntu Touch (Ubuntu Phone) .click package download (v2.1), from UBUNTU_DOWNLOAD_URL.
+   * Only https:// is accepted; otherwise null. The Ubuntu Phone install prompt reads only this field;
+   * null falls back to the web "add to home screen" flow and never offers the APK or HAP.
+   */
+  ubuntuDownloadUrl?: string | null;
 }
 
 export interface RegisterCheckRequest {
@@ -416,7 +434,10 @@ export interface MeResponse {
 
 // ---------- v1.11 user preferences (session timeout + locale) ----------
 /** v1.11: users.locale. 'auto' follows the browser language (resolved in v1.12). */
-export const USER_LOCALES = ["auto", "zh-CN", "zh-HK", "en-GB", "hi"] as const;
+export const USER_LOCALES = ["auto", "zh-CN", "zh-HK", "en-GB", "hi", "ur"] as const;
+/** v2.1: all 5 contract locales including RTL Urdu (ur). */
+export const CONTRACT_LOCALES = ["zh-CN", "zh-HK", "en-GB", "hi", "ur"] as const;
+export type ContractLocale = (typeof CONTRACT_LOCALES)[number];
 export type UserLocale = (typeof USER_LOCALES)[number];
 export const DEFAULT_USER_LOCALE: UserLocale = "auto";
 /** v1.12: the languages the UI is rendered in, after resolving 'auto'. */
@@ -529,7 +550,7 @@ export interface ClockInRequest {
   photoIds?: Id[];
   /** v1.13: required once the backend implements v1.13; optional here so current code still typechecks. */
   projectId?: Id;
-  /** v1.16: whether this entry is overtime. Default false. */
+  /** v2.3: whether this entry is overtime. Default false. */
   isOvertime?: boolean;
 }
 export interface ClockOutRequest {
@@ -659,7 +680,7 @@ export interface AdminCreateTimeEntryRequest {
   reason: string;
   /** v1.13: any project; not limited by assignment. */
   projectId?: Id | null;
-  /** v1.16: whether this entry is overtime. Default false. */
+  /** v2.3: whether this entry is overtime. Default false. */
   isOvertime?: boolean;
 }
 export interface AdminPatchTimeEntryRequest extends TimeEntryDiff {
@@ -744,7 +765,7 @@ export interface ShareSlice {
   photos?: { id: Id; mime: "image/jpeg" | "image/png" | "image/webp" }[];
   /** v1.13: project name of the entry; null when it has no project. No project id is exposed. */
   projectName?: string | null;
-  /** v1.16: whether the entry is overtime (default false). */
+  /** v2.3: whether the entry is overtime (default false). */
   isOvertime?: boolean;
 }
 export interface ShareDay {
@@ -887,6 +908,13 @@ export const AUDIT_ACTIONS = [
   "user.deleted",
   // v1.15: deletion of an expired or revoked registration / reset code; targetKind registration_code
   "regcode.deleted",
+  // v2.1: custom member positions; targetKind position
+  "position.created",
+  "position.updated",
+  "position.archived",
+  "position.restored",
+  // v2.2: deletion of a share page; targetKind share_page, targetId = share page id
+  "share.deleted",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -931,4 +959,34 @@ export interface PutProjectMembersRequest {
 export interface MyProjectsResponse {
   projects: { id: Id; name: string; status?: ProjectStatus }[];
   defaultProjectId: Id | null;
+}
+
+// ---------- v2.1 custom member positions + charging/fuel reimbursement ----------
+export type PositionI18n = Partial<Record<ContractLocale, string>>;
+
+export interface PositionBrief {
+  id: string;
+  code: string | null;
+  name: string;
+  nameI18n?: PositionI18n;
+  allowChargingFuel: boolean;
+  archivedAt: IsoMinute | null;
+}
+
+export interface Position extends PositionBrief {
+  createdAt: IsoMinute;
+  updatedAt: IsoMinute;
+}
+
+export interface CreatePositionRequest {
+  name: string;
+  nameI18n?: PositionI18n;
+  allowChargingFuel?: boolean;
+}
+
+export interface PatchPositionRequest {
+  name?: string;
+  nameI18n?: PositionI18n;
+  allowChargingFuel?: boolean;
+  archived?: boolean;
 }

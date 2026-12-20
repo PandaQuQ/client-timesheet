@@ -27,3 +27,35 @@ Lightweight WebView shells for `https://log.uksev.co.uk` sharing the exact web U
 
 ## Enabling Tiered Install Banner
 Once a release package is uploaded (e.g. GitHub Release), set `APP_DOWNLOAD_URL=https://...` on the server. `GET /api/config` returns `appDownloadUrl` and the frontend automatically offers the native download first on Android/HarmonyOS with fallback to PWA install.
+
+## Ubuntu Touch click (`mobile/ubuntu/`)
+- **形态**：Ubuntu Touch web app，用 `webapp-container` 打开 `https://log.uksev.co.uk`，并持久保存会话 Cookie。
+- **包名**：`uksev-timesheet.uksev`，版本 `2.0.0`，安装包格式是 `.click`。
+- **构建**：
+  ```bash
+  mobile/ubuntu/scripts/build-click.sh dist-mobile
+  ```
+  生成 `dist-mobile/uksev-timesheet-2.0.0.click` 和同名 `.sha256`。
+- **签名**：这个脚本生成的 `.click` 没有签名。
+- `Release Mobile` 工作流的 `ubuntu-click` 任务会构建并上传这个包。
+
+## 公开下载文件
+签名 APK 和 Ubuntu Touch `.click` 放在 `client/public/download/`，前端构建后由服务端作为静态文件提供，不需要登录：
+
+- `https://log.uksev.co.uk/download/uksev-timesheet.apk`
+- `https://log.uksev.co.uk/download/uksev-timesheet.click`
+
+## 应用名的多语言
+安装包的应用名按系统语言显示：
+
+| 语言 | 应用名 |
+|---|---|
+| 简体中文 `zh-CN` | MKPM 账本 |
+| 繁体中文 `zh-HK` | MKPM 帳本 |
+| 英语 `en-GB` | MKPM Timesheet |
+| 印地语 `hi` | MKPM कार्य समय बही |
+| 乌尔都语 `ur` | MKPM ٹائم شیٹ |
+
+- Android：`mobile/android/app/src/main/res/values-*/strings.xml`。默认资源 `values/strings.xml` 是「MKPM 账本」。
+- HarmonyOS NEXT：`mobile/harmony/AppScope/resources/<语言>/element/string.json`。默认资源 `base` 是「MKPM 账本」。
+- Ubuntu Touch：`mobile/ubuntu/uksev-timesheet.desktop` 的 `Name[语言]`。`manifest.json` 的 `title` 只能写一个值，保持「MKPM 账本」。

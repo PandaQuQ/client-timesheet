@@ -1,8 +1,7 @@
 /**
  * Admin screen strings in 4 languages (zh-CN, zh-HK, en-GB, hi).
  */
-import type { ResolvedLocale } from "@shared/contract";
-import { createLocaleProxy, getActiveLocale, useLocale } from "../../locale";
+import { createLocaleProxy, getActiveLocale, useLocale, type ResolvedLocale } from "../../locale";
 import { overlapText } from "../copy";
 import { tzTimeLabel } from "../tz";
 
@@ -252,11 +251,71 @@ const HI: AdminCopy = {
   status: "स्थिति",
 };
 
+const UR: AdminCopy = {
+  reviewTitle: "منظوریاں",
+  reviewLede: "ٹیم کے ارکان کی تبدیلی کی درخواستیں۔ منظور ہونے پر فوراً لاگو ہو کر آڈٹ لاگ میں درج ہوتی ہیں۔",
+  pendingTag: "زیرِ التوا",
+  approve: "منظور کریں",
+  reject: "مسترد کریں",
+  confirmReject: "مسترد کرنے کی توثیق کریں",
+  refresh: "تازہ کریں",
+  rejectNoteLabel: "مسترد کرنے کی وجہ (لازمی)",
+  rejectNoteRequired: "براہِ کرم مسترد کرنے کی وجہ درج کریں۔",
+  selfApproval: "آپ اپنی درخواست خود منظور نہیں کر سکتے۔ کسی دوسرے ایڈمن کو جائزہ لینا ہوگا۔",
+  targetChangedTitle: "درخواست جمع کرانے کے بعد یہ اندراج تبدیل ہو چکا ہے۔",
+  targetChangedBody: "تازہ ترین ورژن دیکھنے کے لیے تازہ کریں، یا اسے مسترد کریں تاکہ رکن نئی درخواست دے سکے۔",
+  overlapPending: "یہ درخواست ابھی زیرِ التوا ہے۔ اسے مسترد کریں یا پہلے متصادم اندراج درست کریں۔",
+  voided: "یہ اندراج منسوخ ہو چکا ہے اور تبدیل نہیں کیا جا سکتا۔",
+  noPending: "کوئی زیرِ التوا درخواست نہیں ہے۔",
+  you: " (آپ)",
+  voidOp: "اندراج منسوخ کریں",
+  voidAfter: "منسوخ",
+  entryKind: "اندراج",
+  reimbursementKind: "خرچ دعویٰ",
+  categoryLabel: "زمرہ",
+  amountLabel: "رقم",
+  dateLabel: "تاریخ",
+  descriptionLabel: "تفصیل",
+  receiptLabel: "رسید",
+
+  membersTitle: "ارکان",
+  membersLede: "اوقات دیکھنے کے لیے کسی رکن کو منتخب کریں۔",
+  viewHours: "اوقات دیکھیں",
+  hoursLede: "براہِ راست تبدیلیاں آڈٹ لاگ میں درج ہوتی ہیں، جو صرف ایڈمن کو نظر آتی ہیں۔",
+  thisWeek: "اس ہفتے",
+  lastWeek: "پچھلے ہفتے",
+  thisMonth: "اس ماہ",
+  edit: "تبدیل کریں",
+  running: "جاری ہے",
+  noEntries: "اس مدت میں کوئی اندراج نہیں ہے۔",
+  userGone: "ایک یا زیادہ ارکان اب دستیاب نہیں ہیں۔ تازہ کر کے دوبارہ کوشش کریں۔",
+
+  backToHours: "اوقات پر واپس",
+  editTitle: "اندراج تبدیل کریں",
+  reasonLabel: "تبدیلی کی وضاحت (لازمی)",
+  reasonHint: "آڈٹ لاگ میں درج ہوتی ہے؛ ملازمین کو نظر نہیں آتی۔",
+  reasonRequired: "براہِ کرم تبدیلی کی وضاحت درج کریں۔",
+  save: "تبدیلیاں محفوظ کریں",
+  noChange: "کوئی تبدیلی نہیں کی گئی۔ محفوظ کرنے سے پہلے ترمیم کریں۔",
+  saved: "محفوظ ہو گیا اور آڈٹ لاگ میں درج ہو گیا۔",
+  versionConflict: "یہ اندراج ابھی کسی اور نے اپ ڈیٹ کیا ہے۔ تازہ کر کے دوبارہ کوشش کریں۔",
+  auditTitle: "آڈٹ لاگ",
+  auditAdminOnly: "صرف ایڈمن کے لیے",
+  auditEmpty: "ابھی تک کوئی آڈٹ ریکارڈ نہیں ہے۔",
+  adminRole: "ایڈمن",
+  start: "آمد",
+  end: "رخصت",
+  note: "نوٹ",
+  duration: "دورانیہ",
+  status: "حیثیت",
+};
+
 export const ADMIN_COPY_BY_LOCALE: Record<ResolvedLocale, AdminCopy> = {
   "zh-CN": ZH_CN,
   "zh-HK": ZH_HK,
   "en-GB": EN_GB,
   hi: HI,
+  ur: UR,
 };
 
 export const ADMIN_COPY: AdminCopy = createLocaleProxy(ADMIN_COPY_BY_LOCALE);
@@ -270,6 +329,7 @@ export function notApprovedOverlap(conflicting: { startedAt: string; endedAt?: s
   if (locale === "zh-HK") return "未批核：" + ov;
   if (locale === "en-GB") return "Not approved: " + ov;
   if (locale === "hi") return "स्वीकृत नहीं हुआ: " + ov;
+  if (locale === "ur") return "منظور نہیں ہوا: " + ov;
   return "没批准：" + ov;
 }
 
@@ -277,6 +337,7 @@ export function notApprovedReason(reason: string, locale: ResolvedLocale = getAc
   if (locale === "zh-HK") return "未批核：" + reason;
   if (locale === "en-GB") return "Not approved: " + reason;
   if (locale === "hi") return "स्वीकृत नहीं हुआ: " + reason;
+  if (locale === "ur") return "منظور نہیں ہوا: " + reason;
   return "没批准：" + reason;
 }
 
@@ -284,6 +345,7 @@ export function rejectHintFor(name: string, locale: ResolvedLocale = getActiveLo
   if (locale === "zh-HK") return "會顯示給 " + name + "。";
   if (locale === "en-GB") return "Visible to " + name + ".";
   if (locale === "hi") return name + " को दिखाई देगा।";
+  if (locale === "ur") return name + " کو نظر آئے گا۔";
   return "会显示给 " + name + "。";
 }
 
@@ -291,6 +353,7 @@ export function diffBeforeLabel(field: string, locale: ResolvedLocale = getActiv
   if (locale === "zh-HK") return field + "改前";
   if (locale === "en-GB") return field + " (before)";
   if (locale === "hi") return field + " (पहले)";
+  if (locale === "ur") return field + " (پہلے)";
   return field + "改前";
 }
 
@@ -298,6 +361,7 @@ export function diffAfterLabel(field: string, locale: ResolvedLocale = getActive
   if (locale === "zh-HK") return field + "改後";
   if (locale === "en-GB") return field + " (after)";
   if (locale === "hi") return field + " (बाद में)";
+  if (locale === "ur") return field + " (بعد میں)";
   return field + "改后";
 }
 
@@ -305,6 +369,7 @@ export function reviewEntryTitle(who: string, day: string, locale: ResolvedLocal
   if (locale === "zh-HK") return who + "，" + day + "的班次";
   if (locale === "en-GB") return who + ", shift on " + day;
   if (locale === "hi") return who + ", " + day + " की शिफ़्ट";
+  if (locale === "ur") return who + "، " + day + " کی شفٹ";
   return who + "，" + day + "的班次";
 }
 
@@ -312,6 +377,7 @@ export function reviewExpenseTitle(who: string, md: string, locale: ResolvedLoca
   if (locale === "zh-HK") return who + "，" + md + " 的報銷";
   if (locale === "en-GB") return who + ", expense on " + md;
   if (locale === "hi") return who + ", " + md + " का ख़र्च दावा";
+  if (locale === "ur") return who + "، " + md + " کا خرچ دعویٰ";
   return who + "，" + md + " 的报销";
 }
 
@@ -319,49 +385,52 @@ export function reviewFallbackTitle(who: string, isEntry: boolean, locale: Resol
   if (locale === "zh-HK") return who + (isEntry ? " 的班次" : " 的報銷");
   if (locale === "en-GB") return who + (isEntry ? "'s shift" : "'s expense");
   if (locale === "hi") return who + (isEntry ? " की शिफ़्ट" : " का ख़र्च दावा");
+  if (locale === "ur") return who + (isEntry ? " کی شفٹ" : " کا خرچ دعویٰ");
   return who + (isEntry ? " 的班次" : " 的报销");
 }
 
 // v1.14: remaining inline admin strings (25a edit page, 24a member hours, members entry).
-const pick = <T,>(locale: ResolvedLocale, zhCN: T, zhHK: T, enGB: T, hi: T): T =>
-  locale === "zh-HK" ? zhHK : locale === "en-GB" ? enGB : locale === "hi" ? hi : zhCN;
+const pick = <T,>(locale: ResolvedLocale, zhCN: T, zhHK: T, enGB: T, hi: T, ur: T): T =>
+  locale === "zh-HK" ? zhHK : locale === "en-GB" ? enGB : locale === "hi" ? hi : locale === "ur" ? ur : zhCN;
 
 export function entryStatusLabel(status: string, locale: ResolvedLocale = getActiveLocale()): string {
   const m: Record<string, string> = {
-    open: pick(locale, "进行中", "進行中", "In progress", "जारी"),
-    closed: pick(locale, "已结束", "已結束", "Ended", "समाप्त"),
-    void: pick(locale, "已作废", "已作廢", "Voided", "रद्द किया गया"),
+    open: pick(locale, "进行中", "進行中", "In progress", "जारी", "جاری ہے"),
+    closed: pick(locale, "已结束", "已結束", "Ended", "समाप्त", "ختم"),
+    void: pick(locale, "已作废", "已作廢", "Voided", "रद्द किया गया", "منسوخ"),
   };
   return m[status] ?? status;
 }
 export function auditActorCli(locale: ResolvedLocale = getActiveLocale()): string {
-  return pick(locale, "命令行", "命令列", "Command line", "कमांड लाइन");
+  return pick(locale, "命令行", "命令列", "Command line", "कमांड लाइन", "کمانڈ لائن");
 }
 export function auditActorSystem(locale: ResolvedLocale = getActiveLocale()): string {
-  return pick(locale, "系统", "系統", "System", "सिस्टम");
+  return pick(locale, "系统", "系統", "System", "सिस्टम", "سسٹم");
 }
 export function auditAdminSuffix(role: string, locale: ResolvedLocale = getActiveLocale()): string {
-  return pick(locale, "，", "，", ", ", ", ") + role;
+  return pick(locale, "，", "，", ", ", ", ", "، ") + role;
 }
 export function auditSubmitted(range: string, locale: ResolvedLocale = getActiveLocale()): string {
-  return pick(locale, "提交 ", "提交 ", "Submitted ", "जमा ") + range;
+  return pick(locale, "提交 ", "提交 ", "Submitted ", "जमा ", "جمع ") + range;
 }
 export function auditNote(note: string, locale: ResolvedLocale = getActiveLocale()): string {
-  return pick(locale, "说明：", "說明：", "Note: ", "विवरण: ") + note;
+  return pick(locale, "说明：", "說明：", "Note: ", "विवरण: ", "نوٹ: ") + note;
 }
 export function editEntryLede(who: string, range: string, duration: string | null, locale: ResolvedLocale = getActiveLocale()): string {
   if (locale === "zh-HK") return who + " 的紀錄，現為 " + range + (duration ? "，" + duration : "") + "。";
   if (locale === "en-GB") return who + "'s entry, currently " + range + (duration ? ", " + duration : "") + ".";
   if (locale === "hi") return who + " का रिकॉर्ड, अभी " + range + (duration ? ", " + duration : "") + "।";
+  if (locale === "ur") return who + " کا اندراج، فی الحال " + range + (duration ? "، " + duration : "") + "۔";
   return who + " 的记录，现在是 " + range + (duration ? "，" + duration : "") + "。";
 }
 export function archivedSuffix(locale: ResolvedLocale = getActiveLocale()): string {
-  return pick(locale, "（已归档）", "（已歸檔）", " (archived)", " (संग्रहीत)");
+  return pick(locale, "（已归档）", "（已歸檔）", " (archived)", " (संग्रहीत)", " (محفوظ)");
 }
 export function memberHoursTitle(name: string | undefined, locale: ResolvedLocale = getActiveLocale()): string {
   if (locale === "zh-HK") return name ? name + " 的工時" : "工時";
   if (locale === "en-GB") return name ? name + "'s hours" : "Hours";
   if (locale === "hi") return name ? name + " के कार्य घंटे" : "कार्य घंटे";
+  if (locale === "ur") return name ? name + " کے اوقاتِ کار" : "اوقاتِ کار";
   return name ? name + " 的工时" : "工时";
 }
 export const PROJECTS_ENTRY_SUB: Record<ResolvedLocale, string> = {
@@ -369,4 +438,12 @@ export const PROJECTS_ENTRY_SUB: Record<ResolvedLocale, string> = {
   "zh-HK": "新建項目、歸檔或指派成員",
   "en-GB": "Create, archive or assign members to projects",
   hi: "प्रोजेक्ट बनाएँ, संग्रहीत करें या सदस्य सौंपें",
+  ur: "پروجیکٹس بنائیں، محفوظ کریں یا ارکان مقرر کریں",
+};
+export const POSITIONS_ENTRY_SUB: Record<ResolvedLocale, string> = {
+  "zh-CN": "自定义成员职位、配置充电与加油报销权限",
+  "zh-HK": "自訂成員職位、設定充電及入油報銷權限",
+  "en-GB": "Customise member positions and charging/fuel expense access",
+  hi: "सदस्य पद बनाएँ और चार्जिंग/ईंधन ख़र्च अधिकार सेट करें",
+  ur: "ارکان کے عہدے بنائیں اور چارجنگ/ایندھن خرچ کی اجازت ترتیب دیں",
 };
