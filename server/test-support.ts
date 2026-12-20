@@ -34,7 +34,7 @@ export const TEST_ORIGIN = "https://ts.example.test";
 export function testConfig(over: Partial<AppConfig> = {}): AppConfig {
   return {
     production: false,
-    appName: "工时账本",
+    appName: "MKPM 账本",
     appOrigin: TEST_ORIGIN,
     appHost: new URL(TEST_ORIGIN).hostname,
     csrfHmacKey: Buffer.alloc(32, 7),
