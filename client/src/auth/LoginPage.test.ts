@@ -596,3 +596,49 @@ test("a shown error follows a later language switch (login, passkey mfa_invalid,
     window.localStorage.removeItem(LOCAL_LOCALE_KEY);
   }
 });
+
+test("login: invalid_credentials with the real Turnstile widget keeps the error and the entered email", async () => {
+  const resets: string[] = [];
+  let issue: ((token: string) => void) | undefined;
+  let tokenCount = 0;
+  (window as { turnstile?: unknown }).turnstile = {
+    render: (_el: HTMLElement, o: Record<string, unknown>) => {
+      issue = (token: string) => (o.callback as (t: string) => void)(token);
+      issue("real-tok-1");
+      return "w1";
+    },
+    remove: () => {},
+    reset: (id: string) => {
+      resets.push(id);
+      tokenCount += 1;
+      issue?.("real-tok-" + (tokenCount + 1));
+    },
+  };
+  try {
+    const t = makeEnv({
+      replies: [errorReply(401, "invalid_credentials")],
+      Turnstile: (props) => Turnstile({ ...props, loadConfig: async () => ({ turnstileSiteKey: "site-key", appName: "MKPM" }) }),
+    });
+    render(() => LoginPage({ env: t.env }));
+    await waitFor(() => assert.ok(document.head.querySelector('script[src*="challenges.cloudflare.com"]')));
+    await act(async () => {
+      (document.head.querySelector('script[src*="challenges.cloudflare.com"]') as unknown as { onload(): void }).onload();
+    });
+    const formBefore = document.querySelector("form.form");
+    type("邮箱", "member.b@example.test");
+    type("密码", "wrong password");
+    await waitFor(() => assert.equal(submitButton("登录").disabled, false));
+    fireEvent.click(submitButton("登录"));
+    await waitFor(() => assert.equal(t.net.calls.filter((c) => c.url === "/api/auth/login").length, 1));
+    await waitFor(() => assert.deepEqual(resets, ["w1"]));
+    await new Promise((r) => setTimeout(r, 50));
+
+    const alert = document.querySelector('[role="alert"]');
+    assert.equal(alert?.textContent, "账号或密码不对。");
+    assert.equal((screen.getByLabelText("邮箱") as HTMLInputElement).value, "member.b@example.test");
+    assert.equal(document.querySelector("form.form"), formBefore);
+  } finally {
+    delete (window as { turnstile?: unknown }).turnstile;
+    document.head.querySelectorAll('script[src*="challenges.cloudflare.com"]').forEach((s) => s.remove());
+  }
+});
