@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v2.3 (docs/contract.md, sha256 prefix f863e32ccd50).
+ * TypeScript types for the backend contract v2.4 (docs/contract.md, sha256 prefix 77570e453d87).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -148,10 +148,25 @@ export interface SessionUser {
 }
 
 /** v1.1/v1.2: the newest change request (any status) for an entry or reimbursement. updatedAt = decided_at, or created_at while pending. */
-/** v1.12: a photo attached to a time entry. The image is read with GET /api/files/:id (owner or admin). */
+/** v2.4: supported image MIME types (magic-byte verified; SVG stays forbidden). */
+export type ImageMime =
+  | "image/jpeg"
+  | "image/png"
+  | "image/webp"
+  | "image/heic"
+  | "image/heif"
+  | "image/avif"
+  | "image/gif"
+  | "image/bmp";
+/** v2.4: supported upload MIME types for POST /api/files (images + PDF for non-photo receipts). */
+export type UploadedFileMime = ImageMime | "application/pdf";
+/** v2.4: max file size for POST /api/files (50 MiB). */
+export const FILE_MAX_BYTES = 50 * 1024 * 1024;
+
+/** v1.12/v2.4: a photo attached to a time entry. The image is read with GET /api/files/:id (owner or admin). */
 export interface TimeEntryPhoto {
   id: Id;
-  mime: "image/jpeg" | "image/png" | "image/webp";
+  mime: ImageMime;
   sizeBytes: number;
 }
 
@@ -602,13 +617,13 @@ export interface CreateReimbursementResponse {
 /** 201 from POST /api/files. */
 export interface UploadedFile {
   id: Id;
-  mime: "image/jpeg" | "image/png" | "image/webp" | "application/pdf";
+  mime: UploadedFileMime;
   sizeBytes: number;
 }
 /**
  * v1.4: POST /api/files is multipart/form-data with exactly one file part named "file" and no other parts (missing or
  * extra parts: 422 validation_failed {field:'file'}). It is the only exception to the CSRF rule that bodies must be
- * application/json; X-CSRF-Token and Origin are still required. Max 5 MiB (5,242,880 bytes), else 413 file_too_large.
+ * application/json; X-CSRF-Token and Origin are still required. Max 50 MiB (52,428,800 bytes; v2.4), else 413 file_too_large.
  * The type is detected from the file content, not the client Content-Type or filename, else 415 unsupported_file_type.
  */
 export type UploadReceiptFieldName = "file";
@@ -762,7 +777,7 @@ export interface ShareSlice {
   continuesFromPrev: boolean;
   continuesToNext: boolean;
   /** v1.12: photos of the entry this slice belongs to; present only when page.showPhotos is true. */
-  photos?: { id: Id; mime: "image/jpeg" | "image/png" | "image/webp" }[];
+  photos?: { id: Id; mime: ImageMime }[];
   /** v1.13: project name of the entry; null when it has no project. No project id is exposed. */
   projectName?: string | null;
   /** v2.3: whether the entry is overtime (default false). */

@@ -1,4 +1,4 @@
-# client-timesheet 后端数据模型与 API 契约（v2.3）
+# client-timesheet 后端数据模型与 API 契约（v2.4）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
 状态：**v1.10**（v1.9 已随 #56 合入 main `7f55474`；v1.10 由 PM 2026-12-18 定，待 PM 审批。v1.9 起草时：待 PM 审批；在 v1.8 基础上为 M4 展示页只增不改补充审计 action、targetKind 和展示页规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
@@ -341,14 +341,14 @@
 | created_at, updated_at | TEXT | NOT NULL |
 索引：(user_id, created_at)；(status)。**报销数据不进任何展示页接口。**
 
-### 1.6 `files`（收据，单个 ≤5 MiB，见 `9）
+### 1.6 `files`（收据与打卡照片，单个 ≤50 MiB，v2.4 扩容，见 `9 与文末 v2.4 增补）
 | 列 | 类型 | 约束/说明 |
 |---|---|---|
 | id | TEXT | PK |
 | owner_user_id | TEXT | NOT NULL FK |
 | sha256 | TEXT | NOT NULL |
-| mime | TEXT | CHECK IN ('image/jpeg','image/png','image/webp','application/pdf')，按魔数判断，不信客户端 |
-| size_bytes | INTEGER | NOT NULL，≤ 默认 5 MiB |
+| mime | TEXT | 按魔数 / ISO-BMFF `ftyp` 判断，不信客户端；v2.4 允许 8 种图片（`image/jpeg`、`image/png`、`image/webp`、`image/heic`、`image/heif`、`image/avif`、`image/gif`、`image/bmp`）及 `application/pdf`（禁 SVG） |
+| size_bytes | INTEGER | NOT NULL，≤ 默认 50 MiB（52,428,800 字节；v2.4 由 5 MiB 提升） |
 | storage_key | TEXT | NOT NULL，磁盘相对路径（目录在 web 根之外）。**v1.4**：形如 `files/<ULID>`，不带扩展名，也**绝不**使用客户端提供的文件名 |
 | created_at | TEXT | NOT NULL |
 **v1.4**：文件存放在环境变量 `FILES_DIR` 指定的目录，默认是数据库文件所在目录下的 `files` 目录；该目录在 web 根之外，文件权限 `0600`。
@@ -648,7 +648,7 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 | GET /api/reimbursements | 会话 | `?userId=(仅admin)&status=&limit=&cursor=` | `{items, nextCursor}`。**v1.5**：员工不带 `userId` 时只返回自己的报销，带自己的 `userId` 可以，带别人的 `userId` 返回 `404 not_found` |
 | GET /api/reimbursements/:id | 会话 | — | 同上 |
 | POST /api/files | 会话 | `multipart/form-data`，**v1.4**：恰好一个名为 `file` 的文件 part，没有其他 part | `201 {id, mime, sizeBytes}`；`413 file_too_large`、`415 unsupported_file_type`；**v1.4** 缺少或多出 part → `422 validation_failed {field:'file'}` |
-| GET /api/files/:id | 会话（本人或 admin） | — | 二进制，`Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`；**v1.4**：下载文件名固定为 `receipt-<id>.<ext>`（`<ext>` 由已存的类型决定：jpg、png、webp、pdf） |
+| GET /api/files/:id | 会话（本人或 admin） | — | 二进制，`Content-Disposition: attachment`、`X-Content-Type-Options: nosniff`；**v1.4**：下载文件名固定为 `receipt-<id>.<ext>`（`<ext>` 由已存的类型决定：jpg、png、webp、heic、heif、avif、gif、bmp、pdf；v2.4 扩展） |
 reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,receiptFileId,status,decidedBy,decidedAt,decisionNote,version,createdAt}`。
 
 **v1.5 新增**：
@@ -658,7 +658,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 **v1.2 新增**：reimbursement 增加 `latestChangeRequest: {id, status, updatedAt} | null`，即针对这条报销（`target_kind='reimbursement'`）的最近一条修改申请，任何状态都算；语义与 v1.1 的 entry 完全相同：没有则为 `null`；`updatedAt` = 该申请的 `decided_at`，pending 时为 `created_at`；「最近」按申请的 `created_at` 取，相同则按 `id` 取大者。列表（`GET /api/reimbursements`）、详情（`GET /api/reimbursements/:id`）、`POST /api/reimbursements`、`PATCH /api/admin/reimbursements/:id`、`POST /api/admin/reimbursements/:id/decision` 都带。报销自身的 `status`（`submitted/approved/rejected`）是管理员对报销的审批结果，与 `latestChangeRequest.status` 是两回事。
 
 **v1.4 新增（G1、G3、D5、D9）**：
-- `POST /api/files`：单个文件最大 5 MiB（5,242,880 字节），超过返回 `413 file_too_large`；类型由文件内容（魔数）判断，不信客户端的 `Content-Type` 和文件名，只允许 jpeg、png、webp、pdf，其他返回 `415 unsupported_file_type`；缺少 `file` part 或带了多余的 part 返回 `422 validation_failed`，`details.field` 为 `file`。存储的文件名**绝不**使用客户端提供的名字。
+- `POST /api/files`：单个文件最大 50 MiB（52,428,800 字节；v2.4 由 5 MiB 提升），超过返回 `413 file_too_large`；类型由文件内容（魔数 / ISO-BMFF `ftyp`）判断，不信客户端的 `Content-Type` 和文件名，允许 jpeg、png、webp、heic、heif、avif、gif、bmp、pdf（禁 SVG），其他返回 `415 unsupported_file_type`；缺少 `file` part 或带了多余的 part 返回 `422 validation_failed`，`details.field` 为 `file`。存储的文件名**绝不**使用客户端提供的名字。
 - `receiptFileId` 必须是报销所有者自己上传的文件，否则 `422 validation_failed {field:'receiptFileId'}`。
 - `expenseDate` 必须是真实存在的日历日期（`YYYY-MM-DD`）；不检查是否在未来，未来日期允许。
 - `GET /api/reimbursements` 默认不含 `void` 的报销（员工和管理员一样），显式带 `?status=void` 才列出；所有者仍可以按 id 读取。
@@ -974,7 +974,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
   2. `POST /api/reimbursements/:id/change-request`（员工发起修改申请，目标 `category` 为 `charging`/`fuel`，或原单为 `charging`/`fuel` 且试图清空凭证）
   3. `PATCH /api/reimbursements/:id`（管理员直接修改报销）
 - **职位权限校验**：校验报销归属成员当前职位 `allowChargingFuel === true`；未设职位或为 `false` 一律返 `403 position_reimbursement_not_allowed`。
-- **图片凭证强制校验**：必须提供已入库且归属有效的 `receiptFileId`，并按服务端实测 MIME 校验为 `image/jpeg`、`image/png` 或 `image/webp`（拒绝 `null`、空值与 `application/pdf`），不满足一律返 `422 validation_failed`（`details: { field: "receiptFileId" }`）。
+- **图片凭证强制校验**：必须提供已入库且归属有效的 `receiptFileId`，并按服务端实测 MIME 校验为允许的 8 种图片格式之一（`image/jpeg`、`image/png`、`image/webp`、`image/heic`、`image/heif`、`image/avif`、`image/gif`、`image/bmp`；拒绝 `null`、空值与 `application/pdf`），不满足一律返 `422 validation_failed`（`details: { field: "receiptFileId" }`）。
 - `/s/:token` 公开展示页继续保持零金额、零报销，不暴露职位权限或报销凭证。
 
 ---
@@ -1051,3 +1051,37 @@ Panda 2026-12-20 要求落地加班逻辑，PM 定案升级为契约 v2.3（只�
   - `en-GB`：字段 `Work type`｜选项 `Regular` / `Overtime`｜标签 `Overtime`
   - `hi`：字段 `कार्य प्रकार`｜选项 `सामान्य` / `ओवरटाइम`｜标签 `ओवरटाइम`
   - `ur`：字段 `کام کی قسم`｜选项 `معمول` / `اوور ٹائم`｜标签 `اوور ٹائم`
+
+---
+
+## v2.4 增补：文件上传扩容与图片格式扩展
+
+Panda 2026-12-21 反馈手机原图尺寸与格式受限，PM 定案升级为契约 v2.4（只增不改，兼容既有文件与接口）：
+
+### 1. 大小上限与请求体边界
+
+- `POST /api/files` 单个文件大小上限由 5 MiB（5,242,880 字节）提升至 **50 MiB（52,428,800 字节，`50 * 1024 * 1024`）**，超出返回 `413 file_too_large`。
+- HTTP 层仅对 `POST /api/files` 放宽请求体上限至 **55 MiB**（覆盖 50 MiB 文件本体与 `multipart/form-data` 边界开销）；普通 JSON 接口维持原有小上限，防止大请求体导致内存耗尽。
+
+### 2. 允许的格式白名单与魔数校验
+
+- **图片白名单（8 种，`ImageMime`）**：`image/jpeg`、`image/png`、`image/webp`、`image/heic`、`image/heif`、`image/avif`、`image/gif`、`image/bmp`。
+  - 适用于：工时打卡/补录照片（`photoIds`）、展示页照片（`ShareSlice.photos`）、`charging` / `fuel` 报销必填图片凭证。
+  - **继续禁止 SVG（`image/svg+xml`）**以防 XSS。
+- **报销凭证白名单（9 种，`UploadedFileMime`）**：上述 8 种图片格式 + `application/pdf`（`charging` / `fuel` 报销仍拒绝 `application/pdf`，返 `422 validation_failed {field:'receiptFileId'}`）。
+- **魔数 / ISO-BMFF `ftyp` 校验**（继续不信任客户端 `Content-Type` 与文件名；不在白名单返 `415 unsupported_file_type`）：
+  - `image/jpeg`（`.jpg`）：`FF D8 FF`
+  - `image/png`（`.png`）：`89 50 4E 47 0D 0A 1A 0A`
+  - `image/webp`（`.webp`）：`RIFF....WEBP`
+  - `image/gif`（`.gif`）：`GIF87a` 或 `GIF89a`
+  - `image/bmp`（`.bmp`）：`BM`
+  - `image/heic`（`.heic`）：ISO-BMFF `ftyp` box，major/compatible brand 命中 `heic` / `heix` / `hevc` / `hevx` / `heim` / `heis` / `hevm` / `hevs`
+  - `image/heif`（`.heif`）：ISO-BMFF `ftyp` box，brand 命中 `mif1` / `msf1`（且未先命中 HEIC/AVIF）
+  - `image/avif`（`.avif`）：ISO-BMFF `ftyp` box，brand 命中 `avif` / `avis`
+  - `application/pdf`（`.pdf`）：`%PDF-`
+- `GET /api/files/:id` 下载文件名仍为 `receipt-<id>.<ext>`，`<ext>` 按上表映射；`GET /api/share/:token/photos/:photoId` 返回已存 `mime`。
+
+### 3. 前端对齐要求
+
+- 文件选择器 `accept`、前端单文件大小校验（50 MiB）与 5 语（`zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur`）提示文案同步更新。
+- 浏览器无法原生解码渲染的图片格式（例如非 Safari 浏览器下的 HEIC/HEIF），缩略图与大图预览优雅降级为占位卡片并提供点击打开/下载原图入口，不出现破图。

@@ -21,7 +21,7 @@ import {
 } from "./copy";
 
 type View = { kind: "loading" } | ShareResult;
-type PublicPhoto = { id: string; mime: "image/jpeg" | "image/png" | "image/webp" };
+type PublicPhoto = NonNullable<ShareSlice["photos"]>[number];
 
 function ShareSkeleton() {
   const shown = signal(false);

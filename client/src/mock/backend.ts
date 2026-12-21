@@ -107,7 +107,7 @@ export interface MockBackendOptions {
   state?: Partial<MockState>;
 }
 
-const FILE_MIME = ["image/jpeg", "image/png", "image/webp", "application/pdf"] as const;
+const FILE_MIME: readonly UploadedFile["mime"][] = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif", "image/gif", "image/bmp", "application/pdf"];
 
 function sniff(bytes: Uint8Array): UploadedFile["mime"] | null {
   const b = (i: number) => bytes[i];
