@@ -3,7 +3,7 @@ import type { ChangeRequest, Reimbursement, ReimbursementCategory } from "@share
 import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
 import { APP_COPY, CATEGORY_LABEL, receiptLine, sizeLabel, submittedStamp, withdrawnLine } from "./copy";
-import { availableReimbursementCategories, isAllowedImageReceiptMime, isVehicleEnergyCategory, RECEIPT_IMAGE_TYPES, userAllowsChargingFuel } from "./positions";
+import { availableReimbursementCategories, IMAGE_FILE_ACCEPT, isAllowedImageReceiptMime, isVehicleEnergyCategory, RECEIPT_IMAGE_TYPES, userAllowsChargingFuel } from "./positions";
 import { getActiveLocale, useLocale } from "../locale";
 import { Fld, parseAmount, ReimbursementChangeSheet } from "./ChangeRequestSheet";
 import { serverToday, useEnv } from "./env";
@@ -28,8 +28,10 @@ function fieldAfter(label: string) {
   return label + " 改后";
 }
 
-export const MAX_RECEIPT_BYTES = 5242880;
-export const RECEIPT_TYPES = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
+export const MAX_RECEIPT_BYTES = 50 * 1024 * 1024;
+export const RECEIPT_TYPES = [...RECEIPT_IMAGE_TYPES, "application/pdf"];
+const RECEIPT_IMAGE_EXT_RE = /\.(jpe?g|png|webp|heic|heif|avif|gif|bmp)$/i;
+const RECEIPT_ANY_EXT_RE = /\.(jpe?g|png|webp|heic|heif|avif|gif|bmp|pdf)$/i;
 
 export function reimbursementStatus(status: string): { text: string; tone: Tone } {
   if (status === "approved") return { text: APP_COPY.reimbursementApproved, tone: "ok" };
@@ -157,7 +159,10 @@ export function ReimbursementNew() {
       return;
     }
     const allowedTypes = needsPhotoReceipt() ? RECEIPT_IMAGE_TYPES : RECEIPT_TYPES;
-    if (file.type && !allowedTypes.includes(file.type)) {
+    const extRe = needsPhotoReceipt() ? RECEIPT_IMAGE_EXT_RE : RECEIPT_ANY_EXT_RE;
+    const fileType = (file.type ?? "").toLowerCase();
+    const typeOk = fileType && fileType !== "application/octet-stream" ? allowedTypes.includes(fileType) : !file.name || extRe.test(file.name);
+    if (!typeOk) {
       errors.update((e) => ({
         ...e,
         receipt: needsPhotoReceipt() ? () => APP_COPY.chargingFuelPhotoRequired : () => APP_COPY.unsupportedFileType,
@@ -332,7 +337,7 @@ export function ReimbursementNew() {
               h("input", {
                 ref: (el) => { fileEl = el as HTMLInputElement; },
                 type: "file",
-                accept: () => (needsPhotoReceipt() ? "image/jpeg,image/png,image/webp" : "image/jpeg,image/png,image/webp,application/pdf"),
+                accept: () => (needsPhotoReceipt() ? IMAGE_FILE_ACCEPT : IMAGE_FILE_ACCEPT + ",application/pdf"),
                 "aria-labelledby": "receipt-label",
                 "aria-describedby": "receipt-note",
                 disabled: uploading,

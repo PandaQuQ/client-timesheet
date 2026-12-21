@@ -46,7 +46,7 @@ import { BUILT_IN_POSITIONS, isAllowedImageReceiptMime, isVehicleEnergyCategory,
 /** The production origin the server builds share urls from (written in parts: the hygiene test bans origin literals in code). */
 export const MOCK_APP_ORIGIN = ["https:/", "log.uksev.co.uk"].join("/");
 
-export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+export const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
 export type MockReimbursement = Reimbursement;
 
@@ -107,6 +107,16 @@ export interface MockBackendOptions {
   state?: Partial<MockState>;
 }
 
+const PHOTO_MIME_SET = new Set<string>([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/heic",
+  "image/heif",
+  "image/avif",
+  "image/gif",
+  "image/bmp",
+]);
 const FILE_MIME: readonly UploadedFile["mime"][] = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif", "image/gif", "image/bmp", "application/pdf"];
 
 function sniff(bytes: Uint8Array): UploadedFile["mime"] | null {
@@ -114,8 +124,17 @@ function sniff(bytes: Uint8Array): UploadedFile["mime"] | null {
   if (b(0) === 0xff && b(1) === 0xd8 && b(2) === 0xff) return "image/jpeg";
   if (b(0) === 0x89 && b(1) === 0x50 && b(2) === 0x4e && b(3) === 0x47) return "image/png";
   if (b(0) === 0x25 && b(1) === 0x50 && b(2) === 0x44 && b(3) === 0x46) return "application/pdf";
+  if (bytes.length >= 2 && b(0) === 0x42 && b(1) === 0x4d) return "image/bmp";
   const ascii = (from: number, to: number) => String.fromCharCode(...bytes.slice(from, to));
+  if (bytes.length >= 6 && (ascii(0, 6) === "GIF87a" || ascii(0, 6) === "GIF89a")) return "image/gif";
   if (bytes.length >= 12 && ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "image/webp";
+  if (bytes.length >= 12 && ascii(4, 8) === "ftyp") {
+    const brands: string[] = [ascii(8, 12)];
+    for (let i = 16; i + 4 <= Math.min(bytes.length, 64); i += 4) brands.push(ascii(i, i + 4));
+    if (brands.some((br) => br === "avif" || br === "avis")) return "image/avif";
+    if (brands.some((br) => br === "heic" || br === "heix" || br === "hevc" || br === "hevx")) return "image/heic";
+    if (brands.some((br) => br === "mif1" || br === "msf1" || br === "heif")) return "image/heif";
+  }
   return null;
 }
 
@@ -1041,7 +1060,7 @@ export function createMockBackend(opts: MockBackendOptions) {
       return photoIds.map((id) => {
         if (typeof id !== "string" || !id) throw new HttpError("validation_failed", { field: "photoIds" });
         const f = state.files.find((x) => x.id === id);
-        const mime = f && (f.mime === "image/jpeg" || f.mime === "image/png" || f.mime === "image/webp") ? f.mime : "image/png";
+        const mime = (f && PHOTO_MIME_SET.has(f.mime) ? f.mime : "image/png") as Exclude<UploadedFile["mime"], "application/pdf">;
         return { id, mime, sizeBytes: f?.sizeBytes ?? 1024 } as const;
       });
     };

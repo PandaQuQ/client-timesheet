@@ -1,18 +1,75 @@
 import { Show, h, signal, type ReadonlySignal } from "signal-dom";
 import { TIME_ENTRY_MAX_PHOTOS, type TimeEntryPhoto, type UploadedFile } from "@shared/contract";
 import { ApiError } from "../api/errors";
-import { PhotoLightbox, type LightboxItem } from "../components/PhotoLightbox";
+import { PhotoLightbox, photoFormatBadge, type LightboxItem } from "../components/PhotoLightbox";
 import { APP_COPY, photoCountLine } from "./copy";
+import { IMAGE_FILE_ACCEPT, RECEIPT_IMAGE_TYPES } from "./positions";
 import { useLocale } from "../locale";
 import { isRedirecting } from "./errors";
 import type { LiveText } from "./errors";
 
-const PHOTO_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
-const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+export const PHOTO_MIMES = new Set(RECEIPT_IMAGE_TYPES);
+export const MAX_PHOTO_BYTES = 50 * 1024 * 1024;
+const PHOTO_EXT_RE = /\.(jpe?g|png|webp|heic|heif|avif|gif|bmp)$/i;
+
+function isAcceptedPhotoFile(file: File): boolean {
+  const t = (file.type ?? "").toLowerCase();
+  if (t && t !== "application/octet-stream") return PHOTO_MIMES.has(t);
+  return !file.name || PHOTO_EXT_RE.test(file.name);
+}
+
+function PhotoThumb({
+  src,
+  alt,
+  mime,
+  fileName,
+  lazy = false,
+  linkOnFallback = false,
+}: {
+  src: string;
+  alt: string;
+  mime?: string;
+  fileName?: string;
+  lazy?: boolean;
+  linkOnFallback?: boolean;
+}) {
+  const broken = signal(false);
+  return () => {
+    if (broken()) {
+      const badge = photoFormatBadge(mime, fileName);
+      if (linkOnFallback) {
+        return h(
+          "a",
+          {
+            class: "photo-fallback",
+            href: src,
+            target: "_blank",
+            rel: "noopener noreferrer",
+            download: "",
+            "aria-label": alt,
+          },
+          h("span", { class: "photo-fallback-badge" }, badge),
+        );
+      }
+      return h(
+        "span",
+        { class: "photo-fallback", role: "img", "aria-label": alt },
+        h("span", { class: "photo-fallback-badge" }, badge),
+      );
+    }
+    return h("img", {
+      src,
+      alt,
+      loading: lazy ? "lazy" : undefined,
+      onError: () => broken.set(true),
+    });
+  };
+}
 
 export interface PendingPhoto {
   key: string;
   fileId?: string;
+  mime?: string;
   status: "uploading" | "ready" | "error";
   error?: LiveText;
   file?: File;
@@ -89,11 +146,11 @@ export function PhotoUploader({
   const runUpload = async (key: string, file: File) => {
     try {
       const res = await uploadFile(file, file.name || "photo.jpg");
-      if (!PHOTO_MIMES.has(res.mime)) {
+      if (!PHOTO_MIMES.has(res.mime.toLowerCase())) {
         onChange((cur) => cur.map((p) => (p.key === key ? { ...p, status: "error", error: () => APP_COPY.photoBadType } : p)));
         return;
       }
-      onChange((cur) => cur.map((p) => (p.key === key ? { ...p, fileId: res.id, status: "ready", error: undefined } : p)));
+      onChange((cur) => cur.map((p) => (p.key === key ? { ...p, fileId: res.id, mime: res.mime, status: "ready", error: undefined } : p)));
     } catch (err) {
       if (isRedirecting(err)) return;
       onChange((cur) => cur.map((p) => (p.key === key ? { ...p, status: "error", error: () => mapUploadError(err) } : p)));
@@ -109,7 +166,7 @@ export function PhotoUploader({
     const accepted = chosen.slice(0, rem);
     const toUpload: { key: string; file: File }[] = [];
     for (const file of accepted) {
-      if (file.type && !PHOTO_MIMES.has(file.type)) {
+      if (!isAcceptedPhotoFile(file)) {
         inlineErr.set(() => APP_COPY.photoBadType);
         continue;
       }
@@ -156,14 +213,24 @@ export function PhotoUploader({
         const ex = getExisting();
         return [
           ...ex.map((p, idx) =>
-            h("div", { class: "photo-tile" }, h("img", { src: entryPhotoUrl(p.id), alt: photoAlt(idx, activeLocale, true) })),
+            h(
+              "div",
+              { class: "photo-tile" },
+              PhotoThumb({ src: entryPhotoUrl(p.id), alt: photoAlt(idx, activeLocale, true), mime: p.mime, linkOnFallback: true }),
+            ),
           ),
           ...photos().map((p, idx) =>
             h(
               "div",
               { class: p.status === "error" ? "photo-tile photo-tile-err" : "photo-tile" },
               p.status === "ready" && p.fileId
-                ? h("img", { src: entryPhotoUrl(p.fileId), alt: photoAlt(ex.length + idx, activeLocale) })
+                ? PhotoThumb({
+                    src: entryPhotoUrl(p.fileId),
+                    alt: photoAlt(ex.length + idx, activeLocale),
+                    mime: p.mime ?? p.file?.type,
+                    fileName: p.file?.name,
+                    linkOnFallback: true,
+                  })
                 : h("span", { class: "photo-placeholder", "aria-hidden": "true" }),
               p.status === "uploading" ? h("span", { class: "photo-badge" }, APP_COPY.photoUploading) : null,
               p.status === "error"
@@ -203,7 +270,7 @@ export function PhotoUploader({
         ref: (el) => { inputEl = el as HTMLInputElement; },
         id: inputId,
         type: "file",
-        accept: "image/jpeg,image/png,image/webp",
+        accept: IMAGE_FILE_ACCEPT,
         multiple: true,
         hidden: true,
         disabled: isDisabled,
@@ -233,6 +300,7 @@ export function PhotoGalleryCard({ photos, showPrivacyHint = true }: { photos: r
       id: p.id,
       src: entryPhotoUrl(p.id),
       label: photoAlt(idx, activeLocale),
+      mime: p.mime,
     }));
   };
 
@@ -248,7 +316,7 @@ export function PhotoGalleryCard({ photos, showPrivacyHint = true }: { photos: r
           h(
             "button",
             { type: "button", class: "photo-card", onClick: () => openIndex.set(idx) },
-            h("span", { class: "frame" }, h("img", { src: item.src, alt: item.label, loading: "lazy" })),
+            h("span", { class: "frame" }, PhotoThumb({ src: item.src, alt: item.label, mime: item.mime, lazy: true })),
             h("span", { class: "cap" }, item.label),
           ),
         ),

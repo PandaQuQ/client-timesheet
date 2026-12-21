@@ -126,7 +126,7 @@ test("v112-38a: photo uploader handles remove, bad MIME, >3 cap, and failed uplo
 
   // Unsupported MIME
   fireEvent.change(input, { target: { files: [new File([new Uint8Array(10)], "doc.pdf", { type: "application/pdf" })] } });
-  assert.ok(await screen.findByText("仅支持 JPEG、PNG 或 WebP 格式的照片。"));
+  assert.ok(await screen.findByText("仅支持 JPG、PNG、WebP、HEIC、HEIF、AVIF、GIF 或 BMP 格式的照片。"));
 
   // Failed upload does not block punching in
   t.backend.failNext("POST /api/files", { status: 500, code: "internal_error" });

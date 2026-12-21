@@ -48,8 +48,21 @@ export interface PositionResponse {
 
 export const POSITION_NAME_MAX = 60;
 
-/** Allowed image MIME types for mandatory charging/fuel receipts (no PDF). */
-export const RECEIPT_IMAGE_TYPES: readonly string[] = ["image/jpeg", "image/png", "image/webp"];
+/** Allowed image MIME types for photos and mandatory charging/fuel receipts (no SVG, no PDF). */
+export const RECEIPT_IMAGE_TYPES: readonly string[] = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/heic",
+  "image/heif",
+  "image/avif",
+  "image/gif",
+  "image/bmp",
+];
+
+/** File picker accept string covering all 8 image MIME types plus extensions for iOS/desktop pickers. */
+export const IMAGE_FILE_ACCEPT =
+  "image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif,image/gif,image/bmp,.heic,.heif,.avif";
 
 export const BASE_REIMBURSEMENT_CATEGORIES: readonly ReimbursementCategory[] = [
   "transport",
