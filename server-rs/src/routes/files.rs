@@ -11,7 +11,7 @@ use crate::json::JsonValue;
 use crate::state::{row_str, AppState};
 use crate::time::now_iso;
 
-const MAX_FILE_BYTES: usize = 5 * 1024 * 1024;
+pub const MAX_FILE_BYTES: usize = 25 * 1024 * 1024;
 
 pub fn post_file(state: &AppState, req: &Request) -> Result<Response, ApiError> {
     let authed = state.require_session(req, &["active"])?;
@@ -114,6 +114,59 @@ pub fn get_file(state: &AppState, req: &Request, id: &str) -> Result<Response, A
     Ok(Response::bytes(200, mime, data))
 }
 
+fn is_avif_brand(b: &[u8]) -> bool {
+    matches!(b, b"avif" | b"avis")
+}
+
+fn is_heic_brand(b: &[u8]) -> bool {
+    matches!(b, b"heic" | b"heix" | b"hevc" | b"hevx")
+}
+
+fn is_heif_brand(b: &[u8]) -> bool {
+    matches!(b, b"mif1" | b"msf1" | b"heif")
+}
+
+fn sniff_isobmff_image(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() < 12 || &bytes[4..8] != b"ftyp" {
+        return None;
+    }
+    let major = &bytes[8..12];
+    if is_avif_brand(major) {
+        return Some("image/avif");
+    }
+    if is_heic_brand(major) {
+        return Some("image/heic");
+    }
+
+    // Inspect compatible brands inside the `ftyp` box (offset 16.., 4 bytes each).
+    let box_size = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    let scan_end = if box_size >= 16 {
+        box_size.min(bytes.len()).min(128)
+    } else {
+        bytes.len().min(64)
+    };
+
+    let mut saw_heif = is_heif_brand(major);
+    let mut off = 16;
+    while off + 4 <= scan_end {
+        let brand = &bytes[off..off + 4];
+        if is_avif_brand(brand) {
+            return Some("image/avif");
+        }
+        if is_heic_brand(brand) {
+            return Some("image/heic");
+        }
+        if is_heif_brand(brand) {
+            saw_heif = true;
+        }
+        off += 4;
+    }
+    if saw_heif {
+        return Some("image/heif");
+    }
+    None
+}
+
 pub fn sniff_magic_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.len() >= 8 && bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
         return Some("image/png");
@@ -123,6 +176,15 @@ pub fn sniff_magic_mime(bytes: &[u8]) -> Option<&'static str> {
     }
     if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         return Some("image/webp");
+    }
+    if bytes.len() >= 6 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        return Some("image/gif");
+    }
+    if bytes.len() >= 2 && bytes.starts_with(b"BM") {
+        return Some("image/bmp");
+    }
+    if let Some(mime) = sniff_isobmff_image(bytes) {
+        return Some(mime);
     }
     if bytes.len() >= 5 && bytes.starts_with(b"%PDF-") {
         return Some("application/pdf");

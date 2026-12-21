@@ -84,12 +84,19 @@ fn http_smuggling_oversized_alloc_and_header_flood_are_blocked() {
     );
     assert!(r2.starts_with("HTTP/1.1 400"), "expected 400, got: {r2}");
 
-    // 3. Oversized chunk header (16 MiB) -> 413 BEFORE allocating
+    // 3a. Oversized chunk header (32 MiB on /api/files, limit 30 MiB) -> 413 BEFORE allocating
     let r3 = send_raw(
         addr,
-        b"POST /api/files HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n1000000\r\n",
+        b"POST /api/files HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n2000000\r\n",
     );
     assert!(r3.starts_with("HTTP/1.1 413"), "expected 413, got: {r3}");
+
+    // 3b. Oversized chunk header (16 MiB on non-upload route, limit 8 MiB) -> 413 BEFORE allocating
+    let r3b = send_raw(
+        addr,
+        b"POST /api/config HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n1000000\r\n",
+    );
+    assert!(r3b.starts_with("HTTP/1.1 413"), "expected 413, got: {r3b}");
 
     // 4. Oversized Content-Length (100 MiB) -> 413 BEFORE allocating
     let r4 = send_raw(

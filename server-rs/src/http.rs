@@ -119,6 +119,7 @@ const MAX_LINE_BYTES: usize = 8 * 1024;
 const MAX_HEADER_COUNT: usize = 64;
 const MAX_TOTAL_HEADER_BYTES: usize = 32 * 1024;
 const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_UPLOAD_BODY_BYTES: usize = 30 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 struct ConnGuard(Arc<AtomicUsize>);
@@ -314,6 +315,11 @@ where
         .get("transfer-encoding")
         .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
 
+    let body_limit = if method == "POST" && path == "/api/files" {
+        MAX_UPLOAD_BODY_BYTES
+    } else {
+        MAX_BODY_BYTES
+    };
     let mut body = Vec::new();
     if is_chunked {
         loop {
@@ -330,7 +336,7 @@ where
                 let _ = read_line_limited(&mut reader, 256);
                 break;
             }
-            if body.len().saturating_add(chunk_size) > MAX_BODY_BYTES {
+            if body.len().saturating_add(chunk_size) > body_limit {
                 return write_simple_error(&mut stream, 413, "Payload Too Large");
             }
             let start = body.len();
@@ -346,7 +352,7 @@ where
         let Ok(content_len) = cl_raw.parse::<usize>() else {
             return write_simple_error(&mut stream, 400, "Bad Request");
         };
-        if content_len > MAX_BODY_BYTES {
+        if content_len > body_limit {
             return write_simple_error(&mut stream, 413, "Payload Too Large");
         }
         if content_len > 0 {
