@@ -432,3 +432,134 @@ fn overtime_flag_all_routes_validation_audit_and_share_response() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn sqlite_export_import_roundtrip_preserves_all_v2_tables_and_is_overtime() {
+    use timesheet_server::migrate::{export_v2_sqlite, import_v1_sqlite, verify_ledger_dir};
+
+    let (state, dir) = open_test_state("roundtrip_all_tables");
+    let ledger1 = dir.join("ledger");
+    let export_db = dir.join("export.sqlite");
+    let ledger2 = dir.join("ledger2");
+
+    let admin_row = seed_user(&state, "rt-admin@example.com", "RT Admin", "admin", "Passw0rd1234!");
+    let admin_id = row_str(&admin_row, "id").to_string();
+    let admin_sess = create_user_session(&state, &admin_row, "active");
+
+    // Create project with member (populates projects, project_members, audit_log)
+    let pr = dispatch(
+        &state,
+        &build_req(
+            "POST",
+            "/api/admin/projects",
+            Some(&admin_sess),
+            Some(&format!(r#"{{"name":"RT Project","memberIds":["{admin_id}"]}}"#)),
+        ),
+    );
+    assert_eq!(pr.status, 201);
+    let proj_id = resp_json(&pr).get("project").and_then(|p| p.get("id")).and_then(JsonValue::as_str).unwrap().to_string();
+
+    // Create overtime time_entry
+    let te = dispatch(
+        &state,
+        &build_req(
+            "POST",
+            "/api/time-entries/manual",
+            Some(&admin_sess),
+            Some(&format!(
+                r#"{{"startedAt":"2026-12-10T09:00:00.000Z","endedAt":"2026-12-10T11:30:00.000Z","projectId":"{proj_id}","note":"rt ot","isOvertime":true}}"#
+            )),
+        ),
+    );
+    assert_eq!(te.status, 201);
+    let te_id = resp_json(&te).get("entry").and_then(|e| e.get("id")).and_then(JsonValue::as_str).unwrap().to_string();
+
+    // Seed rows in recovery_codes, reimbursements, idempotency_keys, settings, auth_challenges
+    {
+        let mut store = state.lock_store();
+        let mut tx = store.begin_write();
+
+        let mut rc = Row::new();
+        rc.insert("id".into(), Value::Text("rc_1".into()));
+        rc.insert("user_id".into(), Value::Text(admin_id.clone()));
+        rc.insert("code_hash".into(), Value::Text("hash_1".into()));
+        rc.insert("used_at".into(), Value::Null);
+        rc.insert("created_at".into(), Value::Text("2026-12-10T00:00:00.000Z".into()));
+        tx.put_row("recovery_codes", rc).unwrap();
+
+        let mut rb = Row::new();
+        rb.insert("id".into(), Value::Text("reimb_1".into()));
+        rb.insert("user_id".into(), Value::Text(admin_id.clone()));
+        rb.insert("amount_pence".into(), Value::Int(1250));
+        rb.insert("status".into(), Value::Text("pending".into()));
+        tx.put_row("reimbursements", rb).unwrap();
+
+        let mut ik = Row::new();
+        ik.insert("user_id".into(), Value::Text(admin_id.clone()));
+        ik.insert("endpoint".into(), Value::Text("/api/test".into()));
+        ik.insert("key".into(), Value::Text("ik_1".into()));
+        ik.insert("response_json".into(), Value::Text("{}".into()));
+        tx.put_row("idempotency_keys", ik).unwrap();
+
+        let mut st = Row::new();
+        st.insert("key".into(), Value::Text("site_name".into()));
+        st.insert("value".into(), Value::Text("MKPM".into()));
+        tx.put_row("settings", st).unwrap();
+
+        let mut ac = Row::new();
+        ac.insert("id".into(), Value::Text("ac_1".into()));
+        ac.insert("user_id".into(), Value::Text(admin_id.clone()));
+        ac.insert("challenge".into(), Value::Text("chal".into()));
+        tx.put_row("auth_challenges", ac).unwrap();
+
+        tx.commit().unwrap();
+    }
+
+    let audit_count_before = state.lock_store().scan("audit_log").unwrap().len();
+    let ik_count_before = state.lock_store().scan("idempotency_keys").unwrap().len();
+    assert!(audit_count_before > 0, "audit_log should be non-empty");
+    drop(state);
+
+    // Export -> Import -> Verify
+    export_v2_sqlite(&ledger1, &export_db).expect("sqlite-export");
+    import_v1_sqlite(&export_db, &ledger2).expect("sqlite-import");
+    verify_ledger_dir(&ledger2).expect("verify");
+
+    let cfg2 = AppConfig {
+        production: false,
+        host: "127.0.0.1".into(),
+        port: 0,
+        data_dir: ledger2.clone(),
+        files_dir: dir.join("files"),
+        static_dir: dir.join("static"),
+        app_origin: ORIGIN.into(),
+        app_name: "Test Timesheet".into(),
+        app_download_url: None,
+        harmony_download_url: None,
+        ubuntu_download_url: None,
+        webauthn_rp_id: "127.0.0.1".into(),
+        webauthn_rp_name: "Test Timesheet".into(),
+        turnstile_site_key: String::new(),
+        turnstile_secret: None,
+        turnstile_verify_url: None,
+        csrf_hmac_key: vec![0x11; 32],
+        totp_enc_key: [0x22; 32],
+        trusted_proxies: TrustedProxies::parse("").unwrap(),
+    };
+    let state2 = AppState::open(cfg2).expect("open ledger2");
+    {
+        let store2 = state2.lock_store();
+        assert_eq!(store2.scan("project_members").unwrap().len(), 1, "project_members preserved");
+        assert_eq!(store2.scan("recovery_codes").unwrap().len(), 1, "recovery_codes preserved");
+        assert_eq!(store2.scan("reimbursements").unwrap().len(), 1, "reimbursements preserved");
+        assert_eq!(store2.scan("audit_log").unwrap().len(), audit_count_before, "audit_log preserved");
+        assert_eq!(store2.scan("idempotency_keys").unwrap().len(), ik_count_before, "idempotency_keys preserved");
+        assert_eq!(store2.scan("settings").unwrap().len(), 1, "settings preserved");
+        assert_eq!(store2.scan("auth_challenges").unwrap().len(), 1, "auth_challenges preserved");
+
+        let te_row = store2.get_row("time_entries", &[Value::Text(te_id)]).unwrap().unwrap();
+        assert_eq!(te_row.get("is_overtime"), Some(&Value::Int(1)), "is_overtime preserved");
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}
