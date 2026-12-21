@@ -78,7 +78,7 @@ fn code_meta(code: &str) -> (u16, &'static str) {
         "target_changed" => (409, "记录在申请提交后已经变了"),
         "version_conflict" => (409, "记录已经被改过，请刷新后再试"),
         "void_window_expired" => (409, "已超过 15 分钟，不能直接撤销"),
-        "file_too_large" => (413, "文件超过 25 MiB"),
+        "file_too_large" => (413, "文件超过 50 MiB"),
         "unsupported_file_type" => (415, "只支持 JPEG、PNG、WebP、HEIC、HEIF、AVIF、GIF、BMP 和 PDF"),
         "project_not_assigned" => (403, "你没有被派遣到该项目"),
         "project_archived" => (409, "该项目已归档，无法打卡"),

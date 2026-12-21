@@ -11,7 +11,7 @@ use crate::json::JsonValue;
 use crate::state::{row_str, AppState};
 use crate::time::now_iso;
 
-pub const MAX_FILE_BYTES: usize = 25 * 1024 * 1024;
+pub const MAX_FILE_BYTES: usize = 50 * 1024 * 1024;
 
 pub fn post_file(state: &AppState, req: &Request) -> Result<Response, ApiError> {
     let authed = state.require_session(req, &["active"])?;

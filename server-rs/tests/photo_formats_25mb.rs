@@ -1,4 +1,4 @@
-//! Verify 25 MiB file upload cap, 30 MiB HTTP upload body cap (with 8 MiB kept on JSON routes),
+//! Verify 50 MiB file upload cap, 55 MiB HTTP upload body cap (with 8 MiB kept on JSON routes),
 //! and expanded magic-byte MIME detection (JPEG, PNG, WebP, HEIC, HEIF, AVIF, GIF, BMP, PDF; no SVG).
 
 use std::collections::BTreeMap;
@@ -150,7 +150,8 @@ fn sniff_magic_mime_covers_all_supported_formats_and_blocks_svg_and_video() {
 }
 
 #[test]
-fn post_file_allows_heic_and_over_8mb_up_to_25mb_while_json_routes_stay_at_8mb() {
+fn post_file_allows_heic_and_over_8mb_up_to_50mb_while_json_routes_stay_at_8mb() {
+    assert_eq!(MAX_FILE_BYTES, 50 * 1024 * 1024);
     let (state, dir) = open_test_state("photo_formats_25mb");
     let (cookie, csrf) = seed_user_and_session(&state);
 
@@ -179,7 +180,7 @@ fn post_file_allows_heic_and_over_8mb_up_to_25mb_while_json_routes_stay_at_8mb()
     let j = parse_json(std::str::from_utf8(&resp.body).unwrap()).unwrap();
     assert_eq!(j.get("mimeType").and_then(JsonValue::as_str), Some("image/heic"));
 
-    // 2. Direct dispatch: 25 MiB + 1 byte returns 413 file_too_large
+    // 2. Direct dispatch: 50 MiB + 1 byte returns 413 file_too_large
     let mut oversized = vec![0u8; MAX_FILE_BYTES + 1];
     oversized[0] = 0xFF;
     oversized[1] = 0xD8;
