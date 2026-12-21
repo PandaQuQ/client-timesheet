@@ -51,26 +51,28 @@ test("15a: submit with a receipt, then the detail page has no edit, only 申请�
   assert.equal(document.querySelectorAll("form input, form textarea").length, 0);
 });
 
-test("15a: a receipt over 5 MiB is refused before upload", async () => {
+test("15a: a receipt over 50 MiB is refused before upload", async () => {
   const t = renderApp("15a");
   await screen.findByRole("heading", { name: "提交报销" });
   const before = t.backend.state.files.length;
-  pickFile(new File([new Uint8Array(5242881)], "big.jpg", { type: "image/jpeg" }));
-  await screen.findByText("文件超过 5 MB，换一个小点的。");
+  const big = new File(["x"], "big.jpg", { type: "image/jpeg" });
+  Object.defineProperty(big, "size", { value: 50 * 1024 * 1024 + 1 });
+  pickFile(big);
+  await screen.findByText("文件超过 50 MB，换一个小点的。");
   assert.equal(t.backend.state.files.length, before);
 });
 
 test("15a: an unsupported type is refused, and server 413/415 map to the same lines", async () => {
   const t = renderApp("15a");
   await screen.findByRole("heading", { name: "提交报销" });
-  pickFile(new File(["x"], "a.gif", { type: "image/gif" }));
-  await screen.findByText("只支持 JPG、PNG、WebP 或 PDF。");
+  pickFile(new File(["<svg/>"], "a.svg", { type: "image/svg+xml" }));
+  await screen.findByText("只支持 JPG、PNG、WebP、HEIC、HEIF、AVIF、GIF、BMP 或 PDF。");
   t.backend.failNext("POST /api/files", { status: 415, code: "unsupported_file_type" });
   pickFile(new File(["x"], "a.png", { type: "image/png" }));
-  await screen.findByText("只支持 JPG、PNG、WebP 或 PDF。");
+  await screen.findByText("只支持 JPG、PNG、WebP、HEIC、HEIF、AVIF、GIF、BMP 或 PDF。");
   t.backend.failNext("POST /api/files", { status: 413, code: "file_too_large" });
   pickFile(new File(["x"], "a.png", { type: "image/png" }));
-  await screen.findByText("文件超过 5 MB，换一个小点的。");
+  await screen.findByText("文件超过 50 MB，换一个小点的。");
 });
 
 test("15a: amount is checked on the client", async () => {

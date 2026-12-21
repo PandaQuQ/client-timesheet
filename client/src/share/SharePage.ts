@@ -2,7 +2,7 @@ import { Show, h, onCleanup, signal, type Child } from "signal-dom";
 import type { ShareResponse, ShareSlice, ShareUser } from "@shared/contract";
 import { dayLabel, durationDisplay, fmtMinutes, mdLabel, rangeLabel, stampLabel } from "../app/time";
 import { tzDisplayName } from "../app/tz";
-import { PhotoLightbox, type LightboxItem } from "../components/PhotoLightbox";
+import { PhotoLightbox, photoFormatBadge, type LightboxItem } from "../components/PhotoLightbox";
 import { useSlidingIndicator } from "../components/useSlidingIndicator";
 import { LanguageSwitcher } from "../components/LanguageSwitcher";
 import { useLocalLocale, useLocale } from "../locale";
@@ -21,7 +21,7 @@ import {
 } from "./copy";
 
 type View = { kind: "loading" } | ShareResult;
-type PublicPhoto = { id: string; mime: "image/jpeg" | "image/png" | "image/webp" };
+type PublicPhoto = { id: string; mime: string };
 
 function ShareSkeleton() {
   const shown = signal(false);
@@ -73,12 +73,14 @@ function SharePhotoStrip({
     id: p.id,
     src: sharePhotoUrl(token, p.id),
     label: sharePhotoLabel(idx),
+    mime: p.mime,
   }));
   return h(
     "div",
     { class: "share-photos", "aria-label": C.photoStripLabel },
-    items.map((item, idx) =>
-      h(
+    items.map((item, idx) => {
+      const broken = signal(false);
+      return h(
         "button",
         {
           type: "button",
@@ -86,9 +88,16 @@ function SharePhotoStrip({
           "aria-label": sharePhotoViewAria(idx),
           onClick: () => onOpen(items, idx),
         },
-        h("img", { src: item.src, alt: item.label, loading: "lazy" }),
-      ),
-    ),
+        () =>
+          broken()
+            ? h(
+                "span",
+                { class: "photo-fallback", role: "img", "aria-label": item.label },
+                h("span", { class: "photo-fallback-badge" }, photoFormatBadge(item.mime)),
+              )
+            : h("img", { src: item.src, alt: item.label, loading: "lazy", onError: () => broken.set(true) }),
+      );
+    }),
     h("span", { class: "share-photo-cap" }, sharePhotoCap(photos.length)),
   );
 }

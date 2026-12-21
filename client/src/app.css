@@ -1065,6 +1065,27 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
 .photo-tile-err { border-color: var(--bad); }
 .photo-tile img, .photo-tile svg { display: block; width: 100%; height: 100%; object-fit: cover; }
 .photo-placeholder { display: block; width: 100%; height: 100%; background: var(--soft); }
+.photo-fallback {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  background: var(--soft);
+  color: var(--ink);
+  text-decoration: none;
+}
+.photo-fallback-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border: var(--u-hair) solid var(--line);
+  border-radius: var(--u-radius);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+}
 .photo-badge, .photo-retry {
   position: absolute;
   inset: auto 0 0 0;
@@ -1268,6 +1289,25 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
+}
+.lightbox-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lightbox-fallback {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 36px 24px;
+  text-align: center;
+}
+.lightbox-fallback-msg {
+  margin: 0;
+  max-width: 420px;
+  font-size: 14px;
+  color: var(--muted);
 }
 .lightbox-cap { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .lightbox-stage {

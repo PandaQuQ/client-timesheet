@@ -246,9 +246,12 @@ test("v2.1 UI: reimbursement form gates charging/fuel and enforces mandatory pho
   const submitBtn = screen.getByRole("button", { name: "提交报销" }) as HTMLButtonElement;
   assert.equal(submitBtn.disabled, true);
 
-  // File input restricts to image/jpeg,image/png,image/webp
+  // File input restricts to the 8 supported image types (no PDF, no SVG)
   const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
-  assert.equal(fileInput.accept, "image/jpeg,image/png,image/webp");
+  assert.equal(
+    fileInput.accept,
+    "image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif,image/gif,image/bmp,.heic,.heif,.avif",
+  );
 });
 
 test("v2.1 UI: Urdu locale renders RTL document direction and Urdu copy", async () => {
