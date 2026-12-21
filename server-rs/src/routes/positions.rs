@@ -12,7 +12,7 @@ use crate::state::{row_i64, row_str, AppState};
 use crate::time::now_iso;
 
 pub const CONTRACT_LOCALES: &[&str] = &["zh-CN", "zh-HK", "en-GB", "hi", "ur"];
-pub const IMAGE_RECEIPT_MIMES: &[&str] = &["image/jpeg", "image/png", "image/webp"];
+pub const IMAGE_RECEIPT_MIMES: &[&str] = &["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif", "image/gif", "image/bmp"];
 
 struct BuiltinPosition {
     id: &'static str,

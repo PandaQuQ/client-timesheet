@@ -75,7 +75,7 @@ test("unrenderable HEIC photo degrades gracefully in gallery thumbnail and light
   renderApp("13d", {
     setup: (b) => {
       const e = b.state.entries.find((x) => x.id === E.fri)!;
-      e.photos = [{ id: "f-heic-1", mime: "image/heic" as "image/jpeg", sizeBytes: 123456 }];
+      e.photos = [{ id: "f-heic-1", mime: "image/heic", sizeBytes: 123456 }];
     },
   });
 
