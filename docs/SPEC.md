@@ -16,7 +16,7 @@
 
 其他已定：
 - v1 不存时薪，没有 rates 表；展示页永远不含金额（PM，2026-12-13）。
-- 报销可上传收据：jpeg/png/webp/pdf，单个最大 5 MiB，存本地磁盘（PM，2026-12-13）。
+- 报销可上传收据：jpeg/png/webp/heic/heif/avif/gif/bmp/pdf（v2.4 扩展，禁 SVG），单个最大 25 MiB（2026-12-21 由 5 MiB 扩容），存本地磁盘。
 - 打卡记录提交（clock-out）后不能改，只能走修改申请或由管理员直接改（PM，2026-12-13）。
 - v1.10（PM，2026-12-18）：员工或管理员可以自助撤销自己进行中的打卡，或下班后 15 分钟内、且没有待处理修改申请的已提交记录；超过 15 分钟仍走修改申请。管理员可以使用员工端的「我的记录」和「我的报销」，也可以提交报销。
 
@@ -179,8 +179,8 @@ v1.3：重置码默认 24 小时有效，最长 72 小时。同一用户同一�
 - 作废记录的列表（v1.4）：`GET /api/time-entries` 和 `GET /api/reimbursements` 默认不含 `void` 的记录（员工和管理员一样），显式带 `?status=void` 才列出；记录的所有者仍可以按 id 读取自己的 void 记录。
 - 管理员对已作废的记录（v1.4）：管理员修改或作废已经是 `void` 的工时记录或报销（`PATCH /api/admin/time-entries/:id`、`POST /api/admin/time-entries/:id/void`、`PATCH /api/admin/reimbursements/:id`、`POST /api/admin/reimbursements/:id/decision`），返回 `422 validation_failed`，`details.field = 'status'`。
 - 管理员新建、修改、作废工时和修改报销时，`reason` 必填，1–500 个字符（v1.4）。报销审批可以重复做：已 approved 或 rejected 的报销可以再次审批，每次决定都写审计并使 `version+1`；已 void 的除外。
-- 收据（v1.4）：`POST /api/files` 使用 `multipart/form-data`，恰好一个名为 `file` 的文件 part，没有其他 part；缺少或多出 part 返回 `422 validation_failed {field:'file'}`。单个文件最大 5 MiB（5,242,880 字节），超过返回 `413 file_too_large`。类型按文件内容（魔数）判断，不信客户端的 `Content-Type` 和文件名，只允许 jpeg、png、webp、pdf，其他返回 `415 unsupported_file_type`。存储的文件名绝不使用客户端提供的名字。下载文件名固定为 `receipt-<id>.<ext>`。`receiptFileId` 必须是报销所有者自己上传的文件，否则 `422 validation_failed {field:'receiptFileId'}`。`expenseDate` 必须是真实存在的日历日期，允许未来日期。上传被提前中止时（`413 file_too_large`，或上传的 `422 validation_failed {field:'file'}`），响应带 `Connection: close`；服务不再读取剩余的请求体，完整发出 JSON 错误后先半关闭连接，约 2 秒后销毁连接（#34）。
-- 报销类别和收据元数据（v1.5）：`POST /api/reimbursements` 必填 `category: 'transport' | 'meals' | 'lodging' | 'supplies' | 'other'`，缺失或不在枚举内返回 `422 validation_failed {field:'category'}`。所有返回报销的接口都带 `category`（不为空）和 `receipt: {mime, sizeBytes} | null`。`receipt` 是所附收据文件的类型和大小：`receiptFileId` 为 `null` 时 `receipt` 为 `null`；`mime` 是 `image/jpeg`、`image/png`、`image/webp`、`application/pdf` 之一；`sizeBytes` 是字节数。客户端提供的文件名仍然不存储、不返回。
+- 收据（v1.4）：`POST /api/files` 使用 `multipart/form-data`，恰好一个名为 `file` 的文件 part，没有其他 part；缺少或多出 part 返回 `422 validation_failed {field:'file'}`。单个文件最大 25 MiB（26,214,400 字节；v2.4 由 5 MiB 扩容），超过返回 `413 file_too_large`。类型按文件内容（魔数 / ISO-BMFF `ftyp`）判断，不信客户端的 `Content-Type` 和文件名，允许 jpeg、png、webp、heic、heif、avif、gif、bmp、pdf（禁 SVG），其他返回 `415 unsupported_file_type`。存储的文件名绝不使用客户端提供的名字。下载文件名固定为 `receipt-<id>.<ext>`。`receiptFileId` 必须是报销所有者自己上传的文件，否则 `422 validation_failed {field:'receiptFileId'}`。`expenseDate` 必须是真实存在的日历日期，允许未来日期。上传被提前中止时（`413 file_too_large`，或上传的 `422 validation_failed {field:'file'}`），响应带 `Connection: close`；服务不再读取剩余的请求体，完整发出 JSON 错误后先半关闭连接，约 2 秒后销毁连接（#34）。
+- 报销类别和收据元数据（v1.5）：`POST /api/reimbursements` 必填 `category: 'transport' | 'meals' | 'lodging' | 'supplies' | 'other'`，缺失或不在枚举内返回 `422 validation_failed {field:'category'}`。所有返回报销的接口都带 `category`（不为空）和 `receipt: {mime, sizeBytes} | null`。`receipt` 是所附收据文件的类型和大小：`receiptFileId` 为 `null` 时 `receipt` 为 `null`；`mime` 是 `image/jpeg`、`image/png`、`image/webp`、`image/heic`、`image/heif`、`image/avif`、`image/gif`、`image/bmp`、`application/pdf` 之一；`sizeBytes` 是字节数。客户端提供的文件名仍然不存储、不返回。
 - 幂等键（v1.4）：`Idempotency-Key` 为 1–128 个字符，只含 `[A-Za-z0-9_-]`，UUID 满足要求；缺失或格式不符都返回 `400 idempotency_key_required`。
 - 管理员直接修改不经申请，必须填原因，写审计；若该记录上有 pending 申请，申请不会自动处理，之后批准会因 `target_changed` 失败。
 - 空的管理员修改（v1.5）：`PATCH /api/admin/time-entries/:id` 和 `PATCH /api/admin/reimbursements/:id` 的请求体里如果没有任何可改字段（工时：`startedAt`、`endedAt`、`project`、`note`；报销：§5.5 白名单里的字段），只有 `reason`（以及工时的 `expectedVersion`），返回 `422 validation_failed {field:'body'}`。与 §5.5 修改申请的规则（diff 必须至少改动一个值）一致：如果带上来的可改字段与当前值比较后都没变，也算空 PATCH，返回同样的 `422 validation_failed {field:'body'}`，目标不变，不写审计行。如果至少有一个字段的值真的变了，只更新真正变了的字段，审计的 before/after 也只记录这些字段。审计也记派生字段（`durationMinutes`、`status`），但只在其值真的变了时才记；例如时间改了但时长没变，就不记 `durationMinutes`。这属于契约「只记录真正变了的字段」的范围。例：给进行中（open）的记录补上 `endedAt`，审计记 `endedAt`、`status`（open→closed）和 `durationMinutes`；只改 `note`，审计只记 `note`。
@@ -228,7 +228,7 @@ v1.14 做全站四语：`zh-CN`（简体中文）、`zh-HK`（香港繁體職場
 
 - **自选打卡时间**：打卡页保留默认的一键「按当前时间打卡」。上班、下班也可以自选时间（接口的可选字段 `at`），还可以直接手动补录一段过去的工时（`POST /api/time-entries/manual`：日期、开始时间、结束时间、备注，可选照片）。手动补录直接写入记录，不需要审批。
 - **防乱账规则**：不能选未来时间；结束必须晚于开始，单段不超过 24 小时，允许跨天（例如夜班）；只能回溯 30 天，更早的由管理员修改；不能与本人已有的有效记录重叠（`409 entry_overlap`）。审计日志同时记录所选时间和实际提交时间。手动补录的记录 `source` 为 `manual`，审计动作为 `time_entry.manual_created`（「手动补录工时」）。
-- **可选照片凭证**：上班打卡、下班打卡和手动补录都可以选传 1–3 张照片（手机可直接拍照或从相册选），不传也不影响一键打卡。上传复用报销收据的 `POST /api/files`，只接受 JPEG、PNG、WebP，单个不超过 5 MiB。照片只有记录本人和管理员能看。记录提交后不能再通过打卡接口增删照片。
+- **可选照片凭证**：上班打卡、下班打卡和手动补录都可以选传 1–3 张照片（手机可直接拍照或从相册选），不传也不影响一键打卡。上传复用报销收据的 `POST /api/files`，接受 JPEG、PNG、WebP、HEIC、HEIF、AVIF、GIF、BMP（禁 SVG），单个不超过 25 MiB（v2.4 扩容）。照片只有记录本人和管理员能看。记录提交后不能再通过打卡接口增删照片。
 - **展示页链接随时可查**：v1.12 之后新建的展示页，管理员在列表和编辑弹层里随时可以查看、复制链接和打开预览。链接的 token 加密保存，不明文落库。v1.12 之前建的展示页没有保存 token，显示「历史链接未留存原文，如需查看可新建」。原来「链接只在创建时显示一次」的规则从 v1.12 起不再适用。
 - **展示页可选展示打卡照片**：管理员新建或编辑展示页时可以勾选「展示打卡照片凭证」（`showPhotos`），默认关闭。开启后，展示页的记录上显示照片缩略图，点开看大图；照片通过展示页专用的 `GET /api/share/:token/photos/:photoId` 读取，链接撤销或过期后立即打不开。展示页仍然不显示任何金额和邮箱。
 

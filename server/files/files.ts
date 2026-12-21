@@ -25,6 +25,11 @@ export const EXTENSION: Record<FileMime, string> = {
   "image/jpeg": "jpg",
   "image/png": "png",
   "image/webp": "webp",
+  "image/heic": "heic",
+  "image/heif": "heif",
+  "image/avif": "avif",
+  "image/gif": "gif",
+  "image/bmp": "bmp",
   "application/pdf": "pdf",
 };
 
