@@ -45,7 +45,21 @@ export async function fetchShare(token: string, f: typeof fetch = (...a) => fetc
   }
   if (res.ok) {
     try {
-      return { kind: "ok", data: (await res.json()) as ShareResponse };
+      const data = (await res.json()) as ShareResponse;
+      if (
+        !data ||
+        typeof data !== "object" ||
+        !data.page ||
+        typeof data.page.timezone !== "string" ||
+        typeof data.page.generatedAt !== "string" ||
+        !Number.isFinite(Date.parse(data.page.generatedAt)) ||
+        !Array.isArray(data.users) ||
+        !data.totals ||
+        !Array.isArray(data.totals.days)
+      ) {
+        return { kind: "error" };
+      }
+      return { kind: "ok", data };
     } catch {
       return { kind: "error" };
     }

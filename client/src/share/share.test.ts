@@ -1,3 +1,4 @@
+import { fetchShare } from "./api";
 import "../test-dom";
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
@@ -125,4 +126,14 @@ test("duration units in the big share totals render in a smaller .dur-u span, lo
   const grand = document.querySelector(".totals .inv .grand")!;
   assert.equal(grand.textContent, "82 时");
   assert.deepEqual([...grand.querySelectorAll(".dur-u")].map((u) => u.textContent), [" 时"]);
+});
+
+test("fetchShare returns error instead of crashing on malformed payload missing timezone/generatedAt/totals", async () => {
+  const res = await fetchShare("tok", async () =>
+    new Response(JSON.stringify({ page: { title: "hct", from: "2026-11-01", to: "2026-12-20" }, users: [] }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }),
+  );
+  assert.deepEqual(res, { kind: "error" });
 });

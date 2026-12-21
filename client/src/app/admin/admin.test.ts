@@ -285,3 +285,19 @@ test("25a: approving a void request shows 批准申请（作废这条）", async
   await screen.findByText("批准申请（作废这条）");
   assert.match((document.querySelector("ol.audit") as HTMLElement).textContent!, /状态已结束已作废/);
 });
+
+test("25a: audit row with missing at falls back to createdAt or em-dash without crashing EditEntry", async () => {
+  renderApp("25a", {
+    setup: (b) => {
+      b.state.audit.unshift(
+        { id: "01JAUDIT000000000000000098", at: undefined as unknown as string, createdAt: "2026-12-12T18:00:00Z", actorUserId: U_B, actorKind: "user", action: "time_entry.clock_out", targetKind: "time_entry", targetId: E.fri, before: null, after: null, meta: null, ip: null, userAgent: null } as unknown as (typeof b.state.audit)[number],
+        { id: "01JAUDIT000000000000000099", at: undefined as unknown as string, actorUserId: null, actorKind: "system", action: "time_entry.clock_in", targetKind: "time_entry", targetId: E.fri, before: null, after: null, meta: null, ip: null, userAgent: null },
+      );
+    },
+  });
+  await screen.findByText("时间按伦敦时间。");
+  const items = document.querySelectorAll("ol.audit > li");
+  assert.ok(items.length >= 2);
+  assert.match(items[0].querySelector(".when")!.textContent!, /12-12 18:00|12\/12 18:00|12月12日 18:00/);
+  assert.match(items[1].querySelector(".when")!.textContent!, /—/);
+});
