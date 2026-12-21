@@ -76,23 +76,28 @@ pub fn import_v1_sqlite(
     // Rebuild every v2.0 table cleanly through `register_all_tables` + `tx.put_row`
     // so that ALL primary keys, unique indexes (`users_email_live`, `share_token_uniq`, etc.),
     // and secondary indexes (`time_entries_user_start`, etc.) are 100% populated.
+    // Every table registered in `schema::register_all_tables` (users first for FKs).
     let v2_tables = [
-        "app_settings",
-        "positions",
         "users",
         "sessions",
-        "user_totp",
-        "webauthn_credentials",
-        "webauthn_challenges",
         "registration_codes",
-        "password_reset_codes",
+        "user_totp",
+        "recovery_codes",
         "projects",
+        "project_members",
         "time_entries",
         "time_entry_photos",
         "change_requests",
-        "files",
+        "reimbursements",
         "share_pages",
-        "audit_logs",
+        "audit_log",
+        "app_settings",
+        "files",
+        "positions",
+        "idempotency_keys",
+        "settings",
+        "webauthn_credentials",
+        "auth_challenges",
     ];
     let mut table_rows: Vec<(&str, Vec<Row>)> = Vec::new();
     for t in v2_tables {
