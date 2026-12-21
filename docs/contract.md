@@ -341,14 +341,14 @@
 | created_at, updated_at | TEXT | NOT NULL |
 索引：(user_id, created_at)；(status)。**报销数据不进任何展示页接口。**
 
-### 1.6 `files`（收据与打卡照片，单个 ≤25 MiB，v2.4 扩容，见 `9 与文末 v2.4 增补）
+### 1.6 `files`（收据与打卡照片，单个 ≤50 MiB，v2.4 扩容，见 `9 与文末 v2.4 增补）
 | 列 | 类型 | 约束/说明 |
 |---|---|---|
 | id | TEXT | PK |
 | owner_user_id | TEXT | NOT NULL FK |
 | sha256 | TEXT | NOT NULL |
 | mime | TEXT | 按魔数 / ISO-BMFF `ftyp` 判断，不信客户端；v2.4 允许 8 种图片（`image/jpeg`、`image/png`、`image/webp`、`image/heic`、`image/heif`、`image/avif`、`image/gif`、`image/bmp`）及 `application/pdf`（禁 SVG） |
-| size_bytes | INTEGER | NOT NULL，≤ 默认 25 MiB（26,214,400 字节；v2.4 由 5 MiB 提升） |
+| size_bytes | INTEGER | NOT NULL，≤ 默认 50 MiB（52,428,800 字节；v2.4 由 5 MiB 提升） |
 | storage_key | TEXT | NOT NULL，磁盘相对路径（目录在 web 根之外）。**v1.4**：形如 `files/<ULID>`，不带扩展名，也**绝不**使用客户端提供的文件名 |
 | created_at | TEXT | NOT NULL |
 **v1.4**：文件存放在环境变量 `FILES_DIR` 指定的目录，默认是数据库文件所在目录下的 `files` 目录；该目录在 web 根之外，文件权限 `0600`。
@@ -658,7 +658,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 **v1.2 新增**：reimbursement 增加 `latestChangeRequest: {id, status, updatedAt} | null`，即针对这条报销（`target_kind='reimbursement'`）的最近一条修改申请，任何状态都算；语义与 v1.1 的 entry 完全相同：没有则为 `null`；`updatedAt` = 该申请的 `decided_at`，pending 时为 `created_at`；「最近」按申请的 `created_at` 取，相同则按 `id` 取大者。列表（`GET /api/reimbursements`）、详情（`GET /api/reimbursements/:id`）、`POST /api/reimbursements`、`PATCH /api/admin/reimbursements/:id`、`POST /api/admin/reimbursements/:id/decision` 都带。报销自身的 `status`（`submitted/approved/rejected`）是管理员对报销的审批结果，与 `latestChangeRequest.status` 是两回事。
 
 **v1.4 新增（G1、G3、D5、D9）**：
-- `POST /api/files`：单个文件最大 25 MiB（26,214,400 字节；v2.4 由 5 MiB 提升），超过返回 `413 file_too_large`；类型由文件内容（魔数 / ISO-BMFF `ftyp`）判断，不信客户端的 `Content-Type` 和文件名，允许 jpeg、png、webp、heic、heif、avif、gif、bmp、pdf（禁 SVG），其他返回 `415 unsupported_file_type`；缺少 `file` part 或带了多余的 part 返回 `422 validation_failed`，`details.field` 为 `file`。存储的文件名**绝不**使用客户端提供的名字。
+- `POST /api/files`：单个文件最大 50 MiB（52,428,800 字节；v2.4 由 5 MiB 提升），超过返回 `413 file_too_large`；类型由文件内容（魔数 / ISO-BMFF `ftyp`）判断，不信客户端的 `Content-Type` 和文件名，允许 jpeg、png、webp、heic、heif、avif、gif、bmp、pdf（禁 SVG），其他返回 `415 unsupported_file_type`；缺少 `file` part 或带了多余的 part 返回 `422 validation_failed`，`details.field` 为 `file`。存储的文件名**绝不**使用客户端提供的名字。
 - `receiptFileId` 必须是报销所有者自己上传的文件，否则 `422 validation_failed {field:'receiptFileId'}`。
 - `expenseDate` 必须是真实存在的日历日期（`YYYY-MM-DD`）；不检查是否在未来，未来日期允许。
 - `GET /api/reimbursements` 默认不含 `void` 的报销（员工和管理员一样），显式带 `?status=void` 才列出；所有者仍可以按 id 读取。
@@ -1060,8 +1060,8 @@ Panda 2026-12-21 反馈手机原图尺寸与格式受限，PM 定案升级为契
 
 ### 1. 大小上限与请求体边界
 
-- `POST /api/files` 单个文件大小上限由 5 MiB（5,242,880 字节）提升至 **25 MiB（26,214,400 字节，`25 * 1024 * 1024`）**，超出返回 `413 file_too_large`。
-- HTTP 层仅对 `POST /api/files` 放宽请求体上限至 **≥ 30 MiB**（覆盖 25 MiB 文件本体与 `multipart/form-data` 边界开销）；普通 JSON 接口维持原有小上限，防止大请求体导致内存耗尽。
+- `POST /api/files` 单个文件大小上限由 5 MiB（5,242,880 字节）提升至 **50 MiB（52,428,800 字节，`50 * 1024 * 1024`）**，超出返回 `413 file_too_large`。
+- HTTP 层仅对 `POST /api/files` 放宽请求体上限至 **55 MiB**（覆盖 50 MiB 文件本体与 `multipart/form-data` 边界开销）；普通 JSON 接口维持原有小上限，防止大请求体导致内存耗尽。
 
 ### 2. 允许的格式白名单与魔数校验
 
@@ -1083,5 +1083,5 @@ Panda 2026-12-21 反馈手机原图尺寸与格式受限，PM 定案升级为契
 
 ### 3. 前端对齐要求
 
-- 文件选择器 `accept`、前端单文件大小校验（25 MiB）与 5 语（`zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur`）提示文案同步更新。
+- 文件选择器 `accept`、前端单文件大小校验（50 MiB）与 5 语（`zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur`）提示文案同步更新。
 - 浏览器无法原生解码渲染的图片格式（例如非 Safari 浏览器下的 HEIC/HEIF），缩略图与大图预览优雅降级为占位卡片并提供点击打开/下载原图入口，不出现破图。

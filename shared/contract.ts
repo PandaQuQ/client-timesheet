@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v2.4 (docs/contract.md, sha256 prefix 851f12b16929).
+ * TypeScript types for the backend contract v2.4 (docs/contract.md, sha256 prefix 77570e453d87).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -160,8 +160,8 @@ export type ImageMime =
   | "image/bmp";
 /** v2.4: supported upload MIME types for POST /api/files (images + PDF for non-photo receipts). */
 export type UploadedFileMime = ImageMime | "application/pdf";
-/** v2.4: max file size for POST /api/files (25 MiB). */
-export const FILE_MAX_BYTES = 25 * 1024 * 1024;
+/** v2.4: max file size for POST /api/files (50 MiB). */
+export const FILE_MAX_BYTES = 50 * 1024 * 1024;
 
 /** v1.12/v2.4: a photo attached to a time entry. The image is read with GET /api/files/:id (owner or admin). */
 export interface TimeEntryPhoto {
@@ -623,7 +623,7 @@ export interface UploadedFile {
 /**
  * v1.4: POST /api/files is multipart/form-data with exactly one file part named "file" and no other parts (missing or
  * extra parts: 422 validation_failed {field:'file'}). It is the only exception to the CSRF rule that bodies must be
- * application/json; X-CSRF-Token and Origin are still required. Max 25 MiB (26,214,400 bytes; v2.4), else 413 file_too_large.
+ * application/json; X-CSRF-Token and Origin are still required. Max 50 MiB (52,428,800 bytes; v2.4), else 413 file_too_large.
  * The type is detected from the file content, not the client Content-Type or filename, else 415 unsupported_file_type.
  */
 export type UploadReceiptFieldName = "file";

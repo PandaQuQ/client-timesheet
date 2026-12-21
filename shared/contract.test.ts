@@ -172,8 +172,8 @@ test("v1.5: reimbursement category and receipt, time-check reason, and the {chan
   assert.match(doc, /所有返回单个修改申请的成功响应都包装为 `\{changeRequest\}`/);
 });
 
-test("v2.4: media upload limit (25 MiB) and expanded image MIME types match docs/contract.md", () => {
-  assert.equal(FILE_MAX_BYTES, 25 * 1024 * 1024);
+test("v2.4: media upload limit (50 MiB) and expanded image MIME types match docs/contract.md", () => {
+  assert.equal(FILE_MAX_BYTES, 50 * 1024 * 1024);
   const imageMimes: ImageMime[] = [
     "image/jpeg",
     "image/png",
@@ -187,5 +187,5 @@ test("v2.4: media upload limit (25 MiB) and expanded image MIME types match docs
   const allMimes: UploadedFileMime[] = [...imageMimes, "application/pdf"];
   assert.equal(allMimes.length, 9);
   for (const mime of allMimes) assert.ok(doc.includes(mime), mime + " missing from docs/contract.md");
-  assert.match(doc, /25 MiB（26,214,400 字节/);
+  assert.match(doc, /50 MiB（52,428,800 字节/);
 });
