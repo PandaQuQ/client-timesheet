@@ -8,8 +8,8 @@ use crate::http::{Request, Response};
 use crate::json::{parse_json, JsonValue};
 use crate::routes::projects::{is_member_assigned, is_project_archived};
 use crate::routes::work::{
-    assert_no_overlap, attach_entry_photos, entry_json_with_store, find_open_entry,
-    parse_photo_ids,
+    assert_no_overlap, attach_entry_photos, entry_audit_snapshot, entry_json_with_store,
+    find_open_entry, parse_optional_is_overtime, parse_photo_ids,
 };
 use crate::state::{row_i64, row_str, AppState};
 use crate::time::{
@@ -82,6 +82,7 @@ pub fn post_clock_in(state: &AppState, req: &Request) -> Result<Response, ApiErr
         Some(_) => return Err(ApiError::validation("note")),
     };
     let photo_ids = parse_photo_ids(json.get("photoIds"))?;
+    let is_overtime = parse_optional_is_overtime(json.get("isOvertime"))?.unwrap_or(false);
 
     let now_secs = now_unix_secs();
     let now_min = floor_minute(now_secs);
@@ -126,6 +127,7 @@ pub fn post_clock_in(state: &AppState, req: &Request) -> Result<Response, ApiErr
         project_id.map(Value::Text).unwrap_or(Value::Null),
     );
     row.insert("note".into(), note.map(Value::Text).unwrap_or(Value::Null));
+    row.insert("is_overtime".into(), Value::Int(i64::from(is_overtime)));
     row.insert("status".into(), Value::Text("open".into()));
     row.insert("source".into(), Value::Text("clock".into()));
     row.insert("version".into(), Value::Int(1));
@@ -148,7 +150,10 @@ pub fn post_clock_in(state: &AppState, req: &Request) -> Result<Response, ApiErr
         "time_entry.clock_in",
         "time_entry",
         &id,
-        JsonValue::obj(vec![("id", JsonValue::from(id.as_str()))]),
+        JsonValue::obj(vec![
+            ("id", JsonValue::from(id.as_str())),
+            ("after", entry_audit_snapshot(&row)),
+        ]),
     );
 
     let out = JsonValue::obj(vec![

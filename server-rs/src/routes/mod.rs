@@ -27,6 +27,17 @@ pub fn dispatch(state: &AppState, req: &Request) -> Response {
         match dispatch_api(state, req) {
             Ok(resp) => resp,
             Err(err) => {
+                if err.status >= 500 {
+                    eprintln!(
+                        "{{\"ts\":\"{}\",\"level\":\"error\",\"reqId\":\"{}\",\"method\":\"{}\",\"path\":\"{}\",\"status\":{},\"code\":\"{}\"}}",
+                        crate::time::now_iso(),
+                        req_id,
+                        req.method,
+                        req.path,
+                        err.status,
+                        err.code
+                    );
+                }
                 let mut resp = Response::json(err.status, &err.to_json(&req_id));
                 for (k, v) in err.headers {
                     resp = resp.with_header(&k, v);

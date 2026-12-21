@@ -407,7 +407,10 @@ fn real_v1_sqlite_cutover_e2e_auth_totp_shares_idor_overnight_edit_and_webauthn(
     assert_eq!(sp.status, 200, "share page failed: {}", String::from_utf8_lossy(&sp.body));
     let sp_body = std::str::from_utf8(&sp.body).unwrap();
     assert!(sp_body.contains("Alice"), "must contain Alice: {sp_body}");
-    assert!(sp_body.contains("overnight"), "must contain Alice's overnight entry: {sp_body}");
+    assert!(sp_body.contains("\"grandTotalMinutes\":1500"), "must sum Alice's overnight entry to 1500m: {sp_body}");
+    assert!(sp_body.contains("\"continuesToNext\":true"), "must mark overnight slice continuesToNext: {sp_body}");
+    assert!(sp_body.contains("\"continuesFromPrev\":true"), "must mark overnight slice continuesFromPrev: {sp_body}");
+    assert!(!sp_body.contains("overnight"), "must NOT leak private note on public share: {sp_body}");
     assert!(!sp_body.contains("Bob"), "must NOT leak Bob on Alice-only share: {sp_body}");
     assert!(!sp_body.contains("bob secret"), "must NOT leak Bob's entry: {sp_body}");
     assert!(!sp_body.contains("voided"), "must NOT leak voided entry: {sp_body}");

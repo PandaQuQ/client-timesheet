@@ -356,6 +356,13 @@ pub fn row_i64(row: &Row, col: &str) -> Option<i64> {
     }
 }
 
+pub fn row_bool(row: &Row, col: &str) -> bool {
+    match row.get(col) {
+        Some(Value::Int(n)) => *n != 0,
+        _ => false,
+    }
+}
+
 pub fn to_session_user_json(user: &Row) -> JsonValue {
     to_session_user_json_with_store(None, user)
 }

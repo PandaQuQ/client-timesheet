@@ -606,6 +606,11 @@ fn transform_v1_rows(store: &mut LedgerStore) -> Result<(), String> {
                 };
                 row.insert("deleted_at".into(), Value::Text(ts));
             }
+            let is_overtime = match row.get("is_overtime") {
+                Some(Value::Int(n)) if *n != 0 => 1,
+                _ => 0,
+            };
+            row.insert("is_overtime".into(), Value::Int(is_overtime));
             tx.put("time_entries", raw_key, encode_row(&row))
                 .map_err(|e| format!("failed to migrate time_entries: {e}"))?;
         }

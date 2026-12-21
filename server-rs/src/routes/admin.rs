@@ -481,6 +481,16 @@ pub fn delete_user(state: &AppState, req: &Request, id: &str) -> Result<Response
     Ok(Response::no_content())
 }
 
+fn parse_opt_json_obj(raw: &str) -> Option<JsonValue> {
+    if raw.is_empty() {
+        return None;
+    }
+    match parse_json(raw) {
+        Ok(v @ JsonValue::Object(_)) => Some(v),
+        _ => None,
+    }
+}
+
 pub fn get_audit_log(state: &AppState, req: &Request) -> Result<Response, ApiError> {
     let _authed = state.require_admin(req)?;
     let limit = req
@@ -489,39 +499,148 @@ pub fn get_audit_log(state: &AppState, req: &Request) -> Result<Response, ApiErr
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(50)
         .clamp(1, 500);
+    let f_actor = req.query.get("actorUserId").map(String::as_str).filter(|s| !s.is_empty());
+    let f_action = req.query.get("action").map(String::as_str).filter(|s| !s.is_empty());
+    let f_target_kind = req.query.get("targetKind").map(String::as_str).filter(|s| !s.is_empty());
+    let f_target_id = req.query.get("targetId").map(String::as_str).filter(|s| !s.is_empty());
 
     let store = state.lock_store();
-    let mut rows = store
+    let mut rows: Vec<Row> = store
         .scan_rows("audit_log")
-        .map_err(|_| ApiError::new("internal_error"))?;
-    rows.sort_by(|a, b| row_str(b, "created_at").cmp(row_str(a, "created_at")));
+        .map_err(|_| ApiError::new("internal_error"))?
+        .into_iter()
+        .filter(|r| {
+            if let Some(a) = f_actor {
+                if row_str(r, "actor_user_id") != a {
+                    return false;
+                }
+            }
+            if let Some(act) = f_action {
+                if row_str(r, "action") != act {
+                    return false;
+                }
+            }
+            if let Some(tk) = f_target_kind {
+                if row_str(r, "target_kind") != tk {
+                    return false;
+                }
+            }
+            if let Some(tid) = f_target_id {
+                if row_str(r, "target_id") != tid {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+
+    rows.sort_by(|a, b| {
+        let ta = {
+            let v = row_str(a, "at");
+            if v.is_empty() { row_str(a, "created_at") } else { v }
+        };
+        let tb = {
+            let v = row_str(b, "at");
+            if v.is_empty() { row_str(b, "created_at") } else { v }
+        };
+        tb.cmp(ta).then_with(|| row_str(b, "id").cmp(row_str(a, "id")))
+    });
     rows.truncate(limit);
 
     let items: Vec<JsonValue> = rows
         .into_iter()
         .map(|r| {
             let actor = row_str(&r, "actor_user_id");
+            let at = {
+                let v = row_str(&r, "at");
+                if v.is_empty() { row_str(&r, "created_at") } else { v }
+            };
+            let actor_kind = {
+                let k = row_str(&r, "actor_kind");
+                if !k.is_empty() {
+                    k
+                } else if !actor.is_empty() {
+                    "user"
+                } else {
+                    "system"
+                }
+            };
+            let target_kind = row_str(&r, "target_kind");
+            let target_id = row_str(&r, "target_id");
+            let detail = parse_opt_json_obj(row_str(&r, "detail_json"));
+            let before = parse_opt_json_obj(row_str(&r, "before_json"))
+                .or_else(|| {
+                    detail.as_ref().and_then(|d| match d.get("before") {
+                        Some(v @ JsonValue::Object(_)) => Some(v.clone()),
+                        _ => None,
+                    })
+                })
+                .unwrap_or(JsonValue::Null);
+            let after = parse_opt_json_obj(row_str(&r, "after_json"))
+                .or_else(|| {
+                    detail.as_ref().and_then(|d| match d.get("after") {
+                        Some(v @ JsonValue::Object(_)) => Some(v.clone()),
+                        _ => None,
+                    })
+                })
+                .unwrap_or(JsonValue::Null);
+            let meta = parse_opt_json_obj(row_str(&r, "meta_json"))
+                .or_else(|| {
+                    detail.as_ref().and_then(|d| match d.get("meta") {
+                        Some(v @ JsonValue::Object(_)) => Some(v.clone()),
+                        _ => {
+                            if let Some(obj) = d.as_object() {
+                                let rest: Vec<(String, JsonValue)> = obj
+                                    .iter()
+                                    .filter(|(k, _)| k.as_str() != "before" && k.as_str() != "after" && k.as_str() != "meta")
+                                    .map(|(k, v)| (k.clone(), v.clone()))
+                                    .collect();
+                                if rest.is_empty() {
+                                    None
+                                } else {
+                                    Some(JsonValue::Object(rest.into_iter().collect()))
+                                }
+                            } else {
+                                None
+                            }
+                        }
+                    })
+                })
+                .unwrap_or(JsonValue::Null);
+            let ip = row_str(&r, "ip");
+            let ua = row_str(&r, "user_agent");
             JsonValue::obj(vec![
                 ("id", JsonValue::from(row_str(&r, "id"))),
+                ("at", JsonValue::from(at)),
                 (
                     "actorUserId",
-                    if actor.is_empty() {
-                        JsonValue::Null
-                    } else {
-                        JsonValue::from(actor)
-                    },
+                    if actor.is_empty() { JsonValue::Null } else { JsonValue::from(actor) },
                 ),
+                ("actorKind", JsonValue::from(actor_kind)),
                 ("action", JsonValue::from(row_str(&r, "action"))),
-                ("targetKind", JsonValue::from(row_str(&r, "target_kind"))),
-                ("targetId", JsonValue::from(row_str(&r, "target_id"))),
-                ("createdAt", JsonValue::from(row_str(&r, "created_at"))),
+                (
+                    "targetKind",
+                    if target_kind.is_empty() { JsonValue::Null } else { JsonValue::from(target_kind) },
+                ),
+                (
+                    "targetId",
+                    if target_id.is_empty() { JsonValue::Null } else { JsonValue::from(target_id) },
+                ),
+                ("before", before),
+                ("after", after),
+                ("meta", meta),
+                ("ip", if ip.is_empty() { JsonValue::Null } else { JsonValue::from(ip) }),
+                ("userAgent", if ua.is_empty() { JsonValue::Null } else { JsonValue::from(ua) }),
             ])
         })
         .collect();
 
     Ok(Response::json(
         200,
-        &JsonValue::obj(vec![("items", JsonValue::Array(items))]),
+        &JsonValue::obj(vec![
+            ("items", JsonValue::Array(items)),
+            ("nextCursor", JsonValue::Null),
+        ]),
     ))
 }
 
