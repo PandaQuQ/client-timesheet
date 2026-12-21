@@ -8,7 +8,7 @@ import { serverNowMs, useEnv } from "./env";
 import { failedField, isRedirecting, pageErrorText, v112TimeErrorText } from "./errors";
 import { PhotoUploader, type PendingPhoto } from "./PhotoProofs";
 import { fmtMinutes, hm, localDate, toIsoMinute, zonedToUtcMs } from "./time";
-import { FieldMessage, Notice, Sheet } from "./ui";
+import { FieldMessage, Notice, Sheet , WorkTypeSeg } from "./ui";
 import type { LiveText } from "./errors";
 
 export type EntrySheetMode = "manual" | "customClock";
@@ -47,6 +47,7 @@ export function ManualEntrySheet({
 
   const mode = signal<EntrySheetMode>(initialMode);
   const projectId = signal<string>(selectedProjectId ?? projects[0]?.id ?? "");
+  const isOvertime = signal(false);
   const startDate = signal(defaultStartDate);
   const startTime = signal(defaultStartTime);
   const endDate = signal(defaultDate);
@@ -134,6 +135,7 @@ export function ManualEntrySheet({
           startedAt: toIsoMinute(sMs),
           endedAt: toIsoMinute(eMs),
           projectId: pid,
+          isOvertime: isOvertime.peek(),
           ...notePart,
           ...photoPart,
         });
@@ -371,6 +373,20 @@ export function ManualEntrySheet({
                           ),
                         ),
                       ),
+              ),
+          }),
+          Show({
+            when: () => !isCustomClockOut(),
+            children: () =>
+              h(
+                "div",
+                { class: "fld" },
+                h("span", { class: "lab" }, () => APP_COPY.workType),
+                WorkTypeSeg({
+                  value: isOvertime,
+                  onChange: (v) => isOvertime.set(v),
+                  disabled: busy,
+                }),
               ),
           }),
           h(

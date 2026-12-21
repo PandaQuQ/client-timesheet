@@ -9,7 +9,7 @@ import { serverNowMs, useEnv } from "../env";
 import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "../errors";
 import { dayLabel, fmtMinutes, hm, localDate, rangeLabel, stampLabel, toIsoMinute } from "../time";
 import { DateTimeRangeFields, dateTimeToUtcMs } from "../DateTimeRangeFields";
-import { Back, Diff, LoadError, Loading, Notice } from "../ui";
+import { Back, Diff, LoadError, Loading, Notice, WorkTypeSeg, workTypeLabel } from "../ui";
 import { useLocale } from "../../locale";
 import {
   ADMIN_COPY,
@@ -34,6 +34,7 @@ function getTimeKeys(): [keyof TimeEntry, string][] {
     ["endedAt", ADMIN_COPY.end],
     ["note", ADMIN_COPY.note],
     ["durationMinutes", ADMIN_COPY.duration],
+    ["isOvertime", APP_COPY.workType],
     ["status", ADMIN_COPY.status],
   ];
 }
@@ -42,6 +43,7 @@ function show(key: string, v: unknown, tz: string): string {
   if (v == null || v === "") return "—";
   if ((key === "startedAt" || key === "endedAt") && typeof v === "string") return hm(v, tz);
   if (key === "durationMinutes" && typeof v === "number") return fmtMinutes(v);
+  if (key === "isOvertime" && typeof v === "boolean") return workTypeLabel(v);
   if (key === "status" && typeof v === "string") return entryStatusLabel(v);
   return String(v);
 }
@@ -106,6 +108,7 @@ export function EditEntry({
   const endDate = signal("");
   const end = signal("");
   const projectId = signal("");
+  const isOvertime = signal(false);
   const reason = signal("");
   const errors = signal<{ start?: Child; end?: Child; reason?: LiveText }>({});
   const notice = signal<{ tone: "warn" | "bad" | "info"; text: LiveText; refresh?: boolean } | null>(null);
@@ -144,6 +147,7 @@ export function EditEntry({
         endDate.set(localDate(e.endedAt ?? e.startedAt, tz));
         end.set(e.endedAt ? hm(e.endedAt, tz) : "");
         projectId.set(e.projectId ?? "");
+        isOvertime.set(Boolean(e.isOvertime));
         reason.set("");
         users.set(new Map(us.items.map((u) => [u.id, u])));
         audit.set(log.items.filter((r) => isRecordTimelineAction(r.action)));
@@ -173,11 +177,12 @@ export function EditEntry({
       const startMs = dateTimeToUtcMs(startDate(), start(), tz);
       const endMs = dateTimeToUtcMs(endDate(), end(), tz);
       const rangeInvalid = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs <= startMs;
-      const diff: { startedAt?: string; endedAt?: string; projectId?: string | null } = {};
+      const diff: { startedAt?: string; endedAt?: string; projectId?: string | null; isOvertime?: boolean } = {};
       if (Number.isFinite(startMs) && toIsoMinute(startMs) !== e.startedAt) diff.startedAt = toIsoMinute(startMs);
       if (Number.isFinite(endMs) && toIsoMinute(endMs) !== e.endedAt) diff.endedAt = toIsoMinute(endMs);
       const nextProjectId = projectId() || null;
       if (nextProjectId !== (e.projectId ?? null)) diff.projectId = nextProjectId;
+      if (isOvertime() !== Boolean(e.isOvertime)) diff.isOvertime = isOvertime();
       const changed = Object.keys(diff).length > 0;
       const afterMinutes = Number.isFinite(startMs) && Number.isFinite(endMs) && !rangeInvalid ? Math.round((endMs - startMs) / 60000) : null;
       return { startMs, endMs, rangeInvalid, diff, changed, afterMinutes };
@@ -205,6 +210,7 @@ export function EditEntry({
         const updated = await env.admin.patchEntry(e.id, { ...diff, reason: reason.peek().trim(), expectedVersion: e.version });
         entry.set(updated);
         projectId.set(updated.projectId ?? "");
+        isOvertime.set(Boolean(updated.isOvertime));
         reason.set("");
         const log = await env.admin.auditLog({ targetKind: "time_entry", targetId: e.id, limit: 50 });
         audit.set(log.items.filter((r) => isRecordTimelineAction(r.action)));
@@ -304,6 +310,19 @@ export function EditEntry({
                       ),
                   ),
               }),
+              h(
+                "div",
+                { class: "fld" },
+                h("span", { class: "lab" }, () => APP_COPY.workType),
+                WorkTypeSeg({
+                  value: isOvertime,
+                  onChange: (v) => {
+                    isOvertime.set(v);
+                    errors.set({});
+                  },
+                  disabled: busy,
+                }),
+              ),
               Fld({
                 label: () => ADMIN_COPY.reasonLabel,
                 error: () => errors().reason,

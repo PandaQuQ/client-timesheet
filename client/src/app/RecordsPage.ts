@@ -21,7 +21,7 @@ import { EntryChangeSheet } from "./ChangeRequestSheet";
 import { serverNowMs, serverToday, useEnv, useTick } from "./env";
 import { isRedirecting, pageErrorText } from "./errors";
 import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, splitByDay, stampLabel, weekStart } from "./time";
-import { Back, Diff, entryTag, LoadError, Loading, Notice, Sheet, SplitIcon, Tag, UndoIcon } from "./ui";
+import { Back, Diff, entryTag, LoadError, Loading, Notice, Sheet, SplitIcon, Tag, UndoIcon , workTypeLabel } from "./ui";
 import { CustomRangeFields } from "./CustomRangeFields";
 import { clampTotalsWindow, presetRange, RANGE_COPY, validateRange, type DateRange, type HistoryRange } from "./historyRange";
 import type { LiveText } from "./errors";
@@ -324,7 +324,21 @@ export function RecordsPage() {
                         "div",
                         { class: "end" },
                         h("span", { class: "hours" }, e.durationMinutes !== null ? fmtMinutes(e.durationMinutes) : APP_COPY.runningTag),
-                        tag ? Tag({ tone: tag.tone, children: tag.text }) : null,
+                        e.isOvertime || tag
+                          ? h(
+                              "span",
+                              { class: "tag-row" },
+                              e.isOvertime ? Tag({ tone: "warn", children: APP_COPY.overtimeTag }) : null,
+                              e.isOvertime || tag
+          ? h(
+              "span",
+              { class: "tag-row" },
+              e.isOvertime ? Tag({ tone: "warn", children: APP_COPY.overtimeTag }) : null,
+              tag ? Tag({ tone: tag.tone, children: tag.text }) : null,
+            )
+          : null,
+                            )
+                          : null,
                       ),
                       split ? h("div", { class: "split-note" }, SplitIcon(), h("span", splitNote(split, env.tz))) : null,
                     ),
@@ -361,10 +375,13 @@ export function RecordsPage() {
 }
 
 function crTimeDiffs(cr: ChangeRequest, entry: TimeEntry, tz: string) {
-  const d = cr.proposedDiff as { startedAt?: string; endedAt?: string };
+  const d = cr.proposedDiff as { startedAt?: string; endedAt?: string; isOvertime?: boolean };
   const rows: { k: string; before: string; after: string }[] = [];
   if (d.startedAt) rows.push({ k: APP_COPY.startLabel, before: hm(entry.startedAt, tz), after: hm(d.startedAt, tz) });
   if (d.endedAt) rows.push({ k: APP_COPY.endLabel, before: entry.endedAt ? hm(entry.endedAt, tz) : "—", after: hm(d.endedAt, tz) });
+  if (typeof d.isOvertime === "boolean" && d.isOvertime !== Boolean(entry.isOvertime)) {
+    rows.push({ k: APP_COPY.workType, before: workTypeLabel(entry.isOvertime), after: workTypeLabel(d.isOvertime) });
+  }
   return rows;
 }
 
