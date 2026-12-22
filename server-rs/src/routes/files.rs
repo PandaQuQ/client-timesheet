@@ -62,7 +62,7 @@ pub fn post_file(state: &AppState, req: &Request) -> Result<Response, ApiError> 
 
     let body = JsonValue::obj(vec![
         ("id", JsonValue::from(id)),
-        ("mimeType", JsonValue::from(mime)),
+        ("mime", JsonValue::from(mime)),
         ("sizeBytes", JsonValue::Int(bytes.len() as i64)),
     ]);
     if let Some(key) = idem_key {

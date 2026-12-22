@@ -1195,7 +1195,7 @@ pub fn entry_json_with_store(store: &ledger_store::LedgerStore, row: &Row) -> Js
             .unwrap_or(0);
         photos.push(JsonValue::obj(vec![
             ("id", JsonValue::from(fid)),
-            ("mimeType", JsonValue::from(mime)),
+            ("mime", JsonValue::from(mime)),
             ("sizeBytes", JsonValue::Int(size)),
         ]));
     }
@@ -1266,7 +1266,7 @@ pub fn reimbursement_json_with_store(store: &ledger_store::LedgerStore, row: &Ro
                     .or_else(|| row_i64(&f, "byte_size"))
                     .unwrap_or(0);
                 JsonValue::obj(vec![
-                    ("mimeType", JsonValue::from(m)),
+                    ("mime", JsonValue::from(m)),
                     ("sizeBytes", JsonValue::Int(sz)),
                 ])
             })
