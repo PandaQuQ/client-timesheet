@@ -76,6 +76,8 @@
   --u-inv-btn-bg: #ede7dc;
   --u-inv-btn-ink: #0a0c0e;
   --u-inv-amber: #e8913c;
+  --u-inv-danger: #ff8e8e;
+  --u-inv-soft: #1b2024;
 
   /* self-hosted variable fonts from @fontsource-variable/syne and @fontsource-variable/sora */
   --font: "Sora Variable", "Sora", "Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", system-ui, sans-serif;
@@ -149,6 +151,8 @@
   --u-inv-btn-bg: #0a0c0e;
   --u-inv-btn-ink: #ede7dc;
   --u-inv-amber: #9a5a12;
+  --u-inv-danger: #a8322a;
+  --u-inv-soft: #e2dcd0;
   color-scheme: dark;
 }
 
@@ -190,6 +194,8 @@
     --u-inv-btn-bg: #0a0c0e;
     --u-inv-btn-ink: #ede7dc;
     --u-inv-amber: #9a5a12;
+    --u-inv-danger: #a8322a;
+    --u-inv-soft: #e2dcd0;
     color-scheme: dark;
   }
 }

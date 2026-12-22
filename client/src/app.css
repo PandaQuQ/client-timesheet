@@ -1062,9 +1062,12 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
   flex: none;
 }
 .inv .photo-tile { border-color: var(--on-navy); }
-.photo-tile-err { border-color: var(--bad); }
+.photo-tile-err { border-color: var(--danger); }
+.inv .photo-tile-err { border-color: var(--u-inv-danger); }
 .photo-tile img, .photo-tile svg { display: block; width: 100%; height: 100%; object-fit: cover; }
 .photo-placeholder { display: block; width: 100%; height: 100%; background: var(--soft); }
+.inv .photo-placeholder, .inv .photo-fallback { background: var(--u-inv-soft); color: var(--u-inv-ink); }
+.inv .photo-fallback-badge { background: var(--u-inv-bg); color: var(--u-inv-ink); border-color: var(--u-inv-line); }
 .photo-fallback {
   display: grid;
   place-items: center;
@@ -1097,7 +1100,8 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
   font-size: 11px;
   text-align: center;
 }
-.photo-retry { cursor: pointer; background: var(--bad); color: #fff; }
+.photo-retry { cursor: pointer; background: var(--danger); color: #fff; }
+.inv .photo-retry { background: #a8322a; color: #fff; }
 .photo-rm {
   position: absolute;
   top: 0;
@@ -1149,8 +1153,8 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
 
 .photo-hint { font-size: 12px; color: var(--muted); line-height: 1.5; margin: 0; }
 .inv .photo-hint { color: var(--on-navy); opacity: 0.72; }
-.photo-err { font-size: 12px; color: var(--bad); line-height: 1.5; margin: 0; }
-.inv .photo-err { color: #ff8e8e; }
+.photo-err { font-size: 12px; color: var(--danger); line-height: 1.5; margin: 0; }
+.inv .photo-err { color: var(--u-inv-danger); }
 
 .mode-seg {
   display: grid;

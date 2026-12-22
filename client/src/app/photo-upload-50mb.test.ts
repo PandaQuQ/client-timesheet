@@ -100,3 +100,42 @@ test("unrenderable HEIC photo degrades gracefully in gallery thumbnail and light
   assert.equal(dl.getAttribute("href"), "/api/files/f-heic-1");
   assert.equal(dl.hasAttribute("download"), true);
 });
+
+test("failed photo upload renders format badge fallback and surfaces HTTP status / 413 reason", async () => {
+  const t = renderApp("10a");
+  await screen.findByRole("button", { name: "上班打卡" });
+  const input = document.querySelector("#clock-photo-input") as HTMLInputElement;
+
+  // Proxy/gateway 413 maps to size-limit copy
+  t.backend.failNext("POST /api/files", { status: 413, code: "http_error" });
+  fireEvent.change(input, { target: { files: [makeHeicFile("big.heic", "")] } });
+  await screen.findByText("照片超过 50 MB 上限，请压缩或换一张后重试。");
+  // Failed tile renders format badge fallback instead of blank black box
+  const badge = document.querySelector(".photo-tile-err .photo-fallback-badge");
+  assert.equal(badge?.textContent, "HEIC");
+
+  // Retry with HTTP 502 surfaces HTTP status code
+  t.backend.failNext("POST /api/files", { status: 502, code: "http_error" });
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  await screen.findByText("照片上传失败，可重试或移除后先提交打卡。 (HTTP 502)");
+});
+
+test("photo uploader tolerates backend returning mimeType alias without throwing", async () => {
+  const t = renderApp("10a");
+  await screen.findByRole("button", { name: "上班打卡" });
+  const origFetch = t.backend.fetch.bind(t.backend);
+  t.backend.fetch = async (url, init) => {
+    const res = await origFetch(url, init);
+    if (String(url).endsWith("/api/files") && init?.method === "POST" && res.status === 201) {
+      const json = (await res.json()) as { id: string; mime: string; sizeBytes: number };
+      return new Response(JSON.stringify({ id: json.id, mimeType: json.mime, sizeBytes: json.sizeBytes }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return res;
+  };
+  const input = document.querySelector("#clock-photo-input") as HTMLInputElement;
+  fireEvent.change(input, { target: { files: [makeHeicFile("ios.heic", "")] } });
+  await screen.findByAltText("照片 1");
+});
