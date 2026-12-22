@@ -121,6 +121,7 @@ const MAX_TOTAL_HEADER_BYTES: usize = 32 * 1024;
 const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 const MAX_UPLOAD_BODY_BYTES: usize = 55 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
+const UPLOAD_IO_TIMEOUT: Duration = Duration::from_secs(120);
 
 struct ConnGuard(Arc<AtomicUsize>);
 impl Drop for ConnGuard {
@@ -316,6 +317,7 @@ where
         .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
 
     let body_limit = if method == "POST" && path == "/api/files" {
+        let _ = stream.set_read_timeout(Some(UPLOAD_IO_TIMEOUT));
         MAX_UPLOAD_BODY_BYTES
     } else {
         MAX_BODY_BYTES

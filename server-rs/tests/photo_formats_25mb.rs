@@ -178,7 +178,8 @@ fn post_file_allows_heic_and_over_8mb_up_to_50mb_while_json_routes_stay_at_8mb()
     let resp = dispatch(&state, &req);
     assert_eq!(resp.status, 201);
     let j = parse_json(std::str::from_utf8(&resp.body).unwrap()).unwrap();
-    assert_eq!(j.get("mimeType").and_then(JsonValue::as_str), Some("image/heic"));
+    assert_eq!(j.get("mime").and_then(JsonValue::as_str), Some("image/heic"));
+    assert!(j.get("mimeType").is_none());
 
     // 2. Direct dispatch: 50 MiB + 1 byte returns 413 file_too_large
     let mut oversized = vec![0u8; MAX_FILE_BYTES + 1];
