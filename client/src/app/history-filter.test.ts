@@ -1,7 +1,7 @@
 import "../test-dom";
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanup, fireEvent, screen, waitFor } from "../test-dom";
+import { cleanup, fireEvent, screen, waitFor, within } from "../test-dom";
 import { entry, U_B } from "../mock/scenarios";
 import { renderApp } from "./test-support";
 import { inclusiveDays, monthRange, presetRange, validateRange, clampTotalsWindow } from "./historyRange";
@@ -302,4 +302,79 @@ test("12a + 24a: the custom range hint follows a later language change", async (
   } finally {
     setActiveLocale("zh-CN");
   }
+});
+
+test("24a: custom date window in MemberHours is preserved after opening an entry and returning", async () => {
+  let calls: Call[] = [];
+  const t = renderApp("24a", {
+    setup: (b) => {
+      calls = spyFetch(b);
+    },
+  });
+  await screen.findByRole("heading", { name: "成员 B 的工时" });
+  const rangeGroup = await screen.findByRole("group", { name: "时间范围" });
+  fireEvent.click(within(rangeGroup).getByRole("button", { name: "自定义" }));
+  fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-11-01" } });
+  fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2026-12-12" } });
+  await waitFor(() => {
+    const last = listCalls(calls).at(-1)!;
+    assert.equal(q(last.url).get("from"), "2026-11-01");
+    assert.equal(q(last.url).get("to"), "2026-12-12");
+  });
+
+  // Open an entry detail/edit page, then navigate back to MemberHours
+  await waitFor(() => assert.ok(document.querySelector('.card ul.list a[href*="/entries/"]')));
+  const rowLink = document.querySelector('.card ul.list a[href*="/entries/"]') as HTMLAnchorElement;
+  t.go(rowLink.getAttribute("href")!);
+  await waitFor(() => assert.ok(document.querySelector('a.back[href^="#/members/"]')));
+  const backLink = document.querySelector('a.back[href^="#/members/"]') as HTMLAnchorElement;
+  t.go(backLink.getAttribute("href")!);
+
+  await screen.findByRole("heading", { name: "成员 B 的工时" });
+  const restoredGroup = await screen.findByRole("group", { name: "时间范围" });
+  assert.equal(restoredGroup.querySelector('[aria-pressed="true"]')!.textContent, "自定义");
+  assert.equal((screen.getByLabelText("开始日期") as HTMLInputElement).value, "2026-11-01");
+  assert.equal((screen.getByLabelText("结束日期") as HTMLInputElement).value, "2026-12-12");
+  await waitFor(() => {
+    const last = listCalls(calls).at(-1)!;
+    assert.equal(q(last.url).get("from"), "2026-11-01");
+    assert.equal(q(last.url).get("to"), "2026-12-12");
+  });
+});
+
+test("12a: custom date window in RecordsPage is preserved after opening an entry and returning", async () => {
+  let calls: Call[] = [];
+  const t = renderApp("12a", {
+    setup: (b) => {
+      calls = spyFetch(b);
+    },
+  });
+  await screen.findByRole("heading", { name: "我的记录" });
+  const rangeGroup = await screen.findByRole("group", { name: "时间范围" });
+  fireEvent.click(within(rangeGroup).getByRole("button", { name: "自定义" }));
+  fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-11-15" } });
+  fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2026-12-12" } });
+  await waitFor(() => {
+    const last = listCalls(calls).at(-1)!;
+    assert.equal(q(last.url).get("from"), "2026-11-15");
+    assert.equal(q(last.url).get("to"), "2026-12-12");
+  });
+
+  // Open an entry detail page, then navigate back to #/records
+  await waitFor(() => assert.ok(document.querySelector(".card ul.list a.row-link")));
+  const rowLink = document.querySelector(".card ul.list a.row-link") as HTMLAnchorElement;
+  t.go(rowLink.getAttribute("href")!);
+  const backLink = await screen.findByRole("link", { name: /我的记录/ });
+  t.go(backLink.getAttribute("href")!);
+
+  await screen.findByRole("heading", { name: "我的记录" });
+  const restoredGroup = await screen.findByRole("group", { name: "时间范围" });
+  assert.equal(restoredGroup.querySelector('[aria-pressed="true"]')!.textContent, "自定义");
+  assert.equal((screen.getByLabelText("开始日期") as HTMLInputElement).value, "2026-11-15");
+  assert.equal((screen.getByLabelText("结束日期") as HTMLInputElement).value, "2026-12-12");
+  await waitFor(() => {
+    const last = listCalls(calls).at(-1)!;
+    assert.equal(q(last.url).get("from"), "2026-11-15");
+    assert.equal(q(last.url).get("to"), "2026-12-12");
+  });
 });

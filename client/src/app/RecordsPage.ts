@@ -23,7 +23,7 @@ import { isRedirecting, pageErrorText } from "./errors";
 import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, splitByDay, stampLabel, weekStart } from "./time";
 import { Back, Diff, entryTag, LoadError, Loading, Notice, Sheet, SplitIcon, Tag, UndoIcon , workTypeLabel } from "./ui";
 import { CustomRangeFields } from "./CustomRangeFields";
-import { clampTotalsWindow, presetRange, RANGE_COPY, validateRange, type DateRange, type HistoryRange } from "./historyRange";
+import { clampTotalsWindow, loadHistoryView, presetRange, RANGE_COPY, saveHistoryView, validateRange, type DateRange, type HistoryRange } from "./historyRange";
 import type { LiveText } from "./errors";
 
 type Filter = "all" | "pending" | "rejected";
@@ -45,12 +45,21 @@ export function RecordsPage() {
   const entries = signal<TimeEntry[] | null>(null);
   const totals = signal<UserTotals | null>(null);
   const error = signal<LiveText | null>(null);
-  const filter = signal<Filter>("all");
+  const viewKey = "ts:history:records:" + env.me.user.id;
+  const saved = loadHistoryView<HistoryRange>(viewKey);
+  const today = serverToday(env);
+  const initialRange: HistoryRange = saved?.range ?? "all";
+  const initialDraft: DateRange = saved?.custom ?? presetRange("month", today)!;
+  const initialApplied: DateRange | null =
+    initialRange === "custom" ? initialDraft : presetRange(initialRange, today);
+  const validStatus = (s: string | undefined): Filter =>
+    s === "pending" || s === "rejected" ? s : "all";
+  const filter = signal<Filter>(validStatus(saved?.statusFilter));
   const projects = signal<MyProjectsResponse["projects"]>([]);
-  const projectFilter = signal<string>("");
-  const range = signal<HistoryRange>("all");
-  const applied = signal<DateRange | null>(null);
-  const draft = signal<DateRange>(presetRange("month", serverToday(env))!);
+  const projectFilter = signal<string>(saved?.projectFilter ?? "");
+  const range = signal<HistoryRange>(initialRange);
+  const applied = signal<DateRange | null>(initialApplied);
+  const draft = signal<DateRange>(initialDraft);
   const hint = signal<LiveText | null>(null);
   const nextCursor = signal<string | null>(null);
   const moreBusy = signal(false);
@@ -105,6 +114,19 @@ export function RecordsPage() {
       if (t) error.set(() => pageErrorText(e) ?? "");
     }
   };
+
+  effect(() => {
+    const r = range();
+    const cur = applied();
+    const pid = projectFilter();
+    const st = filter();
+    saveHistoryView(viewKey, {
+      range: r,
+      custom: r === "custom" && cur ? cur : undefined,
+      projectFilter: pid || undefined,
+      statusFilter: st !== "all" ? st : undefined,
+    });
+  });
 
   effect(() => {
     applied();
