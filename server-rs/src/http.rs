@@ -121,7 +121,7 @@ const MAX_TOTAL_HEADER_BYTES: usize = 32 * 1024;
 const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 const MAX_UPLOAD_BODY_BYTES: usize = 55 * 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
-const UPLOAD_IO_TIMEOUT: Duration = Duration::from_secs(60);
+const UPLOAD_IO_TIMEOUT: Duration = Duration::from_secs(120);
 
 struct ConnGuard(Arc<AtomicUsize>);
 impl Drop for ConnGuard {
