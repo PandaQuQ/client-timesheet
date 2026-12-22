@@ -8,7 +8,7 @@ import { entrySplit } from "../RecordsPage";
 import { dayLabel, fmtMinutes, hm, localDate, rangeLabel } from "../time";
 import { Back, entryTag, LoadError, Loading, Notice, Tag } from "../ui";
 import { CustomRangeFields } from "../CustomRangeFields";
-import { presetRange, RANGE_COPY, validateRange, type DateRange, type HistoryRange } from "../historyRange";
+import { loadHistoryView, presetRange, RANGE_COPY, saveHistoryView, validateRange, type DateRange, type HistoryRange } from "../historyRange";
 import { ADMIN_COPY, memberHoursTitle } from "./copy";
 import { useLocale } from "../../locale";
 import { M3_COPY } from "./m3copy";
@@ -24,8 +24,13 @@ const byNewest = (a: TimeEntry, b: TimeEntry) => (a.startedAt < b.startedAt ? 1 
 
 export function MemberHours({ userId }: { userId: string }) {
   const env = useEnv();
-  const range = signal<Range>("week");
-  const initialRange = rangeOf("week", serverToday(env));
+  const viewKey = "ts:history:member:" + env.me.user.id + ":" + userId;
+  const saved = loadHistoryView<Range>(viewKey, ["week", "lastWeek", "month", "lastMonth", "custom"]);
+  const today = serverToday(env);
+  const initialKind: Range = saved?.range ?? "week";
+  const initialRange: DateRange =
+    initialKind === "custom" && saved?.custom ? saved.custom : rangeOf(initialKind, today);
+  const range = signal<Range>(initialKind);
   const applied = signal<DateRange>(initialRange);
   const draft = signal<DateRange>(initialRange);
   const hint = signal<LiveText | null>(null);
@@ -33,7 +38,7 @@ export function MemberHours({ userId }: { userId: string }) {
   const moreBusy = signal(false);
   const moreError = signal<LiveText | null>(null);
   const projects = signal<Project[]>([]);
-  const projectFilter = signal("");
+  const projectFilter = signal(saved?.projectFilter ?? "");
   const data = signal<{ user: UserSummary | null; entries: TimeEntry[]; total: number; from: string; to: string } | null>(null);
   const error = signal<LiveText | null>(null);
   const totalsNotice = signal<"gone" | "generic" | null>(null);
@@ -83,6 +88,17 @@ export function MemberHours({ userId }: { userId: string }) {
   };
 
   effect(() => {
+    const r = range();
+    const cur = applied();
+    const pid = projectFilter();
+    saveHistoryView(viewKey, {
+      range: r,
+      custom: r === "custom" ? cur : undefined,
+      projectFilter: pid || undefined,
+    });
+  });
+
+  effect(() => {
     applied();
     projectFilter();
     void load();
@@ -119,7 +135,7 @@ export function MemberHours({ userId }: { userId: string }) {
     moreBusy.set(true);
     moreError.set(null);
     try {
-      const list = await env.admin.entries(userId, d.from, d.to, cur);
+      const list = await env.admin.entries(userId, d.from, d.to, cur, projectFilter.peek() || undefined);
       if (disposed || mine !== seq) return;
       const seen = new Set(d.entries.map((e) => e.id));
       const added = list.items.filter((e) => e.status !== "void" && !seen.has(e.id));

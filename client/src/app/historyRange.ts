@@ -153,3 +153,50 @@ export function validateRange(from: string, to: string): string | null {
 export function clampTotalsWindow(from: string, to: string): DateRange {
   return inclusiveDays(from, to) > MAX_RANGE_DAYS ? { from: addDays(to, -(MAX_RANGE_DAYS - 1)), to } : { from, to };
 }
+
+export interface StoredHistoryView<R extends HistoryRange = HistoryRange> {
+  range: R;
+  custom?: DateRange;
+  projectFilter?: string;
+  statusFilter?: string;
+}
+
+const VALID_RANGES: readonly HistoryRange[] = ["all", "week", "lastWeek", "month", "lastMonth", "custom"];
+
+/** Persist active history range & filters in sessionStorage so returning from an entry keeps the user's window. */
+export function saveHistoryView<R extends HistoryRange>(key: string, state: StoredHistoryView<R>): void {
+  try {
+    window.sessionStorage.setItem(key, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
+}
+
+export function loadHistoryView<R extends HistoryRange>(
+  key: string,
+  allowedRanges: readonly R[] = VALID_RANGES as readonly R[],
+): StoredHistoryView<R> | null {
+  try {
+    const raw = window.sessionStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredHistoryView<R>>;
+    if (!parsed || typeof parsed !== "object" || !parsed.range || !allowedRanges.includes(parsed.range)) return null;
+    let custom: DateRange | undefined;
+    if (
+      parsed.custom &&
+      typeof parsed.custom.from === "string" &&
+      typeof parsed.custom.to === "string" &&
+      !validateRange(parsed.custom.from, parsed.custom.to)
+    ) {
+      custom = { from: parsed.custom.from, to: parsed.custom.to };
+    }
+    return {
+      range: parsed.range,
+      custom,
+      projectFilter: typeof parsed.projectFilter === "string" ? parsed.projectFilter : undefined,
+      statusFilter: typeof parsed.statusFilter === "string" ? parsed.statusFilter : undefined,
+    };
+  } catch {
+    return null;
+  }
+}

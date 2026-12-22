@@ -87,6 +87,7 @@ export function cleanup() {
     m.container.remove();
   }
   document.body.innerHTML = "";
+  window.sessionStorage.clear();
 }
 
 export function act<T>(fn: () => T): T {
