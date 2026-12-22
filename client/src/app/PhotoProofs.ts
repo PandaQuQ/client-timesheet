@@ -113,8 +113,10 @@ function CameraIcon() {
 
 function mapUploadError(err: unknown): string {
   if (err instanceof ApiError) {
-    if (err.is("unsupported_file_type")) return APP_COPY.photoBadType;
-    if (err.is("file_too_large")) return APP_COPY.photoTooLarge;
+    if (err.is("unsupported_file_type") || err.status === 415) return APP_COPY.photoBadType;
+    if (err.is("file_too_large") || err.status === 413) return APP_COPY.photoTooLarge;
+    if (err.code === "network_error") return APP_COPY.photoUploadNetwork;
+    if (err.status > 0) return `${APP_COPY.photoUploadFailed} (HTTP ${err.status})`;
   }
   return APP_COPY.photoUploadFailed;
 }
@@ -146,11 +148,15 @@ export function PhotoUploader({
   const runUpload = async (key: string, file: File) => {
     try {
       const res = await uploadFile(file, file.name || "photo.jpg");
-      if (!PHOTO_MIMES.has(res.mime.toLowerCase())) {
+      const rawMime = res.mime ?? (res as unknown as { mimeType?: string }).mimeType ?? file.type ?? "";
+      const normMime = typeof rawMime === "string" ? rawMime.toLowerCase() : "";
+      if (!PHOTO_MIMES.has(normMime)) {
         onChange((cur) => cur.map((p) => (p.key === key ? { ...p, status: "error", error: () => APP_COPY.photoBadType } : p)));
         return;
       }
-      onChange((cur) => cur.map((p) => (p.key === key ? { ...p, fileId: res.id, mime: res.mime, status: "ready", error: undefined } : p)));
+      onChange((cur) =>
+        cur.map((p) => (p.key === key ? { ...p, fileId: res.id, mime: normMime, status: "ready", error: undefined } : p)),
+      );
     } catch (err) {
       if (isRedirecting(err)) return;
       onChange((cur) => cur.map((p) => (p.key === key ? { ...p, status: "error", error: () => mapUploadError(err) } : p)));
@@ -231,7 +237,11 @@ export function PhotoUploader({
                     fileName: p.file?.name,
                     linkOnFallback: true,
                   })
-                : h("span", { class: "photo-placeholder", "aria-hidden": "true" }),
+                : h(
+                    "span",
+                    { class: "photo-fallback", "aria-hidden": "true" },
+                    h("span", { class: "photo-fallback-badge" }, photoFormatBadge(p.mime ?? p.file?.type, p.file?.name)),
+                  ),
               p.status === "uploading" ? h("span", { class: "photo-badge" }, APP_COPY.photoUploading) : null,
               p.status === "error"
                 ? h("button", { type: "button", class: "photo-retry", onClick: () => retry(p), disabled: isDisabled }, APP_COPY.retry)

@@ -131,7 +131,7 @@ test("v112-38a: photo uploader handles remove, bad MIME, >3 cap, and failed uplo
   // Failed upload does not block punching in
   t.backend.failNext("POST /api/files", { status: 500, code: "internal_error" });
   fireEvent.change(input, { target: { files: [makeImageFile("fail.png")] } });
-  assert.ok(await screen.findByText("照片上传失败，可重试或移除后先提交打卡。"));
+  assert.ok(await screen.findByText("照片上传失败，可重试或移除后先提交打卡。 (HTTP 500)"));
 
   // Still able to punch in without blocking
   fireEvent.click(screen.getByRole("button", { name: "上班打卡" }));
