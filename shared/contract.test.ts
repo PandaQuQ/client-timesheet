@@ -46,8 +46,8 @@ import {
 } from "./contract";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const doc = fs.readFileSync(path.resolve(here, "../docs/contract.md"), "utf8");
-const source = fs.readFileSync(path.resolve(here, "contract.ts"), "utf8");
+const doc = fs.fs.readFileSync(path.resolve(here, "../docs/contract.md"), "utf8");
+const source = fs.fs.readFileSync(path.resolve(here, "contract.ts"), "utf8");
 
 test("every error code in shared/contract.ts is documented in docs/contract.md", () => {
   for (const code of ERROR_CODES) assert.ok(doc.includes(code), code + " missing from docs/contract.md");
@@ -341,8 +341,8 @@ test("v2.7 contract: settlement error codes, audit actions, constants, and typed
 });
 
 test("v2.7.1 contract: member self-service settlement routes, undo boundary, and canUndo", () => {
-  const md = readFileSync(new URL("../docs/contract.md", import.meta.url), "utf8");
-  const ts = readFileSync(new URL("./contract.ts", import.meta.url), "utf8");
+  const md = fs.readFileSync(new URL("../docs/contract.md", import.meta.url), "utf8");
+  const ts = fs.readFileSync(new URL("./contract.ts", import.meta.url), "utf8");
   for (const needle of [
     "## v2.7.1",
     "POST /api/me/settlements/preview",
