@@ -80,6 +80,16 @@ pub fn get_me(state: &AppState, req: &Request) -> Result<Response, ApiError> {
     let store = state.lock_store();
     let uid = row_str(&authed.user, "id");
     let (enrolled, methods) = user_mfa_methods(&store, uid);
+    let recovery_codes_remaining = store
+        .query_index_eq(
+            "recovery_codes",
+            "recovery_user_idx",
+            &[Value::Text(uid.to_string())],
+        )
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| row_str(r, "used_at").is_empty())
+        .count() as i64;
     let required = row_i64(&authed.user, "mfa_required").unwrap_or(0) == 1;
     let has_clocked_in = store
         .scan_index_range(
@@ -113,6 +123,7 @@ pub fn get_me(state: &AppState, req: &Request) -> Result<Response, ApiError> {
                 ("required", JsonValue::Bool(required)),
                 ("enrolled", JsonValue::Bool(enrolled)),
                 ("methods", JsonValue::Array(methods)),
+                ("recoveryCodesRemaining", JsonValue::from(recovery_codes_remaining)),
             ]),
         ),
         (

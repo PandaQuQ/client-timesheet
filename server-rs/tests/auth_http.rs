@@ -280,3 +280,220 @@ fn end_to_end_http_bootstrap_totp_rotation_csrf_and_preferences() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+
+fn json_str_list(v: Option<&JsonValue>) -> Vec<String> {
+    match v {
+        Some(JsonValue::Array(items)) => items
+            .iter()
+            .filter_map(JsonValue::as_str)
+            .map(String::from)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn mfa_methods_includes_recovery_and_totp_rebind_is_non_destructive() {
+    let dir = temp_dir("mfa-rebind");
+    let static_dir = dir.join("static");
+    fs::create_dir_all(&static_dir).unwrap();
+
+    let origin = "http://127.0.0.1:8787".to_string();
+    let cfg = AppConfig {
+        production: false,
+        host: "127.0.0.1".into(),
+        port: 0,
+        app_name: "工时账本".into(),
+        app_origin: origin.clone(),
+        csrf_hmac_key: b"0123456789abcdef0123456789abcdef".to_vec(),
+        turnstile_site_key: String::new(),
+        app_download_url: None,
+        harmony_download_url: None,
+        ubuntu_download_url: None,
+        data_dir: dir.join("ledger"),
+        files_dir: dir.join("files"),
+        static_dir,
+        totp_enc_key: [0x42u8; 32],
+        turnstile_secret: None,
+        trusted_proxies: timesheet_server::trusted_proxies::TrustedProxies::parse("127.0.0.1,::1")
+            .unwrap(),
+        webauthn_rp_id: "127.0.0.1".into(),
+        webauthn_rp_name: "Test".into(),
+        turnstile_verify_url: None,
+    };
+    let state = Arc::new(AppState::open(cfg).unwrap());
+    let bootstrap_code = state.bootstrap_admin("mfa@example.test").unwrap();
+    let state_for_srv = Arc::clone(&state);
+    let srv = spawn_server(
+        "127.0.0.1:0",
+        Arc::new(move |req: &timesheet_server::http::Request| dispatch(&state_for_srv, req)),
+    )
+    .unwrap();
+    let addr = srv.addr.to_string();
+
+    // Register bootstrapped admin and enroll first TOTP (issues 10 recovery codes).
+    let reg = send_http(
+        &addr,
+        "POST",
+        "/api/auth/register",
+        None,
+        None,
+        None,
+        Some(&format!(
+            r#"{{"code":"{bootstrap_code}","email":"mfa@example.test","password":"StrongAdminPass!2026","displayName":"MFA Admin"}}"#
+        )),
+    );
+    assert_eq!(reg.status, 201);
+    let semi_cookie = reg.set_cookie.clone().unwrap();
+    let semi_csrf = parse_json(&reg.body)
+        .unwrap()
+        .get("csrfToken")
+        .and_then(JsonValue::as_str)
+        .unwrap()
+        .to_string();
+
+    let enroll1 = send_http(
+        &addr,
+        "POST",
+        "/api/auth/totp/enroll",
+        Some(&origin),
+        Some(&semi_cookie),
+        Some(&semi_csrf),
+        Some("{}"),
+    );
+    assert_eq!(enroll1.status, 200);
+    let secret1 = parse_json(&enroll1.body)
+        .unwrap()
+        .get("secret")
+        .and_then(JsonValue::as_str)
+        .unwrap()
+        .to_string();
+    let code1 = totp_code_at(&secret1, now_unix_secs() as u64).unwrap();
+
+    let confirm1 = send_http(
+        &addr,
+        "POST",
+        "/api/auth/totp/confirm",
+        Some(&origin),
+        Some(&semi_cookie),
+        Some(&semi_csrf),
+        Some(&format!(r#"{{"code":"{code1}"}}"#)),
+    );
+    assert_eq!(confirm1.status, 200);
+    let confirm1_json = parse_json(&confirm1.body).unwrap();
+    let recovery_codes = json_str_list(confirm1_json.get("recoveryCodes"));
+    assert_eq!(recovery_codes.len(), 10);
+    let active_cookie = confirm1.set_cookie.clone().unwrap();
+    let active_csrf = confirm1_json
+        .get("csrfToken")
+        .and_then(JsonValue::as_str)
+        .unwrap()
+        .to_string();
+
+    // GET /api/me must list both "totp" and "recovery".
+    let me = send_http(&addr, "GET", "/api/me", None, Some(&active_cookie), None, None);
+    assert_eq!(me.status, 200);
+    let me_methods = json_str_list(
+        parse_json(&me.body)
+            .unwrap()
+            .get("mfa")
+            .and_then(|m| m.get("methods")),
+    );
+    assert!(me_methods.contains(&"totp".to_string()));
+    assert!(me_methods.contains(&"recovery".to_string()));
+    assert_eq!(
+        parse_json(&me.body)
+            .unwrap()
+            .get("mfa")
+            .and_then(|m| m.get("recoveryCodesRemaining"))
+            .and_then(JsonValue::as_i64),
+        Some(10)
+    );
+
+    // Start TOTP re-bind WITHOUT confirming (simulating user canceling mid-flow).
+    let enroll2 = send_http(
+        &addr,
+        "POST",
+        "/api/auth/totp/enroll",
+        Some(&origin),
+        Some(&active_cookie),
+        Some(&active_csrf),
+        Some("{}"),
+    );
+    assert_eq!(enroll2.status, 200);
+    let secret2 = parse_json(&enroll2.body)
+        .unwrap()
+        .get("secret")
+        .and_then(JsonValue::as_str)
+        .unwrap()
+        .to_string();
+    assert_ne!(secret1, secret2);
+
+    // Login from another device must STILL see mfa_pending with ["totp", "recovery"]!
+    let login1 = send_http(
+        &addr,
+        "POST",
+        "/api/auth/login",
+        None,
+        None,
+        None,
+        Some(r#"{"email":"mfa@example.test","password":"StrongAdminPass!2026"}"#),
+    );
+    assert_eq!(login1.status, 200);
+    let login1_json = parse_json(&login1.body).unwrap();
+    assert_eq!(login1_json.get("state").and_then(JsonValue::as_str), Some("mfa_pending"));
+    let login_methods = json_str_list(login1_json.get("methods"));
+    assert!(login_methods.contains(&"totp".to_string()));
+    assert!(login_methods.contains(&"recovery".to_string()));
+
+    // Confirm re-bind with secret2: recoveryCodes must be null (already enrolled).
+    let code2 = totp_code_at(&secret2, now_unix_secs() as u64).unwrap();
+    let confirm2 = send_http(
+        &addr,
+        "POST",
+        "/api/auth/totp/confirm",
+        Some(&origin),
+        Some(&active_cookie),
+        Some(&active_csrf),
+        Some(&format!(r#"{{"code":"{code2}"}}"#)),
+    );
+    assert_eq!(confirm2.status, 200);
+    let confirm2_json = parse_json(&confirm2.body).unwrap();
+    assert!(
+        matches!(confirm2_json.get("recoveryCodes"), Some(JsonValue::Null)),
+        "re-binding TOTP must not duplicate recovery codes"
+    );
+
+    // Verify recovery code login works via mfa_pending session.
+    let rc0 = &recovery_codes[0];
+    let pending_cookie = login1.set_cookie.clone().unwrap();
+    let pending_csrf = login1_json
+        .get("csrfToken")
+        .and_then(JsonValue::as_str)
+        .unwrap()
+        .to_string();
+    let rec_verify = send_http(
+        &addr,
+        "POST",
+        "/api/auth/recovery-code/verify",
+        Some(&origin),
+        Some(&pending_cookie),
+        Some(&pending_csrf),
+        Some(&format!(r#"{{"code":"{rc0}"}}"#)),
+    );
+    assert_eq!(rec_verify.status, 200);
+    let rec_cookie = rec_verify.set_cookie.clone().unwrap();
+    let me_after = send_http(&addr, "GET", "/api/me", None, Some(&rec_cookie), None, None);
+    assert_eq!(me_after.status, 200);
+    assert_eq!(
+        parse_json(&me_after.body)
+            .unwrap()
+            .get("mfa")
+            .and_then(|m| m.get("recoveryCodesRemaining"))
+            .and_then(JsonValue::as_i64),
+        Some(9)
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

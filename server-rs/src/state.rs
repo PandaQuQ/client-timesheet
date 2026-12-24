@@ -430,6 +430,20 @@ pub fn user_mfa_methods(store: &LedgerStore, user_id: &str) -> (bool, Vec<JsonVa
         .unwrap_or_default()
         .into_iter()
         .any(|r| row_str(&r, "revoked_at").is_empty());
+    let enrolled = has_totp || has_webauthn;
+    let has_recovery = if enrolled {
+        store
+            .query_index_eq(
+                "recovery_codes",
+                "recovery_user_idx",
+                &[Value::Text(user_id.to_string())],
+            )
+            .unwrap_or_default()
+            .into_iter()
+            .any(|r| row_str(&r, "used_at").is_empty())
+    } else {
+        false
+    };
     let mut methods = Vec::new();
     if has_totp {
         methods.push(JsonValue::from("totp"));
@@ -437,5 +451,8 @@ pub fn user_mfa_methods(store: &LedgerStore, user_id: &str) -> (bool, Vec<JsonVa
     if has_webauthn {
         methods.push(JsonValue::from("webauthn"));
     }
-    (!methods.is_empty(), methods)
+    if has_recovery {
+        methods.push(JsonValue::from("recovery"));
+    }
+    (enrolled, methods)
 }
