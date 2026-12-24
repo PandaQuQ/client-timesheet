@@ -279,6 +279,11 @@ pub fn post_logout(state: &AppState, req: &Request) -> Result<Response, ApiError
         .with_cookie(state.clear_session_cookie()))
 }
 
+fn is_totp_active(row: &Row) -> bool {
+    (!row_str(row, "confirmed_at").is_empty() || !row_str(row, "verified_at").is_empty())
+        && row_str(row, "disabled_at").is_empty()
+}
+
 pub fn post_totp_enroll(state: &AppState, req: &Request) -> Result<Response, ApiError> {
     let authed = state.require_session(req, &["enroll_required", "active"])?;
     let uid = row_str(&authed.user, "id").to_string();
@@ -286,22 +291,36 @@ pub fn post_totp_enroll(state: &AppState, req: &Request) -> Result<Response, Api
     let secret_raw = random_bytes(20);
     let secret = base32_encode(&secret_raw);
     let secret_enc = encrypt_totp_secret(&state.config.totp_enc_key, &secret_raw, uid.as_bytes());
-
-    let mut row = Row::new();
-    row.insert("user_id".into(), Value::Text(uid));
-    row.insert("secret_enc".into(), Value::Text(secret_enc));
-    row.insert("confirmed_at".into(), Value::Null);
-    row.insert("verified_at".into(), Value::Null);
-    row.insert("disabled_at".into(), Value::Null);
-    row.insert("last_used_step".into(), Value::Null);
-    row.insert("created_at".into(), Value::Text(now_iso()));
+    let now = now_iso();
 
     let mut store = state.lock_store();
+    let existing = store
+        .get_row("user_totp", &[Value::Text(uid.clone())])
+        .map_err(|_| ApiError::new("internal_error"))?;
+    let row = if let Some(mut active_row) = existing.filter(is_totp_active) {
+        // Keep the live TOTP secret intact until post_totp_confirm succeeds.
+        active_row.insert("pending_secret_enc".into(), Value::Text(secret_enc));
+        active_row.insert("pending_created_at".into(), Value::Text(now));
+        active_row
+    } else {
+        let mut fresh = Row::new();
+        fresh.insert("user_id".into(), Value::Text(uid));
+        fresh.insert("secret_enc".into(), Value::Text(secret_enc));
+        fresh.insert("pending_secret_enc".into(), Value::Null);
+        fresh.insert("pending_created_at".into(), Value::Null);
+        fresh.insert("confirmed_at".into(), Value::Null);
+        fresh.insert("verified_at".into(), Value::Null);
+        fresh.insert("disabled_at".into(), Value::Null);
+        fresh.insert("last_used_step".into(), Value::Null);
+        fresh.insert("created_at".into(), Value::Text(now));
+        fresh
+    };
+
     let mut tx = store.begin_write();
     tx.put_row("user_totp", row)
         .map_err(|_| ApiError::new("internal_error"))?;
     tx.commit().map_err(|_| ApiError::new("internal_error"))?;
-        state.sync_wal_len();
+    state.sync_wal_len();
 
     let otpauth_url = format!(
         "otpauth://totp/{}:{email}?secret={secret}&issuer={}",
@@ -334,34 +353,57 @@ pub fn post_totp_confirm(state: &AppState, req: &Request) -> Result<Response, Ap
         .get_row("user_totp", &[Value::Text(uid.clone())])
         .map_err(|_| ApiError::new("internal_error"))?
         .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
-    let Some(secret_raw) = decrypt_user_totp_secret(state, &uid, &totp_row) else {
-        return Err(ApiError::new("invalid_mfa_code"));
+    let pending_enc = row_str(&totp_row, "pending_secret_enc").to_string();
+    let (secret_raw, last_step) = if !pending_enc.is_empty() {
+        let Some(raw) =
+            decrypt_totp_secret(&state.config.totp_enc_key, &pending_enc, uid.as_bytes())
+        else {
+            return Err(ApiError::new("invalid_mfa_code"));
+        };
+        (raw, None)
+    } else {
+        let Some(raw) = decrypt_user_totp_secret(state, &uid, &totp_row) else {
+            return Err(ApiError::new("invalid_mfa_code"));
+        };
+        (raw, row_i64(&totp_row, "last_used_step"))
     };
-    let last_step = row_i64(&totp_row, "last_used_step");
     let Some(matched_step) = totp_step_matches(&secret_raw, code, now_secs, last_step) else {
         return Err(ApiError::new("invalid_mfa_code"));
     };
 
+    let (was_enrolled, _) = user_mfa_methods(&store, &uid);
+    if !pending_enc.is_empty() {
+        totp_row.insert("secret_enc".into(), Value::Text(pending_enc));
+        totp_row.insert("secret_b32".into(), Value::Null);
+        totp_row.insert("pending_secret_enc".into(), Value::Null);
+        totp_row.insert("pending_created_at".into(), Value::Null);
+    }
     totp_row.insert("confirmed_at".into(), Value::Text(now.clone()));
     totp_row.insert("verified_at".into(), Value::Text(now.clone()));
     totp_row.insert("disabled_at".into(), Value::Null);
     totp_row.insert("last_used_step".into(), Value::Int(matched_step));
-    let recovery_codes = generate_recovery_codes();
+    let recovery_codes = if was_enrolled {
+        None
+    } else {
+        Some(generate_recovery_codes())
+    };
     {
         let mut tx = store.begin_write();
         tx.put_row("user_totp", totp_row)
             .map_err(|_| ApiError::new("internal_error"))?;
-        for rc in &recovery_codes {
-            let mut r = Row::new();
-            r.insert("id".into(), Value::Text(new_id()));
-            r.insert("user_id".into(), Value::Text(uid.clone()));
-            r.insert(
-                "code_hash".into(),
-                Value::Text(sha256_hex(normalize_code(rc).as_bytes())),
-            );
-            r.insert("used_at".into(), Value::Null);
-            tx.put_row("recovery_codes", r)
-                .map_err(|_| ApiError::new("internal_error"))?;
+        if let Some(codes) = &recovery_codes {
+            for rc in codes {
+                let mut r = Row::new();
+                r.insert("id".into(), Value::Text(new_id()));
+                r.insert("user_id".into(), Value::Text(uid.clone()));
+                r.insert(
+                    "code_hash".into(),
+                    Value::Text(sha256_hex(normalize_code(rc).as_bytes())),
+                );
+                r.insert("used_at".into(), Value::Null);
+                tx.put_row("recovery_codes", r)
+                    .map_err(|_| ApiError::new("internal_error"))?;
+            }
         }
         // Rotate session: delete old semi-session and issue fresh active session.
         let _ = tx.delete_row("sessions", &[Value::Text(authed.session_id_hash)]);
@@ -377,7 +419,12 @@ pub fn post_totp_confirm(state: &AppState, req: &Request) -> Result<Response, Ap
             ("confirmedAt", JsonValue::from(now)),
             (
                 "recoveryCodes",
-                JsonValue::Array(recovery_codes.into_iter().map(JsonValue::from).collect()),
+                match recovery_codes {
+                    Some(codes) => {
+                        JsonValue::Array(codes.into_iter().map(JsonValue::from).collect())
+                    }
+                    None => JsonValue::Null,
+                },
             ),
             ("csrfToken", JsonValue::from(csrf)),
         ]),
@@ -506,6 +553,8 @@ pub fn delete_totp(state: &AppState, req: &Request) -> Result<Response, ApiError
         }
     }
     totp_row.insert("disabled_at".into(), Value::Text(now_iso()));
+    totp_row.insert("pending_secret_enc".into(), Value::Null);
+    totp_row.insert("pending_created_at".into(), Value::Null);
     {
         let mut tx = store.begin_write();
         tx.put_row("user_totp", totp_row)
