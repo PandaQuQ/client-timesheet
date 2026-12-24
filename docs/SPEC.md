@@ -165,7 +165,7 @@ v1.3：重置码默认 24 小时有效，最长 72 小时。同一用户同一�
 
 - 同一条记录同时只能有一条 pending 申请（`409 change_request_pending`）。
 - 响应包装（v1.5）：所有返回单个修改申请的成功响应都包装为 `{changeRequest}`：创建返回 `201 {changeRequest}`；详情（`GET /api/change-requests/:id`）、撤回、批准、驳回返回 `200 {changeRequest}`。列表仍为 `{items:[changeRequest], nextCursor}`，列表项是 changeRequest 本身。
-- 报销的 `proposedDiff`（v1.5）：白名单为 `amountMinor, currency, expenseDate, description, receiptFileId, category`。`category` 的规则同创建：必须在枚举内，不能为 `null`，否则 `422 validation_failed {field:'category'}`。管理员直接修改报销（`PATCH /api/admin/reimbursements/:id`）用同一份白名单，也可以改 `category`。
+- 报销的 `proposedDiff`（v1.5 / v2.5）：白名单为 `amountMinor, currency, expenseDate, description, receiptFileId, receiptFileIds, category`（v2.5 新增 `receiptFileIds?: Id[]`，最多 10 个，与旧 `receiptFileId` 兼容且优先级更高）。`category` 的规则同创建：必须在枚举内，不能为 `null`，否则 `422 validation_failed {field:'category'}`。管理员直接修改报销（`PATCH /api/admin/reimbursements/:id`）用同一份白名单，也可以改 `category`。
 - 管理员不能发起修改申请，需要改时直接改并写审计。v1.4：管理员调用 `POST /api/change-requests` 返回 `404 not_found`。撤回只看申请人，不看申请人当前的角色。
 - 对已经是 `void` 的目标（工时记录或报销）发起修改申请，返回 `422 validation_failed {field:'targetId'}`（v1.4）。
 - 批准 `op:'void'` 的申请（v1.4）：工时记录置为 `void`；报销置为 `status='void'`；两者都 `version+1`，并记录改前/改后和审计。管理员可以给自己打卡，也可以直接改自己的工时，以审计兜底。
@@ -179,7 +179,7 @@ v1.3：重置码默认 24 小时有效，最长 72 小时。同一用户同一�
 - 作废记录的列表（v1.4）：`GET /api/time-entries` 和 `GET /api/reimbursements` 默认不含 `void` 的记录（员工和管理员一样），显式带 `?status=void` 才列出；记录的所有者仍可以按 id 读取自己的 void 记录。
 - 管理员对已作废的记录（v1.4）：管理员修改或作废已经是 `void` 的工时记录或报销（`PATCH /api/admin/time-entries/:id`、`POST /api/admin/time-entries/:id/void`、`PATCH /api/admin/reimbursements/:id`、`POST /api/admin/reimbursements/:id/decision`），返回 `422 validation_failed`，`details.field = 'status'`。
 - 管理员新建、修改、作废工时和修改报销时，`reason` 必填，1–500 个字符（v1.4）。报销审批可以重复做：已 approved 或 rejected 的报销可以再次审批，每次决定都写审计并使 `version+1`；已 void 的除外。
-- 收据（v1.4）：`POST /api/files` 使用 `multipart/form-data`，恰好一个名为 `file` 的文件 part，没有其他 part；缺少或多出 part 返回 `422 validation_failed {field:'file'}`。单个文件最大 50 MiB（52,428,800 字节；v2.4 由 5 MiB 扩容），超过返回 `413 file_too_large`。类型按文件内容（魔数 / ISO-BMFF `ftyp`）判断，不信客户端的 `Content-Type` 和文件名，允许 jpeg、png、webp、heic、heif、avif、gif、bmp、pdf（禁 SVG），其他返回 `415 unsupported_file_type`。存储的文件名绝不使用客户端提供的名字。下载文件名固定为 `receipt-<id>.<ext>`。`receiptFileId` 必须是报销所有者自己上传的文件，否则 `422 validation_failed {field:'receiptFileId'}`。`expenseDate` 必须是真实存在的日历日期，允许未来日期。上传被提前中止时（`413 file_too_large`，或上传的 `422 validation_failed {field:'file'}`），响应带 `Connection: close`；服务不再读取剩余的请求体，完整发出 JSON 错误后先半关闭连接，约 2 秒后销毁连接（#34）。
+- 收据（v1.4）：`POST /api/files` 使用 `multipart/form-data`，恰好一个名为 `file` 的文件 part，没有其他 part；缺少或多出 part 返回 `422 validation_failed {field:'file'}`。单个文件最大 50 MiB（52,428,800 字节；v2.4 由 5 MiB 扩容），超过返回 `413 file_too_large`。类型按文件内容（魔数 / ISO-BMFF `ftyp`）判断，不信客户端的 `Content-Type` 和文件名，允许 jpeg、png、webp、heic、heif、avif、gif、bmp、pdf（PDF 按 ISO 32000 在前 1024 字节内扫 `%PDF-<数字>` 并拒绝 `<` 开头 HTML/XML/SVG polyglot；禁 SVG），其他返回 `415 unsupported_file_type`。存储的文件名绝不使用客户端提供的名字。下载文件名固定为 `receipt-<id>.<ext>`。`receiptFileId` 必须是报销所有者自己上传的文件，否则 `422 validation_failed {field:'receiptFileId'}`。`expenseDate` 必须是真实存在的日历日期，允许未来日期。上传被提前中止时（`413 file_too_large`，或上传的 `422 validation_failed {field:'file'}`），响应带 `Connection: close`；服务不再读取剩余的请求体，完整发出 JSON 错误后先半关闭连接，约 2 秒后销毁连接（#34）。
 - 报销类别和收据元数据（v1.5）：`POST /api/reimbursements` 必填 `category: 'transport' | 'meals' | 'lodging' | 'supplies' | 'other'`，缺失或不在枚举内返回 `422 validation_failed {field:'category'}`。所有返回报销的接口都带 `category`（不为空）和 `receipt: {mime, sizeBytes} | null`。`receipt` 是所附收据文件的类型和大小：`receiptFileId` 为 `null` 时 `receipt` 为 `null`；`mime` 是 `image/jpeg`、`image/png`、`image/webp`、`image/heic`、`image/heif`、`image/avif`、`image/gif`、`image/bmp`、`application/pdf` 之一；`sizeBytes` 是字节数。客户端提供的文件名仍然不存储、不返回。
 - 幂等键（v1.4）：`Idempotency-Key` 为 1–128 个字符，只含 `[A-Za-z0-9_-]`，UUID 满足要求；缺失或格式不符都返回 `400 idempotency_key_required`。
 - 管理员直接修改不经申请，必须填原因，写审计；若该记录上有 pending 申请，申请不会自动处理，之后批准会因 `target_changed` 失败。
@@ -266,7 +266,7 @@ v1.14 做全站四语：`zh-CN`（简体中文）、`zh-HK`（香港繁體職場
   - `司机 / 安全员`（zh-CN）｜`司機 / 安全員`（zh-HK）｜`Driver / Safety Operator`（en-GB）｜`ड्राइवर / सेफ़्टी ऑपरेटर`（hi）｜`ڈرائیور / سیفٹی آپریٹر`（ur）
   - `测试工程师`（zh-CN）｜`測試工程師`（zh-HK）｜`Test Engineer`（en-GB）｜`टेस्ट इंजीनियर`（hi）｜`ٹیسٹ انجینئر`（ur）
   - `前方应用工程师`（zh-CN）｜`現場應用工程師`（zh-HK）｜`Field Application Engineer`（en-GB）｜`फ़ील्ड एप्लिकेशन इंजीनियर`（hi）｜`فیلڈ ایپلیکیشن انجینئر`（ur）
-- **充电 / 加油报销（必传图）**：报销类别拆分为 `charging`（`充电` / `充電` / `EV Charging` / `चार्जिंग` / `ای وی چارجنگ`）与 `fuel`（`加油` / `入油` / `Fuel` / `ईंधन` / `ایندھن`），仅所属职位 `allowChargingFuel = true` 的成员可选；创建及修改时前后端强制必须上传图片凭证（JPG / PNG / WebP，拒绝无图或 PDF）。
+- **充电 / 加油报销（必传凭证，v2.5 起支持图片 + PDF）**：报销类别拆分为 `charging`（`充电` / `充電` / `EV Charging` / `चार्जिंग` / `ای وی چارجنگ`）与 `fuel`（`加油` / `入油` / `Fuel` / `ईंधन` / `ایندھن`），仅所属职位 `allowChargingFuel = true` 的成员可选；创建及修改时前后端强制至少上传 1 张凭证（1–10 张，允许全部 8 种图片格式与 PDF，拒绝空凭证）。
 
 ## 9. 会话
 
