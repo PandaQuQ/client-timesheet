@@ -23,6 +23,13 @@ import {
   type SettlementExportRequest,
   type ConfirmSettlementRequest,
   type UndoSettlementRequest,
+  SYSTEM_DEFAULT_WORK_SCHEDULE,
+  type WorkSchedule,
+  type WorkScheduleResponse,
+  type UpdateWorkScheduleRequest,
+  type UpdateProjectWorkScheduleRequest,
+  type SplitOvertimeRequest,
+  type SplitOvertimeResponse,
   type ChangeAttachment,
   type EntryRevision,
   type PatchTimeEntryRequest,
@@ -426,4 +433,47 @@ test('v2.7.2 contract: SettlementDetailResponse supports optional inline timeEnt
   };
   assert.equal(detail.timeEntries?.length, 1);
   assert.equal(detail.reimbursements?.[0]?.receipts.length, 2);
+});
+
+test("v2.8 contract: personal work schedules and one-click overtime split error codes, audit actions, and shapes", () => {
+  assert.equal(ERROR_STATUS.entry_still_open, 409);
+  assert.equal(ERROR_STATUS.split_not_needed, 409);
+  assert.equal(ERROR_STATUS.record_settled, 409);
+  assert.equal(ERROR_STATUS.direct_edit_not_allowed, 409);
+  assert.equal(ERROR_STATUS.project_not_assigned, 403);
+  assert.ok(AUDIT_ACTIONS.includes("work_schedule.updated"));
+  assert.ok(AUDIT_ACTIONS.includes("time_entry.overtime_split"));
+  assert.equal(AUDIT_ACTIONS.length, 65);
+  assert.deepEqual(SYSTEM_DEFAULT_WORK_SCHEDULE, {
+    startTime: "09:00",
+    endTime: "18:00",
+    workdays: [1, 2, 3, 4, 5],
+  });
+
+  const custom: WorkSchedule = { startTime: "22:00", endTime: "06:00", workdays: [1, 2, 3, 4, 5] };
+  const updateDefault: UpdateWorkScheduleRequest = { schedule: custom };
+  const updateProj: UpdateProjectWorkScheduleRequest = { schedule: custom };
+  const resp: WorkScheduleResponse = {
+    defaultSchedule: custom,
+    systemFallback: { ...SYSTEM_DEFAULT_WORK_SCHEDULE, workdays: [...SYSTEM_DEFAULT_WORK_SCHEDULE.workdays] },
+    projectOverrides: [
+      { projectId: "01JPROJ0000000000000000001", schedule: custom, updatedAt: "2026-12-24T18:00:00Z" },
+    ],
+  };
+  const splitReq: SplitOvertimeRequest = { dryRun: true, expectedVersion: 1 };
+  const splitResp: SplitOvertimeResponse = {
+    dryRun: true,
+    sourceEntryId: "01JENTRY000000000000000001",
+    effectiveSchedule: { startTime: "09:00", endTime: "18:00", workdays: [1, 2, 3, 4, 5] },
+    scheduleSource: "project_override",
+    segments: [
+      { startedAt: "2026-12-24T09:00:00Z", endedAt: "2026-12-24T18:00:00Z", durationMinutes: 540, isOvertime: false, kind: "regular" },
+      { startedAt: "2026-12-24T18:00:00Z", endedAt: "2026-12-24T20:30:00Z", durationMinutes: 150, isOvertime: true, kind: "late_overtime" },
+    ],
+  };
+  assert.equal(updateDefault.schedule?.startTime, "22:00");
+  assert.equal(updateProj.schedule.endTime, "06:00");
+  assert.equal(resp.projectOverrides.length, 1);
+  assert.equal(splitReq.dryRun, true);
+  assert.equal(splitResp.segments.reduce((s, x) => s + x.durationMinutes, 0), 690);
 });

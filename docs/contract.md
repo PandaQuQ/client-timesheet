@@ -1,4 +1,4 @@
-# client-timesheet 后端数据模型与 API 契约（v2.7）
+# client-timesheet 后端数据模型与 API 契约（v2.8）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
 状态：**v1.10**（v1.9 已随 #56 合入 main `7f55474`；v1.10 由 PM 2026-12-18 定，待 PM 审批。v1.9 起草时：待 PM 审批；在 v1.8 基础上为 M4 展示页只增不改补充审计 action、targetKind 和展示页规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
@@ -1343,7 +1343,6 @@ Panda 2026-12-24 提出工作记录删除入口、单报销多凭证、多选上
 - **管理员「指定成员」空选保护**：管理员切到「指定成员」模式但勾选人数为 `0` 时，前端必须禁用预览/确认结算/导出按钮并给出明确提示（引导至少选择 1 位成员），**严禁**在「指定成员」模式下静默回落为全员。
 - **成员自助视图**：成员从 `#/records` 进入 `#/settlements` 后，开放本人的待结算预览、项目/报销勾选、长按确认结算与导出 ZIP，不渲染成员选择器与按人明细；历史列表仅对 `canUndo === true` 的条目展示长按撤销按钮。
 - **5 语指南同步**：更新 `client/src/app/guideCopy.ts` 中 5 语种（`zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur` 含 RTL）的成员指南，补充本人自助结算与「仅可撤销本人发起的个人结算」说明；保持零开发者术语、零中点 `·`、零「确定」。
-
 ---
 
 ## v2.7.2 增补：结算详情页内联明细与收据附件（向后兼容）
@@ -1356,3 +1355,83 @@ Panda 2026-12-24 提出工作记录删除入口、单报销多凭证、多选上
    - 字段：`id`、`userId`、`userDisplayName`、`expenseDate`、`category`、`currency`、`amountMinor`、`description`、`receiptFileId`（`Id | null`，首份兼容）、`receiptCount`、`receipts: Array<{ id, mime, sizeBytes }>`（图片与 PDF 均经现有 `GET /api/files/:id` 预览下载）。
 3. **权限裁切**：
    - `GET /api/me/settlements/:id` 的 `timeEntries` 与 `reimbursements`（含 `receipts`）**严格按 `caller.id` 裁切**，绝不泄露同批次其他成员的明细或凭证；若该结算不含本人行，仍返回 `404 not_found`。
+
+---
+
+## v2.8 增量契约：个人默认/按项目自定义工作时间与一键分割加班时段
+
+本节在 v2.7.2 之上向后兼容增量扩展，新增 2 个错误码（`409 entry_still_open`、`409 split_not_needed`）与 2 个审计动作（`work_schedule.updated`、`time_entry.overtime_split`，`AUDIT_ACTIONS` 由 63 增至 65 项）。
+
+### 1. 去项目级工作时间配置（不变式）
+
+- `projects` 表与 `Project` 响应结构**不包含**项目级默认工作时间字段（仅保留 `id`、`name`、`description`、`status`、`memberIds`、`createdBy`、`createdAt`、`updatedAt`）。
+- 工作时间配置完全归属员工个人，不同员工对同一项目可设置不同班次，互不影响；历史工时记录、已结算批次与导出 ZIP 不受任何影响。
+
+### 2. 个人默认班次与按项目自定义覆盖
+
+#### 2.1 数据模型与生效优先级
+
+- `WorkSchedule`：`{ startTime, endTime, workdays }`
+  - `startTime`、`endTime`：24 小时制 `HH:MM`（`00:00`–`23:59`），`startTime !== endTime`；允许 `endTime < startTime` 表示跨午夜班次。
+  - `workdays`：非空、升序去重的 ISO 星期数组（`1` = 周一 … `7` = 周日），默认 `[1, 2, 3, 4, 5]`。
+  - 非法格式、起止相等或空 `workdays` → `422 validation_failed`。
+- **系统兜底（`SYSTEM_DEFAULT_WORK_SCHEDULE`）**：`{ startTime: "09:00", endTime: "18:00", workdays: [1, 2, 3, 4, 5] }`。
+- **生效解析优先级**（`scheduleSource`: `"project_override" | "user_default" | "system_fallback"`）：
+  1. 个人 × 项目覆盖（当记录存在 `projectId` 且该员工为该项目配置了自定义班次）；
+  2. 个人默认班次（`project_id = ""`）；
+  3. 系统兜底（`09:00–18:00`，周一至周五）。
+
+#### 2.2 存储表 `user_work_schedules`
+
+- 主键 `(user_id, project_id)`：`project_id = ""` 表示个人默认班次，非空 `project_id` 表示个人对该项目的自定义覆盖。
+- 列：`user_id`、`project_id`、`start_time`、`end_time`、`workdays_json`、`updated_at`（UTC ISO-8601）。按 `user_id` 严格隔离，成员间不可互查或互改。
+
+#### 2.3 个人工作时间 API
+
+| 方法 路径 | Role | 请求 | 响应 / 错误 |
+|---|---|---|---|
+| GET /api/me/work-schedule | 会话 | — | `200 WorkScheduleResponse`（`{ defaultSchedule, systemFallback, projectOverrides }`，仅返回 `caller.id` 本人配置） |
+| PUT /api/me/work-schedule | 会话 | `UpdateWorkScheduleRequest`（`{ schedule: WorkSchedule \| null }`，`null` 清空个人默认并回落系统兜底） | `200 WorkScheduleResponse`（同事务写 `work_schedule.updated`）；非法班次 → `422 validation_failed` |
+| PUT /api/me/work-schedule/projects/:projectId | 会话 | `UpdateProjectWorkScheduleRequest`（`{ schedule: WorkSchedule }`） | `200 WorkScheduleResponse`（同事务写 `work_schedule.updated`）；项目不存在 → `404 not_found`；普通成员未被分配该项目 → `403 project_not_assigned`；项目已归档 → `409 project_archived`；非法班次 → `422 validation_failed` |
+| DELETE /api/me/work-schedule/projects/:projectId | 会话 | — | `200 WorkScheduleResponse`（幂等删除本人该项目覆盖，恢复「沿用个人默认」，有变更时写 `work_schedule.updated`）；项目不存在 → `404 not_found` |
+
+### 3. 一键分割加班时间段
+
+| 方法 路径 | Role | 请求 | 响应 / 错误 |
+|---|---|---|---|
+| POST /api/time-entries/:id/split-overtime | 会话 | `SplitOvertimeRequest`（`{ dryRun?, expectedVersion? }`） | `200 SplitOvertimeResponse`（`{ dryRun, sourceEntryId, effectiveSchedule, scheduleSource, segments, entries? }`） |
+
+#### 3.1 切分算法与跨午夜规则
+
+- 按 `ledgerTimezone` 与 `(entry.userId, entry.projectId)` 解析出的 `effectiveSchedule` 切分 `[startedAt, endedAt]`：
+  - 工作日班次内时段标 `isOvertime: false`（`kind: "regular"`）；班次前早到时段标 `isOvertime: true`（`kind: "early_overtime"`）；班次后晚退时段标 `isOvertime: true`（`kind: "late_overtime"`）。
+  - 非工作日（班次起始本地星期不在 `workdays` 内）整段标 `isOvertime: true`（`kind: "non_workday_overtime"`）。
+  - 支持 `endTime < startTime` 跨午夜班次及跨午夜打卡记录，可拆为 2–3 段连续不重叠子段。
+  - 每段 `durationMinutes >= 1`，总分钟数严格守恒（`sum(segment.durationMinutes) === originalDurationMinutes`）。
+- 若记录未越过班次边界、切分结果少于 2 段（例如全部在正常班次内或已全段为同类型加班）→ `409 split_not_needed`。
+
+#### 3.2 锁定、权限与并发校验
+
+- 记录不存在、已软删、或非管理员操作他人记录 → `404 not_found`。
+- 进行中未结束打卡（`endedAt === null`）→ `409 entry_still_open`。
+- 已结算锁定（`settledAt !== null`）→ `409 record_settled`（严禁分割；前端同步隐藏按钮并保持已结锁定提示）。
+- 存在待审批修改申请 → `409 change_request_pending`。
+- `expectedVersion` 与当前版本不匹配 → `409 version_conflict`。
+- **往日记录权限边界（与 v2.6 一致）**：
+  - 管理员可直接执行任意未结已结束记录的分割；
+  - 普通成员可直接执行**当日记录**（按 `ledgerTimezone` 判定与 `serverNow` 同日，同 v2.6 `canDirectEdit`）的分割；
+  - 普通成员对**非当日记录**执行真实分割（`dryRun !== true`）→ `409 direct_edit_not_allowed`（`dryRun: true` 预览仍放行，供前端展示拆分预览并引导走现有修改申请流程）。
+
+#### 3.3 单事务原子性、归属规则与审计日志
+
+- `dryRun: true` 为纯只读预览，不写库、不写审计，返回 `segments`（不含 `entries`）。
+- `dryRun` 为 `false` 或省略时，在**单个数据库事务**内完成：
+  1. 原记录原地更新为主段（优先保留 `regular` 段，否则保留第一段），`version + 1`，**原 `projectId`、`note` 与全部已上传 `photoIds` 归属主段**（不重复复制媒体文件）；
+  2. 其余 1–2 个加班子段作为新 `time_entries` 行插入（同 `userId`、`projectId`、`note`，`isOvertime: true`，`photoIds: []`，`version: 1`）；
+  3. 写入 1 条 `time_entry.overtime_split` 审计日志（`targetKind: "time_entry"`，`targetId: sourceEntryId`，`before` 含原记录快照，`after` 含全部结果记录 ID 与分段明细）。
+- 打卡页（`ClockPage.ts`）与记录详情页（`RecordsPage.ts`）共用同一后端接口：打卡结束落库拿到 `entry.id` 后，预览调 `dryRun: true`，确认「执行分割」调 `dryRun: false`。
+
+### 4. 5 语与 `ur` RTL 同步要求
+
+- 个人设置「我的工作时间」及打卡/记录页「一键分割加班」文案覆盖 `zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur`（同步更新 `client/src/app/guideCopy.ts` 成员指南）。
+- 所有时间段文本（如 `09:00 – 18:00`）显式加 `dir="ltr"` 防 `ur` RTL 反转；全站保持零 `·`、零「确定」、零开发术语。
