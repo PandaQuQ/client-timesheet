@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v2.5 (docs/contract.md, sha256 prefix 77570e453d87).
+ * TypeScript types for the backend contract v2.6 (docs/contract.md, sha256 prefix 55c3e5d2616b).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -69,6 +69,8 @@ export const ERROR_STATUS = {
   position_archived: 409,
   /** v2.1: charging/fuel reimbursement when member position has allowChargingFuel=false. */
   position_reimbursement_not_allowed: 403,
+  /** v2.6: PATCH /api/time-entries/:id by employee on a non-today entry (or moving startedAt off today in ledgerTimezone). */
+  direct_edit_not_allowed: 409,
   file_too_large: 413,
   unsupported_file_type: 415,
   weak_password: 422,
@@ -211,6 +213,8 @@ export interface TimeEntry {
   projectName?: string | null;
   /** v2.3: whether this entry is overtime (default false). Optional here during transition. */
   isOvertime?: boolean;
+  /** v2.6: server-computed flag: true when caller can directly edit via PATCH /api/time-entries/:id without approval. */
+  canDirectEdit?: boolean;
   /** v1.1: present on every endpoint that returns an entry (lists, detail, clock in/out, clock/status open, admin create/patch). */
   latestChangeRequest: LatestChangeRequest | null;
   createdAt: IsoMinute;
@@ -640,9 +644,45 @@ export interface UploadedFile {
  */
 export type UploadReceiptFieldName = "file";
 
-// ---------- 5.5 change requests ----------
+// ---------- 5.5 change requests & v2.6 direct edit / revision attachments ----------
+/** v2.6: max number of proof attachments (images or PDF) per direct edit or change request. */
+export const CHANGE_ATTACHMENT_MAX_FILES = 10;
+
+/** v2.6: attachment metadata returned on change requests and entry revisions. Read via GET /api/files/:id. */
+export interface ChangeAttachment extends UploadedFile {
+  filename?: string;
+}
+
+export type RevisionKind = "direct_edit" | "admin_edit" | "change_request";
+
+/** v2.6: immutable modification history row returned by GET /api/time-entries/:id/revisions and /api/reimbursements/:id/revisions. */
+export interface EntryRevision {
+  id: Id;
+  targetKind: "time_entry" | "reimbursement";
+  targetId: Id;
+  kind: RevisionKind;
+  actorUserId: Id;
+  actorDisplayName: string;
+  reason: string | null;
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+  attachments: ChangeAttachment[];
+  /** Non-null only when kind === "change_request". */
+  changeRequestId: Id | null;
+  createdAt: IsoTimestamp;
+}
+
+export interface EntryRevisionsResponse {
+  items: EntryRevision[];
+}
+
 export type ChangeRequestStatus = "pending" | "approved" | "rejected" | "withdrawn";
-export type TimeEntryDiff = Partial<Pick<TimeEntry, "startedAt" | "endedAt" | "project" | "note" | "isOvertime">>;
+export type TimeEntryDiff = Partial<Pick<TimeEntry, "startedAt" | "endedAt" | "project" | "note" | "isOvertime">> & {
+  /** v2.6: optional target project id (must be active & assigned to caller for employees). */
+  projectId?: Id | null;
+  /** v2.6: optional full-set replacement of segment clock-in photos (0..=3 image files). */
+  photoFileIds?: Id[];
+};
 export type ReimbursementDiff = Partial<
   Pick<
     Reimbursement,
@@ -658,6 +698,22 @@ export type ReimbursementDiff = Partial<
   /** v2.5: replaces all attached receipts (0..=10; 1..=10 for charging/fuel). Supersedes receiptFileId when both are sent. */
   receiptFileIds?: Id[];
 };
+
+/** v2.6: PATCH /api/time-entries/:id — employee same-day direct edit (no approval) or admin direct edit. */
+export interface PatchTimeEntryRequest extends TimeEntryDiff {
+  /** Optional for employee same-day direct edit (trimmed, max 500 chars). */
+  reason?: string;
+  expectedVersion?: number;
+  /** v2.6: proof attachments for this modification record (0..=10, images or PDF, max 50 MiB each). */
+  attachmentFileIds?: Id[];
+}
+
+export interface PatchTimeEntryResponse {
+  entry: TimeEntry;
+  /** v2.6: structured revision row written atomically with this direct edit. */
+  revision?: EntryRevision;
+}
+
 export interface CreateChangeRequestRequest {
   targetKind: "time_entry" | "reimbursement";
   targetId: Id;
@@ -665,6 +721,8 @@ export interface CreateChangeRequestRequest {
   /** {} for void. */
   proposedDiff: TimeEntryDiff | ReimbursementDiff;
   reason: string;
+  /** v2.6: proof attachments for this change request (0..=10, images or PDF, max 50 MiB each). */
+  attachmentFileIds?: Id[];
 }
 /** v1.2: returned by every change-request endpoint (create, list items, detail, withdraw, approve, reject). */
 export interface ChangeRequest {
@@ -687,6 +745,8 @@ export interface ChangeRequest {
   appliedAfter: Record<string, unknown> | null;
   createdAt: IsoTimestamp;
   decidedAt: IsoTimestamp | null;
+  /** v2.6: attached proof files (always an array once v2.6 backend lands; optional during transition). */
+  attachments?: ChangeAttachment[];
 }
 export interface ReviewRequest {
   /** Required for reject. */
@@ -716,8 +776,16 @@ export interface AdminCreateTimeEntryRequest {
 export interface AdminPatchTimeEntryRequest extends TimeEntryDiff {
   reason: string;
   expectedVersion?: number;
-  /** v1.13: any project, or null to clear. Not part of change-request diffs. */
+  /** v1.13: any project, or null to clear. */
   projectId?: Id | null;
+  /** v2.6: proof attachments recorded on this admin edit revision (0..=10, images or PDF). */
+  attachmentFileIds?: Id[];
+}
+export interface AdminPatchReimbursementRequest extends ReimbursementDiff {
+  reason: string;
+  expectedVersion?: number;
+  /** v2.6: proof attachments recorded on this admin edit revision (0..=10, images or PDF). */
+  attachmentFileIds?: Id[];
 }
 /** v1.6 (M3): GET and PATCH /api/admin/settings. ledgerTimezone is the canonical name stored by the server. */
 export interface AdminSettings {
@@ -945,6 +1013,8 @@ export const AUDIT_ACTIONS = [
   "position.restored",
   // v2.2: deletion of a share page; targetKind share_page, targetId = share page id
   "share.deleted",
+  // v2.6: employee same-day direct edit of own time entry; targetKind time_entry
+  "time_entry.self_edited",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
