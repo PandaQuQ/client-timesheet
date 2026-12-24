@@ -170,14 +170,14 @@ test("v110-36c: 409 void_window_expired closes sheet, shows calm notice, and rem
   assert.ok(screen.getByRole("button", { name: "申请修改" }));
 });
 
-test("v110-36: closed entry older than 15 minutes does not show self-void button or deadline hint", async () => {
+test("v110-36 (v2.5): closed entry older than 15 minutes still allows self-void without 15m deadline hint", async () => {
   const t = renderApp("v110-36a");
   t.backend.state.entries.find((e) => e.id === V110_CLOSED_ENTRY)!.endedAt = "2026-12-13T16:40:00Z";
   t.go("#/records");
   await screen.findByText("我的记录");
   t.go("#/records/" + V110_CLOSED_ENTRY);
   await screen.findByRole("button", { name: "申请修改" });
-  assert.equal(screen.queryByRole("button", { name: "撤销打卡" }), null);
+  assert.ok(screen.getByRole("button", { name: "撤销打卡" }));
   assert.equal(screen.queryByText(/前可直接撤销/), null);
 });
 
@@ -260,14 +260,14 @@ test("v110-36a: RecordDetail syncs serverClock when opened directly on a skewed 
   assert.ok(screen.getByRole("button", { name: "撤销打卡" }));
 });
 
-test("v110-36a: staying on the page past the 15-minute window hides the self-void button on the next tick", async () => {
+test("v110-36a (v2.5): staying on the page past 15 minutes hides the deadline hint while keeping self-void available", async () => {
   const t = renderApp("v110-36a");
   await screen.findByText("17:15 前可直接撤销（伦敦时间）");
   assert.ok(screen.getByRole("button", { name: "撤销打卡" }));
-  // 17:05 -> 17:15:30, past endedAt (17:00) + 15 minutes; no click, only the 15 s tick re-renders.
+  // 17:05 -> 17:15:30, past endedAt (17:00) + 15 minutes; v2.5 keeps self-void available while hiding the 15m hint.
   t.device.ms += 10.5 * 60_000;
   await act(() => new Promise((r) => setTimeout(r, 15500)));
-  assert.equal(screen.queryByRole("button", { name: "撤销打卡" }), null);
+  assert.ok(screen.getByRole("button", { name: "撤销打卡" }));
   assert.equal(screen.queryByText(/前可直接撤销/), null);
   assert.ok(screen.getByRole("button", { name: "申请修改" }));
 });
