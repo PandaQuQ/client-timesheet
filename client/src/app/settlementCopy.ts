@@ -53,6 +53,19 @@ export interface SettlementCopy {
   pickMembersRequired: string;
   memberExportIntro: string;
   multiCurrencyHint: string;
+  viewDetail: string;
+  detailTitle: string;
+  jumpToPeriod: string;
+  projectBreakdown: string;
+  timeEntriesTitle: string;
+  timeEntriesEmpty: string;
+  reimbursementsTitle: string;
+  reimbursementsEmpty: string;
+  receiptDownload: string;
+  noProject: string;
+  createdBy: (name: string) => string;
+  undoneBy: (name: string) => string;
+  detailNotFound: string;
 }
 
 const ZH_CN: SettlementCopy = {
@@ -108,6 +121,19 @@ const ZH_CN: SettlementCopy = {
   pickMembersRequired: "请至少选择一位成员。",
   memberExportIntro: "选择日期范围查看并结算你本人的未结算工时与已批准报销，导出个人 ZIP 归档，或撤销本人发起的结算。",
   multiCurrencyHint: "不同币种分开汇总，不合并计算。",
+  viewDetail: "查看详情",
+  detailTitle: "结算详情",
+  jumpToPeriod: "查看此时段",
+  projectBreakdown: "按项目汇总",
+  timeEntriesTitle: "工时明细",
+  timeEntriesEmpty: "本次结算未包含工时记录。",
+  reimbursementsTitle: "报销明细",
+  reimbursementsEmpty: "本次结算未包含报销记录。",
+  receiptDownload: "下载原件",
+  noProject: "未分项目",
+  createdBy: (name) => `由 ${name} 发起`,
+  undoneBy: (name) => `由 ${name} 撤销`,
+  detailNotFound: "找不到这条结算记录，或你无权查看。",
 };
 
 const ZH_HK: SettlementCopy = {
@@ -163,6 +189,19 @@ const ZH_HK: SettlementCopy = {
   pickMembersRequired: "請至少選擇一位成員。",
   memberExportIntro: "選擇日期範圍查看並結算你本人的未結算工時與已批准報銷，匯出個人 ZIP 歸檔，或撤銷本人發起的結算。",
   multiCurrencyHint: "不同幣種分開彙總，不合併計算。",
+  viewDetail: "查看詳情",
+  detailTitle: "結算詳情",
+  jumpToPeriod: "查看此時段",
+  projectBreakdown: "按項目匯總",
+  timeEntriesTitle: "工時明細",
+  timeEntriesEmpty: "本次結算未包含工時紀錄。",
+  reimbursementsTitle: "報銷明細",
+  reimbursementsEmpty: "本次結算未包含報銷紀錄。",
+  receiptDownload: "下載原件",
+  noProject: "未分項目",
+  createdBy: (name) => `由 ${name} 發起`,
+  undoneBy: (name) => `由 ${name} 撤銷`,
+  detailNotFound: "找不到這條結算紀錄，或你無權查看。",
 };
 
 const EN_GB: SettlementCopy = {
@@ -218,6 +257,19 @@ const EN_GB: SettlementCopy = {
   pickMembersRequired: "Select at least one member.",
   memberExportIntro: "Preview and settle your own unsettled hours and approved expenses, export your ZIP archive, or undo settlements you created.",
   multiCurrencyHint: "Amounts are grouped per currency and never combined.",
+  viewDetail: "View details",
+  detailTitle: "Settlement details",
+  jumpToPeriod: "Open this period",
+  projectBreakdown: "By project",
+  timeEntriesTitle: "Time entries",
+  timeEntriesEmpty: "No time entries in this settlement.",
+  reimbursementsTitle: "Reimbursements",
+  reimbursementsEmpty: "No reimbursements in this settlement.",
+  receiptDownload: "Download",
+  noProject: "No project",
+  createdBy: (name) => `Created by ${name}`,
+  undoneBy: (name) => `Undone by ${name}`,
+  detailNotFound: "This settlement could not be found.",
 };
 
 const HI: SettlementCopy = {
@@ -273,6 +325,19 @@ const HI: SettlementCopy = {
   pickMembersRequired: "कम से कम एक सदस्य चुनें।",
   memberExportIntro: "अपने अनसेटल घंटे और स्वीकृत खर्च देखें व सेटल करें, अपनी ZIP डाउनलोड करें, या अपने बनाए सेटलमेंट रद्द करें।",
   multiCurrencyHint: "अलग-अलग मुद्राएँ अलग जोड़ी जाती हैं।",
+  viewDetail: "विवरण देखें",
+  detailTitle: "निपटान विवरण",
+  jumpToPeriod: "यह अवधि खोलें",
+  projectBreakdown: "प्रोजेक्ट के अनुसार",
+  timeEntriesTitle: "समय रिकॉर्ड",
+  timeEntriesEmpty: "इस निपटान में कोई समय रिकॉर्ड नहीं है।",
+  reimbursementsTitle: "खर्च विवरण",
+  reimbursementsEmpty: "इस निपटान में कोई खर्च रिकॉर्ड नहीं है।",
+  receiptDownload: "डाउनलोड",
+  noProject: "बिना प्रोजेक्ट",
+  createdBy: (name) => `${name} द्वारा बनाया गया`,
+  undoneBy: (name) => `${name} द्वारा वापस लिया गया`,
+  detailNotFound: "यह निपटान रिकॉर्ड नहीं मिला।",
 };
 
 const UR: SettlementCopy = {
@@ -328,6 +393,19 @@ const UR: SettlementCopy = {
   pickMembersRequired: "کم از کم ایک رکن منتخب کریں۔",
   memberExportIntro: "اپنے غیر سیٹل گھنٹے اور منظور شدہ اخراجات دیکھیں اور سیٹل کریں، اپنی ZIP ڈاؤن لوڈ کریں یا اپنی بنائی سیٹلمنٹ منسوخ کریں۔",
   multiCurrencyHint: "مختلف کرنسیاں الگ الگ جمع کی جاتی ہیں۔",
+  viewDetail: "تفصیل دیکھیں",
+  detailTitle: "تصفیہ کی تفصیل",
+  jumpToPeriod: "اس مدت پر جائیں",
+  projectBreakdown: "پروجیکٹ کے لحاظ سے",
+  timeEntriesTitle: "اوقات کی تفصیل",
+  timeEntriesEmpty: "اس تصفیے میں کوئی اوقات کا ریکارڈ شامل نہیں۔",
+  reimbursementsTitle: "اخراجات کی تفصیل",
+  reimbursementsEmpty: "اس تصفیے میں کوئی خرچ شامل نہیں۔",
+  receiptDownload: "ڈاؤن لوڈ",
+  noProject: "بغیر پروجیکٹ",
+  createdBy: (name) => `${name} نے بنایا`,
+  undoneBy: (name) => `${name} نے واپس لیا`,
+  detailNotFound: "یہ تصفیہ ریکارڈ نہیں ملا۔",
 };
 
 const TABLES: Record<ResolvedLocale, SettlementCopy> = {

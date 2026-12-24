@@ -291,3 +291,156 @@ test("v2.7: admin EditEntry on a settled entry shows lock notice, disables save,
   assert.equal(saveBtn.disabled, true);
   assert.equal(screen.queryByRole("button", { name: /长按删除/ }), null);
 });
+
+test("v2.7.2: parseRoute parses #/settlements/:id and #/settlements?from=...&to=...", () => {
+  assert.deepEqual(parseRoute("#/settlements/stl_42"), { name: "settlementDetail", id: "stl_42" });
+  assert.deepEqual(parseRoute("#/settlements?from=2026-11-01&to=2026-11-30"), {
+    name: "settlements",
+    from: "2026-11-01",
+    to: "2026-11-30",
+  });
+});
+
+test("v2.7.2: SettlementsPage preserves selected date range across detail navigation (返回所选时间)", async () => {
+  window.sessionStorage.clear();
+  const t = renderApp("23a", { hash: "#/settlements" });
+  await screen.findByRole("heading", { name: "结算与导出" });
+
+  // Switch to last month ("上月") so the range differs from default "本月"
+  const lastMonthBtn = await screen.findByRole("button", { name: "上月" });
+  fireEvent.click(lastMonthBtn);
+  assert.equal(lastMonthBtn.getAttribute("aria-pressed"), "true");
+
+  // Navigate to a settlement detail page and back to #/settlements
+  t.go("#/settlements/stl_missing");
+  await screen.findByText("找不到这条结算记录，或你无权查看。");
+  t.go("#/settlements");
+  await screen.findByRole("heading", { name: "结算与导出" });
+
+  const lastMonthBtnAfter = await screen.findByRole("button", { name: "上月" });
+  assert.equal(lastMonthBtnAfter.getAttribute("aria-pressed"), "true");
+  window.sessionStorage.clear();
+});
+
+test("v2.7.2: SettlementDetailPage renders breakdown, entries, multi-PDF receipts, and respects role undo boundary", async () => {
+  window.sessionStorage.clear();
+  const t = renderApp("23a", { hash: "#/settlements" });
+  await screen.findByRole("heading", { name: "结算与导出" });
+  const me = t.backend.state.users.find((u) => u.role === "employee");
+  assert.ok(me);
+
+  // Seed a settlement linked to an existing closed entry + a reimbursement with 2 PDF receipts
+  const te = t.backend.state.entries.find((e) => e.status === "closed");
+  assert.ok(te);
+  te.settlementId = "stl_detail_1";
+  te.settled = true;
+
+  t.backend.state.reimbursements.push({
+    id: "rb_detail_1",
+    userId: me.id,
+    expenseDate: "2026-12-03",
+    category: "transport",
+    currency: "GBP",
+    amountMinor: 3680,
+    description: "打车三次",
+    status: "approved",
+    decisionNote: null,
+    decidedAt: "2026-12-04T09:00Z",
+    decidedBy: "1",
+    createdAt: "2026-12-03T18:00Z",
+    receiptFileId: "rb_detail_1_f1",
+    version: 1,
+    latestChangeRequest: null,
+    receipt: { mime: "application/pdf", sizeBytes: 12000 },
+    receipts: [
+      { id: "rb_detail_1_f1", mime: "application/pdf", sizeBytes: 12000 },
+      { id: "rb_detail_1_f2", mime: "application/pdf", sizeBytes: 15000 },
+    ],
+    settled: true,
+    settledAt: "2026-12-10T10:00Z",
+    settlementId: "stl_detail_1",
+  });
+
+  t.backend.state.settlements.push({
+    id: "stl_detail_1",
+    from: "2026-12-01",
+    to: "2026-12-10",
+    note: "十二月上旬结算",
+    createdBy: "1",
+    createdByDisplayName: "Admin",
+    createdAt: "2026-12-10T10:00Z",
+    undoneAt: null,
+    undoneBy: null,
+    undoneByDisplayName: null,
+    undoReason: null,
+    totals: {
+      calendarDays: 10,
+      memberCount: 1,
+      selectedTimeEntryCount: 1,
+      selectedReimbursementCount: 1,
+      regularMinutes: 240,
+      overtimeMinutes: 60,
+      totalMinutes: 300,
+      withheldRegularMinutes: 0,
+      withheldOvertimeMinutes: 0,
+      reimbursementByCurrency: { GBP: 3680 },
+      withheldReimbursementByCurrency: {},
+    },
+    byUser: [
+      {
+        userId: me.id,
+        userDisplayName: me.displayName,
+        positionName: null,
+        workedDays: 1,
+        regularMinutes: 240,
+        overtimeMinutes: 60,
+        totalMinutes: 300,
+        withheldMinutes: 0,
+        settledMinutes: 0,
+        includeReimbursements: true,
+        reimbursementSelectable: true,
+        reimbursementCount: 1,
+        reimbursementByCurrency: { GBP: 3680 },
+        withheldReimbursementByCurrency: {},
+        settledReimbursementByCurrency: {},
+      },
+    ],
+    byProject: [
+      {
+        userId: me.id,
+        userDisplayName: me.displayName,
+        projectId: null,
+        projectName: "HCT",
+        includeRegular: true,
+        includeOvertime: true,
+        regularSelectable: true,
+        overtimeSelectable: true,
+        entryCount: 1,
+        workedDays: 1,
+        regularMinutes: 240,
+        overtimeMinutes: 60,
+        totalMinutes: 300,
+        withheldRegularMinutes: 0,
+        withheldOvertimeMinutes: 0,
+        settledRegularMinutes: 0,
+        settledOvertimeMinutes: 0,
+      },
+    ],
+  });
+
+  t.go("#/settlements/stl_detail_1");
+  await screen.findByRole("heading", { name: "2026-12-01 – 2026-12-10" });
+  await screen.findByText("按项目汇总");
+  await screen.findByText("按成员明细");
+  await screen.findByText("工时明细 (1)");
+  await screen.findByText("报销明细 (1)");
+  await screen.findByText("打车三次");
+  // Multi-PDF receipt links point to /api/files/:id
+  const receiptLinks = document.querySelectorAll("a.settle-receipt-chip");
+  assert.equal(receiptLinks.length, 2);
+  assert.ok(receiptLinks[0].getAttribute("href")?.startsWith("/api/files/"));
+  // Admin sees undo HoldButton and jump-to-period link
+  await screen.findByRole("button", { name: /长按撤销/ });
+  const jumpLink = await screen.findByRole("link", { name: "查看此时段" });
+  assert.equal(jumpLink.getAttribute("href"), "#/settlements?from=2026-12-01&to=2026-12-10");
+});

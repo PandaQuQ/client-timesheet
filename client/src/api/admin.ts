@@ -1,3 +1,4 @@
+import type { SettlementDetailWithLines } from "./timesheet";
 import type {
   AdminCreateTimeEntryRequest,
   AdminPatchReimbursementRequest,
@@ -33,7 +34,6 @@ import type {
   UserTotals,
   ConfirmSettlementRequest,
   ContractLocale,
-  SettlementDetailResponse,
   SettlementExportRequest,
   SettlementListQuery,
   SettlementPreviewRequest,
@@ -146,7 +146,7 @@ export function createAdminApi(api: ApiClient) {
         },
       }),
     getSettlement: (id: Id) =>
-      api.get<SettlementDetailResponse>("/api/admin/settlements/" + seg(id)),
+      api.get<SettlementDetailWithLines>("/api/admin/settlements/" + seg(id)),
     undoSettlement: (id: Id, body: UndoSettlementRequest = {}) =>
       api.post<SettlementResponse>("/api/admin/settlements/" + seg(id) + "/undo", body),
     exportSettlementZip: (body: SettlementExportRequest) =>

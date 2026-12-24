@@ -19,6 +19,7 @@ import { ReviewPage } from "./admin/ReviewPage";
 import { AccountPage } from "./AccountPage";
 import { GuidePage } from "./GuidePage";
 import { SettlementsPage } from "./SettlementsPage";
+import { SettlementDetailPage } from "./SettlementDetailPage";
 import { ClockPage } from "./ClockPage";
 import { APP_COPY, accountAriaLabel } from "./copy";
 import { provideEnv, type AppEnv } from "./env";
@@ -52,16 +53,24 @@ export type Route =
   | { name: "sharePages" }
   | { name: "account" }
   | { name: "guide" }
-  | { name: "settlements"; userId?: string };
+  | { name: "settlements"; userId?: string; from?: string; to?: string }
+  | { name: "settlementDetail"; id: string };
 
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("?")[0].split("/").filter(Boolean).map(decodeURIComponent);
   if (parts[0] === "account") return { name: "account" };
   if (parts[0] === "guide") return { name: "guide" };
   if (parts[0] === "settlements") {
+    if (parts[1]) return { name: "settlementDetail", id: parts[1] };
     const q = hash.includes("?") ? new URLSearchParams(hash.slice(hash.indexOf("?") + 1)) : null;
     const userId = q?.get("userId") || undefined;
-    return userId ? { name: "settlements", userId } : { name: "settlements" };
+    const from = q?.get("from") || undefined;
+    const to = q?.get("to") || undefined;
+    return {
+      name: "settlements",
+      ...(userId ? { userId } : {}),
+      ...(from && to ? { from, to } : {}),
+    };
   }
   if (parts[0] === "records") return parts[1] ? { name: "record", id: parts[1] } : { name: "records" };
   if (parts[0] === "reimbursements") {
@@ -87,14 +96,14 @@ const ADMIN_ROUTES = new Set<Route["name"]>(["review", "members", "member", "mem
 function getEmployeeNav() {
   return [
     { href: "#/", label: APP_COPY.navToday, match: ["clock"], badge: false },
-    { href: "#/records", label: APP_COPY.navRecords, match: ["records", "record", "settlements"], badge: false },
+    { href: "#/records", label: APP_COPY.navRecords, match: ["records", "record", "settlements", "settlementDetail"], badge: false },
     { href: "#/reimbursements", label: APP_COPY.navExpenses, match: ["reimbursements", "reimbursementNew", "reimbursement"], badge: false },
   ];
 }
 function getAdminNav() {
   return [
     { href: "#/", label: APP_COPY.navClock, match: ["clock", "records", "record", "reimbursements", "reimbursementNew", "reimbursement"], badge: false },
-    { href: "#/members", label: APP_COPY.navMembers, match: ["members", "member", "memberEntry", "memberManage", "codes", "settings", "projects", "positions", "sharePages", "settlements"], badge: false },
+    { href: "#/members", label: APP_COPY.navMembers, match: ["members", "member", "memberEntry", "memberManage", "codes", "settings", "projects", "positions", "sharePages", "settlements", "settlementDetail"], badge: false },
     { href: "#/review", label: APP_COPY.navApprovals, match: ["review"], badge: true },
   ];
 }
@@ -127,7 +136,8 @@ export function Shell({ env, route }: { env: AppEnv; route: Route | (() => Route
     if (admin && r.name === "memberEntry") return EditEntry({ userId: r.userId, entryId: r.entryId });
     if (r.name === "account") return AccountPage();
     if (r.name === "guide") return GuidePage();
-    if (r.name === "settlements") return SettlementsPage({ initialUserId: r.userId });
+    if (r.name === "settlements") return SettlementsPage({ initialUserId: r.userId, initialFrom: r.from, initialTo: r.to });
+    if (r.name === "settlementDetail") return SettlementDetailPage({ id: r.id });
     if (r.name === "records") return RecordsPage();
     if (r.name === "record") {
       return admin

@@ -1730,6 +1730,76 @@ export function createMockBackend(opts: MockBackendOptions) {
         .map((x) => ({ ...x, canUndo: !x.undoneAt }));
       return [200, page(items, q)];
     }
+    const buildDetailPayload = (rec: SettlementRecord, sliceUserId: Id | null) => {
+      const links = settlementLinks.get(rec.id) ?? {
+        entryIds: state.entries.filter((e) => e.settlementId === rec.id).map((e) => e.id),
+        reimbursementIds: state.reimbursements.filter((r) => r.settlementId === rec.id).map((r) => r.id),
+      };
+      const timeEntries = state.entries
+        .filter((e) => links.entryIds.includes(e.id) && (!sliceUserId || e.userId === sliceUserId))
+        .map((e) => ({
+          id: e.id,
+          userId: e.userId,
+          userDisplayName: state.users.find((u) => u.id === e.userId)?.displayName ?? e.userId,
+          projectId: e.projectId ?? null,
+          projectName: e.projectName ?? null,
+          date: e.startedAt.slice(0, 10),
+          startedAt: e.startedAt,
+          endedAt: e.endedAt,
+          durationMinutes: e.durationMinutes ?? 0,
+          isOvertime: Boolean(e.isOvertime),
+          note: e.note ?? null,
+        }));
+      const reimbursements = state.reimbursements
+        .filter((r) => links.reimbursementIds.includes(r.id) && (!sliceUserId || r.userId === sliceUserId))
+        .map((r) => {
+          const receipts = (r.receipts && r.receipts.length > 0 ? r.receipts : r.receipt ? [r.receipt] : []).map((f, idx) => ({
+            id: `${r.id}_f${idx + 1}`,
+            mime: f.mime,
+            sizeBytes: f.sizeBytes,
+          }));
+          return {
+            id: r.id,
+            userId: r.userId,
+            userDisplayName: state.users.find((u) => u.id === r.userId)?.displayName ?? r.userId,
+            expenseDate: r.expenseDate,
+            category: r.category,
+            currency: r.currency,
+            amountMinor: r.amountMinor,
+            description: r.description,
+            receiptFileId: receipts[0]?.id ?? null,
+            receiptCount: receipts.length,
+            receipts,
+          };
+        });
+      const slicedSettlement: SettlementRecord = sliceUserId
+        ? {
+            ...rec,
+            canUndo: !rec.undoneAt && rec.createdBy === sliceUserId && rec.byUser.length === 1 && rec.byUser[0].userId === sliceUserId,
+            byUser: rec.byUser.filter((u) => u.userId === sliceUserId),
+          }
+        : { ...rec, canUndo: !rec.undoneAt };
+      return {
+        settlement: slicedSettlement,
+        timeEntryIds: timeEntries.map((x) => x.id),
+        reimbursementIds: reimbursements.map((x) => x.id),
+        timeEntries,
+        reimbursements,
+      };
+    };
+    if (method === "GET" && /^\/api\/admin\/settlements\/[^/]+$/.test(path)) {
+      if (!isAdmin()) throw new HttpError("not_found");
+      const id = decodeURIComponent(path.split("/")[4]);
+      const rec = settlements.find((x) => x.id === id);
+      if (!rec) throw new HttpError("not_found");
+      return [200, buildDetailPayload(rec, null)];
+    }
+    if (method === "GET" && /^\/api\/me\/settlements\/[^/]+$/.test(path)) {
+      const id = decodeURIComponent(path.split("/")[4]);
+      const rec = settlements.find((x) => x.id === id && x.byUser.some((u) => u.userId === meId));
+      if (!rec) throw new HttpError("not_found");
+      return [200, buildDetailPayload(rec, meId)];
+    }
     if (method === "POST" && /^\/api\/admin\/settlements\/[^/]+\/undo$/.test(path)) {
       if (!isAdmin()) throw new HttpError("not_found");
       const id = decodeURIComponent(path.split("/")[4]);
