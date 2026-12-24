@@ -402,6 +402,14 @@ fn mfa_methods_includes_recovery_and_totp_rebind_is_non_destructive() {
     );
     assert!(me_methods.contains(&"totp".to_string()));
     assert!(me_methods.contains(&"recovery".to_string()));
+    assert_eq!(
+        parse_json(&me.body)
+            .unwrap()
+            .get("mfa")
+            .and_then(|m| m.get("recoveryCodesRemaining"))
+            .and_then(JsonValue::as_i64),
+        Some(10)
+    );
 
     // Start TOTP re-bind WITHOUT confirming (simulating user canceling mid-flow).
     let enroll2 = send_http(
@@ -475,6 +483,17 @@ fn mfa_methods_includes_recovery_and_totp_rebind_is_non_destructive() {
         Some(&format!(r#"{{"code":"{rc0}"}}"#)),
     );
     assert_eq!(rec_verify.status, 200);
+    let rec_cookie = rec_verify.set_cookie.clone().unwrap();
+    let me_after = send_http(&addr, "GET", "/api/me", None, Some(&rec_cookie), None, None);
+    assert_eq!(me_after.status, 200);
+    assert_eq!(
+        parse_json(&me_after.body)
+            .unwrap()
+            .get("mfa")
+            .and_then(|m| m.get("recoveryCodesRemaining"))
+            .and_then(JsonValue::as_i64),
+        Some(9)
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }
