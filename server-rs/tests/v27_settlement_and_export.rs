@@ -1290,3 +1290,146 @@ fn v271_member_self_settlement_and_isolation() {
 
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn v282_submitted_reimbursement_filter_self_approve_and_pending_currency() {
+    let (state, dir) = open_test_state("v282-reimb");
+    let admin = seed_user(&state, "admin@test.local", "Admin", "admin", "StrongPass!123");
+    let admin_id = row_str(&admin, "id").to_string();
+    let admin_sess = seed_session(&state, &admin);
+    let receipt_id = seed_file(&state, &admin_id, "image/png", b"\x89PNG\r\n\x1a\nfake");
+
+    // 1. Admin submits own reimbursement via POST /api/reimbursements
+    let r_create = req(
+        &state,
+        "POST",
+        "/api/reimbursements",
+        Some(&admin_sess),
+        Some(&format!(
+            r#"{{"amountMinor":1848,"currency":"GBP","category":"transport","description":"taxi","expenseDate":"2026-12-23","receiptFileIds":["{receipt_id}"]}}"#
+        )),
+        &[],
+    );
+    assert_eq!(r_create.status, 201);
+    let created = json_of(&r_create);
+    let reimb_id = created
+        .get("reimbursement")
+        .and_then(|r| r.get("id"))
+        .and_then(JsonValue::as_str)
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        created
+            .get("reimbursement")
+            .and_then(|r| r.get("status"))
+            .and_then(JsonValue::as_str),
+        Some("submitted")
+    );
+
+    // Also seed a legacy "pending" reimbursement row to verify backwards-compatible normalization
+    let legacy_id = new_id();
+    {
+        let mut row = Row::new();
+        row.insert("id".into(), Value::Text(legacy_id.clone()));
+        row.insert("user_id".into(), Value::Text(admin_id.clone()));
+        row.insert("amount_minor".into(), Value::Int(1295));
+        row.insert("currency".into(), Value::Text("GBP".into()));
+        row.insert("category".into(), Value::Text("transport".into()));
+        row.insert("description".into(), Value::Text("legacy taxi".into()));
+        row.insert("incurred_on".into(), Value::Text("2026-12-23".into()));
+        row.insert("status".into(), Value::Text("pending".into()));
+        row.insert("created_at".into(), Value::Text(now_iso()));
+        row.insert("updated_at".into(), Value::Text(now_iso()));
+        let mut store = state.lock_store();
+        let mut tx = store.begin_write();
+        tx.put_row("reimbursements", row).unwrap();
+        tx.commit().unwrap();
+    }
+
+    // 2. GET /api/reimbursements?status=submitted returns BOTH new ("submitted") and legacy ("pending")
+    let r_list = req(
+        &state,
+        "GET",
+        "/api/reimbursements?status=submitted",
+        Some(&admin_sess),
+        None,
+        &[],
+    );
+    assert_eq!(r_list.status, 200);
+    let items = match json_of(&r_list).get("items") {
+        Some(JsonValue::Array(v)) => v.clone(),
+        _ => panic!("items not array"),
+    };
+    assert_eq!(items.len(), 2);
+
+    // 3. Settlement preview reports pendingReimbursementByCurrency (top-level, totals, byUser)
+    //    and excludes them from approved reimbursementByCurrency / selectedReimbursementCount.
+    let r_prev = req(
+        &state,
+        "POST",
+        "/api/admin/settlements/preview",
+        Some(&admin_sess),
+        Some(r#"{"from":"2026-12-13","to":"2026-12-24"}"#),
+        &[],
+    );
+    assert_eq!(r_prev.status, 200);
+    let prev = json_of(&r_prev);
+    assert_eq!(
+        prev.get("pendingReimbursementCount").and_then(JsonValue::as_i64),
+        Some(2)
+    );
+    assert_eq!(
+        prev.get("pendingReimbursementByCurrency")
+            .and_then(|m| m.get("GBP"))
+            .and_then(JsonValue::as_i64),
+        Some(3143)
+    );
+    assert_eq!(
+        prev.get("totals")
+            .and_then(|t| t.get("pendingReimbursementByCurrency"))
+            .and_then(|m| m.get("GBP"))
+            .and_then(JsonValue::as_i64),
+        Some(3143)
+    );
+    assert_eq!(
+        prev.get("totals")
+            .and_then(|t| t.get("selectedReimbursementCount"))
+            .and_then(JsonValue::as_i64),
+        Some(0)
+    );
+    let by_user = match prev.get("byUser") {
+        Some(JsonValue::Array(v)) => v,
+        _ => panic!("byUser not array"),
+    };
+    assert_eq!(by_user.len(), 1);
+    assert_eq!(
+        by_user[0]
+            .get("pendingReimbursementCount")
+            .and_then(JsonValue::as_i64),
+        Some(2)
+    );
+    assert_eq!(
+        by_user[0]
+            .get("pendingReimbursementByCurrency")
+            .and_then(|m| m.get("GBP"))
+            .and_then(JsonValue::as_i64),
+        Some(3143)
+    );
+
+    // 4. Admin can self-approve their own submitted reimbursement
+    let r_approve = req(
+        &state,
+        "POST",
+        &format!("/api/admin/reimbursements/{reimb_id}/decision"),
+        Some(&admin_sess),
+        Some(r#"{"decision":"approve","note":"ok"}"#),
+        &[],
+    );
+    assert_eq!(r_approve.status, 200);
+    assert_eq!(
+        json_of(&r_approve).get("status").and_then(JsonValue::as_str),
+        Some("approved")
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
