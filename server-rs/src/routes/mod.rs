@@ -167,6 +167,8 @@ fn dispatch_api(state: &AppState, req: &Request) -> Result<Response, ApiError> {
 
     match (method, path) {
         // Config & profile
+        ("GET", "/api/probe") | ("HEAD", "/api/probe") => Ok(me::get_probe()),
+        ("OPTIONS", "/api/probe") => Ok(me::options_probe()),
         ("GET", "/api/config") => Ok(me::get_config(state)),
         ("GET", "/api/me") | ("GET", "/api/auth/me") => me::get_me(state, req),
         ("PATCH", "/api/me") => me::patch_me(state, req),
