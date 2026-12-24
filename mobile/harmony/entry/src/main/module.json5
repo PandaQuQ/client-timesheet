@@ -25,16 +25,6 @@
           {
             "entities": ["entity.system.home"],
             "actions": ["action.system.home"]
-          },
-          {
-            "entities": ["entity.system.browsable"],
-            "actions": ["ohos.want.action.viewData"],
-            "uris": [
-              {
-                "scheme": "https",
-                "host": "log.uksev.co.uk"
-              }
-            ]
           }
         ]
       }

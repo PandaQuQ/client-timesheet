@@ -1,4 +1,4 @@
-/* Hallmark · v2.0.0 · shape: app screen · copy: verbatim from shipped client and v1.10 · theme: custom (by request: UKSEV, https://uksev.co.uk, crossed with postmodern structural layout) · posture: restrained · nav: linear top bar on desktop, docked bottom bar on phones · footer: none · hero: inverted charcoal clock block · surface: absolute */
+/* Hallmark · v2.0.0 · shape: app screen · copy: verbatim from shipped client and v1.10 · theme: custom (by request: UKSEV, custom brand palette, crossed with postmodern structural layout) · posture: restrained · nav: linear top bar on desktop, docked bottom bar on phones · footer: none · hero: inverted charcoal clock block · surface: absolute */
 /* critique: a British engineering brand's timesheet tool drawn as an editorial print layout: hairline grid, oversized Syne numerals, inverted focal blocks, amber and teal as flat structural marks, zero rounded card stacks or soft shadows. */
 /* Hallmark · waive · 24b: spacing follows the shipped client's own rhythm (multiples of 2 and 4). */
 
@@ -996,3 +996,21 @@ code.iana,
 /* Vertical overscroll: no pull-to-refresh on the page, and inner scroll areas do not pass scrolling to the page. */
 html, body { overscroll-behavior-y: contain; }
 .dialog, .tzlist, .tzsel-list, .lightbox-stage, .share-form-body { overscroll-behavior: contain; }
+
+/* Mobile-shell-only server switcher footer (hidden in normal Web/PWA) */
+.shell-switch.login-foot {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line, rgba(255, 255, 255, 0.12));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.shell-origin {
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  color: var(--muted, #9aa0a6);
+  margin: 0;
+  word-break: break-all;
+}

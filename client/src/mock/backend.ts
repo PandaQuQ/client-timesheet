@@ -52,7 +52,7 @@ import { addDays, localDate, splitByDay, toIsoMinute, zonedToUtcMs } from "../ap
 import { BUILT_IN_POSITIONS, isAllowedImageReceiptMime, isVehicleEnergyCategory, type RegistrationCodeItemV21, type UserSummaryWithPosition } from "../app/positions";
 
 /** The production origin the server builds share urls from (written in parts: the hygiene test bans origin literals in code). */
-export const MOCK_APP_ORIGIN = ["https:/", "log.uksev.co.uk"].join("/");
+export const MOCK_APP_ORIGIN = ["https:/", "timesheet.example.com"].join("/");
 
 export const MAX_FILE_BYTES = 50 * 1024 * 1024;
 

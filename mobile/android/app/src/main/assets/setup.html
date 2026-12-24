@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="zh-CN" dir="ltr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Connect to server</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0A0C0E;
+      --card: #14171A;
+      --line: #262A30;
+      --ink: #F5F2EB;
+      --muted: #9AA0A6;
+      --danger: #F26D6D;
+      --ivory: #F5F2EB;
+      --ivory-ink: #0A0C0E;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans SC", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    body {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      padding: 16px 20px 24px;
+    }
+    .topbar {
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .lang-select {
+      appearance: none;
+      background: var(--card);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 13px;
+      min-height: 36px;
+    }
+    .wrap {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .card {
+      width: 100%;
+      max-width: 380px;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 24px 20px;
+    }
+    .brand {
+      font-size: 13px;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      margin: 0 0 8px;
+      font-weight: 600;
+    }
+    h1 {
+      font-size: 22px;
+      line-height: 1.25;
+      margin: 0 0 6px;
+      font-weight: 600;
+    }
+    .sub {
+      font-size: 14px;
+      color: var(--muted);
+      margin: 0 0 20px;
+      line-height: 1.4;
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      color: var(--ink);
+      margin: 0 0 8px;
+      font-weight: 500;
+    }
+    input[type="url"] {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 12px;
+      background: var(--bg);
+      color: var(--ink);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      font-size: 15px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      outline: none;
+    }
+    input[type="url"]:focus {
+      border-color: var(--ivory);
+    }
+    input[type="url"][aria-invalid="true"] {
+      border-color: var(--danger);
+    }
+    .err {
+      min-height: 20px;
+      margin: 8px 0 0;
+      font-size: 13px;
+      line-height: 1.35;
+      color: var(--danger);
+    }
+    .btn {
+      margin-top: 16px;
+      width: 100%;
+      min-height: 44px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--ivory);
+      color: var(--ivory-ink);
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:disabled {
+      opacity: 0.6;
+      cursor: default;
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <select id="lang" class="lang-select" aria-label="Language">
+      <option value="zh-CN">简体中文</option>
+      <option value="zh-HK">繁體中文</option>
+      <option value="en-GB">English</option>
+      <option value="hi">हिन्दी</option>
+      <option value="ur">اردو</option>
+    </select>
+  </div>
+  <main class="wrap">
+    <form id="form" class="card" novalidate>
+      <p id="brand" class="brand">MKPM 账本</p>
+      <h1 id="title">连接服务器</h1>
+      <p id="subtitle" class="sub">输入服务器域名或网址</p>
+      <label id="label" for="server">服务器地址</label>
+      <input
+        id="server"
+        name="server"
+        type="url"
+        dir="ltr"
+        inputmode="url"
+        autocomplete="url"
+        autocapitalize="off"
+        autocorrect="off"
+        spellcheck="false"
+        placeholder="timesheet.example.com"
+      />
+      <p id="err" class="err" role="alert" aria-live="polite"></p>
+      <button id="submit" class="btn" type="submit">连接</button>
+    </form>
+  </main>
+  <script>
+    (function () {
+      var COPY = {
+        "zh-CN": {
+          brand: "MKPM 账本",
+          title: "连接服务器",
+          label: "服务器地址",
+          subtitle: "输入服务器域名或网址",
+          connect: "连接",
+          checking: "正在验证连接…",
+          invalid: "请输入有效的服务器地址",
+          unreachable: "无法连接到服务器，请检查地址或网络"
+        },
+        "zh-HK": {
+          brand: "MKPM 帳本",
+          title: "連接伺服器",
+          label: "伺服器地址",
+          subtitle: "輸入伺服器域名或網址",
+          connect: "連接",
+          checking: "正在驗證連接…",
+          invalid: "請輸入有效的伺服器地址",
+          unreachable: "無法連接到伺服器，請檢查地址或網絡"
+        },
+        "en-GB": {
+          brand: "MKPM Timesheet",
+          title: "Connect to server",
+          label: "Server address",
+          subtitle: "Enter your server domain or URL",
+          connect: "Connect",
+          checking: "Checking connection…",
+          invalid: "Enter a valid server address",
+          unreachable: "Unable to reach server. Check the address or network."
+        },
+        "hi": {
+          brand: "MKPM कार्य समय बही",
+          title: "सर्वर से कनेक्ट करें",
+          label: "सर्वर पता",
+          subtitle: "सर्वर डोमेन या URL दर्ज करें",
+          connect: "कनेक्ट करें",
+          checking: "कनेक्शन जांचा जा रहा है…",
+          invalid: "कृपया मान्य सर्वर पता दर्ज करें",
+          unreachable: "सर्वर से कनेक्ट नहीं हो सका। पता या नेटवर्क जांचें।"
+        },
+        "ur": {
+          brand: "MKPM ٹائم شیٹ",
+          title: "سرور سے منسلک ہوں",
+          label: "سرور کا پتہ",
+          subtitle: "سرور کا ڈومین یا URL درج کریں",
+          connect: "منسلک ہوں",
+          checking: "کنکشن چیک کیا جا رہا ہے…",
+          invalid: "براہ کرم درست سرور پتہ درج کریں",
+          unreachable: "سرور تک رسائی ممکن نہیں۔ پتہ یا نیٹ ورک چیک کریں۔"
+        }
+      };
+
+      var LOCALE_KEY = "timesheet_setup_locale";
+      var ORIGIN_KEY = "timesheet_server_origin";
+      var langSel = document.getElementById("lang");
+      var input = document.getElementById("server");
+      var errEl = document.getElementById("err");
+      var submitBtn = document.getElementById("submit");
+      var form = document.getElementById("form");
+      var busy = false;
+      var lastErrorCode = "";
+
+      function pickInitialLocale() {
+        try {
+          var saved = localStorage.getItem(LOCALE_KEY);
+          if (saved && COPY[saved]) return saved;
+        } catch (_) {}
+        var nav = (navigator.language || "zh-CN").toLowerCase();
+        if (nav.indexOf("zh-hk") === 0 || nav.indexOf("zh-tw") === 0 || nav.indexOf("zh-hant") === 0) return "zh-HK";
+        if (nav.indexOf("zh") === 0) return "zh-CN";
+        if (nav.indexOf("hi") === 0) return "hi";
+        if (nav.indexOf("ur") === 0) return "ur";
+        return "en-GB";
+      }
+
+      var locale = pickInitialLocale();
+
+      function applyLocale(next) {
+        locale = COPY[next] ? next : "zh-CN";
+        try { localStorage.setItem(LOCALE_KEY, locale); } catch (_) {}
+        var t = COPY[locale];
+        document.documentElement.lang = locale;
+        document.documentElement.dir = locale === "ur" ? "rtl" : "ltr";
+        document.title = t.title;
+        langSel.value = locale;
+        document.getElementById("brand").textContent = t.brand;
+        document.getElementById("title").textContent = t.title;
+        document.getElementById("subtitle").textContent = t.subtitle;
+        document.getElementById("label").textContent = t.label;
+        submitBtn.textContent = busy ? t.checking : t.connect;
+        if (lastErrorCode) {
+          errEl.textContent = lastErrorCode === "invalid" ? t.invalid : t.unreachable;
+        }
+      }
+
+      function normalizeOrigin(raw) {
+        var s = String(raw || "").trim();
+        if (!s || /\s/.test(s)) return null;
+        var withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s) ? s : "https://" + s;
+        var u;
+        try { u = new URL(withScheme); } catch (_) { return null; }
+        if (u.protocol !== "https:") return null;
+        if (u.username || u.password) return null;
+        var host = u.hostname;
+        if (!host || host.indexOf(".") === -1 || host.charAt(0) === "." || host.charAt(host.length - 1) === "." || host.indexOf("..") !== -1) {
+          return null;
+        }
+        return u.origin.replace(/\/+$/, "");
+      }
+
+      function setBusy(state) {
+        busy = state;
+        submitBtn.disabled = state;
+        input.disabled = state;
+        submitBtn.textContent = state ? COPY[locale].checking : COPY[locale].connect;
+      }
+
+      function showError(code) {
+        lastErrorCode = code;
+        errEl.textContent = code === "invalid" ? COPY[locale].invalid : COPY[locale].unreachable;
+        input.setAttribute("aria-invalid", "true");
+      }
+
+      function clearError() {
+        lastErrorCode = "";
+        errEl.textContent = "";
+        input.removeAttribute("aria-invalid");
+      }
+
+      window.__onShellVerifyResult = function (ok, code) {
+        if (ok) return;
+        setBusy(false);
+        showError(code === "invalid" ? "invalid" : "unreachable");
+      };
+
+      window.__initShellSetup = function (prefill, initialErr) {
+        if (prefill) input.value = prefill;
+        if (initialErr) showError(initialErr === "invalid" ? "invalid" : "unreachable");
+      };
+
+      langSel.addEventListener("change", function () {
+        applyLocale(langSel.value);
+      });
+
+      input.addEventListener("input", function () {
+        if (lastErrorCode) clearError();
+      });
+
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        if (busy) return;
+        clearError();
+        var origin = normalizeOrigin(input.value);
+        if (!origin) {
+          showError("invalid");
+          return;
+        }
+        setBusy(true);
+
+        // Android native bridge verifies GET <origin>/api/health with 8s timeout (no CORS issues).
+        if (window.TimesheetShell && typeof window.TimesheetShell.verifyAndConnect === "function") {
+          window.TimesheetShell.verifyAndConnect(origin);
+          return;
+        }
+
+        // Browser / Ubuntu Touch fallback: GET <origin>/api/health with 8s timeout.
+        var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+        var timer = setTimeout(function () {
+          if (controller) controller.abort();
+        }, 8000);
+        fetch(origin + "/api/health", {
+          method: "GET",
+          mode: "cors",
+          cache: "no-store",
+          signal: controller ? controller.signal : undefined
+        }).then(function (res) {
+          clearTimeout(timer);
+          if (res && res.status === 200) {
+            try { localStorage.setItem(ORIGIN_KEY, origin); } catch (_) {}
+            var setupBase = window.location.href.split("?")[0];
+            window.location.replace(origin + "/?shell_setup_url=" + encodeURIComponent(setupBase));
+          } else {
+            setBusy(false);
+            showError("unreachable");
+          }
+        }).catch(function () {
+          clearTimeout(timer);
+          setBusy(false);
+          showError("unreachable");
+        });
+      });
+
+      applyLocale(locale);
+
+      // Ubuntu Touch / standalone setup.html: auto-enter saved origin unless ?switch=1 is set.
+      var params = new URLSearchParams(window.location.search);
+      var isSwitch = params.get("switch") === "1";
+      var currentParam = params.get("current");
+      var errParam = params.get("error");
+      if (currentParam) input.value = currentParam;
+      if (errParam) showError(errParam);
+
+      if (!(window.TimesheetShell && typeof window.TimesheetShell.verifyAndConnect === "function")) {
+        var savedOrigin = "";
+        try { savedOrigin = localStorage.getItem(ORIGIN_KEY) || ""; } catch (_) {}
+        if (savedOrigin && !isSwitch) {
+          var setupBase = window.location.href.split("?")[0];
+          window.location.replace(savedOrigin + "/?shell_setup_url=" + encodeURIComponent(setupBase));
+        } else if (savedOrigin && !input.value) {
+          input.value = savedOrigin;
+        }
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -310,7 +310,7 @@ test("manifest, icons and the service worker ship; the worker never caches and n
 test("App wires valid HTTPS appDownloadUrl from GET /api/config into setAppDownloadUrl() and rejects invalid/null", async () => {
   const { parseAppDownloadUrl } = await import("../api/config");
   const { PWA_CONFIG } = await import("./pwaInstall");
-  assert.equal(parseAppDownloadUrl("https://downloads.uksev.co.uk/app.apk"), "https://downloads.uksev.co.uk/app.apk");
+  assert.equal(parseAppDownloadUrl("https://downloads.example.com/app.apk"), "https://downloads.example.com/app.apk");
   assert.equal(parseAppDownloadUrl("http://insecure.example.com/app.apk"), null);
   assert.equal(parseAppDownloadUrl("javascript:alert(1)"), null);
   assert.equal(parseAppDownloadUrl(null), null);
@@ -323,7 +323,7 @@ test("App wires valid HTTPS appDownloadUrl from GET /api/config into setAppDownl
       b.fetch = async (input, init) => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
         if (url.endsWith("/api/config")) {
-          return new Response(JSON.stringify({ appName: "工时账本", turnstileSiteKey: "", appDownloadUrl: "https://downloads.uksev.co.uk/ledger.apk" }), {
+          return new Response(JSON.stringify({ appName: "工时账本", turnstileSiteKey: "", appDownloadUrl: "https://downloads.example.com/ledger.apk" }), {
             status: 200,
             headers: { "content-type": "application/json" },
           });
@@ -333,7 +333,7 @@ test("App wires valid HTTPS appDownloadUrl from GET /api/config into setAppDownl
     },
   });
   await screen.findByRole("button", { name: "上班打卡" });
-  await waitFor(() => assert.equal(PWA_CONFIG.appDownloadUrl, "https://downloads.uksev.co.uk/ledger.apk"));
+  await waitFor(() => assert.equal(PWA_CONFIG.appDownloadUrl, "https://downloads.example.com/ledger.apk"));
   setAppDownloadUrl(null);
 });
 
@@ -357,8 +357,8 @@ test("App wires valid HTTPS ubuntuDownloadUrl from GET /api/config and rejects n
     });
     await screen.findByRole("button", { name: "上班打卡" });
   };
-  await load("https://downloads.uksev.co.uk/uksev.click");
-  await waitFor(() => assert.equal(PWA_CONFIG.ubuntuDownloadUrl, "https://downloads.uksev.co.uk/uksev.click"));
+  await load("https://downloads.example.com/uksev.click");
+  await waitFor(() => assert.equal(PWA_CONFIG.ubuntuDownloadUrl, "https://downloads.example.com/uksev.click"));
   cleanup();
   await load("javascript:alert(1)");
   await waitFor(() => assert.ok(document.querySelector("main.shell h1")));
@@ -385,8 +385,8 @@ test("App wires valid HTTPS harmonyDownloadUrl from GET /api/config and rejects 
     });
     await screen.findByRole("button", { name: "上班打卡" });
   };
-  await load("https://downloads.uksev.co.uk/entry-default-signed.hap");
-  await waitFor(() => assert.equal(PWA_CONFIG.harmonyDownloadUrl, "https://downloads.uksev.co.uk/entry-default-signed.hap"));
+  await load("https://downloads.example.com/entry-default-signed.hap");
+  await waitFor(() => assert.equal(PWA_CONFIG.harmonyDownloadUrl, "https://downloads.example.com/entry-default-signed.hap"));
   cleanup();
   await load("http://insecure.example.com/entry-default-signed.hap");
   await waitFor(() => assert.ok(document.querySelector("main.shell h1")));

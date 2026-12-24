@@ -3,10 +3,12 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Optional build-time default origin. Leave unset so the APK prompts for the server domain on first launch.
 val appOrigin = (project.findProperty("APP_ORIGIN") as String?)
     ?.trim()
+    ?.trimEnd('/')
     ?.takeIf { it.startsWith("https://") }
-    ?: "https://log.uksev.co.uk"
+    ?: ""
 
 android {
     namespace = "uk.co.uksev.timesheet"

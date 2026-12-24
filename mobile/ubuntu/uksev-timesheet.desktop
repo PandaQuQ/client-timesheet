@@ -15,7 +15,7 @@ Comment[en]=MKPM Timesheet
 Comment[en_GB]=MKPM Timesheet
 Comment[hi]=MKPM कार्य समय बही
 Comment[ur]=MKPM ٹائم شیٹ
-Exec=webapp-container --store-session-cookies --enable-media-hub-audio --webappUrlPatterns=https://log.uksev.co.uk/* https://log.uksev.co.uk
+Exec=webapp-container --store-session-cookies --enable-media-hub-audio setup.html
 Icon=icon.png
 Terminal=false
 Type=Application

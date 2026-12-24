@@ -342,7 +342,7 @@ function screen44a() {
     '<div class="fld">' +
     '<span class="lab">展示页链接</span>' +
     '<div class="url-panel">' +
-    '<span class="url-text" aria-label="完整链接">https://log.uksev.co.uk/s/k8mN3pQ7vR2x9Lw4</span>' +
+    '<span class="url-text" aria-label="完整链接">https://timesheet.example.com/s/k8mN3pQ7vR2x9Lw4</span>' +
     '<button type="button" class="btn sm">' + COPY + "复制链接</button>" +
     "</div>" +
     "</div>" +

@@ -12,7 +12,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/data" "$WORK/control" "$OUT_DIR"
 
-for f in manifest.json uksev-timesheet.desktop uksev-timesheet.apparmor icon.png; do
+for f in manifest.json uksev-timesheet.desktop uksev-timesheet.apparmor icon.png setup.html; do
   cp "$SRC_DIR/$f" "$WORK/data/$f"
 done
 chmod 644 "$WORK"/data/*
