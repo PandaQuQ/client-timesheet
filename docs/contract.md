@@ -1345,9 +1345,22 @@ Panda 2026-12-24 提出工作记录删除入口、单报销多凭证、多选上
 - **5 语指南同步**：更新 `client/src/app/guideCopy.ts` 中 5 语种（`zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur` 含 RTL）的成员指南，补充本人自助结算与「仅可撤销本人发起的个人结算」说明；保持零开发者术语、零中点 `·`、零「确定」。
 ---
 
+## v2.7.2 增补：结算详情页内联明细与收据附件（向后兼容）
+
+为消除结算详情页（`#/settlements/:id`）的 N+1 查询并支持直接预览/下载报销收据与 PDF，在现有 `GET /api/admin/settlements/:id` 与 `GET /api/me/settlements/:id` 的 `SettlementDetailResponse` 上向后兼容追加两项可选数组（原 `settlement`、`timeEntryIds`、`reimbursementIds` 不变；不新增路由；`AUDIT_ACTIONS` 维持 63 项）：
+
+1. **`timeEntries?: SettlementDetailTimeEntry[]`**（按 `date DESC, startedAt DESC, id DESC` 排序）：
+   - 字段：`id`、`userId`、`userDisplayName`、`projectId`（`Id | null`）、`projectName`（`string | null`）、`date`、`startedAt`（`IsoMinute | null`）、`endedAt`（`IsoMinute | null`）、`durationMinutes`、`isOvertime`、`note`（`string | null`）。
+2. **`reimbursements?: SettlementDetailReimbursement[]`**（按 `expenseDate DESC, id DESC` 排序）：
+   - 字段：`id`、`userId`、`userDisplayName`、`expenseDate`、`category`、`currency`、`amountMinor`、`description`、`receiptFileId`（`Id | null`，首份兼容）、`receiptCount`、`receipts: Array<{ id, mime, sizeBytes }>`（图片与 PDF 均经现有 `GET /api/files/:id` 预览下载）。
+3. **权限裁切**：
+   - `GET /api/me/settlements/:id` 的 `timeEntries` 与 `reimbursements`（含 `receipts`）**严格按 `caller.id` 裁切**，绝不泄露同批次其他成员的明细或凭证；若该结算不含本人行，仍返回 `404 not_found`。
+
+---
+
 ## v2.8 增量契约：个人默认/按项目自定义工作时间与一键分割加班时段
 
-本节在 v2.7.1 之上向后兼容增量扩展，新增 2 个错误码（`409 entry_still_open`、`409 split_not_needed`）与 2 个审计动作（`work_schedule.updated`、`time_entry.overtime_split`，`AUDIT_ACTIONS` 由 63 增至 65 项）。
+本节在 v2.7.2 之上向后兼容增量扩展，新增 2 个错误码（`409 entry_still_open`、`409 split_not_needed`）与 2 个审计动作（`work_schedule.updated`、`time_entry.overtime_split`，`AUDIT_ACTIONS` 由 63 增至 65 项）。
 
 ### 1. 去项目级工作时间配置（不变式）
 

@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v2.8 (docs/contract.md, sha256 prefix 115c34ff0ac3).
+ * TypeScript types for the backend contract v2.8 (docs/contract.md, sha256 prefix a0ccaa91d505).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -1267,10 +1267,48 @@ export interface SettlementResponse {
   settlement: SettlementRecord;
 }
 
+export interface SettlementDetailTimeEntry {
+  id: Id;
+  userId: Id;
+  userDisplayName: string;
+  projectId: Id | null;
+  projectName: string | null;
+  date: DateString;
+  startedAt: IsoMinute | null;
+  endedAt: IsoMinute | null;
+  durationMinutes: number;
+  isOvertime: boolean;
+  note: string | null;
+}
+
+export interface SettlementDetailReceiptFile {
+  id: Id;
+  mime: string;
+  sizeBytes: number;
+}
+
+export interface SettlementDetailReimbursement {
+  id: Id;
+  userId: Id;
+  userDisplayName: string;
+  expenseDate: DateString;
+  category: string;
+  currency: string;
+  amountMinor: number;
+  description: string;
+  receiptFileId: Id | null;
+  receiptCount: number;
+  receipts: SettlementDetailReceiptFile[];
+}
+
 export interface SettlementDetailResponse {
   settlement: SettlementRecord;
   timeEntryIds: Id[];
   reimbursementIds: Id[];
+  /** v2.7.2: inline settled time-entry rows (date DESC, startedAt DESC, id DESC; /api/me strictly sliced to caller.id). */
+  timeEntries?: SettlementDetailTimeEntry[];
+  /** v2.7.2: inline settled reimbursement rows with receipt file metadata (expenseDate DESC, id DESC; /api/me strictly sliced to caller.id). */
+  reimbursements?: SettlementDetailReimbursement[];
 }
 
 // ---------- v2.8 personal work schedules & one-click overtime split ----------
