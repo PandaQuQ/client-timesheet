@@ -376,7 +376,7 @@ fn v21_positions_crud_preset_ur_and_charging_fuel_dual_validation() {
         Some("receiptFileId")
     );
 
-    // Driver PDF receipt -> 422 receiptFileId
+    // v2.5: Driver PDF receipt -> 201 (charging/fuel allow PDF alongside images)
     let pdf_r = dispatch(
         &state,
         &make_req(
@@ -387,7 +387,7 @@ fn v21_positions_crud_preset_ur_and_charging_fuel_dual_validation() {
             format!(r#"{{"amountMinor":3500,"currency":"GBP","category":"charging","description":"ev","receiptFileId":"{drv_pdf}"}}"#).into_bytes(),
         ),
     );
-    assert_eq!(pdf_r.status, 422);
+    assert_eq!(pdf_r.status, 201);
 
     // Driver PNG receipt -> 201
     let ok_r = dispatch(

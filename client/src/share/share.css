@@ -328,3 +328,27 @@ html[lang="ur"] .list .hours {
     gap: 0.3em;
   }
 }
+
+/* ---------- Per-slice share photos ---------- */
+.slice-photo-groups,
+.slice-list {
+  display: grid;
+  gap: 8px;
+}
+.slice-photo-group,
+.slice-item {
+  display: grid;
+  gap: 6px;
+}
+.slice-photo-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.slice-photo-user {
+  font-weight: 600;
+  color: var(--ink-2);
+}

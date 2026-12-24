@@ -46,18 +46,6 @@ function ShareSkeleton() {
 
 const bar = (minutes: number, max: number) => ({ "--w": (max > 0 ? Math.round((minutes / max) * 100) : 0) + "%" });
 
-function collectPhotos(slices: readonly ShareSlice[]): PublicPhoto[] {
-  const seen = new Set<string>();
-  const out: PublicPhoto[] = [];
-  for (const s of slices) {
-    for (const p of s.photos ?? []) {
-      if (seen.has(p.id)) continue;
-      seen.add(p.id);
-      out.push(p);
-    }
-  }
-  return out;
-}
 
 function SharePhotoStrip({
   photos,
@@ -151,18 +139,22 @@ function Totals({
   const range = useLocale() === "ur" ? "\u2066" + rawRange + "\u2069" : rawRange;
   const showPhotos = Boolean(data.page.showPhotos);
 
-  const photosByDate = new Map<string, PublicPhoto[]>();
+  const slicePhotosByDate = new Map<string, Array<{ userName: string; slice: ShareSlice; photos: PublicPhoto[] }>>();
   const projectsByDate = new Map<string, string[]>();
   for (const d of totals.days) {
     const slices: ShareSlice[] = [];
+    const groups: Array<{ userName: string; slice: ShareSlice; photos: PublicPhoto[] }> = [];
     for (const u of users) {
       const ud = u.days.find((x) => x.date === d.date);
-      if (ud) slices.push(...ud.slices);
+      if (!ud) continue;
+      for (const s of ud.slices) {
+        slices.push(s);
+        if (showPhotos && s.photos && s.photos.length > 0) {
+          groups.push({ userName: u.displayName, slice: s, photos: s.photos });
+        }
+      }
     }
-    if (showPhotos) {
-      const list = collectPhotos(slices);
-      if (list.length > 0) photosByDate.set(d.date, list);
-    }
+    if (groups.length > 0) slicePhotosByDate.set(d.date, groups);
     const projNames: string[] = [];
     for (const s of slices) {
       if (s.projectName && !projNames.includes(s.projectName)) projNames.push(s.projectName);
@@ -231,9 +223,9 @@ function Totals({
           "ul",
           { class: "dayrows" },
           totals.days.map((d) => {
-            const dayPhotos = showPhotos ? photosByDate.get(d.date) ?? [] : [];
+            const sliceGroups = showPhotos ? slicePhotosByDate.get(d.date) ?? [] : [];
             const dayProjects = projectsByDate.get(d.date) ?? [];
-            if (dayPhotos.length > 0 || dayProjects.length > 0) {
+            if (sliceGroups.length > 0 || dayProjects.length > 0) {
               return h(
                 "li",
                 { class: "day-block" },
@@ -247,7 +239,25 @@ function Totals({
                 dayProjects.length > 0
                   ? h("div", { class: "day-proj" }, dayProjects.map((nm) => h("span", { class: "ptag" }, nm)))
                   : null,
-                dayPhotos.length > 0 ? SharePhotoStrip({ photos: dayPhotos, token, onOpen: onOpenPhotos }) : null,
+                sliceGroups.length > 0
+                  ? h(
+                      "div",
+                      { class: "slice-photo-groups" },
+                      sliceGroups.map((g) =>
+                        h(
+                          "div",
+                          { class: "slice-photo-group" },
+                          h(
+                            "div",
+                            { class: "slice-photo-meta" },
+                            users.length > 1 ? h("span", { class: "slice-photo-user" }, g.userName) : null,
+                            sliceText(g.slice, data.page.timezone),
+                          ),
+                          SharePhotoStrip({ photos: g.photos, token, onOpen: onOpenPhotos }),
+                        ),
+                      ),
+                    )
+                  : null,
               );
             }
             return h(
@@ -301,7 +311,6 @@ function UserTab({
       { class: "list" },
       user.days.map((d) => {
         const isLead = max > 0 && d.minutes === max;
-        const dayPhotos = showPhotos ? collectPhotos(d.slices) : [];
         const dayProjects = [...new Set(d.slices.map((s) => s.projectName).filter((x): x is string => Boolean(x)))];
         return h(
           "li",
@@ -309,11 +318,22 @@ function UserTab({
             "div",
             { class: "main" },
             h("span", { class: "t" }, dayLabel(d.date)),
-            h("span", { class: "s meta" }, d.slices.map((s) => h("span", sliceText(s, tz)))),
+            h(
+              "div",
+              { class: "slice-list" },
+              d.slices.map((s) => {
+                const sphotos = showPhotos && s.photos && s.photos.length > 0 ? s.photos : [];
+                return h(
+                  "div",
+                  { class: "slice-item" },
+                  h("span", { class: "s meta" }, sliceText(s, tz)),
+                  sphotos.length > 0 ? SharePhotoStrip({ photos: sphotos, token, onOpen: onOpenPhotos }) : null,
+                );
+              }),
+            ),
             dayProjects.length > 0
               ? h("span", { class: "proj-badges" }, dayProjects.map((nm) => h("span", { class: "ptag" }, nm)))
               : null,
-            dayPhotos.length > 0 ? SharePhotoStrip({ photos: dayPhotos, token, onOpen: onOpenPhotos }) : null,
           ),
           h("div", { class: "end" }, h("span", { class: "hours" }, fmtMinutes(d.minutes))),
           h("span", { class: isLead ? "dbar lead full" : "dbar full", "aria-hidden": "true" }, h("i", { style: bar(d.minutes, max) })),

@@ -1122,9 +1122,10 @@ Panda 2026-12-24 提出工作记录删除入口、单报销多凭证、多选上
 
 - **工作记录删除（软作废，不物理删除）**：
   - 删除按钮置于单条工时记录编辑/详情页底部危险区（不放列表行防误触），需二次确认；删除后返回列表并保留原时间窗口与筛选条件。
-  - **管理员**：在个人记录详情 `#/records/:id` 与成员记录详情 `#/members/:uid/entries/:id` 均可删除，调用现有 `POST /api/admin/time-entries/:id/void`（无时间窗口限制，`reason` 必填，写 `time_entry.voided` 审计）。
-  - **普通成员**：仅可删除本人记录，调用现有 `POST /api/time-entries/:id/self-void`（v2.5 起**取消 15 分钟时间窗口限制**，允许随时作废本人 `open` 或 `closed` 记录，前提为无 pending 修改申请且所属项目未归档；不再触发 `409 void_window_expired`，错误码保留在枚举中以兼容旧客户端；写 `time_entry.self_voided` 审计）。
-  - **已归档项目只读保护**：所属项目已归档的记录，普通成员调用 `self-void` 返回 `422 validation_failed { field: "projectId" }`（或沿用只读拒绝规则）。
+  - **管理员**：在个人记录详情 `#/records/:id` 与成员记录详情 `#/members/:uid/entries/:id` 均可删除，调用 `POST /api/admin/time-entries/:id/void`（无时间窗口限制，`reason` 必填，写 `time_entry.voided` 审计）。
+  - **普通成员**：仅可删除本人记录，调用 `POST /api/time-entries/:id/self-void`（v2.5 起**取消 15 分钟时间窗口限制**，允许随时作废本人 `open` 或 `closed` 记录，前提为无 pending 修改申请且所属项目未归档；不再触发 `409 void_window_expired`，错误码保留在枚举中以兼容旧客户端；写 `time_entry.self_voided` 审计）。
+  - **同语义别名**：新增 `DELETE /api/time-entries/:id` 作为软作废同语义别名（按调用方角色与权限路由至对应软作废逻辑，不物理删除）。
+  - **已归档项目只读保护**：所属项目已归档的记录，调用 `self-void`、`admin/void` 或 `DELETE /api/time-entries/:id` 均返回 `409 project_archived`。
 - **多选上传**：
   - 工时照片与报销凭证的 `<input type="file">` 均启用 `multiple`；一次选超剩余名额时按选择顺序截断至上限并提示；单文件超限/格式错仅独立报错该项，不阻断同批其余文件上传。
   - 5 种语言（`zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur` 含 RTL）同步覆盖删除按钮、确认交互与多凭证网格/报错文案。
