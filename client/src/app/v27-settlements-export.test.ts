@@ -147,3 +147,16 @@ test("v2.7: employee #/settlements is read-only (zero confirm/undo buttons) and 
   assert.equal(screen.queryByRole("button", { name: "修改记录" }), null);
   assert.equal(screen.queryByRole("button", { name: "申请修改" }), null);
 });
+
+test("v2.7: admin EditEntry on a settled entry shows lock notice, disables save, and hides delete HoldButton", async () => {
+  const t = renderApp("23a", { hash: "#/members" });
+  const target = t.backend.state.entries.find((e) => e.status === "closed");
+  assert.ok(target);
+  target.settled = true;
+  t.go("#/members/" + target.userId + "/entries/" + target.id);
+
+  await screen.findByText("这条记录已结算锁定，如需修改请先在结算记录中撤销对应结算。");
+  const saveBtn = (await screen.findByRole("button", { name: "保存修改" })) as HTMLButtonElement;
+  assert.equal(saveBtn.disabled, true);
+  assert.equal(screen.queryByRole("button", { name: /长按删除/ }), null);
+});

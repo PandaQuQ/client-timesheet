@@ -553,6 +553,7 @@ export function RecordDetail({ id }: { id: string }) {
     const deadlineMs = endedMs + SELF_VOID_WINDOW_MS;
     const within15m = Number.isFinite(endedMs) && serverNowMs(env) - endedMs <= SELF_VOID_WINDOW_MS;
     const canSelfVoid =
+      !e.settled &&
       e.status === "closed" &&
       Number.isFinite(endedMs) &&
       status !== "pending" &&

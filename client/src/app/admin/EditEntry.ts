@@ -170,7 +170,7 @@ export function EditEntry({
   const deleteNotice = signal<(() => string) | null>(null);
   const deleteEntry = async () => {
     const e = entry.peek();
-    if (!e || deleteBusy.peek()) return;
+    if (!e || e.settled || deleteBusy.peek()) return;
     deleteBusy.set(true);
     deleteNotice.set(null);
     try {
@@ -405,16 +405,17 @@ export function EditEntry({
                 children: () =>
                   Notice({ tone: "bad", children: [() => countdown.text, h("span", { class: "cd" }, () => countdown.remainingLabel)] }),
               }),
+              isSettled ? Notice({ tone: "info", children: h("span", () => APP_COPY.recordSettledAdminHint) }) : null,
               h(
                 "div",
                 { class: "actions end" },
                 h("a", { class: "btn ghost", href: returnHref }, () => APP_COPY.cancel),
-                h("button", { type: "submit", class: "btn", disabled: () => busy() || attachments.uploading() || deleteBusy() || !calc().changed || calc().rangeInvalid || countdown.locked }, () => ADMIN_COPY.save),
+                h("button", { type: "submit", class: "btn", disabled: () => isSettled || busy() || attachments.uploading() || deleteBusy() || !calc().changed || calc().rangeInvalid || countdown.locked }, () => ADMIN_COPY.save),
               ),
             );
           },
           () => {
-            if (voided()) return null;
+            if (voided() || isSettled) return null;
             const projArchived = Boolean(e.projectId && projects().find((p) => p.id === e.projectId)?.status === "archived");
             if (projArchived) return null;
             return h(
