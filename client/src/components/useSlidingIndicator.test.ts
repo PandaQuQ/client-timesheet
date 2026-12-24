@@ -7,13 +7,13 @@ import { useSlidingIndicator } from "./useSlidingIndicator";
 test("useSlidingIndicator tracks the newly active tab after child .on class effects flush", async () => {
   try {
     const active = signal("totals");
-    let navEl: HTMLElement | null = null;
+    const box: { nav: HTMLElement | null } = { nav: null };
 
     function Tabs() {
-      useSlidingIndicator(() => navEl, () => active());
+      useSlidingIndicator(() => box.nav, () => active());
       return h(
         "nav",
-        { ref: (el) => { navEl = el as HTMLElement; }, class: "ptabs utabs" },
+        { ref: (el) => { box.nav = el as HTMLElement; }, class: "ptabs utabs" },
         ["totals", "panda", "jesse"].map((k) =>
           h("a", { href: "#" + k, class: () => (active() === k ? "on" : "") }, k),
         ),
@@ -22,8 +22,9 @@ test("useSlidingIndicator tracks the newly active tab after child .on class effe
     }
 
     render(() => Tabs());
-    assert.ok(navEl);
-    const links = [...navEl!.querySelectorAll("a")] as HTMLElement[];
+    const nav = box.nav;
+    assert.ok(nav);
+    const links = [...nav.querySelectorAll("a")] as HTMLElement[];
     const offsets = [0, 80, 170];
     const widths = [60, 70, 65];
     links.forEach((a, i) => {
@@ -32,19 +33,19 @@ test("useSlidingIndicator tracks the newly active tab after child .on class effe
     });
 
     await Promise.resolve();
-    assert.equal(navEl!.style.getPropertyValue("--ix"), "0px");
+    assert.equal(nav.style.getPropertyValue("--ix"), "0px");
 
     active.set("panda");
     await Promise.resolve();
-    assert.equal(navEl!.style.getPropertyValue("--ix"), "80px");
+    assert.equal(nav.style.getPropertyValue("--ix"), "80px");
 
     active.set("jesse");
     await Promise.resolve();
-    assert.equal(navEl!.style.getPropertyValue("--ix"), "170px");
+    assert.equal(nav.style.getPropertyValue("--ix"), "170px");
 
     active.set("totals");
     await Promise.resolve();
-    assert.equal(navEl!.style.getPropertyValue("--ix"), "0px");
+    assert.equal(nav.style.getPropertyValue("--ix"), "0px");
   } finally {
     cleanup();
   }
