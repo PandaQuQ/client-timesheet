@@ -1511,8 +1511,8 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
 
 /* v1.15: five member filters (incl. 已删除 / Deleted / हटाए गए) must all fit on 390px phones without clipping. */
 @media (max-width: 479px) {
-  .member-filters .utabs > button { padding: 0 10px; }
-  .member-filters .utabs > :first-child { padding-inline-start: 0; }
+  .member-filters .utabs > button { padding: 6px 10px; }
+  .member-filters .utabs > :first-child { padding-inline-start: 10px; }
 
 /* v2.1 positions multi-language grid & Urdu RTL safety */
 .pos-i18n-grid {
@@ -2196,4 +2196,28 @@ button.chip .chip-check {
   color: var(--muted, #9a9a9a);
   text-decoration: underline;
   margin-inline-start: 6px;
+}
+
+/* Fix pill chips inside .utabs (e.g. Members filter row): symmetric padding on :first-child and hide redundant underline .ind */
+.utabs > button.chip {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border, var(--line, #2a2a2a));
+}
+.utabs > button.chip:first-child {
+  padding-inline-start: 12px;
+}
+.utabs:has(> button.chip) {
+  gap: 8px;
+  padding-bottom: 10px;
+}
+.utabs:has(> button.chip) > .ind {
+  display: none;
+}
+@media (max-width: 479px) {
+  .member-filters .utabs > button.chip,
+  .member-filters .utabs > button.chip:first-child {
+    padding: 6px 10px;
+  }
 }
