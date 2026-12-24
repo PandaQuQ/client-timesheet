@@ -21,6 +21,67 @@ import { Back, LoadError, Loading, money, Notice, Tag } from "./ui";
 export const settlementsHref = (userId?: string) =>
   userId ? "#/settlements?userId=" + encodeURIComponent(userId) : "#/settlements";
 
+export const settlementDetailHref = (id: string) =>
+  "#/settlements/" + encodeURIComponent(id);
+
+export const settlementsRangeHref = (from: string, to: string) =>
+  `#/settlements?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+
+interface StoredSettlementsView {
+  range: Range;
+  custom?: DateRange;
+  memberMode?: "all" | "pick";
+  selectedUserIds?: Id[];
+  projectFilter?: string;
+  showUndone?: boolean;
+}
+
+const VALID_SETTLE_RANGES: readonly Range[] = ["week", "lastWeek", "month", "lastMonth", "custom"];
+
+function settlementsViewKey(userId: string): string {
+  return "ct:settlements:view:" + userId;
+}
+
+function loadSettlementsView(userId: string): StoredSettlementsView | null {
+  try {
+    const raw = window.sessionStorage.getItem(settlementsViewKey(userId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredSettlementsView>;
+    if (!parsed || typeof parsed !== "object" || !parsed.range || !VALID_SETTLE_RANGES.includes(parsed.range)) {
+      return null;
+    }
+    let custom: DateRange | undefined;
+    if (
+      parsed.custom &&
+      typeof parsed.custom.from === "string" &&
+      typeof parsed.custom.to === "string" &&
+      !validateRange(parsed.custom.from, parsed.custom.to)
+    ) {
+      custom = { from: parsed.custom.from, to: parsed.custom.to };
+    }
+    return {
+      range: parsed.range,
+      custom,
+      memberMode: parsed.memberMode === "pick" ? "pick" : parsed.memberMode === "all" ? "all" : undefined,
+      selectedUserIds: Array.isArray(parsed.selectedUserIds)
+        ? parsed.selectedUserIds.filter((x): x is Id => typeof x === "string")
+        : undefined,
+      projectFilter: typeof parsed.projectFilter === "string" ? parsed.projectFilter : undefined,
+      showUndone: typeof parsed.showUndone === "boolean" ? parsed.showUndone : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveSettlementsView(userId: string, state: StoredSettlementsView): void {
+  try {
+    window.sessionStorage.setItem(settlementsViewKey(userId), JSON.stringify(state));
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
+}
+
 type Range = Exclude<HistoryRange, "all">;
 const rangeOf = (r: Range, today: string): DateRange => presetRange(r, today) ?? presetRange("month", today)!;
 
@@ -31,13 +92,13 @@ function daysBetween(from: string, to: string): number {
   return Math.floor((b - a) / 86400000) + 1;
 }
 
-function formatCurrencies(map: CurrencyMinorTotals, emptyText: string): string {
+export function formatCurrencies(map: CurrencyMinorTotals, emptyText: string): string {
   const entries = Object.entries(map).filter(([, minor]) => minor !== 0);
   if (entries.length === 0) return emptyText;
   return entries.map(([ccy, minor]) => money(minor, ccy)).join(" / ");
 }
 
-function triggerDownload(blob: Blob, filename: string) {
+export function triggerDownload(blob: Blob, filename: string) {
   if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return;
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -49,23 +110,39 @@ function triggerDownload(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function SettlementsPage({ initialUserId }: { initialUserId?: string } = {}) {
+export function SettlementsPage({
+  initialUserId,
+  initialFrom,
+  initialTo,
+}: { initialUserId?: string; initialFrom?: string; initialTo?: string } = {}) {
   const env = useEnv();
   const isAdmin = env.me.user.role === "admin";
   const today = serverToday(env);
-  const initialRange = rangeOf("month", today);
+  const saved = loadSettlementsView(env.me.user.id);
+  const hasExplicitRange = Boolean(initialFrom && initialTo && !validateRange(initialFrom, initialTo));
 
-  const range = signal<Range>("month");
+  const startMode: Range = hasExplicitRange ? "custom" : saved?.range ?? "month";
+  const initialRange: DateRange = hasExplicitRange
+    ? { from: initialFrom!, to: initialTo! }
+    : startMode === "custom" && saved?.custom
+      ? saved.custom
+      : rangeOf(startMode, today);
+
+  const range = signal<Range>(startMode);
   const applied = signal<DateRange>(initialRange);
   const draft = signal<DateRange>(initialRange);
   const rangeHint = signal<LiveText | null>(null);
 
   const members = signal<UserSummary[]>([]);
-  const selectedUserIds = signal<Id[]>(initialUserId ? [initialUserId] : []);
-  const memberMode = signal<"all" | "pick">(initialUserId ? "pick" : "all");
+  const selectedUserIds = signal<Id[]>(
+    initialUserId ? [initialUserId] : saved?.selectedUserIds ?? [],
+  );
+  const memberMode = signal<"all" | "pick">(
+    initialUserId ? "pick" : saved?.memberMode ?? "all",
+  );
 
   const projects = signal<{ id: Id; name: string }[]>([]);
-  const projectFilter = signal<string>("");
+  const projectFilter = signal<string>(saved?.projectFilter ?? "");
 
   const preview = signal<SettlementPreviewResponse | null>(null);
   const previewLoading = signal(false);
@@ -79,13 +156,26 @@ export function SettlementsPage({ initialUserId }: { initialUserId?: string } = 
 
   const history = signal<SettlementRecord[] | null>(null);
   const historyError = signal<LiveText | null>(null);
-  const showUndone = signal(true);
+  const showUndone = signal(saved?.showUndone ?? true);
 
   let disposed = false;
   let previewSeq = 0;
   let historySeq = 0;
   onCleanup(() => {
     disposed = true;
+  });
+
+  effect(() => {
+    const r = range();
+    const cur = applied();
+    saveSettlementsView(env.me.user.id, {
+      range: r,
+      custom: r === "custom" ? cur : undefined,
+      memberMode: isAdmin ? memberMode() : undefined,
+      selectedUserIds: isAdmin ? selectedUserIds() : undefined,
+      projectFilter: projectFilter() || undefined,
+      showUndone: showUndone(),
+    });
   });
 
   const isAdminPickEmpty = () =>
@@ -677,7 +767,11 @@ export function SettlementsPage({ initialUserId }: { initialUserId?: string } = 
               h(
                 "div",
                 { class: "settle-row-top" },
-                h("strong", { class: "num" }, `${rec.from} – ${rec.to}`),
+                h(
+                  "a",
+                  { class: "settle-row-link num", href: settlementDetailHref(rec.id) },
+                  `${rec.from} – ${rec.to}`,
+                ),
                 Tag({
                   tone: undone ? "mute" : "ok",
                   children: () => (undone ? c().statusUndone : c().statusActive),
@@ -702,11 +796,16 @@ export function SettlementsPage({ initialUserId }: { initialUserId?: string } = 
                   ? h("span", () => c().undoneAt(stampLabel(rec.undoneAt!, tz())))
                   : null,
               ),
-              !undone
-                ? h(
-                    "div",
-                    { class: "row-actions settle-row-actions" },
-                    h(
+              h(
+                "div",
+                { class: "row-actions settle-row-actions" },
+                h(
+                  "a",
+                  { class: "btn", href: settlementDetailHref(rec.id) },
+                  () => c().viewDetail,
+                ),
+                !undone
+                  ? h(
                       "button",
                       {
                         type: "button",
@@ -715,17 +814,17 @@ export function SettlementsPage({ initialUserId }: { initialUserId?: string } = 
                         onClick: () => void handleDownloadById(rec),
                       },
                       () => c().downloadZip,
-                    ),
-                    canUndo
-                      ? HoldButton({
-                          label: () => c().undoHold,
-                          danger: true,
-                          disabled: () => undoBusyId() !== null,
-                          onConfirm: () => void handleUndo(rec),
-                        })
-                      : null,
-                  )
-                : null,
+                    )
+                  : null,
+                !undone && canUndo
+                  ? HoldButton({
+                      label: () => c().undoHold,
+                      danger: true,
+                      disabled: () => undoBusyId() !== null,
+                      onConfirm: () => void handleUndo(rec),
+                    })
+                  : null,
+              ),
             );
           }),
         );

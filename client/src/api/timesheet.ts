@@ -56,6 +56,45 @@ export function unwrapChangeRequest(body: ChangeRequestResponse): ChangeRequest 
 const seg = (id: string) => encodeURIComponent(id);
 
 /** M2 employee endpoints (contract 5.3 lists, 5.4, 5.5, 5.6 /api/me/totals). Clock in/out live in clock.ts. */
+export interface SettlementDetailReceipt {
+  id: Id;
+  mime: string;
+  sizeBytes: number;
+}
+
+export interface SettlementDetailTimeEntry {
+  id: Id;
+  userId: Id;
+  userDisplayName: string;
+  projectId: Id | null;
+  projectName: string | null;
+  date: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  durationMinutes: number;
+  isOvertime: boolean;
+  note: string | null;
+}
+
+export interface SettlementDetailReimbursement {
+  id: Id;
+  userId: Id;
+  userDisplayName: string;
+  expenseDate: string;
+  category: string;
+  currency: string;
+  amountMinor: number;
+  description: string;
+  receiptFileId: Id | null;
+  receiptCount: number;
+  receipts: SettlementDetailReceipt[];
+}
+
+export interface SettlementDetailWithLines extends SettlementDetailResponse {
+  timeEntries?: SettlementDetailTimeEntry[];
+  reimbursements?: SettlementDetailReimbursement[];
+}
+
 export function createTimesheetApi(api: ApiClient) {
   return {
     me: () => api.get<MeResponse>("/api/me"),
@@ -103,7 +142,7 @@ export function createTimesheetApi(api: ApiClient) {
         headers: { "Idempotency-Key": idempotencyKey },
       }),
     getMySettlement: (id: Id) =>
-      api.get<SettlementDetailResponse>("/api/me/settlements/" + seg(id)),
+      api.get<SettlementDetailWithLines>("/api/me/settlements/" + seg(id)),
     undoMySettlement: (id: Id, body: UndoSettlementRequest = {}) =>
       api.post<SettlementResponse>("/api/me/settlements/" + seg(id) + "/undo", body),
     listMySettlements: (q: SettlementListQuery = {}) =>
