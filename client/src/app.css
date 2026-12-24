@@ -2221,3 +2221,31 @@ button.chip .chip-check {
     padding: 6px 10px;
   }
 }
+
+/* Settings 2FA management (single-column monochrome hairline sections) */
+.setrow.mfa-manage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.mfa-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 14px; }
+.mfa-status-line { display: inline-flex; align-items: center; gap: 8px; }
+.mfa-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok, #10b981); flex: 0 0 auto; }
+.mfa-sections { display: grid; gap: 12px; }
+.mfa-sub { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--hair); }
+.mfa-sub-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 12px; }
+.mfa-sub-head .txt { display: grid; gap: 2px; min-width: 0; }
+.mfa-sub-head strong { font-size: 13px; font-weight: 600; color: var(--ink); }
+.mfa-btn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mfa-panel { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--hair); border-radius: var(--r-sm, 6px); background: var(--surface, transparent); }
+.mfa-field { display: grid; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.mfa-field input { width: 100%; max-width: 320px; }
+.mfa-qr { width: 168px; padding: 8px; background: #fff; border-radius: 4px; }
+.mfa-qr svg { display: block; width: 100%; height: auto; }
+.mfa-secret-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mfa-secret { font-family: var(--mono); font-size: 12px; letter-spacing: 0.06em; padding: 4px 8px; border: 1px solid var(--hair); border-radius: 4px; word-break: break-all; }
+.mfa-passkeys { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.mfa-pk-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 10px; border: 1px solid var(--hair); border-radius: var(--r-sm, 6px); }
+.mfa-pk-name { font-size: 13px; font-weight: 500; color: var(--ink); }
+.mfa-pk-date { font-variant-numeric: tabular-nums; font-size: 12px; }
+.mfa-rcodes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; font-family: var(--mono); font-size: 13px; font-variant-numeric: tabular-nums; }
+.mfa-rcodes li { padding: 6px 8px; border: 1px solid var(--hair); border-radius: 4px; text-align: center; }
+.mfa-check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
+.mfa-check input { width: auto; }
+.mfa-warn-text { color: var(--warn, #f59e0b); font-weight: 500; }

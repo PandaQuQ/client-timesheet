@@ -116,10 +116,10 @@ test("the runtime config is read from /api/config by app and Turnstile entries (
   assert.doesNotMatch(all, /1x00000000000000000000AA/); // Cloudflare test key: dev-server mock only
 });
 
-test("sign-in pages (second step, enrolment, QR) ship in login and register only; app and share never carry them", () => {
+test("MFA enrolment and WebAuthn ship in login, register, and app (Settings 2FA management); share never carries them", () => {
   const MARK = /\/api\/auth\/totp\/enroll/;
-  for (const k of ["login/index.html", "register/index.html"]) assert.match(js(closure(k)), MARK, k);
-  for (const k of ["index.html", "s/index.html"]) {
+  for (const k of ["login/index.html", "register/index.html", "index.html"]) assert.match(js(closure(k)), MARK, k);
+  for (const k of ["s/index.html"]) {
     const code = js(closure(k));
     assert.doesNotMatch(code, MARK, k);
     assert.doesNotMatch(code, /\/api\/auth\/webauthn/, k);

@@ -642,3 +642,44 @@ test("login: invalid_credentials with the real Turnstile widget keeps the error 
     document.head.querySelectorAll('script[src*="challenges.cloudflare.com"]').forEach((s) => s.remove());
   }
 });
+
+test("second step in Android WebView (no PublicKeyCredential, passkey-only + recovery): shows warn notice and opens recovery form directly", async () => {
+  const t = makeEnv({
+    replies: [
+      ok({ state: "mfa_pending", methods: ["webauthn", "recovery"], csrfToken: "c1" }),
+      ok({ state: "active", csrfToken: "c2" }),
+    ],
+    webauthn: fakeWebauthn({ supported: () => false }),
+  });
+  render(() => LoginPage({ env: t.env }));
+  await fillAndLogin();
+  await screen.findByText(/当前客户端不支持通行密钥，请使用恢复码或改用系统浏览器登录/);
+  assert.ok(screen.getByLabelText("恢复码"), "recovery code input is directly expanded with no blank gap");
+  assert.ok(screen.getByRole("link", { name: "返回登录" }));
+  fireEvent.change(screen.getByLabelText("恢复码"), { target: { value: "ABCD-1234" } });
+  fireEvent.click(submitButton("验证"));
+  await waitFor(() => assert.deepEqual(t.navigations, ["/"]));
+});
+
+test("second step in Android WebView (passkey-only, 0 TOTP, 0 recovery codes): shows browser setup guidance and recovery input, never blank", async () => {
+  const t = makeEnv({
+    replies: [ok({ state: "mfa_pending", methods: ["webauthn"], csrfToken: "c1" })],
+    webauthn: fakeWebauthn({ supported: () => false }),
+  });
+  render(() => LoginPage({ env: t.env }));
+  await fillAndLogin();
+  await screen.findByText(/尚未配置验证器或恢复码/);
+  assert.ok(screen.getByLabelText("恢复码"));
+  assert.ok(screen.getByRole("link", { name: "返回登录" }));
+});
+
+test("second step with empty methods []: shows fallback notice and recovery input, never blank", async () => {
+  const t = makeEnv({
+    replies: [ok({ state: "mfa_pending", methods: [], csrfToken: "c1" })],
+    webauthn: fakeWebauthn({ supported: () => false }),
+  });
+  render(() => LoginPage({ env: t.env }));
+  await fillAndLogin();
+  await screen.findByText(/无法加载验证方式，请使用恢复码或联系管理员/);
+  assert.ok(screen.getByLabelText("恢复码"));
+});

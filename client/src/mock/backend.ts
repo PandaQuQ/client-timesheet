@@ -222,6 +222,22 @@ export function createMockBackend(opts: MockBackendOptions) {
   let signedOut = false;
   /** v1.11 preferences per user id. */
   const prefs = new Map<Id, UserPreferences>();
+  const mfaTotp = new Map<Id, boolean>();
+  const mfaPasskeys = new Map<Id, Array<{ id: Id; name: string | null; transports: string[]; createdAt: string; lastUsedAt: string | null }>>();
+  for (const u of state.users) {
+    mfaTotp.set(u.id, u.role === "admin");
+    mfaPasskeys.set(u.id, []);
+  }
+  let passkeySeq = 1;
+  const mfaSummary = (u: { id: Id; role: string }) => {
+    const hasTotp = mfaTotp.get(u.id) ?? u.role === "admin";
+    const keys = mfaPasskeys.get(u.id) ?? [];
+    const methods: ("totp" | "webauthn" | "recovery")[] = [];
+    if (hasTotp) methods.push("totp");
+    if (keys.length > 0) methods.push("webauthn");
+    if (methods.length > 0) methods.push("recovery");
+    return { required: u.role === "admin", enrolled: hasTotp || keys.length > 0, methods, recoveryCodesRemaining: hasTotp || keys.length > 0 ? 10 : 0 };
+  };
   const faults = new Map<string, Fault[]>();
   const idempotency = new Map<string, { body: string; status: number; json: unknown }>();
   let seq = 0;
@@ -1083,12 +1099,62 @@ export function createMockBackend(opts: MockBackendOptions) {
       signedOut = true;
       return [204, null];
     }
+    if (method === "GET" && path === "/api/auth/webauthn/credentials") {
+      return [200, { items: [...(mfaPasskeys.get(user.id) ?? [])], nextCursor: null }];
+    }
+    if (method === "POST" && path === "/api/auth/totp/enroll") {
+      return [200, { secret: "JBSWY3DPEHPK3PXP", otpauthUri: "otpauth://totp/Timesheet:" + encodeURIComponent(user.email) + "?secret=JBSWY3DPEHPK3PXP&issuer=Timesheet" }];
+    }
+    if (method === "POST" && path === "/api/auth/totp/confirm") {
+      const b = (body ?? {}) as { code?: string };
+      if (!b.code || !/^\d{6}$/.test(b.code) || b.code === "000000") throw new HttpError("invalid_mfa_code");
+      const wasEnrolled = mfaSummary(user).enrolled;
+      mfaTotp.set(user.id, true);
+      return [200, { confirmedAt: serverNowIso(), recoveryCodes: wasEnrolled ? null : ["AAAA-1111", "BBBB-2222", "CCCC-3333", "DDDD-4444", "EEEE-5555", "FFFF-6666", "GGGG-7777", "HHHH-8888", "JJJJ-9999", "KKKK-0000"], csrfToken: "csrf-mock" }];
+    }
+    if (method === "DELETE" && path === "/api/auth/totp") {
+      const b = (body ?? {}) as { currentPassword?: string };
+      if (!b.currentPassword || b.currentPassword === "wrong") throw new HttpError("invalid_credentials");
+      const keys = mfaPasskeys.get(user.id) ?? [];
+      if (user.role === "admin" && keys.length === 0) throw new HttpError("mfa_last_method");
+      mfaTotp.set(user.id, false);
+      return [204, null];
+    }
+    if (method === "POST" && path === "/api/auth/webauthn/register/options") {
+      return [200, { challenge: "mock-reg-challenge", rp: { name: "Timesheet" }, user: { id: "dXNlcg", name: user.email, displayName: user.displayName }, pubKeyCredParams: [{ type: "public-key", alg: -7 }] }];
+    }
+    if (method === "POST" && path === "/api/auth/webauthn/register/verify") {
+      const b = (body ?? {}) as { name?: string | null };
+      const wasEnrolled = mfaSummary(user).enrolled;
+      const item = { id: "pk-" + passkeySeq++, name: b.name?.trim() || null, transports: ["internal"], createdAt: serverNowIso(), lastUsedAt: null };
+      const list = mfaPasskeys.get(user.id) ?? [];
+      list.unshift(item);
+      mfaPasskeys.set(user.id, list);
+      return [200, { id: item.id, createdAt: item.createdAt, recoveryCodes: wasEnrolled ? null : ["AAAA-1111", "BBBB-2222", "CCCC-3333", "DDDD-4444", "EEEE-5555", "FFFF-6666", "GGGG-7777", "HHHH-8888", "JJJJ-9999", "KKKK-0000"], csrfToken: "csrf-mock" }];
+    }
+    if (method === "DELETE" && path.startsWith("/api/auth/webauthn/credentials/")) {
+      const credId = decodeURIComponent(path.slice("/api/auth/webauthn/credentials/".length));
+      const list = mfaPasskeys.get(user.id) ?? [];
+      const hasTotp = mfaTotp.get(user.id) ?? user.role === "admin";
+      if (user.role === "admin" && !hasTotp && list.length <= 1) throw new HttpError("mfa_last_method");
+      mfaPasskeys.set(user.id, list.filter((x) => x.id !== credId));
+      return [204, null];
+    }
+    if (method === "POST" && path === "/api/auth/webauthn/authenticate/options") {
+      return [200, { challenge: "mock-auth-challenge", allowCredentials: [] }];
+    }
+    if (method === "POST" && path === "/api/auth/recovery-codes/regenerate") {
+      const b = (body ?? {}) as { currentPassword?: string; totpCode?: string; webauthnResponse?: unknown };
+      if (!b.currentPassword || b.currentPassword === "wrong") throw new HttpError("invalid_credentials");
+      if (b.totpCode !== undefined && (!/^\d{6}$/.test(b.totpCode) || b.totpCode === "000000")) throw new HttpError("invalid_mfa_code");
+      return [200, { recoveryCodes: ["NEW1-1111", "NEW2-2222", "NEW3-3333", "NEW4-4444", "NEW5-5555", "NEW6-6666", "NEW7-7777", "NEW8-8888", "NEW9-9999", "NEW0-0000"] }];
+    }
 
     if (method === "GET" && path === "/api/me") {
       const res: MeResponse = {
         user: { id: user.id, email: user.email, displayName: user.displayName, role: user.role, timezone: user.timezone, positionId: user.positionId ?? null, position: positionBriefOf(user.positionId) } as MeResponse["user"],
         csrfToken: "csrf-mock",
-        mfa: { required: user.role === "admin", enrolled: user.role === "admin", methods: user.role === "admin" ? ["totp"] : [] },
+        mfa: mfaSummary(user),
         onboarding: { mfaDone: true, hasClockedIn: state.entries.some((e) => e.userId === user.id) },
         ledgerTimezone: tz,
         preferences: prefs.get(user.id) ?? { sessionTimeoutHours: null, locale: "auto" },
