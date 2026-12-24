@@ -1202,6 +1202,21 @@ export function createMockBackend(opts: MockBackendOptions) {
       return [200, page(items, q)];
     }
     if (method === "GET" && (m = /^\/api\/time-entries\/([^/]+)$/.exec(path))) return [200, entryOut(ownEntry(decodeURIComponent(m[1])))];
+    if (method === "POST" && (m = /^\/api\/admin\/time-entries\/([^/]+)\/void$/.exec(path))) {
+      if (me().role !== "admin") throw new HttpError("not_found");
+      const id = decodeURIComponent(m[1]);
+      const e = state.entries.find((x) => x.id === id);
+      if (!e) throw new HttpError("not_found");
+      const b = (body ?? {}) as { reason?: unknown };
+      const reason = typeof b.reason === "string" ? b.reason.trim() : "";
+      if (!reason || reason.length > 500) throw new HttpError("validation_failed", { field: "reason" });
+      if (e.status === "void") throw new HttpError("validation_failed", { field: "status" });
+      e.status = "void";
+      e.version += 1;
+      e.updatedAt = nowMinute();
+      audit("time_entry.voided", "time_entry", e.id, null, null, { reason });
+      return [200, entryOut(e)];
+    }
     if (method === "POST" && (m = /^\/api\/time-entries\/([^/]+)\/self-void$/.exec(path))) {
       const id = decodeURIComponent(m[1]);
       const e = state.entries.find((x) => x.id === id && x.userId === meId);

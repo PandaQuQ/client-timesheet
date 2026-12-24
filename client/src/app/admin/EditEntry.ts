@@ -9,6 +9,7 @@ import { serverNowMs, useEnv } from "../env";
 import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "../errors";
 import { dayLabel, fmtMinutes, hm, localDate, rangeLabel, stampLabel, toIsoMinute } from "../time";
 import { DateTimeRangeFields, dateTimeToUtcMs } from "../DateTimeRangeFields";
+import { HoldButton } from "./m3ui";
 import { Back, Diff, LoadError, Loading, Notice, WorkTypeSeg, workTypeLabel } from "../ui";
 import { useLocale } from "../../locale";
 import {
@@ -159,6 +160,29 @@ export function EditEntry({
     }
   };
   void load();
+
+  const deleteBusy = signal(false);
+  const deleteNotice = signal<(() => string) | null>(null);
+  const deleteEntry = async () => {
+    const e = entry.peek();
+    if (!e || deleteBusy.peek()) return;
+    deleteBusy.set(true);
+    deleteNotice.set(null);
+    try {
+      const r = reason.peek().trim() || ADMIN_COPY.defaultDeleteReason;
+      await env.admin.voidEntry(e.id, r);
+      env.navigate(returnHref);
+    } catch (err) {
+      if (isRedirecting(err)) return;
+      if (err instanceof ApiError && (err.is("not_found") || err.is("validation_failed"))) {
+        await load();
+      } else {
+        deleteNotice.set(() => pageErrorText(err) ?? "");
+      }
+    } finally {
+      deleteBusy.set(false);
+    }
+  };
 
   const returnHref = backHref ?? memberHref(userId);
   const resolvedBackLabel = () => (typeof backLabel === "function" ? backLabel() : backLabel ?? ADMIN_COPY.backToHours);
@@ -366,8 +390,29 @@ export function EditEntry({
                 "div",
                 { class: "actions end" },
                 h("a", { class: "btn ghost", href: returnHref }, () => APP_COPY.cancel),
-                h("button", { type: "submit", class: "btn", disabled: () => busy() || !calc().changed || calc().rangeInvalid || countdown.locked }, () => ADMIN_COPY.save),
+                h("button", { type: "submit", class: "btn", disabled: () => busy() || deleteBusy() || !calc().changed || calc().rangeInvalid || countdown.locked }, () => ADMIN_COPY.save),
               ),
+            );
+          },
+          () => {
+            if (voided()) return null;
+            const projArchived = Boolean(e.projectId && projects().find((p) => p.id === e.projectId)?.status === "archived");
+            if (projArchived) return null;
+            return h(
+              "div",
+              { class: "danger-zone" },
+              h(
+                "div",
+                { class: "danger-zone-head" },
+                h("div", {}, h("p", { class: "danger-zone-title" }, () => ADMIN_COPY.deleteEntryTitle), h("p", { class: "danger-zone-hint" }, () => ADMIN_COPY.deleteEntryHint)),
+                HoldButton({
+                  label: () => ADMIN_COPY.holdToDeleteEntry,
+                  danger: true,
+                  disabled: () => busy() || deleteBusy() || countdown.locked,
+                  onConfirm: () => void deleteEntry(),
+                }),
+              ),
+              Show({ when: () => deleteNotice(), children: (msg) => Notice({ tone: "bad", children: msg }) }),
             );
           },
         ),
