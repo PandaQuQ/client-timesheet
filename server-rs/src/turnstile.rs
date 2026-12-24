@@ -107,21 +107,21 @@ mod tests {
     #[test]
     fn validates_turnstile_json_and_hostname() {
         assert_eq!(
-            origin_hostname("https://log.uksev.co.uk:8443/path"),
-            Some("log.uksev.co.uk".into())
+            origin_hostname("https://timesheet.example.com:8443/path"),
+            Some("timesheet.example.com".into())
         );
         assert!(validate_siteverify_json(
-            r#"{"success":true,"hostname":"log.uksev.co.uk"}"#,
-            "log.uksev.co.uk"
+            r#"{"success":true,"hostname":"timesheet.example.com"}"#,
+            "timesheet.example.com"
         ));
         assert!(!validate_siteverify_json(
             r#"{"success":true,"hostname":"evil.example"}"#,
-            "log.uksev.co.uk"
+            "timesheet.example.com"
         ));
         assert!(!validate_siteverify_json(
-            r#"{"success":false,"hostname":"log.uksev.co.uk"}"#,
-            "log.uksev.co.uk"
+            r#"{"success":false,"hostname":"timesheet.example.com"}"#,
+            "timesheet.example.com"
         ));
-        assert!(!validate_siteverify_json("not-json", "log.uksev.co.uk"));
+        assert!(!validate_siteverify_json("not-json", "timesheet.example.com"));
     }
 }

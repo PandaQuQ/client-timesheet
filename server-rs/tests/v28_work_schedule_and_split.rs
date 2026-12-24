@@ -48,7 +48,7 @@ fn fresh_state(tag: &str) -> (Arc<AppState>, PathBuf) {
         host: "127.0.0.1".into(),
         port: 0,
         app_name: "MKPM 账本".into(),
-        app_origin: "https://log.uksev.co.uk".into(),
+        app_origin: "https://timesheet.example.com".into(),
         csrf_hmac_key: b"0123456789abcdef0123456789abcdef".to_vec(),
         turnstile_site_key: String::new(),
         app_download_url: None,
@@ -61,7 +61,7 @@ fn fresh_state(tag: &str) -> (Arc<AppState>, PathBuf) {
         turnstile_secret: None,
         turnstile_verify_url: None,
         trusted_proxies: TrustedProxies::parse("127.0.0.1,::1").unwrap(),
-        webauthn_rp_id: "log.uksev.co.uk".into(),
+        webauthn_rp_id: "timesheet.example.com".into(),
         webauthn_rp_name: "MKPM 账本".into(),
     };
     (Arc::new(AppState::open(cfg).expect("open state")), dir)
@@ -207,7 +207,7 @@ fn api(
     let mut headers = BTreeMap::new();
     headers.insert("cookie".into(), cookie.into());
     if method != "GET" {
-        headers.insert("origin".into(), "https://log.uksev.co.uk".into());
+        headers.insert("origin".into(), "https://timesheet.example.com".into());
         headers.insert("x-csrf-token".into(), csrf.into());
         headers.insert("content-type".into(), "application/json".into());
     }

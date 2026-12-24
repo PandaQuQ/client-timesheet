@@ -55,8 +55,8 @@ CREATE TABLE audit_log (
   created_at TEXT NOT NULL
 );
 INSERT INTO users VALUES
-  ('01J00000000000000000000001', 'admin@uksev.co.uk', 'Admin', 'admin', 'active', 'zh-HK', '2026-12-19T00:00:00Z'),
-  ('01J00000000000000000000002', 'emp@uksev.co.uk', 'Member One', 'employee', 'active', 'en-GB', '2026-12-19T00:01:00Z');
+  ('01J00000000000000000000001', 'admin@example.com', 'Admin', 'admin', 'active', 'zh-HK', '2026-12-19T00:00:00Z'),
+  ('01J00000000000000000000002', 'emp@example.com', 'Member One', 'employee', 'active', 'en-GB', '2026-12-19T00:01:00Z');
 INSERT INTO projects VALUES
   ('01J00000000000000000000010', 'UKSEV Main', '#0f766e', NULL);
 INSERT INTO time_entries VALUES
