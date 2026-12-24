@@ -123,6 +123,509 @@ pub fn entry_audit_snapshot(row: &Row) -> JsonValue {
         ("isOvertime", JsonValue::Bool(row_bool(row, "is_overtime"))),
     ])
 }
+
+pub const CHANGE_ATTACHMENT_MAX_FILES: usize = 10;
+
+fn is_image_mime(mime: &str) -> bool {
+    matches!(
+        mime,
+        "image/jpeg"
+            | "image/png"
+            | "image/webp"
+            | "image/heic"
+            | "image/heif"
+            | "image/avif"
+            | "image/gif"
+            | "image/bmp"
+    )
+}
+
+fn read_json_str_array(raw: &str) -> Vec<String> {
+    if raw.is_empty() {
+        return Vec::new();
+    }
+    match parse_json(raw) {
+        Ok(JsonValue::Array(arr)) => arr
+            .into_iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .filter(|s| !s.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn write_json_str_array(ids: &[String]) -> String {
+    JsonValue::Array(ids.iter().map(|s| JsonValue::from(s.as_str())).collect()).to_json_string()
+}
+
+pub fn parse_attachment_ids(raw: Option<&JsonValue>) -> Result<Option<Vec<String>>, ApiError> {
+    let Some(val) = raw else {
+        return Ok(None);
+    };
+    if val.is_null() {
+        return Ok(Some(Vec::new()));
+    }
+    let JsonValue::Array(arr) = val else {
+        return Err(ApiError::validation("attachmentFileIds"));
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let s = item
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 64)
+            .ok_or_else(|| ApiError::validation("attachmentFileIds"))?;
+        if seen.insert(s.to_string()) {
+            out.push(s.to_string());
+        }
+    }
+    if out.len() > CHANGE_ATTACHMENT_MAX_FILES {
+        return Err(ApiError::validation("attachmentFileIds"));
+    }
+    Ok(Some(out))
+}
+
+pub fn parse_photo_file_ids_opt(raw: Option<&JsonValue>) -> Result<Option<Vec<String>>, ApiError> {
+    let Some(val) = raw else {
+        return Ok(None);
+    };
+    if val.is_null() {
+        return Ok(Some(Vec::new()));
+    }
+    let JsonValue::Array(arr) = val else {
+        return Err(ApiError::validation("photoFileIds"));
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let s = item
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 64)
+            .ok_or_else(|| ApiError::validation("photoFileIds"))?;
+        if seen.insert(s.to_string()) {
+            out.push(s.to_string());
+        }
+    }
+    if out.len() > 3 {
+        return Err(ApiError::validation("photoFileIds"));
+    }
+    Ok(Some(out))
+}
+
+pub fn read_entry_photo_ids(store: &ledger_store::LedgerStore, entry_id: &str) -> Vec<String> {
+    let mut rows = store
+        .query_index_eq(
+            "time_entry_photos",
+            "photos_entry_idx",
+            &[Value::Text(entry_id.into())],
+        )
+        .unwrap_or_default();
+    rows.sort_by_key(|r| row_i64(r, "sort_order").unwrap_or(0));
+    rows.into_iter()
+        .map(|r| row_str(&r, "file_id").to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn file_mime_of(row: &Row) -> &str {
+    let mt = row_str(row, "mime_type");
+    if mt.is_empty() {
+        row_str(row, "mime")
+    } else {
+        mt
+    }
+}
+
+fn file_linked_to_target(
+    store: &ledger_store::LedgerStore,
+    target_kind: &str,
+    target_id: &str,
+    file_id: &str,
+) -> bool {
+    if target_kind == "time_entry" {
+        if read_entry_photo_ids(store, target_id).iter().any(|p| p == file_id) {
+            return true;
+        }
+    } else if target_kind == "reimbursement" {
+        if let Ok(Some(reimb)) = store.get_row("reimbursements", &[Value::Text(target_id.into())]) {
+            if read_receipt_ids(&reimb).iter().any(|r| r == file_id) {
+                return true;
+            }
+        }
+    }
+    if let Ok(revs) = store.query_index_eq(
+        "entry_revisions",
+        "revisions_target_idx",
+        &[Value::Text(target_kind.into()), Value::Text(target_id.into())],
+    ) {
+        if revs
+            .iter()
+            .any(|r| read_json_str_array(row_str(r, "attachment_file_ids_json")).iter().any(|a| a == file_id))
+        {
+            return true;
+        }
+    }
+    if let Ok(crs) = store.scan_rows("change_requests") {
+        for cr in crs {
+            let ck = {
+                let k = row_str(&cr, "target_kind");
+                if k.is_empty() { "time_entry" } else { k }
+            };
+            let cid = {
+                let t = row_str(&cr, "target_id");
+                if t.is_empty() { row_str(&cr, "time_entry_id") } else { t }
+            };
+            if ck == target_kind
+                && cid == target_id
+                && read_json_str_array(row_str(&cr, "attachment_file_ids_json"))
+                    .iter()
+                    .any(|a| a == file_id)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub fn validate_attachment_files(
+    store: &ledger_store::LedgerStore,
+    caller_id: &str,
+    caller_role: &str,
+    target_kind: &str,
+    target_id: &str,
+    file_ids: &[String],
+) -> Result<(), ApiError> {
+    if file_ids.len() > CHANGE_ATTACHMENT_MAX_FILES {
+        return Err(ApiError::validation("attachmentFileIds"));
+    }
+    for fid in file_ids {
+        let Some(f) = store
+            .get_row("files", &[Value::Text(fid.clone())])
+            .map_err(|_| ApiError::new("internal_error"))?
+        else {
+            return Err(ApiError::validation("attachmentFileIds"));
+        };
+        if caller_role != "admin"
+            && row_str(&f, "owner_user_id") != caller_id
+            && !file_linked_to_target(store, target_kind, target_id, fid)
+        {
+            return Err(ApiError::validation("attachmentFileIds"));
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_photo_files(
+    store: &ledger_store::LedgerStore,
+    caller_id: &str,
+    caller_role: &str,
+    entry_id: &str,
+    photo_ids: &[String],
+) -> Result<(), ApiError> {
+    if photo_ids.len() > 3 {
+        return Err(ApiError::validation("photoFileIds"));
+    }
+    let existing = read_entry_photo_ids(store, entry_id);
+    for fid in photo_ids {
+        let Some(f) = store
+            .get_row("files", &[Value::Text(fid.clone())])
+            .map_err(|_| ApiError::new("internal_error"))?
+        else {
+            return Err(ApiError::validation("photoFileIds"));
+        };
+        if !is_image_mime(file_mime_of(&f)) {
+            return Err(ApiError::validation("photoFileIds"));
+        }
+        if caller_role != "admin"
+            && row_str(&f, "owner_user_id") != caller_id
+            && !existing.iter().any(|p| p == fid)
+        {
+            return Err(ApiError::validation("photoFileIds"));
+        }
+    }
+    Ok(())
+}
+
+/// v2.6: allow the owner of a time_entry or reimbursement to read files linked to
+/// its revisions, change requests, photos, or receipts (e.g. uploaded by an admin).
+pub fn user_can_read_linked_file(
+    store: &ledger_store::LedgerStore,
+    user_id: &str,
+    file_id: &str,
+) -> bool {
+    let target_owned_by = |target_kind: &str, target_id: &str| -> bool {
+        let table = if target_kind == "reimbursement" {
+            "reimbursements"
+        } else {
+            "time_entries"
+        };
+        store
+            .get_row(table, &[Value::Text(target_id.into())])
+            .ok()
+            .flatten()
+            .is_some_and(|r| row_str(&r, "user_id") == user_id)
+    };
+
+    if let Ok(revs) = store.scan_rows("entry_revisions") {
+        for rev in revs {
+            if read_json_str_array(row_str(&rev, "attachment_file_ids_json"))
+                .iter()
+                .any(|a| a == file_id)
+                && target_owned_by(row_str(&rev, "target_kind"), row_str(&rev, "target_id"))
+            {
+                return true;
+            }
+        }
+    }
+    if let Ok(crs) = store.scan_rows("change_requests") {
+        for cr in crs {
+            if read_json_str_array(row_str(&cr, "attachment_file_ids_json"))
+                .iter()
+                .any(|a| a == file_id)
+            {
+                let tk = {
+                    let k = row_str(&cr, "target_kind");
+                    if k.is_empty() { "time_entry" } else { k }
+                };
+                let tid = {
+                    let t = row_str(&cr, "target_id");
+                    if t.is_empty() { row_str(&cr, "time_entry_id") } else { t }
+                };
+                if target_owned_by(tk, tid) {
+                    return true;
+                }
+            }
+        }
+    }
+    if let Ok(photos) = store.scan_rows("time_entry_photos") {
+        for p in photos {
+            if row_str(&p, "file_id") == file_id
+                && target_owned_by("time_entry", row_str(&p, "time_entry_id"))
+            {
+                return true;
+            }
+        }
+    }
+    if let Ok(reimbs) = store.scan_rows("reimbursements") {
+        for r in reimbs {
+            if row_str(&r, "user_id") == user_id
+                && read_receipt_ids(&r).iter().any(|rid| rid == file_id)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub fn resolve_attachments(
+    store: &ledger_store::LedgerStore,
+    file_ids: &[String],
+) -> Vec<JsonValue> {
+    let mut out = Vec::with_capacity(file_ids.len());
+    for fid in file_ids {
+        let frow = store
+            .get_row("files", &[Value::Text(fid.clone())])
+            .ok()
+            .flatten();
+        let mime = frow
+            .as_ref()
+            .map(|f| file_mime_of(f).to_string())
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| "application/octet-stream".into());
+        let size = frow
+            .as_ref()
+            .and_then(|f| row_i64(f, "size_bytes").or_else(|| row_i64(f, "byte_size")))
+            .unwrap_or(0);
+        let filename = frow
+            .as_ref()
+            .map(|f| row_str(f, "filename").to_string())
+            .unwrap_or_default();
+        let mut fields = vec![
+            ("id", JsonValue::from(fid.as_str())),
+            ("mime", JsonValue::from(mime)),
+            ("sizeBytes", JsonValue::Int(size)),
+        ];
+        if !filename.is_empty() {
+            fields.push(("filename", JsonValue::from(filename)));
+        }
+        out.push(JsonValue::obj(fields));
+    }
+    out
+}
+
+fn entry_audit_snapshot_with_photos(row: &Row, photo_ids: &[String]) -> JsonValue {
+    JsonValue::obj(vec![
+        ("startedAt", JsonValue::from(row_str(row, "started_at"))),
+        ("endedAt", opt_str_or_null(row_str(row, "ended_at"))),
+        ("project", opt_str_or_null(row_str(row, "project"))),
+        ("projectId", opt_str_or_null(row_str(row, "project_id"))),
+        ("note", opt_str_or_null(row_str(row, "note"))),
+        ("isOvertime", JsonValue::Bool(row_bool(row, "is_overtime"))),
+        (
+            "photoFileIds",
+            JsonValue::Array(photo_ids.iter().map(|s| JsonValue::from(s.as_str())).collect()),
+        ),
+        ("status", JsonValue::from(row_str(row, "status"))),
+        ("version", JsonValue::Int(row_i64(row, "version").unwrap_or(1))),
+    ])
+}
+
+fn reimbursement_audit_snapshot(row: &Row) -> JsonValue {
+    let receipt_ids = read_receipt_ids(row);
+    JsonValue::obj(vec![
+        ("amountMinor", JsonValue::Int(row_i64(row, "amount_minor").unwrap_or(0))),
+        ("currency", JsonValue::from(row_str(row, "currency"))),
+        ("category", JsonValue::from(row_str(row, "category"))),
+        ("expenseDate", JsonValue::from(row_str(row, "incurred_on"))),
+        ("description", JsonValue::from(row_str(row, "description"))),
+        (
+            "receiptFileIds",
+            JsonValue::Array(receipt_ids.iter().map(|s| JsonValue::from(s.as_str())).collect()),
+        ),
+        ("status", JsonValue::from(row_str(row, "status"))),
+    ])
+}
+
+struct RevisionInput<'a> {
+    target_kind: &'a str,
+    target_id: &'a str,
+    kind: &'a str,
+    actor_user_id: &'a str,
+    reason: Option<&'a str>,
+    before: &'a JsonValue,
+    after: &'a JsonValue,
+    attachment_ids: &'a [String],
+    change_request_id: Option<&'a str>,
+    created_at: &'a str,
+}
+
+fn build_revision_row(input: RevisionInput<'_>) -> Row {
+    let mut rev = Row::new();
+    rev.insert("id".into(), Value::Text(new_id()));
+    rev.insert("target_kind".into(), Value::Text(input.target_kind.into()));
+    rev.insert("target_id".into(), Value::Text(input.target_id.into()));
+    rev.insert("kind".into(), Value::Text(input.kind.into()));
+    rev.insert("actor_user_id".into(), Value::Text(input.actor_user_id.into()));
+    rev.insert(
+        "reason".into(),
+        input
+            .reason
+            .filter(|s| !s.is_empty())
+            .map(|s| Value::Text(s.into()))
+            .unwrap_or(Value::Null),
+    );
+    rev.insert("before_json".into(), Value::Text(input.before.to_json_string()));
+    rev.insert("after_json".into(), Value::Text(input.after.to_json_string()));
+    rev.insert(
+        "attachment_file_ids_json".into(),
+        Value::Text(write_json_str_array(input.attachment_ids)),
+    );
+    rev.insert(
+        "change_request_id".into(),
+        input
+            .change_request_id
+            .filter(|s| !s.is_empty())
+            .map(|s| Value::Text(s.into()))
+            .unwrap_or(Value::Null),
+    );
+    rev.insert("created_at".into(), Value::Text(input.created_at.into()));
+    rev
+}
+
+pub fn entry_revision_json(store: &ledger_store::LedgerStore, row: &Row) -> JsonValue {
+    let actor_uid = row_str(row, "actor_user_id");
+    let actor_name = store
+        .get_row("users", &[Value::Text(actor_uid.into())])
+        .ok()
+        .flatten()
+        .map(|u| {
+            let dn = row_str(&u, "display_name");
+            if dn.is_empty() {
+                row_str(&u, "email").to_string()
+            } else {
+                dn.to_string()
+            }
+        })
+        .unwrap_or_else(|| actor_uid.to_string());
+    let before = parse_json(row_str(row, "before_json")).unwrap_or_else(|_| JsonValue::obj(vec![]));
+    let after = parse_json(row_str(row, "after_json")).unwrap_or_else(|_| JsonValue::obj(vec![]));
+    let att_ids = read_json_str_array(row_str(row, "attachment_file_ids_json"));
+    let attachments = resolve_attachments(store, &att_ids);
+    JsonValue::obj(vec![
+        ("id", JsonValue::from(row_str(row, "id"))),
+        ("targetKind", JsonValue::from(row_str(row, "target_kind"))),
+        ("targetId", JsonValue::from(row_str(row, "target_id"))),
+        ("kind", JsonValue::from(row_str(row, "kind"))),
+        ("actorUserId", JsonValue::from(actor_uid)),
+        ("actorDisplayName", JsonValue::from(actor_name)),
+        ("reason", opt_str_or_null(row_str(row, "reason"))),
+        ("before", before),
+        ("after", after),
+        ("attachments", JsonValue::Array(attachments)),
+        ("changeRequestId", opt_str_or_null(row_str(row, "change_request_id"))),
+        ("createdAt", JsonValue::from(row_str(row, "created_at"))),
+    ])
+}
+
+fn replace_entry_photos_in_tx(
+    tx: &mut ledger_store::WriteTx<'_>,
+    existing_rows: &[Row],
+    entry_id: &str,
+    photo_ids: &[String],
+    now: &str,
+) -> Result<(), ApiError> {
+    for old in existing_rows {
+        let old_id = row_str(old, "id");
+        if !old_id.is_empty() {
+            let _ = tx.delete_row("time_entry_photos", &[Value::Text(old_id.into())]);
+        }
+    }
+    for (order, fid) in photo_ids.iter().enumerate() {
+        let mut p = Row::new();
+        p.insert("id".into(), Value::Text(new_id()));
+        p.insert("time_entry_id".into(), Value::Text(entry_id.into()));
+        p.insert("file_id".into(), Value::Text(fid.clone()));
+        p.insert("sort_order".into(), Value::Int(order as i64));
+        p.insert("created_at".into(), Value::Text(now.into()));
+        tx.put_row("time_entry_photos", p)
+            .map_err(|_| ApiError::new("internal_error"))?;
+    }
+    Ok(())
+}
+
+fn is_project_archived(store: &ledger_store::LedgerStore, project_id: &str) -> bool {
+    if project_id.is_empty() {
+        return false;
+    }
+    store
+        .get_row("projects", &[Value::Text(project_id.into())])
+        .ok()
+        .flatten()
+        .is_some_and(|p| !row_str(&p, "archived_at").is_empty())
+}
+
+fn can_direct_edit_entry(store: &ledger_store::LedgerStore, row: &Row) -> bool {
+    if !row_str(row, "deleted_at").is_empty() || row_str(row, "status") == "void" {
+        return false;
+    }
+    let Some(start_s) = parse_iso_unix(row_str(row, "started_at")) else {
+        return false;
+    };
+    let tz = crate::routes::common::ledger_timezone(store);
+    let today = crate::time::local_date_of(crate::time::now_unix_secs(), &tz);
+    let work_date = crate::time::local_date_of(start_s, &tz);
+    if work_date != today {
+        return false;
+    }
+    if is_project_archived(store, row_str(row, "project_id")) {
+        return false;
+    }
+    !has_pending_cr(store, "time_entry", row_str(row, "id"))
+}
 use crate::time::{now_iso, parse_iso_unix};
 
 pub fn post_manual_time_entry(state: &AppState, req: &Request) -> Result<Response, ApiError> {
@@ -449,6 +952,19 @@ pub fn patch_reimbursement(
         .get_row("reimbursements", &[Value::Text(id.into())])
         .map_err(|_| ApiError::new("internal_error"))?
         .ok_or_else(|| ApiError::new("not_found"))?;
+    let before_snap = reimbursement_audit_snapshot(&row);
+    let reason = match json.get("reason") {
+        None | Some(JsonValue::Null) => None,
+        Some(JsonValue::String(r)) => {
+            let t = r.trim();
+            if t.chars().count() > 500 {
+                return Err(ApiError::validation("reason"));
+            }
+            if t.is_empty() { None } else { Some(t.to_string()) }
+        }
+        Some(_) => return Err(ApiError::validation("reason")),
+    };
+    let attachment_ids = parse_attachment_ids(json.get("attachmentFileIds"))?;
 
     let mut changed = false;
     if let Some(v) = json.get("amountMinor") {
@@ -498,6 +1014,18 @@ pub fn patch_reimbursement(
         write_receipt_ids(&mut row, &next_ids);
         changed = true;
     }
+    let att_ids = attachment_ids.unwrap_or_default();
+    if !att_ids.is_empty() {
+        validate_attachment_files(
+            &store,
+            row_str(&authed.user, "id"),
+            row_str(&authed.user, "role"),
+            "reimbursement",
+            id,
+            &att_ids,
+        )?;
+        changed = true;
+    }
     if !changed {
         return Err(ApiError::validation("body"));
     }
@@ -507,11 +1035,27 @@ pub fn patch_reimbursement(
     let eff_receipts = read_receipt_ids(&row);
     assert_reimbursement_receipts_allowed(&store, &owner_uid, &eff_cat, &eff_receipts)?;
 
-    row.insert("updated_at".into(), Value::Text(now_iso()));
+    let now = now_iso();
+    row.insert("updated_at".into(), Value::Text(now.clone()));
+    let after_snap = reimbursement_audit_snapshot(&row);
+    let rev_row = build_revision_row(RevisionInput {
+        target_kind: "reimbursement",
+        target_id: id,
+        kind: "admin_edit",
+        actor_user_id: row_str(&authed.user, "id"),
+        reason: reason.as_deref(),
+        before: &before_snap,
+        after: &after_snap,
+        attachment_ids: &att_ids,
+        change_request_id: None,
+        created_at: &now,
+    });
     let updated = row.clone();
     {
         let mut tx = store.begin_write();
         tx.put_row("reimbursements", row)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.put_row("entry_revisions", rev_row)
             .map_err(|_| ApiError::new("internal_error"))?;
         tx.commit().map_err(|_| ApiError::new("internal_error"))?;
         state.sync_wal_len();
@@ -562,6 +1106,8 @@ pub fn post_change_request(state: &AppState, req: &Request) -> Result<Response, 
         .get("op")
         .and_then(JsonValue::as_str)
         .unwrap_or("update");
+    let att_ids = parse_attachment_ids(json.get("attachmentFileIds"))?.unwrap_or_default();
+    let caller_role = row_str(&authed.user, "role");
     let mut store = state.lock_store();
     if target_kind == "reimbursement" {
         let reimb = store
@@ -623,10 +1169,23 @@ pub fn post_change_request(state: &AppState, req: &Request) -> Result<Response, 
                     changed = true;
                 }
             }
+            if let Some(photo_ids) = parse_photo_file_ids_opt(diff.get("photoFileIds"))? {
+                validate_photo_files(&store, uid, caller_role, entry_id, &photo_ids)?;
+                if photo_ids != read_entry_photo_ids(&store, entry_id) {
+                    changed = true;
+                }
+            }
+            if !att_ids.is_empty() {
+                changed = true;
+            }
             if !changed {
                 return Err(ApiError::validation("body"));
             }
         }
+    }
+
+    if !att_ids.is_empty() {
+        validate_attachment_files(&store, uid, caller_role, target_kind, entry_id, &att_ids)?;
     }
 
     let id = new_id();
@@ -640,6 +1199,10 @@ pub fn post_change_request(state: &AppState, req: &Request) -> Result<Response, 
     row.insert("requester_user_id".into(), Value::Text(uid.into()));
     row.insert("reason".into(), Value::Text(reason.into()));
     row.insert("proposed_diff_json".into(), Value::Text(diff.to_json_string()));
+    row.insert(
+        "attachment_file_ids_json".into(),
+        Value::Text(write_json_str_array(&att_ids)),
+    );
     row.insert("status".into(), Value::Text("pending".into()));
     row.insert("created_at".into(), Value::Text(now.clone()));
     row.insert("updated_at".into(), Value::Text(now));
@@ -670,7 +1233,7 @@ pub fn post_change_request(state: &AppState, req: &Request) -> Result<Response, 
 
     Ok(Response::json(
         201,
-        &JsonValue::obj(vec![("changeRequest", change_request_json(&row))]),
+        &JsonValue::obj(vec![("changeRequest", change_request_json_with_store(&store, &row))]),
     ))
 }
 
@@ -700,6 +1263,7 @@ pub fn post_approve_change_request(
             .get_row("reimbursements", &[Value::Text(entry_id.clone())])
             .map_err(|_| ApiError::new("internal_error"))?
             .ok_or_else(|| ApiError::new("not_found"))?;
+        let before_snap = reimbursement_audit_snapshot(&reimb);
         if let Some(cat) = diff.get("category").and_then(JsonValue::as_str) {
             reimb.insert("category".into(), Value::Text(cat.into()));
         }
@@ -717,13 +1281,33 @@ pub fn post_approve_change_request(
         let eff_receipts = read_receipt_ids(&reimb);
         assert_reimbursement_receipts_allowed(&store, &owner_uid, &eff_cat, &eff_receipts)?;
         reimb.insert("updated_at".into(), Value::Text(now.clone()));
+        let after_snap = reimbursement_audit_snapshot(&reimb);
+        let cr_att_ids = read_json_str_array(row_str(&cr, "attachment_file_ids_json"));
+        let rev_row = build_revision_row(RevisionInput {
+            target_kind: "reimbursement",
+            target_id: &entry_id,
+            kind: "change_request",
+            actor_user_id: cr_requester_id(&cr),
+            reason: Some(row_str(&cr, "reason")),
+            before: &before_snap,
+            after: &after_snap,
+            attachment_ids: &cr_att_ids,
+            change_request_id: Some(id),
+            created_at: &now,
+        });
         cr.insert("status".into(), Value::Text("approved".into()));
+        cr.insert("reviewer_id".into(), Value::Text(row_str(&authed.user, "id").into()));
+        cr.insert("decided_at".into(), Value::Text(now.clone()));
+        cr.insert("applied_before".into(), Value::Text(before_snap.to_json_string()));
+        cr.insert("applied_after".into(), Value::Text(after_snap.to_json_string()));
         cr.insert("updated_at".into(), Value::Text(now));
         let u = cr.clone();
         let mut tx = store.begin_write();
         tx.put_row("reimbursements", reimb)
             .map_err(|_| ApiError::new("internal_error"))?;
         tx.put_row("change_requests", cr)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.put_row("entry_revisions", rev_row)
             .map_err(|_| ApiError::new("internal_error"))?;
         tx.commit().map_err(|_| ApiError::new("internal_error"))?;
         state.sync_wal_len();
@@ -733,7 +1317,8 @@ pub fn post_approve_change_request(
             .get_row("time_entries", &[Value::Text(entry_id.clone())])
             .map_err(|_| ApiError::new("internal_error"))?
             .ok_or_else(|| ApiError::new("not_found"))?;
-        let before_snap = entry_audit_snapshot(&entry);
+        let before_photos = read_entry_photo_ids(&store, &entry_id);
+        let before_snap = entry_audit_snapshot_with_photos(&entry, &before_photos);
 
         if let Some(v) = diff.get("note") {
             match v {
@@ -771,22 +1356,53 @@ pub fn post_approve_change_request(
         if let Some(b) = parse_optional_is_overtime(diff.get("isOvertime"))? {
             entry.insert("is_overtime".into(), Value::Int(i64::from(b)));
         }
+        let next_photos_opt = parse_photo_file_ids_opt(diff.get("photoFileIds"))?;
+        let existing_photo_rows = if next_photos_opt.is_some() {
+            store
+                .query_index_eq(
+                    "time_entry_photos",
+                    "photos_entry_idx",
+                    &[Value::Text(entry_id.clone())],
+                )
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let after_photos = next_photos_opt.clone().unwrap_or_else(|| before_photos.clone());
         let cur_ver = row_i64(&entry, "version").unwrap_or(1);
         entry.insert("version".into(), Value::Int(cur_ver + 1));
         entry.insert("updated_at".into(), Value::Text(now.clone()));
-        let after_snap = entry_audit_snapshot(&entry);
+        let after_snap = entry_audit_snapshot_with_photos(&entry, &after_photos);
 
+        let cr_att_ids = read_json_str_array(row_str(&cr, "attachment_file_ids_json"));
+        let rev_row = build_revision_row(RevisionInput {
+            target_kind: "time_entry",
+            target_id: &entry_id,
+            kind: "change_request",
+            actor_user_id: cr_requester_id(&cr),
+            reason: Some(row_str(&cr, "reason")),
+            before: &before_snap,
+            after: &after_snap,
+            attachment_ids: &cr_att_ids,
+            change_request_id: Some(id),
+            created_at: &now,
+        });
         cr.insert("status".into(), Value::Text("approved".into()));
         cr.insert("reviewer_id".into(), Value::Text(row_str(&authed.user, "id").into()));
         cr.insert("decided_at".into(), Value::Text(now.clone()));
         cr.insert("applied_before".into(), Value::Text(before_snap.to_json_string()));
         cr.insert("applied_after".into(), Value::Text(after_snap.to_json_string()));
-        cr.insert("updated_at".into(), Value::Text(now));
+        cr.insert("updated_at".into(), Value::Text(now.clone()));
         let u = cr.clone();
         let mut tx = store.begin_write();
         tx.put_row("time_entries", entry)
             .map_err(|_| ApiError::new("internal_error"))?;
+        if let Some(ref next_photos) = next_photos_opt {
+            replace_entry_photos_in_tx(&mut tx, &existing_photo_rows, &entry_id, next_photos, &now)?;
+        }
         tx.put_row("change_requests", cr)
+            .map_err(|_| ApiError::new("internal_error"))?;
+        tx.put_row("entry_revisions", rev_row)
             .map_err(|_| ApiError::new("internal_error"))?;
         tx.commit().map_err(|_| ApiError::new("internal_error"))?;
         state.sync_wal_len();
@@ -817,7 +1433,7 @@ pub fn post_approve_change_request(
         200,
         &JsonValue::obj(vec![
             ("status", JsonValue::from("approved")),
-            ("changeRequest", change_request_json_full(&updated_cr)),
+            ("changeRequest", change_request_json_with_store(&store, &updated_cr)),
         ]),
     ))
 }
@@ -847,130 +1463,333 @@ fn entry_json(row: &Row, photo_ids: &[String]) -> JsonValue {
 }
 
 
-fn change_request_json(row: &Row) -> JsonValue {
-    JsonValue::obj(vec![
-        ("id", JsonValue::from(row_str(row, "id"))),
-        ("timeEntryId", JsonValue::from(row_str(row, "time_entry_id"))),
-        ("reason", JsonValue::from(row_str(row, "reason"))),
-        ("status", JsonValue::from(row_str(row, "status"))),
-    ])
-}
-
-/// Admin edit of a time entry (`PATCH /api/time-entries/:id`).
-/// Accepts full UTC ISO `startedAt`/`endedAt` across overnight or multi-day ranges with no same-day limit.
+/// v2.6 direct edit of a time entry (`PATCH /api/time-entries/:id`).
+/// - Employees can directly edit their own same-day (in `ledgerTimezone`) non-void entries
+///   when the project is active and no pending change request exists, without approval.
+/// - Admins can directly edit any non-void entry across any date range.
+///
+/// Both write an immutable `entry_revisions` row and audit log atomically.
 pub fn patch_time_entry(
     state: &AppState,
     req: &Request,
     entry_id: &str,
 ) -> Result<Response, ApiError> {
-    let authed = state.require_admin(req)?;
+    let authed = state.require_session(req, &["active"])?;
+    let caller_id = row_str(&authed.user, "id");
+    let caller_role = row_str(&authed.user, "role");
+    let is_admin = caller_role == "admin";
+
     let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
     let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
+    let obj = json.as_object().ok_or_else(|| ApiError::validation("body"))?;
+
+    let reason = match obj.get("reason") {
+        None | Some(JsonValue::Null) => None,
+        Some(JsonValue::String(r)) => {
+            let t = r.trim();
+            if t.chars().count() > 500 {
+                return Err(ApiError::validation("reason"));
+            }
+            if t.is_empty() { None } else { Some(t.to_string()) }
+        }
+        Some(_) => return Err(ApiError::validation("reason")),
+    };
+    let expected_ver = match obj.get("expectedVersion") {
+        None | Some(JsonValue::Null) => None,
+        Some(v) => Some(
+            v.as_i64()
+                .filter(|&x| x >= 1)
+                .ok_or_else(|| ApiError::validation("expectedVersion"))?,
+        ),
+    };
+    let next_is_overtime = parse_optional_is_overtime(obj.get("isOvertime"))?;
+    let next_photos_opt = parse_photo_file_ids_opt(obj.get("photoFileIds"))?;
+    let attachment_ids = parse_attachment_ids(obj.get("attachmentFileIds"))?.unwrap_or_default();
 
     let mut store = state.lock_store();
-    let Some(mut entry) = store
+    let Some(entry) = store
         .get_row("time_entries", &[Value::Text(entry_id.into())])
         .map_err(|_| ApiError::new("internal_error"))?
     else {
         return Err(ApiError::new("not_found"));
     };
-    if !row_str(&entry, "deleted_at").is_empty() || row_str(&entry, "status") == "void" {
+
+    let owner_uid = row_str(&entry, "user_id").to_string();
+    if !is_admin && owner_uid != caller_id {
         return Err(ApiError::new("not_found"));
     }
+    if !row_str(&entry, "deleted_at").is_empty() || row_str(&entry, "status") == "void" {
+        return if is_admin {
+            Err(ApiError::new("not_found"))
+        } else {
+            Err(ApiError::validation("targetId"))
+        };
+    }
 
-    let next_started = json
-        .get("startedAt")
-        .and_then(JsonValue::as_str)
-        .map(str::to_string)
-        .unwrap_or_else(|| row_str(&entry, "started_at").to_string());
-    let next_ended = json
-        .get("endedAt")
-        .and_then(JsonValue::as_str)
-        .map(str::to_string)
-        .unwrap_or_else(|| row_str(&entry, "ended_at").to_string());
+    let cur_ver = row_i64(&entry, "version").unwrap_or(1);
+    if let Some(ev) = expected_ver {
+        if ev != cur_ver {
+            return Err(ApiError::new("version_conflict"));
+        }
+    }
 
-    let start_s = parse_iso_unix(&next_started).ok_or_else(|| ApiError::validation("startedAt"))?;
-    let end_s = if next_ended.is_empty() {
-        None
-    } else {
-        Some(parse_iso_unix(&next_ended).ok_or_else(|| ApiError::validation("endedAt"))?)
-    };
+    let tz = crate::routes::common::ledger_timezone(&store);
     let now_s = crate::time::now_unix_secs();
-    if start_s > now_s + 60 {
+    let today = crate::time::local_date_of(now_s, &tz);
+    let cur_start_s = parse_iso_unix(row_str(&entry, "started_at"))
+        .ok_or_else(|| ApiError::new("internal_error"))?;
+    let work_date = crate::time::local_date_of(cur_start_s, &tz);
+
+    if !is_admin {
+        if work_date != today {
+            return Err(ApiError::new("direct_edit_not_allowed"));
+        }
+        if is_project_archived(&store, row_str(&entry, "project_id")) {
+            return Err(ApiError::new("project_archived"));
+        }
+        if has_pending_cr(&store, "time_entry", entry_id) {
+            return Err(ApiError::new("change_request_pending"));
+        }
+    }
+
+    let (start_s, next_started) = match obj.get("startedAt") {
+        None => (cur_start_s, row_str(&entry, "started_at").to_string()),
+        Some(v) => {
+            let s = v.as_str().ok_or_else(|| ApiError::validation("startedAt"))?;
+            crate::time::parse_utc_iso_to_minute(s)
+                .ok_or_else(|| ApiError::validation("startedAt"))?
+        }
+    };
+    let (end_s, next_ended): (Option<i64>, Option<String>) = match obj.get("endedAt") {
+        None => {
+            let e = row_str(&entry, "ended_at");
+            if e.is_empty() {
+                (None, None)
+            } else {
+                (parse_iso_unix(e), Some(e.to_string()))
+            }
+        }
+        Some(JsonValue::Null) => (None, None),
+        Some(v) => {
+            let s = v.as_str().ok_or_else(|| ApiError::validation("endedAt"))?;
+            let (es, iso) = crate::time::parse_utc_iso_to_minute(s)
+                .ok_or_else(|| ApiError::validation("endedAt"))?;
+            (Some(es), Some(iso))
+        }
+    };
+
+    if !is_admin && crate::time::local_date_of(start_s, &tz) != today {
+        return Err(ApiError::new("direct_edit_not_allowed"));
+    }
+
+    let max_allowed_s = crate::time::floor_minute(now_s) + 60;
+    if start_s > max_allowed_s {
         return Err(ApiError::validation("startedAt"));
     }
     if let Some(es) = end_s {
-        if es > now_s + 60 || es <= start_s {
+        if es > max_allowed_s || es <= start_s {
             return Err(ApiError::validation("endedAt"));
         }
     }
 
-    let uid = row_str(&entry, "user_id").to_string();
-    let existing = store
-        .scan_index_range(
-            "time_entries",
-            "time_entries_user_start",
-            &[Value::Text(uid.clone()), Value::Text(String::new())],
-            &[Value::Text(uid.clone()), Value::Text("\u{10ffff}".into())],
-        )
-        .unwrap_or_default();
-    let new_end_cmp = end_s.unwrap_or(i64::MAX);
-    for other in existing {
-        if row_str(&other, "id") == entry_id
-            || !row_str(&other, "deleted_at").is_empty()
-            || row_str(&other, "status") == "void"
-        {
-            continue;
+    let next_project_id: Option<Option<String>> = match obj.get("projectId") {
+        None => None,
+        Some(JsonValue::Null) => Some(None),
+        Some(JsonValue::String(raw_pid)) => {
+            let trimmed = raw_pid.trim();
+            if trimmed.is_empty() {
+                Some(None)
+            } else {
+                let Some(proj) = store
+                    .get_row("projects", &[Value::Text(trimmed.into())])
+                    .map_err(|_| ApiError::new("internal_error"))?
+                else {
+                    return Err(ApiError::validation("projectId"));
+                };
+                if !is_admin {
+                    if !row_str(&proj, "archived_at").is_empty() {
+                        return Err(ApiError::new("project_archived"));
+                    }
+                    let assigned = store
+                        .get_row(
+                            "project_members",
+                            &[Value::Text(trimmed.into()), Value::Text(caller_id.into())],
+                        )
+                        .map_err(|_| ApiError::new("internal_error"))?
+                        .is_some();
+                    if !assigned {
+                        return Err(ApiError::new("project_not_assigned"));
+                    }
+                }
+                Some(Some(trimmed.to_string()))
+            }
         }
-        let Some(os) = parse_iso_unix(row_str(&other, "started_at")) else {
-            continue;
-        };
-        let oe = parse_iso_unix(row_str(&other, "ended_at")).unwrap_or(i64::MAX);
-        if start_s < oe && os < new_end_cmp {
-            return Err(ApiError::new("entry_overlap"));
-        }
+        Some(_) => return Err(ApiError::validation("projectId")),
+    };
+
+    if let Some(ref pids) = next_photos_opt {
+        validate_photo_files(&store, caller_id, caller_role, entry_id, pids)?;
+    }
+    if !attachment_ids.is_empty() {
+        validate_attachment_files(
+            &store,
+            caller_id,
+            caller_role,
+            "time_entry",
+            entry_id,
+            &attachment_ids,
+        )?;
     }
 
-    entry.insert("started_at".into(), Value::Text(next_started.clone()));
+    assert_no_overlap(
+        &store,
+        &owner_uid,
+        &next_started,
+        next_ended.as_deref(),
+        Some(entry_id),
+    )?;
+
+    let before_photos = read_entry_photo_ids(&store, entry_id);
+    let mut next = entry.clone();
+    next.insert("started_at".into(), Value::Text(next_started.clone()));
+    next.insert(
+        "ended_at".into(),
+        next_ended.clone().map(Value::Text).unwrap_or(Value::Null),
+    );
     if let Some(es) = end_s {
-        entry.insert("ended_at".into(), Value::Text(next_ended.clone()));
-        entry.insert("duration_minutes".into(), Value::Int((es - start_s) / 60));
+        next.insert("duration_minutes".into(), Value::Int((es - start_s) / 60));
         if row_str(&entry, "status") == "open" {
-            entry.insert("status".into(), Value::Text("closed".into()));
+            next.insert("status".into(), Value::Text("closed".into()));
         }
     }
-    if let Some(pid) = json.get("projectId").and_then(JsonValue::as_str) {
-        entry.insert("project_id".into(), Value::Text(pid.into()));
+    if let Some(v) = obj.get("project") {
+        match v {
+            JsonValue::Null => {
+                next.insert("project".into(), Value::Null);
+            }
+            JsonValue::String(raw_p) => {
+                let t = raw_p.trim();
+                next.insert(
+                    "project".into(),
+                    if t.is_empty() { Value::Null } else { Value::Text(t.into()) },
+                );
+            }
+            _ => return Err(ApiError::validation("project")),
+        }
     }
-    if let Some(note) = json.get("note").and_then(JsonValue::as_str) {
-        entry.insert("note".into(), Value::Text(note.into()));
+    if let Some(pid_opt) = next_project_id {
+        next.insert(
+            "project_id".into(),
+            pid_opt.map(Value::Text).unwrap_or(Value::Null),
+        );
     }
-    if let Some(b) = parse_optional_is_overtime(json.get("isOvertime"))? {
-        entry.insert("is_overtime".into(), Value::Int(i64::from(b)));
+    if let Some(v) = obj.get("note") {
+        match v {
+            JsonValue::Null => {
+                next.insert("note".into(), Value::Null);
+            }
+            JsonValue::String(raw_n) => {
+                let t = raw_n.trim();
+                next.insert(
+                    "note".into(),
+                    if t.is_empty() { Value::Null } else { Value::Text(t.into()) },
+                );
+            }
+            _ => return Err(ApiError::validation("note")),
+        }
     }
-    entry.insert("updated_at".into(), Value::Text(now_iso()));
+    if let Some(b) = next_is_overtime {
+        next.insert("is_overtime".into(), Value::Int(i64::from(b)));
+    }
+
+    let photos_changed = next_photos_opt
+        .as_ref()
+        .is_some_and(|next_p| next_p != &before_photos);
+    let fields_unchanged = row_str(&next, "started_at") == row_str(&entry, "started_at")
+        && row_str(&next, "ended_at") == row_str(&entry, "ended_at")
+        && row_str(&next, "project") == row_str(&entry, "project")
+        && row_str(&next, "project_id") == row_str(&entry, "project_id")
+        && row_str(&next, "note") == row_str(&entry, "note")
+        && row_bool(&next, "is_overtime") == row_bool(&entry, "is_overtime");
+    if fields_unchanged && !photos_changed && attachment_ids.is_empty() {
+        return Err(ApiError::validation("body"));
+    }
+
+    let existing_photo_rows = if next_photos_opt.is_some() {
+        store
+            .query_index_eq(
+                "time_entry_photos",
+                "photos_entry_idx",
+                &[Value::Text(entry_id.into())],
+            )
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let after_photos = next_photos_opt.clone().unwrap_or_else(|| before_photos.clone());
+    let now = now_iso();
+    let before_snap = entry_audit_snapshot_with_photos(&entry, &before_photos);
+    next.insert("version".into(), Value::Int(cur_ver + 1));
+    next.insert("updated_at".into(), Value::Text(now.clone()));
+    let after_snap = entry_audit_snapshot_with_photos(&next, &after_photos);
+
+    let rev_kind = if is_admin { "admin_edit" } else { "direct_edit" };
+    let rev_row = build_revision_row(RevisionInput {
+        target_kind: "time_entry",
+        target_id: entry_id,
+        kind: rev_kind,
+        actor_user_id: caller_id,
+        reason: reason.as_deref(),
+        before: &before_snap,
+        after: &after_snap,
+        attachment_ids: &attachment_ids,
+        change_request_id: None,
+        created_at: &now,
+    });
 
     {
         let mut tx = store.begin_write();
-        tx.put_row("time_entries", entry.clone())
+        tx.put_row("time_entries", next.clone())
+            .map_err(|_| ApiError::new("internal_error"))?;
+        if let Some(ref next_p) = next_photos_opt {
+            replace_entry_photos_in_tx(&mut tx, &existing_photo_rows, entry_id, next_p, &now)?;
+        }
+        tx.put_row("entry_revisions", rev_row.clone())
             .map_err(|_| ApiError::new("internal_error"))?;
         tx.commit().map_err(|_| ApiError::new("internal_error"))?;
         state.sync_wal_len();
     }
+
+    let audit_action = if is_admin {
+        "time_entry.admin_edited"
+    } else {
+        "time_entry.self_edited"
+    };
     state.append_audit(
         &mut store,
-        Some(row_str(&authed.user, "id")),
-        "time_entry.updated",
+        Some(caller_id),
+        audit_action,
         "time_entry",
         entry_id,
         JsonValue::obj(vec![
-            ("startedAt", JsonValue::from(next_started)),
-            ("endedAt", JsonValue::from(next_ended)),
+            ("before", before_snap),
+            ("after", after_snap),
+            ("reason", opt_str_or_null(reason.as_deref().unwrap_or(""))),
+            (
+                "attachmentFileIds",
+                JsonValue::Array(attachment_ids.iter().map(|a| JsonValue::from(a.as_str())).collect()),
+            ),
+            ("directEdit", JsonValue::Bool(!is_admin)),
+            ("workDate", JsonValue::from(work_date)),
         ]),
     );
+
     Ok(Response::json(
         200,
-        &JsonValue::obj(vec![("entry", entry_json(&entry, &[]))]),
+        &JsonValue::obj(vec![
+            ("entry", entry_json_with_store(&store, &next)),
+            ("revision", entry_revision_json(&store, &rev_row)),
+        ]),
     ))
 }
 
@@ -1259,6 +2078,7 @@ pub fn entry_json_with_store(store: &ledger_store::LedgerStore, row: &Row) -> Js
         ("project", opt_str_or_null(row_str(row, "project"))),
         ("note", opt_str_or_null(row_str(row, "note"))),
         ("isOvertime", JsonValue::Bool(row_bool(row, "is_overtime"))),
+        ("canDirectEdit", JsonValue::Bool(can_direct_edit_entry(store, row))),
         ("status", JsonValue::from(status)),
         ("source", JsonValue::from(source)),
         ("version", JsonValue::Int(row_i64(row, "version").unwrap_or(1))),
@@ -1432,7 +2252,21 @@ pub fn change_request_json_full(row: &Row) -> JsonValue {
         ("appliedAfter", applied_after),
         ("createdAt", JsonValue::from(row_str(row, "created_at"))),
         ("decidedAt", opt_str_or_null(row_str(row, "decided_at"))),
+        ("attachments", JsonValue::Array(Vec::new())),
     ])
+}
+
+pub fn change_request_json_with_store(
+    store: &ledger_store::LedgerStore,
+    row: &Row,
+) -> JsonValue {
+    let mut val = change_request_json_full(row);
+    let att_ids = read_json_str_array(row_str(row, "attachment_file_ids_json"));
+    let attachments = resolve_attachments(store, &att_ids);
+    if let JsonValue::Object(ref mut map) = val {
+        map.insert("attachments".into(), JsonValue::Array(attachments));
+    }
+    val
 }
 
 // ── Time entry read / self-void / admin endpoints ──
@@ -1893,12 +2727,16 @@ pub fn patch_admin_time_entry(
     };
 
     let next_is_overtime = parse_optional_is_overtime(obj.get("isOvertime"))?;
+    let next_photos_opt = parse_photo_file_ids_opt(obj.get("photoFileIds"))?;
+    let attachment_ids = parse_attachment_ids(obj.get("attachmentFileIds"))?.unwrap_or_default();
     let has_any = obj.contains_key("startedAt")
         || obj.contains_key("endedAt")
         || obj.contains_key("project")
         || obj.contains_key("projectId")
         || obj.contains_key("note")
-        || obj.contains_key("isOvertime");
+        || obj.contains_key("isOvertime")
+        || obj.contains_key("photoFileIds")
+        || !attachment_ids.is_empty();
     if !has_any {
         return Err(ApiError::validation("body"));
     }
@@ -2019,23 +2857,77 @@ pub fn patch_admin_time_entry(
     if let Some(b) = next_is_overtime {
         next.insert("is_overtime".into(), Value::Int(i64::from(b)));
     }
+    if let Some(ref pids) = next_photos_opt {
+        validate_photo_files(
+            &store,
+            row_str(&authed.user, "id"),
+            row_str(&authed.user, "role"),
+            entry_id,
+            pids,
+        )?;
+    }
+    if !attachment_ids.is_empty() {
+        validate_attachment_files(
+            &store,
+            row_str(&authed.user, "id"),
+            row_str(&authed.user, "role"),
+            "time_entry",
+            entry_id,
+            &attachment_ids,
+        )?;
+    }
+    let before_photos = read_entry_photo_ids(&store, entry_id);
+    let photos_changed = next_photos_opt
+        .as_ref()
+        .is_some_and(|next_p| next_p != &before_photos);
     let unchanged = row_str(&next, "started_at") == row_str(&row, "started_at")
         && row_str(&next, "ended_at") == row_str(&row, "ended_at")
         && row_str(&next, "project") == row_str(&row, "project")
         && row_str(&next, "project_id") == row_str(&row, "project_id")
         && row_str(&next, "note") == row_str(&row, "note")
         && row_bool(&next, "is_overtime") == row_bool(&row, "is_overtime");
-    if unchanged {
+    if unchanged && !photos_changed && attachment_ids.is_empty() {
         return Err(ApiError::validation("body"));
     }
-    let before_snap = entry_audit_snapshot(&row);
+    let existing_photo_rows = if next_photos_opt.is_some() {
+        store
+            .query_index_eq(
+                "time_entry_photos",
+                "photos_entry_idx",
+                &[Value::Text(entry_id.into())],
+            )
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let after_photos = next_photos_opt.clone().unwrap_or_else(|| before_photos.clone());
+    let now = now_iso();
+    let before_snap = entry_audit_snapshot_with_photos(&row, &before_photos);
     next.insert("version".into(), Value::Int(cur_ver + 1));
-    next.insert("updated_at".into(), Value::Text(now_iso()));
-    let after_snap = entry_audit_snapshot(&next);
+    next.insert("updated_at".into(), Value::Text(now.clone()));
+    let after_snap = entry_audit_snapshot_with_photos(&next, &after_photos);
+
+    let rev_row = build_revision_row(RevisionInput {
+        target_kind: "time_entry",
+        target_id: entry_id,
+        kind: "admin_edit",
+        actor_user_id: row_str(&authed.user, "id"),
+        reason: Some(reason),
+        before: &before_snap,
+        after: &after_snap,
+        attachment_ids: &attachment_ids,
+        change_request_id: None,
+        created_at: &now,
+    });
 
     {
         let mut tx = store.begin_write();
         tx.put_row("time_entries", next.clone())
+            .map_err(|_| ApiError::new("internal_error"))?;
+        if let Some(ref next_p) = next_photos_opt {
+            replace_entry_photos_in_tx(&mut tx, &existing_photo_rows, entry_id, next_p, &now)?;
+        }
+        tx.put_row("entry_revisions", rev_row)
             .map_err(|_| ApiError::new("internal_error"))?;
         tx.commit().map_err(|_| ApiError::new("internal_error"))?;
         state.sync_wal_len();
@@ -2333,7 +3225,7 @@ pub fn get_change_requests(state: &AppState, req: &Request) -> Result<Response, 
         None
     };
 
-    let items: Vec<JsonValue> = rows.iter().map(change_request_json_full).collect();
+    let items: Vec<JsonValue> = rows.iter().map(|r| change_request_json_with_store(&store, r)).collect();
     Ok(Response::json(
         200,
         &JsonValue::obj(vec![
@@ -2363,7 +3255,7 @@ pub fn get_change_request(
     }
     Ok(Response::json(
         200,
-        &JsonValue::obj(vec![("changeRequest", change_request_json_full(&row))]),
+        &JsonValue::obj(vec![("changeRequest", change_request_json_with_store(&store, &row))]),
     ))
 }
 
@@ -2434,7 +3326,7 @@ pub fn post_reject_change_request(
 
     Ok(Response::json(
         200,
-        &JsonValue::obj(vec![("changeRequest", change_request_json_full(&next))]),
+        &JsonValue::obj(vec![("changeRequest", change_request_json_with_store(&store, &next))]),
     ))
 }
 
@@ -2491,6 +3383,77 @@ pub fn post_withdraw_change_request(
 
     Ok(Response::json(
         200,
-        &JsonValue::obj(vec![("changeRequest", change_request_json_full(&next))]),
+        &JsonValue::obj(vec![("changeRequest", change_request_json_with_store(&store, &next))]),
+    ))
+}
+
+
+// ── v2.6: read-only revision history endpoints ──
+
+fn list_target_revisions(
+    store: &ledger_store::LedgerStore,
+    target_kind: &str,
+    target_id: &str,
+) -> JsonValue {
+    let mut rows = store
+        .query_index_eq(
+            "entry_revisions",
+            "revisions_target_idx",
+            &[Value::Text(target_kind.into()), Value::Text(target_id.into())],
+        )
+        .unwrap_or_default();
+    rows.sort_by(|a, b| {
+        row_str(b, "created_at")
+            .cmp(row_str(a, "created_at"))
+            .then_with(|| row_str(b, "id").cmp(row_str(a, "id")))
+    });
+    let items: Vec<JsonValue> = rows
+        .iter()
+        .map(|r| entry_revision_json(store, r))
+        .collect();
+    JsonValue::obj(vec![("items", JsonValue::Array(items))])
+}
+
+pub fn get_time_entry_revisions(
+    state: &AppState,
+    req: &Request,
+    entry_id: &str,
+) -> Result<Response, ApiError> {
+    let authed = state.require_session(req, &["active"])?;
+    let store = state.lock_store();
+    let row = store
+        .get_row("time_entries", &[Value::Text(entry_id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("not_found"))?;
+    if row_str(&authed.user, "role") != "admin"
+        && row_str(&row, "user_id") != row_str(&authed.user, "id")
+    {
+        return Err(ApiError::new("not_found"));
+    }
+    Ok(Response::json(
+        200,
+        &list_target_revisions(&store, "time_entry", entry_id),
+    ))
+}
+
+pub fn get_reimbursement_revisions(
+    state: &AppState,
+    req: &Request,
+    reimb_id: &str,
+) -> Result<Response, ApiError> {
+    let authed = state.require_session(req, &["active"])?;
+    let store = state.lock_store();
+    let row = store
+        .get_row("reimbursements", &[Value::Text(reimb_id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("not_found"))?;
+    if row_str(&authed.user, "role") != "admin"
+        && row_str(&row, "user_id") != row_str(&authed.user, "id")
+    {
+        return Err(ApiError::new("not_found"));
+    }
+    Ok(Response::json(
+        200,
+        &list_target_revisions(&store, "reimbursement", reimb_id),
     ))
 }

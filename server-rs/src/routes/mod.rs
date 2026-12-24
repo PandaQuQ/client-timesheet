@@ -308,11 +308,15 @@ fn dispatch_dynamic(
         }
     }
 
-    // /api/time-entries/:id and /api/time-entries/:id/self-void
+    // /api/time-entries/:id, /self-void, and /revisions
     if let Some(rest) = path.strip_prefix("/api/time-entries/") {
         if let Some(id) = rest.strip_suffix("/self-void") {
             if method == "POST" && !id.contains('/') {
                 return work::post_self_void_time_entry(state, req, id);
+            }
+        } else if let Some(id) = rest.strip_suffix("/revisions") {
+            if method == "GET" && !id.contains('/') {
+                return work::get_time_entry_revisions(state, req, id);
             }
         } else if !rest.contains('/') {
             return match method {
@@ -349,11 +353,15 @@ fn dispatch_dynamic(
         }
     }
 
-    // /api/reimbursements/:id and /api/reimbursements/:id/change-request
+    // /api/reimbursements/:id, /change-request, and /revisions
     if let Some(rest) = path.strip_prefix("/api/reimbursements/") {
         if let Some(id) = rest.strip_suffix("/change-request") {
             if method == "POST" && !id.contains('/') {
                 return work::post_reimbursement_change_request(state, req, id);
+            }
+        } else if let Some(id) = rest.strip_suffix("/revisions") {
+            if method == "GET" && !id.contains('/') {
+                return work::get_reimbursement_revisions(state, req, id);
             }
         } else if !rest.contains('/') {
             return match method {
