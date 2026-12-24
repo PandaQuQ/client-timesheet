@@ -629,7 +629,7 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 - `POST /api/time-entries/:id/self-void`：员工和管理员都能调，需要 active 会话和 CSRF。请求体 `{expectedVersion: number}`，必填，为正整数；缺失或不是正整数返回 `422 validation_failed {field:'expectedVersion'}`。不需要 `reason`，不使用 `Idempotency-Key`。
 - 所有权：只能撤销自己的记录。记录不存在或属于别人，返回 `404 not_found`。管理员也可以对自己的记录调用；管理员作废任何人的记录仍可用 `POST /api/admin/time-entries/:id/void`。
 - 可以撤销的记录：(a) `status='open'` 的进行中记录，没有时间限制；(b) `status='closed'` 的记录，且服务器当前时刻减 `endedAt` 不超过 15 分钟，正好 15 分钟算在内。按服务器时间判断，不看客户端时间。
-- closed 记录超过 15 分钟：返回 `409 void_window_expired`，记录不变；仍可对这条记录发起修改申请。
+- closed 记录超过 15 分钟：v1.10 原返回 `409 void_window_expired`；**v2.5 起取消 15 分钟窗口限制**，普通成员可随时作废本人未归档项目、无 pending 修改申请的 `closed` 记录（见 v2.5 §3）。
 - 记录上有 pending 的修改申请：返回 `409 change_request_pending`（沿用现有错误码），记录不变。
 - `expectedVersion` 与记录当前的 `version` 不同：返回 `409 version_conflict`，记录不变。
 - 记录已经是 `void`：返回 `422 validation_failed`，`details.field = 'status'`，与管理员作废已作废记录相同。重复调用因此不会再写审计。
@@ -1123,7 +1123,8 @@ Panda 2026-12-24 提出工作记录删除入口、单报销多凭证、多选上
 - **工作记录删除（软作废，不物理删除）**：
   - 删除按钮置于单条工时记录编辑/详情页底部危险区（不放列表行防误触），需二次确认；删除后返回列表并保留原时间窗口与筛选条件。
   - **管理员**：在个人记录详情 `#/records/:id` 与成员记录详情 `#/members/:uid/entries/:id` 均可删除，调用现有 `POST /api/admin/time-entries/:id/void`（无时间窗口限制，`reason` 必填，写 `time_entry.voided` 审计）。
-  - **普通成员**：仅可删除本人记录，调用现有 `POST /api/time-entries/:id/self-void`（进行中无时限，已提交 15 分钟内，无 pending 修改申请，写 `time_entry.self_voided` 审计）；已归档项目保持只读保护。
+  - **普通成员**：仅可删除本人记录，调用现有 `POST /api/time-entries/:id/self-void`（v2.5 起**取消 15 分钟时间窗口限制**，允许随时作废本人 `open` 或 `closed` 记录，前提为无 pending 修改申请且所属项目未归档；不再触发 `409 void_window_expired`，错误码保留在枚举中以兼容旧客户端；写 `time_entry.self_voided` 审计）。
+  - **已归档项目只读保护**：所属项目已归档的记录，普通成员调用 `self-void` 返回 `422 validation_failed { field: "projectId" }`（或沿用只读拒绝规则）。
 - **多选上传**：
   - 工时照片与报销凭证的 `<input type="file">` 均启用 `multiple`；一次选超剩余名额时按选择顺序截断至上限并提示；单文件超限/格式错仅独立报错该项，不阻断同批其余文件上传。
   - 5 种语言（`zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur` 含 RTL）同步覆盖删除按钮、确认交互与多凭证网格/报错文案。
