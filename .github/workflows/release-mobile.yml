@@ -12,10 +12,10 @@ on:
         type: string
         default: ''
       app_origin:
-        description: 'Override APP_ORIGIN (must start with https://)'
+        description: 'Optional prefilled APP_ORIGIN (leave empty to prompt for server URL on first launch; must start with https:// if set)'
         required: false
         type: string
-        default: 'https://log.uksev.co.uk'
+        default: ''
 
 permissions:
   contents: write
@@ -65,6 +65,7 @@ jobs:
         env:
           INPUT_TAG: ${{ inputs.release_tag }}
           INPUT_ORIGIN: ${{ inputs.app_origin }}
+          VAR_ORIGIN: ${{ vars.APP_ORIGIN }}
         run: |
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             TAG="${GITHUB_REF_NAME}"
@@ -73,7 +74,11 @@ jobs:
           else
             TAG="dev-${GITHUB_SHA::8}"
           fi
-          ORIGIN="${INPUT_ORIGIN:-https://log.uksev.co.uk}"
+          ORIGIN="${INPUT_ORIGIN:-$VAR_ORIGIN}"
+          if [ -n "$ORIGIN" ] && [[ "$ORIGIN" != https://* ]]; then
+            echo "Invalid APP_ORIGIN: must start with https:// when set." >&2
+            exit 1
+          fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "origin=$ORIGIN" >> "$GITHUB_OUTPUT"
 
@@ -81,7 +86,12 @@ jobs:
         working-directory: mobile/android
         env:
           APP_ORIGIN: ${{ steps.meta.outputs.origin }}
-        run: gradle assembleRelease -PAPP_ORIGIN="$APP_ORIGIN" --no-daemon
+        run: |
+          if [ -n "$APP_ORIGIN" ]; then
+            gradle assembleRelease -PAPP_ORIGIN="$APP_ORIGIN" --no-daemon
+          else
+            gradle assembleRelease --no-daemon
+          fi
 
       - name: Align, sign, and verify release APK
         env:
