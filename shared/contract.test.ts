@@ -14,6 +14,15 @@ import {
   AUDIT_ACTIONS,
   CHANGE_ATTACHMENT_MAX_FILES,
   REIMBURSEMENT_MAX_RECEIPTS,
+  SETTLEMENT_MAX_RANGE_DAYS,
+  SETTLEMENT_NOTE_MAX,
+  type SettlementPreviewRequest,
+  type SettlementPreviewResponse,
+  type SettlementRecord,
+  type SettlementDetailResponse,
+  type SettlementExportRequest,
+  type ConfirmSettlementRequest,
+  type UndoSettlementRequest,
   type ChangeAttachment,
   type EntryRevision,
   type PatchTimeEntryRequest,
@@ -263,4 +272,70 @@ test("v2.6: same-day direct edit, revision history, and modification attachments
   assert.match(doc, /PATCH \/api\/time-entries\/:id/);
   assert.match(doc, /GET \/api\/time-entries\/:id\/revisions/);
   assert.match(doc, /time_entry\.self_edited/);
+});
+
+test("v2.7 contract: settlement error codes, audit actions, constants, and typed shapes", () => {
+  assert.equal(ERROR_STATUS.record_settled, 409);
+  assert.equal(ERROR_STATUS.settlement_empty, 409);
+  assert.equal(ERROR_STATUS.settlement_already_undone, 409);
+  assert.ok(AUDIT_ACTIONS.includes("settlement.confirmed"));
+  assert.ok(AUDIT_ACTIONS.includes("settlement.undone"));
+  assert.equal(SETTLEMENT_MAX_RANGE_DAYS, 366);
+  assert.equal(SETTLEMENT_NOTE_MAX, 500);
+
+  const previewReq: SettlementPreviewRequest = {
+    from: "2026-12-01",
+    to: "2026-12-24",
+    userIds: ["u_1"],
+    projectIds: ["p_1"],
+    includeUnassignedProject: false,
+    choices: [{ userId: "u_1", projects: [{ projectId: "p_1", includeRegular: true, includeOvertime: false }], includeReimbursements: true }],
+  };
+  const confirmReq: ConfirmSettlementRequest = { ...previewReq, note: "Dec batch" };
+  const undoReq: UndoSettlementRequest = { reason: "recheck hours" };
+  const exportReq: SettlementExportRequest = { ...previewReq, locale: "zh-CN" };
+  const previewRes: SettlementPreviewResponse = {
+    from: "2026-12-01",
+    to: "2026-12-24",
+    ledgerTimezone: "Europe/London",
+    totals: {
+      calendarDays: 24,
+      memberCount: 1,
+      selectedTimeEntryCount: 2,
+      selectedReimbursementCount: 1,
+      regularMinutes: 480,
+      overtimeMinutes: 60,
+      totalMinutes: 540,
+      withheldRegularMinutes: 0,
+      withheldOvertimeMinutes: 0,
+      reimbursementByCurrency: { GBP: 1250 },
+      withheldReimbursementByCurrency: {},
+    },
+    openEntryCount: 0,
+    pendingReimbursementCount: 0,
+    pendingChangeRequestCount: 0,
+    byUser: [],
+    byProject: [],
+  };
+  const record: SettlementRecord = {
+    id: "st_1",
+    from: "2026-12-01",
+    to: "2026-12-24",
+    note: "Dec batch",
+    createdBy: "u_admin",
+    createdByDisplayName: "Admin",
+    createdAt: "2026-12-24T14:50Z",
+    undoneAt: null,
+    undoneBy: null,
+    undoneByDisplayName: null,
+    undoReason: null,
+    totals: previewRes.totals,
+    byUser: [],
+    byProject: [],
+  };
+  const detail: SettlementDetailResponse = { settlement: record, timeEntryIds: ["te_1"], reimbursementIds: ["rb_1"] };
+  assert.equal(confirmReq.note, "Dec batch");
+  assert.equal(undoReq.reason, "recheck hours");
+  assert.equal(exportReq.locale, "zh-CN");
+  assert.equal(detail.settlement.id, "st_1");
 });

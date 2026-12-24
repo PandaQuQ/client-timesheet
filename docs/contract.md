@@ -1,4 +1,4 @@
-# client-timesheet 后端数据模型与 API 契约（v2.6）
+# client-timesheet 后端数据模型与 API 契约（v2.7）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
 状态：**v1.10**（v1.9 已随 #56 合入 main `7f55474`；v1.10 由 PM 2026-12-18 定，待 PM 审批。v1.9 起草时：待 PM 审批；在 v1.8 基础上为 M4 展示页只增不改补充审计 action、targetKind 和展示页规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
@@ -1199,3 +1199,114 @@ Panda 2026-12-24 提出工作记录删除入口、单报销多凭证、多选上
   2. **管理员指南 `admin.sections[id="approvals"]`（第 2 节，第 1–2 条步骤）**：
      - 现行文案仅写「核对前后变动后批准或驳回」「在『工时』列表直接修改」。
      - 更新为：在「审批」中核对跨日修改申请的前后变动与凭证附件（图片/PDF）后批准或驳回；成员当日直接修改的记录及附件会自动写入修改记录，管理员在记录详情与「工时」列表中可随时查看、下载附件或继续直接调整并补充附件。
+
+## v2.7 增补：多用户结算与流式 ZIP 导出（适配 Worklog）
+
+> **费率口径说明（待 PM / Panda 确认的唯一差异项）**：`PandaQuQ/worklog` 为单用户薪资工具，项目维度带有日薪、加班时薪与通勤费；而 `client-timesheet` 现有模型为多用户工时与多币种报销账本，**不存储时薪、日薪、加班倍率或通勤费**（工时记录只有 `durationMinutes` + `isOvertime`，报销只有 `amountMinor` + `currency` 且归属成员而非项目）。v2.7 契约在不破坏现有「只记工时类型、不算薪资」原则的前提下，完整落地多用户结算（**正常工时 + 加班工时 + 多币种已批准报销**）与流式 ZIP + `.xlsx` 导出；若后续需要按成员或项目配置时薪/加班倍率折算工资，可在 v2.8 以只增不改字段叠加，不影响 v2.7 任何表结构与接口。
+
+### 1. 数据模型与 `ledger-store` 兼容迁移
+
+- **只增不改存储结构**（旧记录缺失结算字段时按未结读取，无需破坏性迁移）：
+  1. `settlements`（结算主表，只追加、禁止硬删）：
+     - `{id, from_date, to_date, note, created_by, created_at, undone_at, undone_by, undo_reason}`
+     - `from_date` / `to_date`：`YYYY-MM-DD` 闭区间；`undone_at` 为 `null` 表示有效结算，非 `null` 表示已撤销。
+  2. `settlement_time_entry_lines`（结算工时明细行）：
+     - `{id, settlement_id, time_entry_id, user_id, project_id, project_name, is_overtime, duration_minutes}`
+     - 业务不变量：在所有**有效结算**（`settlements.undone_at IS NULL`）中，同一 `time_entry_id` 最多只能属于 **1** 条有效结算行（每条 `time_entry` 本身已由 `is_overtime` 区分正常/加班，天然是原子可结单元；管理员可先结正常工时、留待后续再结加班工时）。
+  3. `settlement_reimbursement_lines`（结算报销明细行）：
+     - `{id, settlement_id, reimbursement_id, user_id, amount_minor, currency}`
+     - 业务不变量：在所有有效结算中，同一 `reimbursement_id` 最多只能属于 **1** 条有效结算行。
+  4. `time_entries` 与 `reimbursements` 的派生已结字段：
+     - `settled_at: IsoMinute | null`、`settled_by_settlement_id: Id | null`。
+     - 始终由当前有效结算行派生，禁止用历史快照覆写。
+- **既有 JSON 对象扩展（只增不改）**：
+  - `TimeEntry` 与 `Reimbursement` 均新增可选字段（v2.7 后端落地后始终返回）：
+    - `settled?: boolean`（`settledAt !== null`）
+    - `settledAt?: IsoMinute | null`
+    - `settlementId?: Id | null`（指向当前有效结算 ID，未结为 `null`）
+
+### 2. 多用户结算 API 与权限边界
+
+通用权限沿用 §4 与 §1.3：管理员专用 `/api/admin/*` 接口对普通成员一律返回 `404 not_found`；普通成员仅可通过 `/api/me/*` 查看和导出**本人**数据，公开展示页 `/api/share/:token` **严禁**暴露结算记录、金额或导出入口。
+
+| 方法 路径 | Role | 请求 | 响应 / 错误 |
+|---|---|---|---|
+| POST /api/admin/settlements/preview | admin | `SettlementPreviewRequest` | `200 SettlementPreviewResponse`（纯只读预览，**不落库**）；非法日期或区间 > 366 天 → `400 range_invalid` |
+| POST /api/admin/settlements | admin | `ConfirmSettlementRequest` + `Idempotency-Key` 头 | `201 {settlement: SettlementRecord}`；无可结条目 → `409 settlement_empty`；选中条目存在 `pending` 修改申请 → `409 change_request_pending`；缺幂等键 → `400 idempotency_key_required` |
+| GET /api/admin/settlements | admin | `?userId=&from=&to=&includeUndone=1&limit=&cursor=` | `200 Paged<SettlementRecord>`，按 `createdAt DESC, id DESC` 排序；默认含已撤销条目（`includeUndone=0` 可隐藏） |
+| GET /api/admin/settlements/:id | admin | — | `200 SettlementDetailResponse`；不存在 → `404 not_found` |
+| POST /api/admin/settlements/:id/undo | admin | `UndoSettlementRequest`（`{reason?}`，可选 ≤ 500 字） | `200 {settlement: SettlementRecord}`；不存在 → `404 not_found`；已撤销 → `409 settlement_already_undone` |
+| GET /api/me/settlements | 会话 | `?from=&to=&includeUndone=1&limit=&cursor=` | `200 Paged<SettlementRecord>`；仅返回包含 `caller.id` 明细行的结算，且每条记录的 `totals`、`byUser`、`byProject` **严格裁切为仅含 `caller.id` 本人**，绝不泄露同批次其他成员的姓名、工时或报销 |
+
+- **时间区间与筛选口径**：
+  - `from` / `to` 为 `YYYY-MM-DD` 闭区间，`from <= to` 且日历天数 ≤ `SETTLEMENT_MAX_RANGE_DAYS`（`366`），否则返回 `400 range_invalid`。
+  - 工时记录归属日按账本时区 `ledgerTimezone` 取 `localDate(entry.startedAt, ledgerTimezone) ∈ [from, to]`，仅计 `status === 'closed'` 的记录（`open` 与 `void` 不参与结算，预览返回 `openEntryCount` 供 UI 提示「区间内有未下班打卡」）。
+  - 报销记录按 `expenseDate ∈ [from, to]`，仅计 `status === 'approved'` 的记录（`submitted` / `rejected` / `void` 不参与结算，预览返回 `pendingReimbursementCount` 供 UI 提示）。
+  - `userIds?: Id[]`：留空或省略表示区间内所有有可结/已结条目的成员；传入时仅处理指定成员。
+  - `projectIds?: Id[]` 与 `includeUnassignedProject?: boolean`：仅过滤工时记录；`projectIds` 留空/省略时涵盖全部项目（含 `projectId === null` 的历史未分项目记录）；传入 `projectIds` 时默认 `includeUnassignedProject = false`，显式传 `true` 时一并包含未分项目工时。报销记录无 `projectId`，按 `userIds` 归属成员汇总。
+  - `choices?: SettlementUserChoice[]`：按成员细粒度勾选；每个成员含 `projects?: {projectId: Id | null, includeRegular: boolean, includeOvertime: boolean}[]` 与 `includeReimbursements?: boolean`（缺省均按 `true` 处理，即默认全选未结项）。
+  - **多币种报销汇总**：`reimbursementByCurrency` / `withheldReimbursementByCurrency` / `settledReimbursementByCurrency` 均为 `Record<string, number>`（key 为 ISO 4217 大写币种代码如 `"GBP"`，value 为整数 `amountMinor`），**绝不跨币种直接相加**。
+
+### 3. 已结标记、锁定校验与撤销重算规则
+
+- **确认结算（单事务原子写入）**：
+  - 在单个写事务内重新查询并锁定满足条件的未结 `time_entries` 与 `reimbursements`：
+    - 若筛选后无任何未结条目 → `409 settlement_empty`。
+    - 若任一待结条目存在 `status = 'pending'` 的修改申请 → `409 change_request_pending`（前端可依据预览中的 `pendingChangeRequestCount` 提前提醒管理员先处理审批）。
+  - 写入 `settlements`、`settlement_time_entry_lines`、`settlement_reimbursement_lines`，更新对应记录的 `settled_at` 与 `settled_by_settlement_id`，并在同一事务内追加审计日志 **`settlement.confirmed`**（`targetKind = 'settlement'`，`targetId = settlement.id`）。
+- **已结条目锁定（`409 record_settled`）**：
+  - 一旦某条 `time_entry` 或 `reimbursement` 处于已结状态（`settled === true`）：
+    - `TimeEntry.canDirectEdit` 必须为 `false`。
+    - 以下所有变更入口均拒绝并返回 **`409 record_settled`**（`details: { targetKind, targetId, settlementId }`）：
+      - 员工：`PATCH /api/time-entries/:id`、`POST /api/time-entries/:id/self-void`、`POST /api/change-requests`
+      - 管理员：`PATCH /api/admin/time-entries/:id`、管理员作废工时、`PATCH /api/admin/reimbursements/:id`、`POST /api/admin/reimbursements/:id/reject`、`POST /api/admin/change-requests/:id/approve`
+  - 如确需修改已结记录，管理员须先撤销对应结算，解锁后再修改。
+- **单条撤销（严禁旧快照覆盖）**：
+  - `POST /api/admin/settlements/:id/undo` 在单事务内执行：
+    1. 条件更新 `settlements` 设置 `undone_at = serverNow`、`undone_by = caller.id`、`undo_reason`（`WHERE id = ? AND undone_at IS NULL`，受影响行数为 0 时返回 `409 settlement_already_undone`）。
+    2. 取出本次结算涉及的全部 `time_entry_id` 与 `reimbursement_id`，**逐条按剩余有效结算行（`settlements.undone_at IS NULL`）重新计算** `settled_at` 与 `settled_by_settlement_id`：存在其他有效结算行则写入该有效结算的 ID 与时间，否则清空为 `null`（自动解锁）。**严禁**依赖撤销前缓存的旧快照做回滚覆写。
+    3. 同一事务内追加审计日志 **`settlement.undone`**（`targetKind = 'settlement'`，`targetId = settlement.id`）。
+  - 已撤销的结算保留在历史列表中（带 `undoneAt` / `undoneBy` / `undoReason`），不可再次撤销或导出（均返回 `409 settlement_already_undone`）。
+
+### 4. 流式 ZIP + `.xlsx` 导出规范
+
+| 方法 路径 | Role | 请求 | 响应 / 错误 |
+|---|---|---|---|
+| POST /api/admin/exports/settlement.zip | admin | `SettlementExportRequest`（同预览请求，附加可选 `locale`） | `200 application/zip` 流式响应；文件名 `settlement-<from>-to-<to>.zip`；非法区间 → `400 range_invalid` |
+| GET /api/admin/settlements/:id/export.zip | admin | `?locale=` | `200 application/zip` 流式响应；仅导出该次结算实际纳入的条目与原件；文件名 `settlement-<id>-<from>-to-<to>.zip`；不存在 → `404 not_found`；已撤销 → `409 settlement_already_undone` |
+| POST /api/me/exports/settlement.zip | 会话 | `SettlementExportRequest`（服务端强制 `userIds = [caller.id]`） | `200 application/zip` 流式响应；仅含本人记录与原件；文件名 `my-timesheet-<from>-to-<to>.zip` |
+| GET /api/me/settlements/:id/export.zip | 会话 | `?locale=` | `200 application/zip` 流式响应；仅含该次结算中 `caller.id` 本人的切片与原件；若该结算不含本人行 → `404 not_found`；已撤销 → `409 settlement_already_undone` |
+
+- **传输与响应头**：
+  - `Content-Type: application/zip`
+  - `Content-Disposition: attachment; filename="<ascii>"; filename*=UTF-8''<utf8>`（RFC 5987）
+  - `Cache-Control: no-store`
+  - 服务端流式输出（禁止把大体积原件全部缓存在内存）；图片与 PDF 原件使用 ZIP `STORE`（不重复压缩）。
+- **ZIP 包目录结构与编号规则**：
+  1. `settlement.xlsx`（5 张工作表，列顺序冻结）：
+     - **`结算总表`**：导出区间、`ledgerTimezone`、结算 ID / 确认时间 / 确认人 / 备注（单次结算导出时）、日历天数、成员数、正常工时合计（小时）、加班工时合计（小时）、总工时合计（小时）、按币种分列的已批报销合计与未结报销合计；下方附**按成员汇总表**（成员、职位、出勤天数、正常工时、加班工时、总工时、未结工时、已批报销分币种、未结报销分币种）。
+     - **`项目明细`**：按 `(成员, 项目)` 分行（`projectId === null` 显示「未分项目」），含记录数、出勤天数、含正常班（是/否）、正常工时、含加班（是/否）、加班工时、本次结算工时、未结工时、此前已结工时。
+     - **`每日明细`**：按 `(日期, 成员, 项目)` 汇总，含日期、成员、项目、时段数、正常工时、加班工时、总工时、打卡照片路径列、备注摘要。
+     - **`时段明细`**：逐条列出已关闭工时，含编号（`TYYYYMMDD-NN`，按日期与 `startedAt` / `id` 升序递增）、日期、成员、项目、开始/结束（`ledgerTimezone` `HH:MM`）、时长（分钟与小时）、类型（正常 / 加班）、来源（打卡 / 补录 / 管理员）、结算状态（已结 / 未结）、结算 ID、备注、打卡照片路径（`attachments/TYYYYMMDD-NN-a.<ext>`）、修改记录附件路径（`attachments/VYYYYMMDD-NN-a.<ext>`）。
+     - **`报销明细`**：逐条列出已批准报销，含编号（`RYYYYMMDD-NN`，按 `expenseDate ASC, id ASC` 排序）、报销日期、成员、类目、币种、金额（十进制主单位，如 `12.50`）、说明、结算状态（已结 / 未结）、结算 ID、收据路径（`receipts/RYYYYMMDD-NN-a.<ext>; ...`）、修改记录附件路径（`attachments/...`）。
+  2. `receipts/`：报销收据原件，命名 `RYYYYMMDD-NN-<letter><ext>`（`a`..`j` 对应最多 10 份，扩展名按 `files.mime` 魔数结果映射为 `.jpg`/`.png`/`.webp`/`.heic`/`.heif`/`.gif`/`.bmp`/`.avif`/`.pdf`）。
+  3. `attachments/`：工时打卡照片（`TYYYYMMDD-NN-<letter><ext>`）及关联修改记录/修改申请凭证附件（`VYYYYMMDD-NN-<letter><ext>`），同样保留魔数验证扩展名。
+  4. `missing-files.txt`：仅当磁盘上缺少某些引用文件时自动附加清单，列出缺失的 `zipPath` 与原记录编号，**不中断整包导出**。
+
+### 5. 新增错误码与审计动作
+
+- **新增错误码**（均 `409`）：
+  - `record_settled`（409）：试图修改、作废、驳回或申请修改已结算锁定的工时/报销记录。
+  - `settlement_empty`（409）：确认结算时当前筛选与勾选下没有任何未结可结算条目。
+  - `settlement_already_undone`（409）：对已撤销的结算再次执行撤销或导出。
+- **新增审计动作**（`AUDIT_ACTIONS` 由 61 项增至 **63** 项）：
+  - `settlement.confirmed`（`targetKind = 'settlement'`）
+  - `settlement.undone`（`targetKind = 'settlement'`）
+
+### 6. 前端 5 语文案与设置指南同步要求
+
+- 全 5 语种（`zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur` 含 RTL）补齐结算页（范围/成员/项目筛选、预览、按成员×项目勾选正常/加班/报销、确认结算、结算历史、撤销弹窗、已结锁定标签）与导出入口文案。
+- 严禁出现开发者内部术语、中点 `·` 与「确定」（确认按钮用「确认结算」/「保存」等）；锁定的已结记录直接隐藏或禁用编辑/删除/申改按钮并给出清晰提示「该记录已结算锁定」。
+- 同步更新 `client/src/app/guideCopy.ts`：
+  - **管理员指南**：新增「结算与导出」说明（按范围/成员/项目预览并勾选结算、已结自动锁定防误改、撤销结算解锁、一键下载 ZIP 结算包）。
+  - **成员指南**：补充说明本人的结算记录查看、已结记录锁定不可再改，以及导出本人时间范围内的工时与报销 ZIP 包。
