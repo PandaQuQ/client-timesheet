@@ -12,7 +12,7 @@ on:
         type: string
         default: ''
       app_origin:
-        description: 'Override APP_ORIGIN (defaults to repository variable APP_ORIGIN; must start with https://)'
+        description: 'Optional prefilled APP_ORIGIN (leave empty to prompt for server URL on first launch; must start with https:// if set)'
         required: false
         type: string
         default: ''
@@ -75,8 +75,8 @@ jobs:
             TAG="dev-${GITHUB_SHA::8}"
           fi
           ORIGIN="${INPUT_ORIGIN:-$VAR_ORIGIN}"
-          if [ -z "$ORIGIN" ] || [[ "$ORIGIN" != https://* ]]; then
-            echo "Missing or invalid APP_ORIGIN: set Actions repository variable APP_ORIGIN or pass workflow input app_origin (must start with https://)." >&2
+          if [ -n "$ORIGIN" ] && [[ "$ORIGIN" != https://* ]]; then
+            echo "Invalid APP_ORIGIN: must start with https:// when set." >&2
             exit 1
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -86,7 +86,12 @@ jobs:
         working-directory: mobile/android
         env:
           APP_ORIGIN: ${{ steps.meta.outputs.origin }}
-        run: gradle assembleRelease -PAPP_ORIGIN="$APP_ORIGIN" --no-daemon
+        run: |
+          if [ -n "$APP_ORIGIN" ]; then
+            gradle assembleRelease -PAPP_ORIGIN="$APP_ORIGIN" --no-daemon
+          else
+            gradle assembleRelease --no-daemon
+          fi
 
       - name: Align, sign, and verify release APK
         env:
