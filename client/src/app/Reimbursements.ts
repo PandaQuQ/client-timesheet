@@ -30,8 +30,18 @@ function fieldAfter(label: string) {
 
 export const MAX_RECEIPT_BYTES = 50 * 1024 * 1024;
 export const RECEIPT_TYPES = [...RECEIPT_IMAGE_TYPES, "application/pdf"];
+const PDF_MIME_ALIASES = new Set([
+  "application/pdf",
+  "application/x-pdf",
+  "application/acrobat",
+  "applications/vnd.pdf",
+  "text/pdf",
+  "text/x-pdf",
+]);
+const GENERIC_BINARY_MIMES = new Set(["", "application/octet-stream", "binary/octet-stream"]);
 const RECEIPT_IMAGE_EXT_RE = /\.(jpe?g|png|webp|heic|heif|avif|gif|bmp)$/i;
 const RECEIPT_ANY_EXT_RE = /\.(jpe?g|png|webp|heic|heif|avif|gif|bmp|pdf)$/i;
+const PDF_EXT_RE = /\.pdf$/i;
 
 export function reimbursementStatus(status: string): { text: string; tone: Tone } {
   if (status === "approved") return { text: APP_COPY.reimbursementApproved, tone: "ok" };
@@ -158,10 +168,12 @@ export function ReimbursementNew() {
       errors.update((e) => ({ ...e, receipt: () => APP_COPY.fileTooLarge }));
       return;
     }
-    const allowedTypes = needsPhotoReceipt() ? RECEIPT_IMAGE_TYPES : RECEIPT_TYPES;
-    const extRe = needsPhotoReceipt() ? RECEIPT_IMAGE_EXT_RE : RECEIPT_ANY_EXT_RE;
+    const photoOnly = needsPhotoReceipt();
+    const allowedTypes = photoOnly ? RECEIPT_IMAGE_TYPES : RECEIPT_TYPES;
+    const extRe = photoOnly ? RECEIPT_IMAGE_EXT_RE : RECEIPT_ANY_EXT_RE;
     const fileType = (file.type ?? "").toLowerCase();
-    const typeOk = fileType && fileType !== "application/octet-stream" ? allowedTypes.includes(fileType) : !file.name || extRe.test(file.name);
+    const isPdfLike = !photoOnly && (PDF_MIME_ALIASES.has(fileType) || (Boolean(file.name) && PDF_EXT_RE.test(file.name) && fileType !== "image/svg+xml"));
+    const typeOk = isPdfLike || (!GENERIC_BINARY_MIMES.has(fileType) ? allowedTypes.includes(fileType) : !file.name || extRe.test(file.name));
     if (!typeOk) {
       errors.update((e) => ({
         ...e,
@@ -337,7 +349,7 @@ export function ReimbursementNew() {
               h("input", {
                 ref: (el) => { fileEl = el as HTMLInputElement; },
                 type: "file",
-                accept: () => (needsPhotoReceipt() ? IMAGE_FILE_ACCEPT : IMAGE_FILE_ACCEPT + ",application/pdf"),
+                accept: () => (needsPhotoReceipt() ? IMAGE_FILE_ACCEPT : IMAGE_FILE_ACCEPT + ",application/pdf,.pdf"),
                 "aria-labelledby": "receipt-label",
                 "aria-describedby": "receipt-note",
                 disabled: uploading,
