@@ -38,6 +38,7 @@ test("15a: submit with a receipt, then the detail page has no edit, only 申请�
   png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   pickFile(new File([png], "receipt.png", { type: "image/png" }));
   await screen.findByText("receipt.png");
+  await screen.findByText("1 / 10");
   fireEvent.click(button("提交报销"));
   await waitFor(() => assert.match(t.hash(), /^#\/reimbursements\/01JMOCK/));
   const created = t.backend.state.reimbursements.at(-1)!;
@@ -213,12 +214,14 @@ test("15a: non-charging/fuel reimbursement accepts .pdf with non-standard PDF MI
   const bomPdf = new Uint8Array([0xef, 0xbb, 0xbf, 0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]);
   pickFile(new File([bomPdf], "invoice.pdf", { type: "application/x-pdf" }));
   await screen.findByText("invoice.pdf");
+  await screen.findByText("1 / 10");
   fireEvent.click(screen.getByRole("button", { name: "移除" }));
 
   // 2) binary/octet-stream with .pdf extension
   const plainPdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34]);
   pickFile(new File([plainPdf], "statement.PDF", { type: "binary/octet-stream" }));
   await screen.findByText("statement.PDF");
+  await screen.findByText("1 / 10");
   fireEvent.click(screen.getByRole("button", { name: "移除" }));
 
   // 3) Unrelated text file is still rejected client-side

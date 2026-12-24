@@ -1,9 +1,9 @@
 import { Show, h, onCleanup, signal, type Child } from "signal-dom";
-import type { ChangeRequest, Reimbursement, ReimbursementCategory } from "@shared/contract";
+import { REIMBURSEMENT_MAX_RECEIPTS, type ChangeRequest, type Reimbursement, type ReimbursementCategory } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
-import { APP_COPY, CATEGORY_LABEL, receiptLine, sizeLabel, submittedStamp, withdrawnLine } from "./copy";
-import { availableReimbursementCategories, IMAGE_FILE_ACCEPT, isAllowedImageReceiptMime, isVehicleEnergyCategory, RECEIPT_IMAGE_TYPES, userAllowsChargingFuel } from "./positions";
+import { APP_COPY, CATEGORY_LABEL, receiptLine, receiptTruncatedLine, sizeLabel, submittedStamp, withdrawnLine } from "./copy";
+import { availableReimbursementCategories, IMAGE_FILE_ACCEPT, isVehicleEnergyCategory, RECEIPT_IMAGE_TYPES, userAllowsChargingFuel } from "./positions";
 import { getActiveLocale, useLocale } from "../locale";
 import { Fld, parseAmount, ReimbursementChangeSheet } from "./ChangeRequestSheet";
 import { serverToday, useEnv } from "./env";
@@ -39,7 +39,6 @@ const PDF_MIME_ALIASES = new Set([
   "text/x-pdf",
 ]);
 const GENERIC_BINARY_MIMES = new Set(["", "application/octet-stream", "binary/octet-stream"]);
-const RECEIPT_IMAGE_EXT_RE = /\.(jpe?g|png|webp|heic|heif|avif|gif|bmp)$/i;
 const RECEIPT_ANY_EXT_RE = /\.(jpe?g|png|webp|heic|heif|avif|gif|bmp|pdf)$/i;
 const PDF_EXT_RE = /\.pdf$/i;
 
@@ -142,63 +141,99 @@ const kb = sizeLabel;
 export function ReimbursementNew() {
   const env = useEnv();
   const isAdmin = env.me.user.role === "admin";
+  type ReceiptSlot = {
+    key: number;
+    file?: File;
+    id?: string;
+    name: string;
+    size: number;
+    mime: string;
+    status: "uploading" | "ready" | "error";
+    error?: LiveText;
+  };
   let fileEl: HTMLInputElement | null = null;
+  let slotSeq = 0;
   const date = signal(serverToday(env));
   const amount = signal("");
   const text = signal("");
-  const receipt = signal<{ id: string; name: string; size: number; mime: string } | null>(null);
+  const receipts = signal<ReceiptSlot[]>([]);
+  const truncateNote = signal<LiveText | null>(null);
   const allowChargingFuel = () => userAllowsChargingFuel(env.me.user);
-  const needsPhotoReceipt = () => isVehicleEnergyCategory(category());
-  const photoReceiptMissing = () => {
-    if (!needsPhotoReceipt()) return false;
-    const rec = receipt();
-    return !rec || !isAllowedImageReceiptMime(rec.mime);
-  };
-  const uploading = signal(false);
+  const needsReceipt = () => isVehicleEnergyCategory(category());
+  const readyReceipts = () => receipts().filter((s) => s.status === "ready" && s.id);
+  const uploading = () => receipts().some((s) => s.status === "uploading");
+  const receiptMissing = () => needsReceipt() && readyReceipts().length === 0;
   const category = signal<ReimbursementCategory | "">("");
   const errors = signal<{ date?: LiveText; amount?: LiveText; category?: LiveText; text?: LiveText; receipt?: LiveText; form?: LiveText }>({});
   const busy = signal(false);
   const countdown = useCountdown(env.now);
 
-  const pick = async (file: File | undefined) => {
-    if (fileEl) fileEl.value = "";
-    if (!file) return;
-    errors.update((e) => ({ ...e, receipt: undefined }));
-    if (file.size > MAX_RECEIPT_BYTES) {
-      errors.update((e) => ({ ...e, receipt: () => APP_COPY.fileTooLarge }));
-      return;
-    }
-    const photoOnly = needsPhotoReceipt();
-    const allowedTypes = photoOnly ? RECEIPT_IMAGE_TYPES : RECEIPT_TYPES;
-    const extRe = photoOnly ? RECEIPT_IMAGE_EXT_RE : RECEIPT_ANY_EXT_RE;
+  const validateFile = (file: File): LiveText | null => {
+    if (file.size > MAX_RECEIPT_BYTES) return () => APP_COPY.fileTooLarge;
     const fileType = (file.type ?? "").toLowerCase();
-    const isPdfLike = !photoOnly && (PDF_MIME_ALIASES.has(fileType) || (Boolean(file.name) && PDF_EXT_RE.test(file.name) && fileType !== "image/svg+xml"));
-    const typeOk = isPdfLike || (!GENERIC_BINARY_MIMES.has(fileType) ? allowedTypes.includes(fileType) : !file.name || extRe.test(file.name));
-    if (!typeOk) {
-      errors.update((e) => ({
-        ...e,
-        receipt: needsPhotoReceipt() ? () => APP_COPY.chargingFuelPhotoRequired : () => APP_COPY.unsupportedFileType,
-      }));
+    const isPdfLike = PDF_MIME_ALIASES.has(fileType) || (Boolean(file.name) && PDF_EXT_RE.test(file.name) && fileType !== "image/svg+xml");
+    const typeOk = isPdfLike || (!GENERIC_BINARY_MIMES.has(fileType) ? RECEIPT_TYPES.includes(fileType) : !file.name || RECEIPT_ANY_EXT_RE.test(file.name));
+    return typeOk ? null : () => APP_COPY.unsupportedFileType;
+  };
+
+  const uploadSlot = async (key: number, file: File) => {
+    const preErr = validateFile(file);
+    if (preErr) {
+      receipts.update((list) => list.map((s) => (s.key === key ? { ...s, status: "error", error: preErr } : s)));
       return;
     }
-    uploading.set(true);
+    receipts.update((list) => list.map((s) => (s.key === key ? { ...s, status: "uploading", error: undefined } : s)));
     try {
       const up = await env.ts.uploadFile(file, file.name);
       const mime = up.mime || file.type;
-      receipt.set({ id: up.id, name: file.name, size: up.sizeBytes, mime });
+      receipts.update((list) =>
+        list.map((s) => (s.key === key ? { ...s, id: up.id, size: up.sizeBytes, mime, status: "ready", error: undefined } : s)),
+      );
     } catch (e) {
       if (isRedirecting(e)) return;
-      // Translate when drawn, so the message follows a later language change.
       const receiptError: LiveText =
         e instanceof ApiError && e.is("file_too_large")
           ? () => APP_COPY.fileTooLarge
           : e instanceof ApiError && e.is("unsupported_file_type")
             ? () => APP_COPY.unsupportedFileType
             : () => pageErrorText(e) ?? APP_COPY.generic;
-      errors.update((x) => ({ ...x, receipt: receiptError }));
-    } finally {
-      uploading.set(false);
+      receipts.update((list) => list.map((s) => (s.key === key ? { ...s, status: "error", error: receiptError } : s)));
     }
+  };
+
+  const pickFiles = async (fileList: FileList | null) => {
+    const incoming = fileList ? Array.from(fileList) : [];
+    if (fileEl) fileEl.value = "";
+    if (incoming.length === 0) return;
+    errors.update((e) => ({ ...e, receipt: undefined }));
+    truncateNote.set(null);
+
+    const remaining = Math.max(0, REIMBURSEMENT_MAX_RECEIPTS - receipts.peek().length);
+    if (remaining === 0) {
+      truncateNote.set(() => receiptTruncatedLine(0, REIMBURSEMENT_MAX_RECEIPTS));
+      return;
+    }
+    const batchFiles = incoming.slice(0, remaining);
+    if (incoming.length > remaining) {
+      const kept = batchFiles.length;
+      truncateNote.set(() => receiptTruncatedLine(kept, REIMBURSEMENT_MAX_RECEIPTS));
+    }
+
+    const newSlots: ReceiptSlot[] = batchFiles.map((file) => ({
+      key: ++slotSeq,
+      file,
+      name: file.name,
+      size: file.size,
+      mime: file.type,
+      status: "uploading",
+    }));
+    receipts.update((list) => [...list, ...newSlots]);
+    await Promise.allSettled(newSlots.map((slot) => uploadSlot(slot.key, slot.file!)));
+  };
+
+  const removeSlot = (key: number) => {
+    receipts.update((list) => list.filter((s) => s.key !== key));
+    truncateNote.set(null);
   };
 
   const submit = async (ev: Event) => {
@@ -210,24 +245,21 @@ export function ReimbursementNew() {
     if (minor === null) next.amount = () => APP_COPY.amountInvalid;
     if (!cat) next.category = () => APP_COPY.categoryRequired;
     if (!text.peek().trim()) next.text = () => APP_COPY.descriptionRequired;
-    if (cat && isVehicleEnergyCategory(cat)) {
-      const rec = receipt.peek();
-      if (!rec || !isAllowedImageReceiptMime(rec.mime)) {
-        next.receipt = () => APP_COPY.chargingFuelPhotoRequired;
-      }
+    const readyIds = receipts.peek().filter((s) => s.status === "ready" && s.id).map((s) => s.id!);
+    if (cat && isVehicleEnergyCategory(cat) && readyIds.length === 0) {
+      next.receipt = () => APP_COPY.chargingFuelPhotoRequired;
     }
     errors.set(next);
     if (Object.keys(next).length || minor === null || !cat) return;
     busy.set(true);
     try {
-      const rec = receipt.peek();
       const r = await env.ts.createReimbursement({
         amountMinor: minor,
         currency: "GBP",
         expenseDate: date.peek(),
         category: cat,
         description: text.peek().trim(),
-        ...(rec ? { receiptFileId: rec.id } : {}),
+        ...(readyIds.length > 0 ? { receiptFileIds: readyIds, receiptFileId: readyIds[0] } : {}),
       });
       env.navigate("#/reimbursements/" + encodeURIComponent(r.id));
     } catch (e) {
@@ -238,7 +270,7 @@ export function ReimbursementNew() {
       else if (field === "description") errors.set({ text: () => APP_COPY.fieldInvalid });
       else if (e instanceof ApiError && e.is("position_reimbursement_not_allowed")) errors.set({ category: () => APP_COPY.positionReimbursementNotAllowed });
       else if (field === "category") errors.set({ category: () => APP_COPY.categoryRequired });
-      else if (field === "receiptFileId") errors.set({ receipt: isVehicleEnergyCategory(cat) ? () => APP_COPY.chargingFuelPhotoRequired : () => APP_COPY.fieldInvalid });
+      else if (field === "receiptFileId" || field === "receiptFileIds") errors.set({ receipt: isVehicleEnergyCategory(cat) ? () => APP_COPY.chargingFuelPhotoRequired : () => APP_COPY.fieldInvalid });
       else if (e instanceof ApiError && e.is("too_many_attempts")) countdown.start(e.retryAfterSeconds);
       else errors.set({ form: () => pageErrorText(e) ?? APP_COPY.generic });
     } finally {
@@ -328,40 +360,67 @@ export function ReimbursementNew() {
       }),
       h(
         "div",
-        { class: () => (errors().receipt || photoReceiptMissing() ? "fld err" : "fld") },
-        h("span", { class: "lab", id: "receipt-label" }, () => (needsPhotoReceipt() ? APP_COPY.receiptPhotoRequiredLabel : APP_COPY.receiptLabel)),
-        Show({
-          when: () => receipt(),
-          children: (rec) =>
-            h(
-              "div",
-              { class: "receipt" },
-              h("div", { class: "ph" }, FileIcon()),
-              h("div", { class: "nm" }, h("b", rec.name), h("span", { class: "muted small" }, kb(rec.size))),
-              h("button", { type: "button", class: "btn ghost sm push", onClick: () => receipt.set(null) }, () => APP_COPY.remove),
-            ),
-          fallback: () =>
-            h(
-              "label",
-              { class: "drop" },
-              FileIcon(),
-              () => (uploading() ? APP_COPY.uploading : needsPhotoReceipt() ? APP_COPY.addPhotoReceipt : APP_COPY.addReceipt),
-              h("input", {
-                ref: (el) => { fileEl = el as HTMLInputElement; },
-                type: "file",
-                accept: () => (needsPhotoReceipt() ? IMAGE_FILE_ACCEPT : IMAGE_FILE_ACCEPT + ",application/pdf,.pdf"),
-                "aria-labelledby": "receipt-label",
-                "aria-describedby": "receipt-note",
-                disabled: uploading,
-                onChange: (e: Event) => void pick((e.target as HTMLInputElement).files?.[0]),
-              }),
-            ),
-        }),
+        { class: () => (errors().receipt || receiptMissing() ? "fld err" : "fld") },
+        h(
+          "div",
+          { class: "sec-head" },
+          h("span", { class: "lab", id: "receipt-label" }, () => (needsReceipt() ? APP_COPY.receiptPhotoRequiredLabel : APP_COPY.receiptLabel)),
+          h("span", { class: "muted small" }, () => `${readyReceipts().length} / ${REIMBURSEMENT_MAX_RECEIPTS}`),
+        ),
+        () => {
+          const list = receipts();
+          if (list.length === 0) return null;
+          return h(
+            "div",
+            { class: "receipt-list" },
+            list.map((slot) => {
+              const isPdf = slot.mime.toLowerCase().includes("pdf") || PDF_EXT_RE.test(slot.name);
+              return h(
+                "div",
+                { class: slot.status === "error" ? "receipt is-err" : "receipt" },
+                h("div", { class: "ph" }, isPdf ? h("span", { class: "pdf-badge" }, "PDF") : FileIcon()),
+                h(
+                  "div",
+                  { class: "nm" },
+                  h("b", slot.name),
+                  slot.status === "uploading"
+                    ? h("span", { class: "muted small" }, () => APP_COPY.uploading)
+                    : slot.status === "error"
+                      ? h("span", { class: "msg small", role: "alert" }, slot.error ?? (() => APP_COPY.generic))
+                      : h("span", { class: "muted small" }, kb(slot.size)),
+                ),
+                slot.status === "error" && slot.file
+                  ? h("button", { type: "button", class: "btn ghost sm", onClick: () => void uploadSlot(slot.key, slot.file!) }, () => APP_COPY.retry)
+                  : null,
+                h("button", { type: "button", class: "btn ghost sm push", onClick: () => removeSlot(slot.key) }, () => APP_COPY.remove),
+              );
+            }),
+          );
+        },
+        () =>
+          receipts().length < REIMBURSEMENT_MAX_RECEIPTS
+            ? h(
+                "label",
+                { class: "drop" },
+                FileIcon(),
+                () => (uploading() ? APP_COPY.uploading : APP_COPY.addReceipt),
+                h("input", {
+                  ref: (el) => { fileEl = el as HTMLInputElement; },
+                  type: "file",
+                  multiple: true,
+                  accept: IMAGE_FILE_ACCEPT + ",application/pdf,.pdf",
+                  "aria-labelledby": "receipt-label",
+                  "aria-describedby": "receipt-note",
+                  onChange: (e: Event) => void pickFiles((e.target as HTMLInputElement).files),
+                }),
+              )
+            : null,
+        Show({ when: () => truncateNote(), children: (msg) => h("div", { class: "hint", role: "status" }, msg) }),
         () => {
           useLocale();
-          const err = errors().receipt ?? (photoReceiptMissing() ? APP_COPY.chargingFuelPhotoRequired : null);
+          const err = errors().receipt ?? (receiptMissing() ? APP_COPY.chargingFuelPhotoRequired : null);
           if (err) return h("div", { class: "msg", id: "receipt-note", role: "alert" }, err);
-          return h("div", { class: "hint", id: "receipt-note" }, () => (needsPhotoReceipt() ? APP_COPY.receiptPhotoHint : APP_COPY.receiptHint));
+          return h("div", { class: "hint", id: "receipt-note" }, () => APP_COPY.receiptHint);
         },
       ),
       Show({ when: () => errors().form, children: (msg) => Notice({ tone: "bad", children: msg }) }),
@@ -373,7 +432,7 @@ export function ReimbursementNew() {
         "div",
         { class: "actions end" },
         h("a", { class: "btn ghost", href: "#/reimbursements" }, () => APP_COPY.cancel),
-        h("button", { type: "submit", class: "btn", disabled: () => busy() || uploading() || countdown.locked || photoReceiptMissing() }, () => APP_COPY.newReimbursement),
+        h("button", { type: "submit", class: "btn", disabled: () => busy() || uploading() || countdown.locked || receiptMissing() }, () => APP_COPY.newReimbursement),
       ),
     ),
   );
@@ -485,13 +544,31 @@ export function ReimbursementDetail({ id }: { id: string }) {
           "ul",
           { class: "list" },
           h("li", h("span", { class: "t" }, APP_COPY.category), h("span", { class: "s" }, CATEGORY_LABEL[r.category])),
-          h(
-            "li",
-            h("span", { class: "t" }, APP_COPY.receiptLabel),
-            r.receiptFileId
-              ? h("a", { class: "s", href: "/api/files/" + encodeURIComponent(r.receiptFileId), download: true }, r.receipt ? receiptLine(r.receipt) : APP_COPY.receiptAttached)
-              : h("span", { class: "s" }, APP_COPY.noReceipt),
-          ),
+          (() => {
+            const list: { id: string; mime: string; sizeBytes: number }[] =
+              r.receipts && r.receipts.length > 0
+                ? r.receipts
+                : r.receiptFileId
+                  ? [{ id: r.receiptFileId, mime: r.receipt?.mime ?? "application/octet-stream", sizeBytes: r.receipt?.sizeBytes ?? 0 }]
+                  : [];
+            return h(
+              "li",
+              h("span", { class: "t" }, list.length > 1 ? `${APP_COPY.receiptLabel} (${list.length})` : APP_COPY.receiptLabel),
+              list.length > 0
+                ? h(
+                    "div",
+                    { class: "receipt-links" },
+                    list.map((rec, idx) =>
+                      h(
+                        "a",
+                        { class: "s", href: "/api/files/" + encodeURIComponent(rec.id), download: true },
+                        rec.sizeBytes > 0 ? receiptLine({ mime: rec.mime as Parameters<typeof receiptLine>[0]["mime"], sizeBytes: rec.sizeBytes }) : `${APP_COPY.receiptAttached} #${idx + 1}`,
+                      ),
+                    ),
+                  )
+                : h("span", { class: "s" }, APP_COPY.noReceipt),
+            );
+          })(),
           r.decisionNote ? h("li", h("span", { class: "t" }, APP_COPY.noteSectionTitle), h("span", { class: "s" }, r.decisionNote)) : null,
         ),
         h("p", { class: "hintline" }, isAdmin ? APP_COPY.adminReimbursementLocked : APP_COPY.reimbursementLocked),

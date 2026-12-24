@@ -1673,3 +1673,27 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
 .inv .seg > .glide-ind {
   background: var(--u-inv-ink);
 }
+
+/* ---------- Multi-receipt list & PDF badge ---------- */
+.receipt-list {
+  display: grid;
+  gap: 8px;
+}
+.receipt.is-err {
+  border-color: var(--danger);
+}
+.pdf-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 6px;
+  border: var(--u-hair) solid var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.receipt-links {
+  display: grid;
+  gap: 4px;
+  justify-items: end;
+}

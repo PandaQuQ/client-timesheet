@@ -117,7 +117,7 @@ const ZH_CN = {
   receiptPhotoRequiredLabel: "图片凭证（必填）",
   addPhotoReceipt: "上传图片凭证",
   receiptPhotoHint: "仅支持 JPG、PNG、WebP、HEIC、AVIF、GIF 或 BMP 图片，不超过 50 MB。",
-  chargingFuelPhotoRequired: "充电和加油报销必须上传图片凭证。",
+  chargingFuelPhotoRequired: "充电和加油报销必须上传至少 1 份图片或 PDF 凭证。",
   positionReimbursementNotAllowed: "当前职位未开启充电与加油报销权限。",
   positionNameTaken: "已有同名职位，请换一个名称。",
   positionArchivedError: "该职位已归档，无法分配。",
@@ -330,7 +330,7 @@ const ZH_HK: AppCopy = {
   receiptPhotoRequiredLabel: "圖片憑證（必填）",
   addPhotoReceipt: "上傳圖片憑證",
   receiptPhotoHint: "僅支援 JPG、PNG、WebP、HEIC、AVIF、GIF 或 BMP 圖片，不超過 50 MB。",
-  chargingFuelPhotoRequired: "充電及入油報銷必須上傳圖片憑證。",
+  chargingFuelPhotoRequired: "充電及入油報銷必須上傳至少 1 份圖片或 PDF 憑證。",
   positionReimbursementNotAllowed: "目前職位未開啟充電及入油報銷權限。",
   positionNameTaken: "已有同名職位，請換一個名稱。",
   positionArchivedError: "此職位已歸檔，無法指派。",
@@ -537,7 +537,7 @@ const EN_GB: AppCopy = {
   receiptPhotoRequiredLabel: "Photo receipt (required)",
   addPhotoReceipt: "Add photo receipt",
   receiptPhotoHint: "JPG, PNG, WebP, HEIC, AVIF, GIF or BMP images only, up to 50 MB.",
-  chargingFuelPhotoRequired: "A photo receipt is required for charging and fuel expenses.",
+  chargingFuelPhotoRequired: "At least one image or PDF receipt is required for charging and fuel expenses.",
   positionReimbursementNotAllowed: "Your current position does not include charging or fuel expenses.",
   positionNameTaken: "A position with this name already exists.",
   positionArchivedError: "This position is archived and cannot be assigned.",
@@ -744,7 +744,7 @@ const HI: AppCopy = {
   receiptPhotoRequiredLabel: "फ़ोटो रसीद (अनिवार्य)",
   addPhotoReceipt: "फ़ोटो रसीद जोड़ें",
   receiptPhotoHint: "केवल JPG, PNG, WebP, HEIC, AVIF, GIF या BMP फ़ोटो, अधिकतम 50 MB।",
-  chargingFuelPhotoRequired: "चार्जिंग और ईंधन खर्च के लिए फ़ोटो रसीद अपलोड करना अनिवार्य है।",
+  chargingFuelPhotoRequired: "चार्जिंग और ईंधन खर्च के लिए कम से कम 1 इमेज या PDF रसीद अपलोड करना अनिवार्य है।",
   positionReimbursementNotAllowed: "आपके वर्तमान पद के लिए चार्जिंग और ईंधन ख़र्च की अनुमति नहीं है।",
   positionNameTaken: "इस नाम का पद पहले से मौजूद है।",
   positionArchivedError: "यह पद संग्रहीत है और सौंपा नहीं जा सकता।",
@@ -951,7 +951,7 @@ const UR: AppCopy = {
   receiptPhotoRequiredLabel: "تصویر کی رسید (لازمی)",
   addPhotoReceipt: "تصویر کی رسید اپ لوڈ کریں",
   receiptPhotoHint: "صرف JPG، PNG، WebP، HEIC، AVIF، GIF یا BMP تصاویر، زیادہ سے زیادہ 50 MB۔",
-  chargingFuelPhotoRequired: "چارجنگ اور ایندھن کے اخراجات کے لیے تصویر کی رسید لازمی ہے۔",
+  chargingFuelPhotoRequired: "چارجنگ اور ایندھن کے اخراجات کے لیے کم از کم 1 تصویر یا PDF رسید لازمی ہے۔",
   positionReimbursementNotAllowed: "آپ کے موجودہ عہدے میں چارجنگ اور ایندھن کے اخراجات کی اجازت نہیں ہے۔",
   positionNameTaken: "اس نام کا عہدہ پہلے سے موجود ہے۔",
   positionArchivedError: "یہ عہدہ محفوظ ہو چکا ہے اور مقرر نہیں کیا جا سکتا۔",
@@ -1253,4 +1253,14 @@ export function reasonLine(note: string, locale: ResolvedLocale = getActiveLocal
 export function weekRangeText(startMd: string, endMd: string, locale: ResolvedLocale = getActiveLocale()): string {
   if (locale === "en-GB" || locale === "hi" || locale === "ur") return startMd + " – " + endMd;
   return startMd + " 至 " + endMd;
+}
+
+export function receiptTruncatedLine(kept: number, max: number, locale: ResolvedLocale = getActiveLocale()): string {
+  switch (locale) {
+    case "zh-HK": return `每筆報銷最多上傳 ${max} 份憑證，已自動保留前 ${kept} 份。`;
+    case "en-GB": return `Up to ${max} receipts per claim; kept the first ${kept}.`;
+    case "hi": return `प्रति क्लेम अधिकतम ${max} रसीदें; पहली ${kept} रखी गई हैं।`;
+    case "ur": return `فی کلیم زیادہ سے زیادہ ${max} رسیدیں؛ پہلی ${kept} شامل کی گئی ہیں۔`;
+    default: return `每笔报销最多上传 ${max} 份凭证，已自动保留前 ${kept} 份。`;
+  }
 }

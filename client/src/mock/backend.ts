@@ -226,12 +226,25 @@ export function createMockBackend(opts: MockBackendOptions) {
     latestChangeRequest: latest("time_entry", e.id),
   });
   /** v1.5 receipt meta follows receiptFileId (seeded rows may carry their own meta for files not in state.files). */
-  const receiptOf = (r: MockReimbursement) => {
-    if (!r.receiptFileId) return null;
-    const f = state.files.find((x) => x.id === r.receiptFileId);
-    return f ? { mime: f.mime, sizeBytes: f.sizeBytes } : r.receipt;
+  const receiptsOf = (r: MockReimbursement) => {
+    const ids = (r as MockReimbursement & { receiptFileIds?: Id[] }).receiptFileIds ?? (r.receiptFileId ? [r.receiptFileId] : []);
+    return ids.map((id) => {
+      const f = state.files.find((x) => x.id === id);
+      return f
+        ? { id: f.id, mime: f.mime, sizeBytes: f.sizeBytes }
+        : { id, mime: r.receipt?.mime ?? "application/octet-stream", sizeBytes: r.receipt?.sizeBytes ?? 0 };
+    });
   };
-  const reimbOut = (r: MockReimbursement): MockReimbursement => ({ ...r, receipt: receiptOf(r), latestChangeRequest: latest("reimbursement", r.id) });
+  const reimbOut = (r: MockReimbursement): MockReimbursement => {
+    const list = receiptsOf(r);
+    return {
+      ...r,
+      receiptFileId: list[0]?.id ?? null,
+      receipt: list[0] ? { mime: list[0].mime as NonNullable<MockReimbursement["receipt"]>["mime"], sizeBytes: list[0].sizeBytes } : null,
+      receipts: list as NonNullable<MockReimbursement["receipts"]>,
+      latestChangeRequest: latest("reimbursement", r.id),
+    };
+  };
 
   function ownEntry(id: Id): TimeEntry {
     const e = state.entries.find((x) => x.id === id);
@@ -330,7 +343,7 @@ export function createMockBackend(opts: MockBackendOptions) {
   }
 
   const ENTRY_DIFF = ["startedAt", "endedAt", "project", "note", "isOvertime"];
-  const REIMB_DIFF = ["amountMinor", "currency", "expenseDate", "description", "receiptFileId", "category"];
+  const REIMB_DIFF = ["amountMinor", "currency", "expenseDate", "description", "receiptFileId", "receiptFileIds", "category"];
   const CATEGORY_VALUES = ["transport", "meals", "lodging", "supplies", "other", "charging", "fuel"];
 
   function validateReimbFields(r: Partial<MockReimbursement>) {
@@ -1257,11 +1270,23 @@ export function createMockBackend(opts: MockBackendOptions) {
         if (!pos?.allowChargingFuel) throw new HttpError("position_reimbursement_not_allowed");
       }
       validateReimbFields(b);
-      if (b.category && isVehicleEnergyCategory(b.category)) {
-        const f = b.receiptFileId ? state.files.find((x) => x.id === b.receiptFileId && x.ownerUserId === meId) : undefined;
-        if (!f || !isAllowedImageReceiptMime(f.mime)) throw new HttpError("validation_failed", { field: "receiptFileId" });
+      const rawIds = (b as { receiptFileIds?: unknown }).receiptFileIds;
+      let resolvedIds: Id[] = [];
+      if (rawIds !== undefined) {
+        if (!Array.isArray(rawIds) || rawIds.length > 10) throw new HttpError("validation_failed", { field: "receiptFileIds" });
+        for (const id of rawIds) {
+          if (typeof id !== "string") throw new HttpError("validation_failed", { field: "receiptFileIds" });
+          const f = state.files.find((x) => x.id === id && x.ownerUserId === meId);
+          if (!f) throw new HttpError("validation_failed", { field: "receiptFileIds" });
+          resolvedIds.push(id);
+        }
+      } else if (b.receiptFileId) {
+        resolvedIds = [b.receiptFileId];
       }
-      const r: MockReimbursement = {
+      if (b.category && isVehicleEnergyCategory(b.category) && resolvedIds.length === 0) {
+        throw new HttpError("validation_failed", { field: "receiptFileId" });
+      }
+      const r: MockReimbursement & { receiptFileIds?: Id[] } = {
         id: newId(),
         userId: meId,
         amountMinor: b.amountMinor!,
@@ -1269,7 +1294,8 @@ export function createMockBackend(opts: MockBackendOptions) {
         expenseDate: b.expenseDate!,
         description: b.description!,
         category: b.category!,
-        receiptFileId: b.receiptFileId ?? null,
+        receiptFileId: resolvedIds[0] ?? null,
+        receiptFileIds: resolvedIds,
         receipt: null,
         status: "submitted",
         decidedBy: null,

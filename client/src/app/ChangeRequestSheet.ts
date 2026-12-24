@@ -3,7 +3,7 @@ import type { ChangeRequest, LatestChangeRequest, Reimbursement, TimeEntry, Reim
 import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
 import { APP_COPY, overlapText, CATEGORY_LABEL } from "./copy";
-import { availableReimbursementCategories, isAllowedImageReceiptMime, isVehicleEnergyCategory, userAllowsChargingFuel } from "./positions";
+import { availableReimbursementCategories, isVehicleEnergyCategory, userAllowsChargingFuel } from "./positions";
 import { useLocale } from "../locale";
 import { serverNowMs, useEnv } from "./env";
 import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "./errors";
@@ -266,7 +266,8 @@ export function ReimbursementChangeSheet({
   const busy = signal(false);
   const countdown = useCountdown(env.now);
   const allowChargingFuel = () => userAllowsChargingFuel(env.me.user);
-  const photoReceiptMissing = () => isVehicleEnergyCategory(category()) && !isAllowedImageReceiptMime(item.receipt?.mime);
+  const hasAnyReceipt = () => (item.receipts?.length ?? 0) > 0 || Boolean(item.receiptFileId);
+  const photoReceiptMissing = () => isVehicleEnergyCategory(category()) && !hasAnyReceipt();
 
   const submit = async (ev: Event) => {
     ev.preventDefault();
@@ -282,7 +283,7 @@ export function ReimbursementChangeSheet({
     const description = text.peek().trim();
     if (description !== item.description) diff.description = description;
     if (!description) next.text = () => APP_COPY.descriptionRequired;
-    if (isVehicleEnergyCategory(category.peek()) && !isAllowedImageReceiptMime(item.receipt?.mime)) {
+    if (isVehicleEnergyCategory(category.peek()) && !hasAnyReceipt()) {
       next.category = () => APP_COPY.chargingFuelPhotoRequired;
     }
     if (!next.amount && !next.date && !next.category && Object.keys(diff).length === 0) next.form = () => APP_COPY.noChange;
