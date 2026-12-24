@@ -1519,6 +1519,214 @@ pub fn get_me_settlements(state: &AppState, req: &Request) -> Result<Response, A
     list_settlements_impl(&store, req, Some(uid))
 }
 
+fn build_settlement_detail_lines(
+    store: &LedgerStore,
+    sid: &str,
+    slice_user_id: Option<&str>,
+) -> (Vec<JsonValue>, Vec<JsonValue>) {
+    let tz = ledger_timezone(store);
+    let (users, _projects, _positions) = load_lookups(store);
+
+    let mut te_lines = store
+        .query_index_eq(
+            "settlement_time_entry_lines",
+            "stel_settlement_idx",
+            &[Value::Text(sid.into())],
+        )
+        .unwrap_or_default();
+    let mut rb_lines = store
+        .query_index_eq(
+            "settlement_reimbursement_lines",
+            "srl_settlement_idx",
+            &[Value::Text(sid.into())],
+        )
+        .unwrap_or_default();
+
+    if let Some(uid) = slice_user_id {
+        te_lines.retain(|r| row_str(r, "user_id") == uid);
+        rb_lines.retain(|r| row_str(r, "user_id") == uid);
+    }
+
+    let mut te_items: Vec<(String, String, String, JsonValue)> = Vec::with_capacity(te_lines.len());
+    for line in &te_lines {
+        let tid = row_str(line, "time_entry_id");
+        let uid = row_str(line, "user_id");
+        let pid_raw = row_str(line, "project_id");
+        let pname_raw = row_str(line, "project_name");
+        let mins = row_i64(line, "duration_minutes").unwrap_or(0);
+        let is_ot = row_bool(line, "is_overtime");
+
+        let te_row = store
+            .get_row("time_entries", &[Value::Text(tid.into())])
+            .ok()
+            .flatten();
+        let started_at = te_row
+            .as_ref()
+            .map(|r| row_str(r, "started_at").to_string())
+            .unwrap_or_default();
+        let ended_at = te_row
+            .as_ref()
+            .map(|r| row_str(r, "ended_at").to_string())
+            .unwrap_or_default();
+        let note = te_row
+            .as_ref()
+            .map(|r| row_str(r, "note").to_string())
+            .unwrap_or_default();
+        let work_date = parse_iso_unix(&started_at)
+            .map(|ts| local_date_of(ts, &tz))
+            .unwrap_or_default();
+
+        let item = JsonValue::obj(vec![
+            ("id", JsonValue::from(tid)),
+            ("userId", JsonValue::from(uid)),
+            (
+                "userDisplayName",
+                JsonValue::from(user_display_name(&users, uid)),
+            ),
+            (
+                "projectId",
+                if pid_raw.is_empty() {
+                    JsonValue::Null
+                } else {
+                    JsonValue::from(pid_raw)
+                },
+            ),
+            (
+                "projectName",
+                if pname_raw.is_empty() {
+                    JsonValue::Null
+                } else {
+                    JsonValue::from(pname_raw)
+                },
+            ),
+            ("date", JsonValue::from(work_date.as_str())),
+            (
+                "startedAt",
+                if started_at.is_empty() {
+                    JsonValue::Null
+                } else {
+                    JsonValue::from(started_at.as_str())
+                },
+            ),
+            (
+                "endedAt",
+                if ended_at.is_empty() {
+                    JsonValue::Null
+                } else {
+                    JsonValue::from(ended_at.as_str())
+                },
+            ),
+            ("durationMinutes", JsonValue::Int(mins)),
+            ("isOvertime", JsonValue::Bool(is_ot)),
+            (
+                "note",
+                if note.is_empty() {
+                    JsonValue::Null
+                } else {
+                    JsonValue::from(note.as_str())
+                },
+            ),
+        ]);
+        te_items.push((work_date, started_at, tid.to_string(), item));
+    }
+    te_items.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| b.2.cmp(&a.2))
+    });
+
+    let mut rb_items: Vec<(String, String, JsonValue)> = Vec::with_capacity(rb_lines.len());
+    for line in &rb_lines {
+        let rid = row_str(line, "reimbursement_id");
+        let uid = row_str(line, "user_id");
+        let amount_minor = row_i64(line, "amount_minor").unwrap_or(0);
+        let currency = row_str(line, "currency").to_ascii_uppercase();
+
+        let rb_row = store
+            .get_row("reimbursements", &[Value::Text(rid.into())])
+            .ok()
+            .flatten();
+        let expense_date = rb_row
+            .as_ref()
+            .map(|r| reimbursement_expense_date(r).to_string())
+            .unwrap_or_default();
+        let category = rb_row
+            .as_ref()
+            .map(|r| {
+                let c = row_str(r, "category");
+                if c.is_empty() {
+                    "other".to_string()
+                } else {
+                    c.to_string()
+                }
+            })
+            .unwrap_or_else(|| "other".to_string());
+        let description = rb_row
+            .as_ref()
+            .map(|r| row_str(r, "description").to_string())
+            .unwrap_or_default();
+
+        let receipt_ids = rb_row.as_ref().map(read_receipt_ids).unwrap_or_default();
+        let mut receipts_arr: Vec<JsonValue> = Vec::with_capacity(receipt_ids.len());
+        for fid in &receipt_ids {
+            let (mime, sz) = store
+                .get_row("files", &[Value::Text(fid.clone())])
+                .ok()
+                .flatten()
+                .map(|f| {
+                    let m = {
+                        let mt = row_str(&f, "mime_type");
+                        if mt.is_empty() {
+                            row_str(&f, "mime")
+                        } else {
+                            mt
+                        }
+                    };
+                    let sz = row_i64(&f, "size_bytes")
+                        .or_else(|| row_i64(&f, "byte_size"))
+                        .unwrap_or(0);
+                    (m.to_string(), sz)
+                })
+                .unwrap_or_else(|| (String::new(), 0));
+            receipts_arr.push(JsonValue::obj(vec![
+                ("id", JsonValue::from(fid.as_str())),
+                ("mime", JsonValue::from(mime.as_str())),
+                ("sizeBytes", JsonValue::Int(sz)),
+            ]));
+        }
+        let first_receipt_id = receipt_ids.first().map(String::as_str);
+
+        let item = JsonValue::obj(vec![
+            ("id", JsonValue::from(rid)),
+            ("userId", JsonValue::from(uid)),
+            (
+                "userDisplayName",
+                JsonValue::from(user_display_name(&users, uid)),
+            ),
+            ("expenseDate", JsonValue::from(expense_date.as_str())),
+            ("category", JsonValue::from(category.as_str())),
+            ("currency", JsonValue::from(currency.as_str())),
+            ("amountMinor", JsonValue::Int(amount_minor)),
+            ("description", JsonValue::from(description.as_str())),
+            (
+                "receiptFileId",
+                first_receipt_id
+                    .map(JsonValue::from)
+                    .unwrap_or(JsonValue::Null),
+            ),
+            ("receiptCount", JsonValue::Int(receipts_arr.len() as i64)),
+            ("receipts", JsonValue::Array(receipts_arr)),
+        ]);
+        rb_items.push((expense_date, rid.to_string(), item));
+    }
+    rb_items.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+
+    (
+        te_items.into_iter().map(|(_, _, _, v)| v).collect(),
+        rb_items.into_iter().map(|(_, _, v)| v).collect(),
+    )
+}
+
 fn settlement_detail_impl(
     state: &AppState,
     id: &str,
@@ -1532,6 +1740,7 @@ fn settlement_detail_impl(
         .ok_or_else(|| ApiError::new("not_found"))?;
     let (record, te_ids, rb_ids) = build_settlement_record_json(&store, &srow, slice_user_id)
         .ok_or_else(|| ApiError::new("not_found"))?;
+    let (time_entries, reimbursements) = build_settlement_detail_lines(&store, id, slice_user_id);
 
     Ok(Response::json(
         200,
@@ -1545,6 +1754,8 @@ fn settlement_detail_impl(
                 "reimbursementIds",
                 JsonValue::Array(rb_ids.into_iter().map(JsonValue::from).collect()),
             ),
+            ("timeEntries", JsonValue::Array(time_entries)),
+            ("reimbursements", JsonValue::Array(reimbursements)),
         ]),
     ))
 }

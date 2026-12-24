@@ -679,6 +679,116 @@ fn v27_multi_user_settlement_locks_undo_and_streaming_zip_export() {
         "employee settlement list leaked other user: {me_body}"
     );
 
+    // 6b. v2.7.2 Settlement detail endpoint returns full timeEntries & reimbursements (with receipts),
+    //     keeping backward-compatible timeEntryIds/reimbursementIds and strict /api/me user slicing.
+    let r_adm_detail = req(
+        &state,
+        "GET",
+        &format!("/api/admin/settlements/{sid1}"),
+        Some(&admin_sess),
+        None,
+        &[],
+    );
+    assert_eq!(r_adm_detail.status, 200);
+    let adm_det = json_of(&r_adm_detail);
+    let adm_tes = adm_det
+        .get("timeEntries")
+        .and_then(|v| match v {
+            JsonValue::Array(a) => Some(a),
+            _ => None,
+        })
+        .expect("admin detail must include timeEntries[]");
+    let adm_rbs = adm_det
+        .get("reimbursements")
+        .and_then(|v| match v {
+            JsonValue::Array(a) => Some(a),
+            _ => None,
+        })
+        .expect("admin detail must include reimbursements[]");
+    assert_eq!(
+        adm_tes.len(),
+        adm_det
+            .get("timeEntryIds")
+            .and_then(|v| match v {
+                JsonValue::Array(a) => Some(a),
+                _ => None,
+            })
+            .unwrap()
+            .len()
+    );
+    assert_eq!(
+        adm_rbs.len(),
+        adm_det
+            .get("reimbursementIds")
+            .and_then(|v| match v {
+                JsonValue::Array(a) => Some(a),
+                _ => None,
+            })
+            .unwrap()
+            .len()
+    );
+    assert!(adm_tes
+        .iter()
+        .any(|t| t.get("userDisplayName").and_then(JsonValue::as_str) == Some("Alice")));
+    assert!(adm_tes
+        .iter()
+        .any(|t| t.get("userDisplayName").and_then(JsonValue::as_str) == Some("Bob")));
+    assert!(adm_rbs.iter().any(|r| {
+        r.get("userDisplayName").and_then(JsonValue::as_str) == Some("Bob")
+            && r.get("receiptCount").and_then(JsonValue::as_i64) == Some(1)
+            && r.get("receipts")
+                .and_then(|v| match v {
+                    JsonValue::Array(a) => Some(a),
+                    _ => None,
+                })
+                .is_some_and(|arr| {
+                    arr.len() == 1
+                        && arr[0].get("mime").and_then(JsonValue::as_str) == Some("application/pdf")
+                })
+    }));
+
+    let r_me_detail = req(
+        &state,
+        "GET",
+        &format!("/api/me/settlements/{sid1}"),
+        Some(&alice_sess),
+        None,
+        &[],
+    );
+    assert_eq!(r_me_detail.status, 200);
+    let me_det = json_of(&r_me_detail);
+    let me_tes = me_det
+        .get("timeEntries")
+        .and_then(|v| match v {
+            JsonValue::Array(a) => Some(a),
+            _ => None,
+        })
+        .expect("me detail must include timeEntries[]");
+    let me_rbs = me_det
+        .get("reimbursements")
+        .and_then(|v| match v {
+            JsonValue::Array(a) => Some(a),
+            _ => None,
+        })
+        .expect("me detail must include reimbursements[]");
+    assert!(!me_tes.is_empty());
+    assert!(!me_rbs.is_empty());
+    assert!(me_tes
+        .iter()
+        .all(|t| t.get("userDisplayName").and_then(JsonValue::as_str) == Some("Alice")));
+    assert!(me_rbs
+        .iter()
+        .all(|r| r.get("userDisplayName").and_then(JsonValue::as_str) == Some("Alice")));
+    let me_det_raw = String::from_utf8_lossy(&r_me_detail.body);
+    assert!(
+        !me_det_raw.contains("Bob"),
+        "me settlement detail leaked Bob: {me_det_raw}"
+    );
+    assert!(
+        !me_det_raw.contains("application/pdf"),
+        "me settlement detail leaked Bob's PDF receipt"
+    );
+
     // 7. Streaming ZIP export (admin & employee slice & missing-files.txt)
     let r_zip_adm = req(
         &state,
