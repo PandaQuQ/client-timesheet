@@ -1,6 +1,6 @@
 # v2.0 Native Mobile Shells (`mobile/`)
 
-Lightweight WebView shells for `https://log.uksev.co.uk` sharing the exact web UI and dual-layer icon geometry from `docs/wireframes/pwa/icons/icon.svg`.
+Lightweight WebView shells for `https://app.example.com` sharing the exact web UI and dual-layer icon geometry from `docs/wireframes/pwa/icons/icon.svg`.
 
 ## Security Rule (Non-Negotiable)
 - **Signing keystores (`*.jks`, `*.keystore`, `*.p12`, `*.p7b`, `*.cer`, `signing.properties`) MUST NEVER be committed to this repository or shared in chat.**
@@ -29,7 +29,7 @@ Lightweight WebView shells for `https://log.uksev.co.uk` sharing the exact web U
 Once a release package is uploaded (e.g. GitHub Release), set `APP_DOWNLOAD_URL=https://...` on the server. `GET /api/config` returns `appDownloadUrl` and the frontend automatically offers the native download first on Android/HarmonyOS with fallback to PWA install.
 
 ## Ubuntu Touch click (`mobile/ubuntu/`)
-- **形态**：Ubuntu Touch web app，用 `webapp-container` 打开 `https://log.uksev.co.uk`，并持久保存会话 Cookie。
+- **形态**：Ubuntu Touch web app，用 `webapp-container` 打开 `https://app.example.com`，并持久保存会话 Cookie。
 - **包名**：`uksev-timesheet.uksev`，版本 `2.0.0`，安装包格式是 `.click`。
 - **构建**：
   ```bash
@@ -42,8 +42,8 @@ Once a release package is uploaded (e.g. GitHub Release), set `APP_DOWNLOAD_URL=
 ## 公开下载文件
 签名 APK 和 Ubuntu Touch `.click` 放在 `client/public/download/`，前端构建后由服务端作为静态文件提供，不需要登录：
 
-- `https://log.uksev.co.uk/download/uksev-timesheet.apk`
-- `https://log.uksev.co.uk/download/uksev-timesheet.click`
+- `https://app.example.com/download/app.apk`
+- `https://app.example.com/download/app.click`
 
 ## 应用名的多语言
 安装包的应用名按系统语言显示：

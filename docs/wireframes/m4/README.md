@@ -61,7 +61,7 @@ uv run --with playwright --with pillow python docs/wireframes/m4/render.py
 - 错误都是页面里平静的提示，不弹 toast，不泄露链接是未知、已撤销还是已过期。
 - 复制按钮：成功后勾加「已复制」，2 秒后恢复；另外放一个看不见的 `role="status"` 给读屏读「已复制」，按钮本身不带 role。失败时按钮下面多一行小字。
 - 撤销用危险色按钮，写动作名「撤销」，不写「确定」。
-- 示例链接是 `https://log.uksev.co.uk/s/<token>`，路径是 `/s/<token>`（契约 §6.1、§8），token 是示例数据。
+- 示例链接是 `https://app.example.com/s/<token>`，路径是 `/s/<token>`（契约 §6.1、§8），token 是示例数据。
 
 ## SPEC 没写死、由 UI 补的文案
 
