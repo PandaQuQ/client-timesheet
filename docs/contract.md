@@ -1471,3 +1471,23 @@ Additive optional fields on both `SettlementSummaryTotals` and `SettlementUserRo
 
 ### 4. Settled Badges on Daily Records & Reimbursements
 - Existing `TimeEntry` (clock endpoints, `GET /api/time-entries`, `GET /api/time-entries/:id`) and `Reimbursement` (`GET /api/reimbursements`) responses already carry `settled: boolean`, `settledAt: IsoMinute | null`, and `settlementId: Id | null`, including historical records imported from `worklog.db`. Clients render the `已结算` badge directly from `settled === true`.
+
+
+### 5. Server Probe (`GET /api/probe`)
+- **Purpose**: Allows mobile shells and clients to verify a user-supplied domain or `IP[:port]` before connecting and display the server version.
+- **Auth & Headers**:
+  - Unauthenticated (`GET` only, no session or CSRF required).
+  - Response sets `Cache-Control: no-store`.
+  - Allows cross-origin probing from client shells (`Access-Control-Allow-Origin: *`, read-only metadata only, no credentials).
+- **Response** (`200 application/json`, `ProbeResponse`):
+  ```json
+  {
+    "service": "client-timesheet",
+    "ok": true,
+    "version": "2.8.2",
+    "apiVersion": "2.8.2"
+  }
+  ```
+- **Security & Client Validation**:
+  - Never includes secrets, hostnames, internal IPs, user counts, or database details.
+  - Clients validate `service === "client-timesheet" && ok === true` (via `isProbeResponse`). A 200 response from a different service (missing or mismatched `service`) is treated as "not a client-timesheet server"; network/timeout/non-200 errors are treated as "unreachable".
