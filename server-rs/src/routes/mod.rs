@@ -318,6 +318,7 @@ fn dispatch_dynamic(
             return match method {
                 "GET" => work::get_time_entry(state, req, rest),
                 "PATCH" => work::patch_time_entry(state, req, rest),
+                "DELETE" => work::delete_time_entry(state, req, rest),
                 _ => Err(ApiError::new("not_found")),
             };
         }
