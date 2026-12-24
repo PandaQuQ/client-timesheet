@@ -155,7 +155,7 @@ test("v112-38c: record detail shows custom-time metadata, note, photo gallery an
   assert.ok(screen.getByText("自选时间录入"));
   assert.ok(screen.getByText("B2 配电间线路巡检与接地测试"));
   assert.ok(screen.getByText("共 2 张，点击查看大图"));
-  assert.ok(screen.getByText("仅本人与管理员可见；默认不在对外展示页显示。"));
+  assert.equal(screen.queryByText("仅本人与管理员可见；默认不在对外展示页显示。"), null);
   assert.equal(document.body.textContent!.includes("·"), false);
 
   // Open lightbox

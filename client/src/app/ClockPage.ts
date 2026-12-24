@@ -316,8 +316,6 @@ export function ClockPage() {
       };
       const selectedProject = () => activeProjects().find((p) => p.id === effectiveProjectId()) ?? null;
       const noProjects = () => !getOpen() && activeProjects().length === 0;
-      const showAutoHint = () =>
-        !getOpen() && !manualPicked() && Boolean(selectedProject()) && effectiveProjectId() === getData().projects.defaultProjectId;
 
       return h(
         "main",
@@ -399,7 +397,7 @@ export function ClockPage() {
                               : rng + "，" + tot + "，" + APP_COPY.submitted + "。";
                       return [h("b", APP_COPY.clockedOutTodayBold), tail];
                     }
-                    return [h("b", APP_COPY.notClockedYet), l === "en-GB" || l === "hi" || l === "ur" ? " " : "", APP_COPY.systemTime];
+                    return h("b", APP_COPY.notClockedYet);
                   },
                 ),
                 h(
@@ -441,7 +439,7 @@ export function ClockPage() {
                         { class: "proj-main" },
                         h("span", { class: "proj-k" }, APP_COPY.currentProject),
                         h("span", { class: "proj-v" }, selectedProject()?.name ?? ""),
-                        showAutoHint() ? h("span", { class: "proj-auto" }, APP_COPY.autoSelectedProject) : null,
+                        null,
                       ),
                       activeProjects().length > 1
                         ? h(
@@ -607,7 +605,7 @@ export function ClockPage() {
               useLocale();
               if (isAdmin) {
                 return [
-                  Notice({ tone: "info", children: [h("b", APP_COPY.adminSelfTitle), h("span", APP_COPY.adminSelfBody)] }),
+                  null,
                   h(
                     "section",
                     { class: "card entries mine", "aria-label": APP_COPY.mySectionAria },
@@ -638,7 +636,7 @@ export function ClockPage() {
               }
               if (getOpen()) return h("p", { class: "hintline" }, APP_COPY.hintRunning);
               if (getLast()) return null;
-              return h("p", { class: "hintline" }, APP_COPY.hintIdle);
+              return null;
             },
           ),
           h(

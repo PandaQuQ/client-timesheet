@@ -298,7 +298,7 @@ export function ReviewPage() {
   return h(
     "main",
     { class: "shell" },
-    h("div", { class: "head" }, h("h1", () => ADMIN_COPY.reviewTitle), h("p", { class: "lede" }, () => ADMIN_COPY.reviewLede)),
+    h("div", { class: "head" }, h("h1", () => ADMIN_COPY.reviewTitle)),
     () => {
       useLocale();
       if (error()) return LoadError({ text: error()!, onRetry: () => void load() });
