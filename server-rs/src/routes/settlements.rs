@@ -196,7 +196,9 @@ fn parse_selection_input(
                         }
                     }
                 }
-                choices.insert(uid, uc);
+                if forced_user_id.is_none_or(|fuid| fuid == uid) {
+                    choices.insert(uid, uc);
+                }
             }
         }
     }
@@ -835,6 +837,11 @@ fn build_settlement_record_json(
         )
         .unwrap_or_default();
 
+    let contains_other_users = slice_user_id.is_some_and(|uid| {
+        te_lines.iter().any(|r| row_str(r, "user_id") != uid)
+            || rb_lines.iter().any(|r| row_str(r, "user_id") != uid)
+    });
+
     if let Some(uid) = slice_user_id {
         te_lines.retain(|r| row_str(r, "user_id") == uid);
         rb_lines.retain(|r| row_str(r, "user_id") == uid);
@@ -1113,6 +1120,13 @@ fn build_settlement_record_json(
                 JsonValue::from(undo_reason)
             },
         ),
+        (
+            "canUndo",
+            JsonValue::Bool(match slice_user_id {
+                None => undone_at.is_empty(),
+                Some(uid) => undone_at.is_empty() && created_by == uid && !contains_other_users,
+            }),
+        ),
         ("totals", totals),
         ("byUser", JsonValue::Array(by_user_json)),
         ("byProject", JsonValue::Array(by_project_json)),
@@ -1123,15 +1137,14 @@ fn build_settlement_record_json(
     Some((record, te_ids, rb_ids))
 }
 
-/// `POST /api/admin/settlements/preview`
-pub fn post_admin_settlement_preview(
+fn settlement_preview_impl(
     state: &AppState,
     req: &Request,
+    forced_user_id: Option<&str>,
 ) -> Result<Response, ApiError> {
-    let _admin = state.require_admin(req)?;
     let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
     let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
-    let input = parse_selection_input(&json, None)?;
+    let input = parse_selection_input(&json, forced_user_id)?;
 
     let store = state.lock_store();
     let eval = evaluate_selection(&store, &input, false);
@@ -1156,6 +1169,22 @@ pub fn post_admin_settlement_preview(
     Ok(Response::json(200, &resp))
 }
 
+/// `POST /api/admin/settlements/preview`
+pub fn post_admin_settlement_preview(
+    state: &AppState,
+    req: &Request,
+) -> Result<Response, ApiError> {
+    let _admin = state.require_admin(req)?;
+    settlement_preview_impl(state, req, None)
+}
+
+/// `POST /api/me/settlements/preview`
+pub fn post_me_settlement_preview(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let authed = state.require_session(req, &["active"])?;
+    let uid = row_str(&authed.user, "id").to_string();
+    settlement_preview_impl(state, req, Some(&uid))
+}
+
 /// `POST /api/admin/settlements`
 pub fn post_admin_settlement_confirm(
     state: &AppState,
@@ -1163,6 +1192,24 @@ pub fn post_admin_settlement_confirm(
 ) -> Result<Response, ApiError> {
     let admin = state.require_admin(req)?;
     let admin_id = row_str(&admin.user, "id").to_string();
+    settlement_confirm_impl(state, req, &admin_id, "POST /api/admin/settlements", None)
+}
+
+/// `POST /api/me/settlements`
+pub fn post_me_settlement_confirm(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let authed = state.require_session(req, &["active"])?;
+    let uid = row_str(&authed.user, "id").to_string();
+    settlement_confirm_impl(state, req, &uid, "POST /api/me/settlements", Some(&uid))
+}
+
+fn settlement_confirm_impl(
+    state: &AppState,
+    req: &Request,
+    actor_id: &str,
+    route_key: &str,
+    forced_user_id: Option<&str>,
+) -> Result<Response, ApiError> {
+    let admin_id = actor_id.to_string();
 
     let idem_key = req
         .header("idempotency-key")
@@ -1173,17 +1220,13 @@ pub fn post_admin_settlement_confirm(
 
     let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
     let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
-    let input = parse_selection_input(&json, None)?;
+    let input = parse_selection_input(&json, forced_user_id)?;
     let note = parse_optional_text_max(json.get("note"), "note", SETTLEMENT_NOTE_MAX)?;
 
     let mut store = state.lock_store();
-    if let Some(replay) = state.check_idempotency(
-        &store,
-        &admin_id,
-        "POST /api/admin/settlements",
-        idem_key,
-        &payload_hash,
-    )? {
+    if let Some(replay) =
+        state.check_idempotency(&store, &admin_id, route_key, idem_key, &payload_hash)?
+    {
         return Ok(replay);
     }
 
@@ -1321,12 +1364,12 @@ pub fn post_admin_settlement_confirm(
         ]),
     );
 
-    let (record, _, _) = build_settlement_record_json(&store, &srow, None)
+    let (record, _, _) = build_settlement_record_json(&store, &srow, forced_user_id)
         .ok_or_else(|| ApiError::new("internal_error"))?;
     let body = JsonValue::obj(vec![("settlement", record)]);
     state.save_idempotency(
         &mut store,
-        (&admin_id, "POST /api/admin/settlements", idem_key),
+        (&admin_id, route_key, idem_key),
         &payload_hash,
         201,
         &body,
@@ -1476,20 +1519,18 @@ pub fn get_me_settlements(state: &AppState, req: &Request) -> Result<Response, A
     list_settlements_impl(&store, req, Some(uid))
 }
 
-/// `GET /api/admin/settlements/:id`
-pub fn get_admin_settlement_detail(
+fn settlement_detail_impl(
     state: &AppState,
-    req: &Request,
     id: &str,
+    slice_user_id: Option<&str>,
 ) -> Result<Response, ApiError> {
-    let _admin = state.require_admin(req)?;
     let store = state.lock_store();
     let srow = store
         .get_row("settlements", &[Value::Text(id.into())])
         .ok()
         .flatten()
         .ok_or_else(|| ApiError::new("not_found"))?;
-    let (record, te_ids, rb_ids) = build_settlement_record_json(&store, &srow, None)
+    let (record, te_ids, rb_ids) = build_settlement_record_json(&store, &srow, slice_user_id)
         .ok_or_else(|| ApiError::new("not_found"))?;
 
     Ok(Response::json(
@@ -1508,6 +1549,27 @@ pub fn get_admin_settlement_detail(
     ))
 }
 
+/// `GET /api/admin/settlements/:id`
+pub fn get_admin_settlement_detail(
+    state: &AppState,
+    req: &Request,
+    id: &str,
+) -> Result<Response, ApiError> {
+    let _admin = state.require_admin(req)?;
+    settlement_detail_impl(state, id, None)
+}
+
+/// `GET /api/me/settlements/:id`
+pub fn get_me_settlement_detail(
+    state: &AppState,
+    req: &Request,
+    id: &str,
+) -> Result<Response, ApiError> {
+    let authed = state.require_session(req, &["active"])?;
+    let uid = row_str(&authed.user, "id").to_string();
+    settlement_detail_impl(state, id, Some(&uid))
+}
+
 /// `POST /api/admin/settlements/:id/undo`
 pub fn post_admin_settlement_undo(
     state: &AppState,
@@ -1516,6 +1578,28 @@ pub fn post_admin_settlement_undo(
 ) -> Result<Response, ApiError> {
     let admin = state.require_admin(req)?;
     let admin_id = row_str(&admin.user, "id").to_string();
+    settlement_undo_impl(state, req, id, &admin_id, None)
+}
+
+/// `POST /api/me/settlements/:id/undo`
+pub fn post_me_settlement_undo(
+    state: &AppState,
+    req: &Request,
+    id: &str,
+) -> Result<Response, ApiError> {
+    let authed = state.require_session(req, &["active"])?;
+    let uid = row_str(&authed.user, "id").to_string();
+    settlement_undo_impl(state, req, id, &uid, Some(&uid))
+}
+
+fn settlement_undo_impl(
+    state: &AppState,
+    req: &Request,
+    id: &str,
+    actor_id: &str,
+    member_only_uid: Option<&str>,
+) -> Result<Response, ApiError> {
+    let admin_id = actor_id.to_string();
 
     let reason = if req.body.is_empty() {
         None
@@ -1535,6 +1619,34 @@ pub fn post_admin_settlement_undo(
         .ok()
         .flatten()
         .ok_or_else(|| ApiError::new("not_found"))?;
+
+    let pre_te_lines = store
+        .query_index_eq(
+            "settlement_time_entry_lines",
+            "stel_settlement_idx",
+            &[Value::Text(id.into())],
+        )
+        .unwrap_or_default();
+    let pre_rb_lines = store
+        .query_index_eq(
+            "settlement_reimbursement_lines",
+            "srl_settlement_idx",
+            &[Value::Text(id.into())],
+        )
+        .unwrap_or_default();
+
+    if let Some(uid) = member_only_uid {
+        let has_self = pre_te_lines.iter().any(|r| row_str(r, "user_id") == uid)
+            || pre_rb_lines.iter().any(|r| row_str(r, "user_id") == uid);
+        if !has_self {
+            return Err(ApiError::new("not_found"));
+        }
+        let contains_other = pre_te_lines.iter().any(|r| row_str(r, "user_id") != uid)
+            || pre_rb_lines.iter().any(|r| row_str(r, "user_id") != uid);
+        if row_str(&srow, "created_by") != uid || contains_other {
+            return Err(ApiError::new("forbidden"));
+        }
+    }
 
     if !row_str(&srow, "undone_at").is_empty() {
         return Err(ApiError::new("settlement_already_undone"));
@@ -1679,7 +1791,7 @@ pub fn post_admin_settlement_undo(
         )]),
     );
 
-    let (record, _, _) = build_settlement_record_json(&store, &srow, None)
+    let (record, _, _) = build_settlement_record_json(&store, &srow, member_only_uid)
         .ok_or_else(|| ApiError::new("internal_error"))?;
     Ok(Response::json(
         200,

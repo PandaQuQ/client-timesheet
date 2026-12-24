@@ -256,6 +256,10 @@ fn dispatch_api(state: &AppState, req: &Request) -> Result<Response, ApiError> {
         ("POST", "/api/admin/exports/settlement.zip") => {
             settlements::post_admin_export_zip(state, req)
         }
+        ("POST", "/api/me/settlements/preview") => {
+            settlements::post_me_settlement_preview(state, req)
+        }
+        ("POST", "/api/me/settlements") => settlements::post_me_settlement_confirm(state, req),
         ("GET", "/api/me/settlements") => settlements::get_me_settlements(state, req),
         ("POST", "/api/me/exports/settlement.zip") => settlements::post_me_export_zip(state, req),
         ("GET", "/api/admin/audit-log") => admin::get_audit_log(state, req),
@@ -447,12 +451,18 @@ fn dispatch_dynamic(
         }
     }
 
-    // /api/me/settlements/:id/export.zip (v2.7)
+    // /api/me/settlements/:id, /undo, and /export.zip (v2.7 + v2.7.1)
     if let Some(rest) = path.strip_prefix("/api/me/settlements/") {
-        if let Some(id) = rest.strip_suffix("/export.zip") {
-            if method == "GET" && !id.contains('/') {
+        if let Some(id) = rest.strip_suffix("/undo") {
+            if method == "POST" && !id.is_empty() && !id.contains('/') {
+                return settlements::post_me_settlement_undo(state, req, id);
+            }
+        } else if let Some(id) = rest.strip_suffix("/export.zip") {
+            if method == "GET" && !id.is_empty() && !id.contains('/') {
                 return settlements::get_me_settlement_export_zip(state, req, id);
             }
+        } else if method == "GET" && !rest.is_empty() && !rest.contains('/') {
+            return settlements::get_me_settlement_detail(state, req, rest);
         }
     }
 

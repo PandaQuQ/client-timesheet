@@ -78,6 +78,7 @@ fn code_meta(code: &str) -> (u16, &'static str) {
         "invalid_mfa_code" => (401, "验证码不对"),
         "csrf_invalid" => (403, "请求校验失败，请刷新后重试"),
         "mfa_required" => (403, "需要先完成两步验证"),
+        "forbidden" => (403, "无权执行该操作"),
         "not_found" => (404, "找不到"),
         "last_admin" => (409, "至少要保留一个启用的管理员"),
         "mfa_last_method" => (409, "管理员至少要保留一种两步验证方式"),
