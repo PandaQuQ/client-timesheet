@@ -69,6 +69,8 @@ const ZH_CN: Record<AuditAction, string> = {
   "position.restored": "恢复职位",
   "settlement.confirmed": "确认结算",
   "settlement.undone": "撤销结算",
+  "work_schedule.updated": "更新工作时间",
+  "time_entry.overtime_split": "分割加班时段",
 };
 
 const ZH_HK: Record<AuditAction, string> = {
@@ -135,6 +137,8 @@ const ZH_HK: Record<AuditAction, string> = {
   "position.restored": "還原職位",
   "settlement.confirmed": "確認結算",
   "settlement.undone": "撤銷結算",
+  "work_schedule.updated": "更新工作時間",
+  "time_entry.overtime_split": "分割加班時段",
 };
 
 const EN_GB: Record<AuditAction, string> = {
@@ -201,6 +205,8 @@ const EN_GB: Record<AuditAction, string> = {
   "position.restored": "Restored position",
   "settlement.confirmed": "Confirmed settlement",
   "settlement.undone": "Undid settlement",
+  "work_schedule.updated": "Updated work schedule",
+  "time_entry.overtime_split": "Split overtime segment",
 };
 
 const HI: Record<AuditAction, string> = {
@@ -267,6 +273,8 @@ const HI: Record<AuditAction, string> = {
   "position.restored": "पद बहाल किया",
   "settlement.confirmed": "निपटान की पुष्टि की",
   "settlement.undone": "निपटान रद्द किया",
+  "work_schedule.updated": "कार्य समय अपडेट किया",
+  "time_entry.overtime_split": "ओवरटाइम अवधि विभाजित की",
 };
 
 const UR: Record<AuditAction, string> = {
@@ -333,6 +341,8 @@ const UR: Record<AuditAction, string> = {
   "position.restored": "عہدہ بحال کیا",
   "settlement.confirmed": "تصفیہ کی تصدیق کی",
   "settlement.undone": "تصفیہ منسوخ کیا",
+  "work_schedule.updated": "کام کے اوقات اپ ڈیٹ کیے",
+  "time_entry.overtime_split": "اوور ٹائم دورانیہ تقسیم کیا",
 };
 
 export const AUDIT_ACTION_LABELS_BY_LOCALE: Record<ResolvedLocale, Record<AuditAction, string>> = {

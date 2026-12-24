@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v2.7 (docs/contract.md, sha256 prefix 1d461d1d2ac1).
+ * TypeScript types for the backend contract v2.8 (docs/contract.md, sha256 prefix 115c34ff0ac3).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -77,6 +77,10 @@ export const ERROR_STATUS = {
   settlement_empty: 409,
   /** v2.7: undoing or exporting a settlement that has already been undone. */
   settlement_already_undone: 409,
+  /** v2.8: POST /api/time-entries/:id/split-overtime on an open (unclocked-out) entry. */
+  entry_still_open: 409,
+  /** v2.8: POST /api/time-entries/:id/split-overtime when the entry does not cross any schedule boundary. */
+  split_not_needed: 409,
   file_too_large: 413,
   unsupported_file_type: 415,
   weak_password: 422,
@@ -1036,6 +1040,9 @@ export const AUDIT_ACTIONS = [
   // v2.7: multi-user settlements; targetKind settlement
   "settlement.confirmed",
   "settlement.undone",
+  // v2.8: personal work schedules & one-click overtime split
+  "work_schedule.updated",
+  "time_entry.overtime_split",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -1264,4 +1271,77 @@ export interface SettlementDetailResponse {
   settlement: SettlementRecord;
   timeEntryIds: Id[];
   reimbursementIds: Id[];
+}
+
+// ---------- v2.8 personal work schedules & one-click overtime split ----------
+/** 24-hour local time of day: HH:MM (00:00..23:59). */
+export type TimeOfDay = string;
+/** ISO weekday: 1 = Monday .. 7 = Sunday. */
+export type Workday = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+export interface WorkSchedule {
+  startTime: TimeOfDay;
+  endTime: TimeOfDay;
+  /** Non-empty, deduplicated, ascending ISO weekdays (1..7). */
+  workdays: Workday[];
+}
+
+export const SYSTEM_DEFAULT_WORK_SCHEDULE: Readonly<WorkSchedule> = {
+  startTime: "09:00",
+  endTime: "18:00",
+  workdays: [1, 2, 3, 4, 5],
+};
+
+export type WorkScheduleSource = "project_override" | "user_default" | "system_fallback";
+
+export interface ProjectWorkScheduleOverride {
+  projectId: Id;
+  schedule: WorkSchedule;
+  updatedAt: IsoTimestamp;
+}
+
+export interface WorkScheduleResponse {
+  defaultSchedule: WorkSchedule | null;
+  systemFallback: WorkSchedule;
+  projectOverrides: ProjectWorkScheduleOverride[];
+}
+
+export interface UpdateWorkScheduleRequest {
+  /** null clears the personal default so the caller falls back to systemFallback. */
+  schedule: WorkSchedule | null;
+}
+
+export interface UpdateProjectWorkScheduleRequest {
+  schedule: WorkSchedule;
+}
+
+export type SplitOvertimeSegmentKind =
+  | "early_overtime"
+  | "regular"
+  | "late_overtime"
+  | "non_workday_overtime";
+
+export interface SplitOvertimeSegment {
+  startedAt: IsoMinute;
+  endedAt: IsoMinute;
+  durationMinutes: number;
+  isOvertime: boolean;
+  kind: SplitOvertimeSegmentKind;
+}
+
+export interface SplitOvertimeRequest {
+  /** When true, computes and returns segments without mutating the database. */
+  dryRun?: boolean;
+  /** Optional optimistic-locking version check against TimeEntry.version. */
+  expectedVersion?: number;
+}
+
+export interface SplitOvertimeResponse {
+  dryRun: boolean;
+  sourceEntryId: Id;
+  effectiveSchedule: WorkSchedule;
+  scheduleSource: WorkScheduleSource;
+  segments: SplitOvertimeSegment[];
+  /** Present when dryRun is false/omitted; ordered by startedAt ascending. */
+  entries?: TimeEntry[];
 }
