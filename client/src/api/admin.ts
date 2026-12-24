@@ -83,6 +83,7 @@ export function createAdminApi(api: ApiClient) {
       api.get<Paged<TimeEntry>>("/api/time-entries", { query: { userId, from, to, limit: 200, cursor, ...(projectId ? { projectId } : {}) } }),
     createEntry: (body: AdminCreateTimeEntryRequest) => api.post<TimeEntry>("/api/admin/time-entries", body),
     patchEntry: (id: Id, body: AdminPatchTimeEntryRequest) => api.patch<TimeEntry>("/api/admin/time-entries/" + seg(id), body),
+    voidEntry: (id: Id, reason: string) => api.post<TimeEntry>("/api/admin/time-entries/" + seg(id) + "/void", { reason }),
     auditLog: (q: AuditQuery) => api.get<Paged<AuditRow>>("/api/admin/audit-log", { query: { ...q } }),
     /** Never sends an empty `?userIds=`: no ids (null or []) means "all", so the param is omitted. Ids are de-duplicated and capped at 200. */
     totals: (userIds: Id[] | null, from: DateString, to: DateString, projectId?: Id | "none") => {

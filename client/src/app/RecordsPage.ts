@@ -1,7 +1,8 @@
 import { Show, batch, effect, h, onCleanup, signal } from "signal-dom";
 import type { ChangeRequest, MyProjectsResponse, TimeEntry, UserTotals } from "@shared/contract";
 import { ApiError } from "../api/errors";
-import { Chips } from "./admin/m3ui";
+import { Chips, HoldButton } from "./admin/m3ui";
+import { ADMIN_COPY } from "./admin/copy";
 import {
   APP_COPY,
   reasonLine,
@@ -417,6 +418,7 @@ export function RecordDetail({ id }: { id: string }) {
   const voidExpired = signal(false);
   const sheet = signal(false);
   const voidSheet = signal(false);
+  const projectArchived = signal(false);
   const busy = signal(false);
   const tick = useTick(15000);
 
@@ -428,10 +430,14 @@ export function RecordDetail({ id }: { id: string }) {
     try {
       const [e] = await Promise.all([env.ts.getEntry(id), env.serverClock.isSynced ? Promise.resolve(null) : env.clock.status().catch(() => null)]);
       if (disposed) return;
-      const nextCr = e.latestChangeRequest ? await env.ts.getChangeRequest(e.latestChangeRequest.id).catch(() => null) : null;
+      const [nextCr, adminProjects] = await Promise.all([
+        e.latestChangeRequest ? env.ts.getChangeRequest(e.latestChangeRequest.id).catch(() => null) : Promise.resolve(null),
+        env.me.user.role === "admin" && e.projectId ? env.admin.projects().catch(() => null) : Promise.resolve(null),
+      ]);
       if (!disposed) batch(() => {
         entry.set(e);
         cr.set(nextCr);
+        projectArchived.set(Boolean(e.projectId && adminProjects?.projects.find((p) => p.id === e.projectId)?.status === "archived"));
       });
     } catch (e) {
       if (disposed) return;
@@ -485,6 +491,23 @@ export function RecordDetail({ id }: { id: string }) {
     }
   };
 
+  const adminVoid = async () => {
+    const curEntry = entry.peek();
+    if (!curEntry || busy.peek()) return;
+    busy.set(true);
+    notice.set(null);
+    try {
+      await env.admin.voidEntry(curEntry.id, ADMIN_COPY.defaultDeleteReason);
+      env.navigate("#/records");
+    } catch (e) {
+      if (isRedirecting(e)) return;
+      notice.set(() => pageErrorText(e) ?? "");
+      if (e instanceof ApiError && (e.is("not_found") || e.is("validation_failed"))) await load();
+    } finally {
+      busy.set(false);
+    }
+  };
+
   return h("main", { class: "shell mid" }, () => {
     const activeLocale = useLocale();
     tick();
@@ -509,12 +532,13 @@ export function RecordDetail({ id }: { id: string }) {
     const date = localDate(e.startedAt, tz);
     const endedMs = e.endedAt ? Date.parse(e.endedAt) : NaN;
     const deadlineMs = endedMs + SELF_VOID_WINDOW_MS;
+    const within15m = Number.isFinite(endedMs) && serverNowMs(env) - endedMs <= SELF_VOID_WINDOW_MS;
     const canSelfVoid =
       e.status === "closed" &&
       Number.isFinite(endedMs) &&
-      serverNowMs(env) - endedMs <= SELF_VOID_WINDOW_MS &&
       status !== "pending" &&
-      !voidExpired();
+      !voidExpired() &&
+      !projectArchived();
     const curCr = cr();
     const reqCardHead = curCr
       ? h("div", { class: "sec-head" }, h("h2", APP_COPY.myChangeRequest), h("span", { class: "muted small" }, submittedStamp(stampLabel(curCr.createdAt, tz), activeLocale)))
@@ -588,7 +612,7 @@ export function RecordDetail({ id }: { id: string }) {
                   tone: "bad",
                   children: [h("b", APP_COPY.rejectedTitle), curCr?.reviewNote ? h("span", reasonLine(curCr.reviewNote, activeLocale)) : null],
                 }),
-                canSelfVoid ? h("p", { class: "hintline" }, selfVoidDeadlineLine(deadlineMs, tz)) : null,
+                canSelfVoid && within15m ? h("p", { class: "hintline" }, selfVoidDeadlineLine(deadlineMs, tz)) : null,
                 Show({ when: () => notice(), children: (msg) => Notice({ tone: "bad", children: msg }) }),
                 h(
                   "div",
@@ -605,7 +629,7 @@ export function RecordDetail({ id }: { id: string }) {
                 h(
                   "p",
                   { class: "hintline" },
-                  canSelfVoid
+                  canSelfVoid && within15m
                     ? selfVoidDeadlineLine(deadlineMs, tz)
                     : status === "withdrawn" && lcr
                       ? withdrawnLine(lcr.updatedAt, tz)
@@ -621,6 +645,32 @@ export function RecordDetail({ id }: { id: string }) {
                     : null,
                 ),
               ),
+      env.me.user.role === "admin" && !projectArchived()
+        ? h(
+            "div",
+            { class: "card" },
+            h(
+              "div",
+              { class: "danger-zone", style: "margin-top:0;padding-top:0;border-top:none" },
+              h(
+                "div",
+                { class: "danger-zone-head" },
+                h(
+                  "div",
+                  {},
+                  h("p", { class: "danger-zone-title" }, () => ADMIN_COPY.deleteEntryTitle),
+                  h("p", { class: "danger-zone-hint" }, () => ADMIN_COPY.deleteEntryHint),
+                ),
+                HoldButton({
+                  label: () => ADMIN_COPY.holdToDeleteEntry,
+                  danger: true,
+                  disabled: () => busy(),
+                  onConfirm: () => void adminVoid(),
+                }),
+              ),
+            ),
+          )
+        : null,
       Show({
         when: () => sheet(),
         children: () =>
