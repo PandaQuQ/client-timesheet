@@ -41,7 +41,7 @@ test("Sheet drag handle snaps back when dragged <= 96px and dismisses when dragg
   assert.equal(closed, 1);
 });
 
-test("Chips renders underline .utabs with sliding .ind indicator and updates CSS vars on switch", () => {
+test("Chips renders underline .utabs with sliding .ind indicator and updates CSS vars on switch", async () => {
   function Demo() {
     const val = signal<"all" | "active">("all");
     return Chips<"all" | "active">({
@@ -58,6 +58,7 @@ test("Chips renders underline .utabs with sliding .ind indicator and updates CSS
   const group = container.querySelector<HTMLElement>(".utabs");
   assert.ok(group);
   assert.ok(group.querySelector(".ind"));
+  await Promise.resolve();
   assert.notEqual(group.style.getPropertyValue("--ix"), "");
   assert.notEqual(group.style.getPropertyValue("--is"), "");
 

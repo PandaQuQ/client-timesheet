@@ -30,8 +30,8 @@ export function useSlidingIndicator(getContainer: () => HTMLElement | null, acti
     activeKey();
     const animate = placed;
     placed = true;
-    if (getContainer()) place(animate);
-    else queueMicrotask(() => place(animate));
+    // Defer so child .on class effects flush before measuring the active tab.
+    queueMicrotask(() => place(animate));
   });
 
   const onResize = () => place(false);
