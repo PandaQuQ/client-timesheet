@@ -31,6 +31,29 @@ const PREFS_AUDIT = {
 export function meRoutes(s: Services): Router {
   const r = Router();
 
+  /** Anonymous cross-origin server identity & version probe for client setup. */
+  r.options("/probe", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept");
+    res.setHeader("Access-Control-Max-Age", "600");
+    res.status(204).end();
+  });
+
+  r.get("/probe", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept");
+    res.json({
+      service: "client-timesheet",
+      ok: true,
+      version: process.env.APP_VERSION?.trim() || "2.8.2",
+      apiVersion: "2.8.2",
+    });
+  });
+
   /** Public values only (contract 5.1). The Turnstile secret never leaves the server. */
   r.get("/config", (_req, res) => {
     const out: PublicConfig = {
