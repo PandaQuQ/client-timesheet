@@ -21,6 +21,41 @@ fn optional_url(url: &Option<String>) -> JsonValue {
     }
 }
 
+
+pub const PROBE_SERVICE: &str = "client-timesheet";
+pub const PROBE_API_VERSION: &str = "2.8.2";
+
+pub fn server_version() -> &'static str {
+    match option_env!("APP_VERSION") {
+        Some(v) if !v.is_empty() => v,
+        _ => env!("CARGO_PKG_VERSION"),
+    }
+}
+
+pub fn get_probe() -> Response {
+    Response::json(
+        200,
+        &JsonValue::obj(vec![
+            ("service", JsonValue::from(PROBE_SERVICE)),
+            ("ok", JsonValue::Bool(true)),
+            ("version", JsonValue::from(server_version())),
+            ("apiVersion", JsonValue::from(PROBE_API_VERSION)),
+        ]),
+    )
+    .with_header("Access-Control-Allow-Origin", "*".into())
+    .with_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS".into())
+    .with_header("Access-Control-Allow-Headers", "Content-Type, Accept".into())
+}
+
+pub fn options_probe() -> Response {
+    Response::no_content()
+        .with_header("Cache-Control", "no-store".into())
+        .with_header("Access-Control-Allow-Origin", "*".into())
+        .with_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS".into())
+        .with_header("Access-Control-Allow-Headers", "Content-Type, Accept".into())
+        .with_header("Access-Control-Max-Age", "600".into())
+}
+
 pub fn get_config(state: &AppState) -> Response {
     Response::json(
         200,
