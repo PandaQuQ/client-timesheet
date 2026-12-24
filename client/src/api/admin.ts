@@ -2,6 +2,13 @@ import type { SettlementDetailWithLines } from "./timesheet";
 import type {
   AdminCreateTimeEntryRequest,
   AdminPatchReimbursementRequest,
+  AdminSetPayRateRequest,
+  AdminUserPayRatesResponse,
+  PayRateRequestDecisionBody,
+  PayRateRequestDecisionResponse,
+  PayRateRequestListResponse,
+  PayRateRequestStatus,
+  UserProjectPayRate,
   AdminPatchTimeEntryRequest,
   AdminProjectsResponse,
   AdminSettings,
@@ -96,6 +103,8 @@ export function createAdminApi(api: ApiClient) {
     createEntry: (body: AdminCreateTimeEntryRequest) => api.post<TimeEntry>("/api/admin/time-entries", body),
     patchEntry: (id: Id, body: AdminPatchTimeEntryRequest) => api.patch<TimeEntry>("/api/admin/time-entries/" + seg(id), body),
     patchReimbursement: (id: Id, body: AdminPatchReimbursementRequest) => api.patch<Reimbursement>("/api/admin/reimbursements/" + seg(id), body),
+    decideReimbursement: (id: Id, body: { decision: "approved" | "rejected"; note?: string | null }) =>
+      api.post<Reimbursement>("/api/admin/reimbursements/" + seg(id) + "/decision", body),
     voidEntry: (id: Id, reason: string) => api.post<TimeEntry>("/api/admin/time-entries/" + seg(id) + "/void", { reason }),
     auditLog: (q: AuditQuery) => api.get<Paged<AuditRow>>("/api/admin/audit-log", { query: { ...q } }),
     /** Never sends an empty `?userIds=`: no ids (null or []) means "all", so the param is omitted. Ids are de-duplicated and capped at 200. */
@@ -151,6 +160,20 @@ export function createAdminApi(api: ApiClient) {
       api.post<SettlementResponse>("/api/admin/settlements/" + seg(id) + "/undo", body),
     exportSettlementZip: (body: SettlementExportRequest) =>
       api.download("POST", "/api/admin/exports/settlement.zip", body),
+    // ---- v2.8.2 member × project pay rates & approval requests ----
+    userPayRates: (userId: Id) =>
+      api.get<AdminUserPayRatesResponse>("/api/admin/users/" + seg(userId) + "/pay-rates"),
+    setUserProjectPayRate: (userId: Id, projectId: Id, body: AdminSetPayRateRequest) =>
+      api.put<{ rate: UserProjectPayRate }>(
+        "/api/admin/users/" + seg(userId) + "/projects/" + seg(projectId) + "/pay-rate",
+        body,
+      ),
+    deleteUserProjectPayRate: (userId: Id, projectId: Id) =>
+      api.delete<void>("/api/admin/users/" + seg(userId) + "/projects/" + seg(projectId) + "/pay-rate"),
+    payRateRequests: (status: PayRateRequestStatus | "all" = "pending") =>
+      api.get<PayRateRequestListResponse>("/api/admin/pay-rate-requests", { query: { status } }),
+    decidePayRateRequest: (id: Id, body: PayRateRequestDecisionBody) =>
+      api.post<PayRateRequestDecisionResponse>("/api/admin/pay-rate-requests/" + seg(id) + "/decision", body),
     exportSettlementByIdZip: (id: Id, locale?: ContractLocale) =>
       api.download("GET", "/api/admin/settlements/" + seg(id) + "/export.zip", undefined, {
         query: locale ? { locale } : undefined,

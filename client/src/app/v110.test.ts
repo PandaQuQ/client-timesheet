@@ -82,8 +82,7 @@ test("v110-34c: admin personal reimbursements list & pending detail hide approve
   await screen.findByText("去现场的地铁票");
   // Only admin's own reimbursement (employee's 员工的午餐 is excluded via ?userId)
   assert.equal(screen.queryByText("员工的午餐"), null);
-  const listCall = calls.find((c) => c.method === "GET" && c.url.includes("/api/reimbursements"));
-  assert.ok(listCall?.url.includes("userId=" + U_ADMIN));
+  assert.ok(calls.some((c) => c.method === "GET" && c.url.includes("/api/reimbursements") && c.url.includes("userId=" + U_ADMIN)));
   // Back to 打卡 & nav highlights 打卡
   const back = document.querySelector("a.back") as HTMLAnchorElement | null;
   assert.ok(back);

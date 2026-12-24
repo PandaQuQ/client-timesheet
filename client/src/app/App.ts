@@ -114,9 +114,12 @@ export function Shell({ env, route }: { env: AppEnv; route: Route | (() => Route
 
   effect(() => {
     if (!isAdmin()) return;
-    env.admin
-      .pendingChangeRequests()
-      .then((r) => pendingCount.set(r.items.length))
+    Promise.all([
+      env.admin.pendingChangeRequests().then((r) => r.items.length),
+      env.ts.listReimbursements({ status: "submitted" }).then((r) => r.items.length).catch(() => 0),
+      env.admin.payRateRequests("pending").then((r) => r.requests.length).catch(() => 0),
+    ])
+      .then(([a, b, c]) => pendingCount.set(a + b + c))
       .catch(() => pendingCount.set(null));
   });
 

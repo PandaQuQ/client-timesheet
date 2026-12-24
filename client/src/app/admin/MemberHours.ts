@@ -6,7 +6,8 @@ import { serverToday, useEnv } from "../env";
 import { pageErrorText } from "../errors";
 import { entrySplit } from "../RecordsPage";
 import { dayLabel, fmtMinutes, hm, localDate, rangeLabel } from "../time";
-import { Back, entryTag, LoadError, Loading, Notice, Tag } from "../ui";
+import { Back, entryTag, LoadError, Loading, Notice, SettledTag, Tag } from "../ui";
+import { PayRatesCard } from "../PayRatesCard";
 import { CustomRangeFields } from "../CustomRangeFields";
 import { loadHistoryView, presetRange, RANGE_COPY, saveHistoryView, validateRange, type DateRange, type HistoryRange } from "../historyRange";
 import { ADMIN_COPY, memberHoursTitle } from "./copy";
@@ -276,6 +277,7 @@ export function MemberHours({ userId }: { userId: string }) {
                         h(
                           "span",
                           { class: "tag-row" },
+                          SettledTag({ settled: e.settled }),
                           e.isOvertime ? Tag({ tone: "warn", children: APP_COPY.overtimeTag }) : null,
                           open ? Tag({ tone: "warn", children: ADMIN_COPY.running }) : Tag({ tone: tag.tone, children: tag.text }),
                         ),
@@ -330,6 +332,7 @@ export function MemberHours({ userId }: { userId: string }) {
             ),
         }),
         Show({ when: () => moreError(), children: (msg) => Notice({ children: h("span", msg) }) }),
+        PayRatesCard({ adminUserId: userId }),
       ];
     },
   );

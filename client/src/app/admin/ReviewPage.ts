@@ -1,5 +1,7 @@
 import { Show, h, onCleanup, signal } from "signal-dom";
-import type { ChangeRequest, Reimbursement, TimeEntry, UserSummary } from "@shared/contract";
+import type { ChangeRequest, PayRateRequest, Reimbursement, TimeEntry, UserSummary } from "@shared/contract";
+import { formatMinorMoney, formatRateBrief } from "../PayRatesCard";
+import { v282Copy } from "../payRatesCopy";
 import { ApiError } from "../../api/errors";
 import { useCountdown } from "../../auth/countdown";
 import { Fld } from "../ChangeRequestSheet";
@@ -278,15 +280,30 @@ export function ReviewPage() {
   const env = useEnv();
   const items = signal<Item[] | null>(null);
   const users = signal<Map<string, UserSummary>>(new Map());
+  const pendingReimbs = signal<Reimbursement[]>([]);
+  const pendingRates = signal<PayRateRequest[]>([]);
+  const activeTab = signal<"all" | "changes" | "expenses" | "rates">("all");
   const error = signal<LiveText | null>(null);
 
   let disposed = false;
   onCleanup(() => { disposed = true; });
 
+  const syncBadge = () => {
+    const a = (items.peek() ?? []).length;
+    const b = pendingReimbs.peek().length;
+    const c = pendingRates.peek().length;
+    pendingCount.set(a + b + c);
+  };
+
   const load = async () => {
     error.set(null);
     try {
-      const [list, us] = await Promise.all([env.admin.pendingChangeRequests(), env.admin.users()]);
+      const [list, us, reimbsRes, ratesRes] = await Promise.all([
+        env.admin.pendingChangeRequests(),
+        env.admin.users(),
+        env.ts.listReimbursements({ status: "submitted" }).catch(() => ({ items: [] as Reimbursement[] })),
+        env.admin.payRateRequests("pending").catch(() => ({ requests: [] as PayRateRequest[] })),
+      ]);
       const targets = await Promise.all(
         list.items.map(async (cr): Promise<Target> => {
           try {
@@ -302,7 +319,9 @@ export function ReviewPage() {
       if (disposed) return;
       users.set(new Map(us.items.map((u) => [u.id, u])));
       items.set(list.items.map((cr, i) => ({ cr, target: targets[i] })));
-      pendingCount.set(list.items.length);
+      pendingReimbs.set(reimbsRes.items);
+      pendingRates.set(ratesRes.requests);
+      syncBadge();
     } catch (e) {
       if (disposed) return;
       const t = pageErrorText(e);
@@ -312,9 +331,18 @@ export function ReviewPage() {
   void load();
 
   const done = (id: string) => {
-    const next = (items.peek() ?? []).filter((x) => x.cr.id !== id);
-    items.set(next);
-    pendingCount.set(next.length);
+    items.set((items.peek() ?? []).filter((x) => x.cr.id !== id));
+    syncBadge();
+  };
+
+  const doneReimb = (id: string) => {
+    pendingReimbs.set(pendingReimbs.peek().filter((r) => r.id !== id));
+    syncBadge();
+  };
+
+  const doneRate = (id: string) => {
+    pendingRates.set(pendingRates.peek().filter((r) => r.id !== id));
+    syncBadge();
   };
 
   return h(
@@ -326,9 +354,237 @@ export function ReviewPage() {
       if (error()) return LoadError({ text: error()!, onRetry: () => void load() });
       const list = items();
       if (!list) return Loading({});
-      if (list.length === 0) return h("p", { class: "hintline" }, ADMIN_COPY.noPending);
+      const reimbs = pendingReimbs();
+      const rates = pendingRates();
+      const total = list.length + reimbs.length + rates.length;
+      const c = v282Copy();
+      const tab = activeTab();
       const uMap = users();
-      return h("div", { class: "stack" }, list.map((it) => RequestCard({ item: it, users: uMap, onDone: done, onRefresh: () => void load() })));
+
+      const tabBtn = (id: "all" | "changes" | "expenses" | "rates", label: string) =>
+        h(
+          "button",
+          {
+            type: "button",
+            class: tab === id ? "chip on" : "chip",
+            "aria-pressed": tab === id ? "true" : "false",
+            onClick: () => activeTab.set(id),
+          },
+          label,
+        );
+
+      const showChanges = tab === "all" || tab === "changes";
+      const showExpenses = tab === "all" || tab === "expenses";
+      const showRates = tab === "all" || tab === "rates";
+      const visibleCount =
+        (showChanges ? list.length : 0) +
+        (showExpenses ? reimbs.length : 0) +
+        (showRates ? rates.length : 0);
+
+      return h(
+        "div",
+        null,
+        h(
+          "div",
+          { class: "review-tabs", role: "group", "data-testid": "review-tabs" },
+          tabBtn("all", c.tabAll(total)),
+          tabBtn("changes", c.tabChanges(list.length)),
+          tabBtn("expenses", c.tabExpenses(reimbs.length)),
+          tabBtn("rates", c.tabPayRates(rates.length)),
+        ),
+        total === 0
+          ? h("p", { class: "hintline" }, ADMIN_COPY.noPending)
+          : visibleCount === 0
+            ? h("p", { class: "hintline" }, c.emptyTab)
+            : h(
+                "div",
+                { class: "stack" },
+                showChanges
+                  ? list.map((it) => RequestCard({ item: it, users: uMap, onDone: done, onRefresh: () => void load() }))
+                  : null,
+                showExpenses
+                  ? reimbs.map((r) => PendingReimbursementCard({ r, users: uMap, onDone: doneReimb }))
+                  : null,
+                showRates
+                  ? rates.map((req) => PayRateRequestCard({ req, onDone: doneRate }))
+                  : null,
+              ),
+      );
     },
+  );
+}
+
+function PendingReimbursementCard({
+  r,
+  users,
+  onDone,
+}: {
+  r: Reimbursement;
+  users: Map<string, UserSummary>;
+  onDone: (id: string) => void;
+}) {
+  const env = useEnv();
+  const note = signal("");
+  const busy = signal(false);
+  const err = signal<string | null>(null);
+  const who = users.get(r.userId)?.displayName ?? r.userId;
+
+  const decide = async (decision: "approved" | "rejected") => {
+    if (busy.peek()) return;
+    busy.set(true);
+    err.set(null);
+    try {
+      const trimmed = note.peek().trim();
+      await env.admin.decideReimbursement(r.id, {
+        decision,
+        note: trimmed ? trimmed : null,
+      });
+      onDone(r.id);
+    } catch (e) {
+      const msg = pageErrorText(e);
+      err.set(msg ?? "");
+    } finally {
+      busy.set(false);
+    }
+  };
+
+  return h(
+    "section",
+    { class: "card", "data-pending-reimb": r.id },
+    h(
+      "div",
+      { class: "row", style: "justify-content: space-between; align-items: baseline; gap: 8px;" },
+      h("strong", who),
+      h("strong", { class: "num", dir: "ltr", style: "font-size: 16px;" }, formatMinorMoney(r.amountMinor, r.currency)),
+    ),
+    h(
+      "p",
+      { class: "muted", style: "margin: 4px 0 8px;" },
+      h("span", { dir: "ltr" }, r.expenseDate),
+      " ",
+      r.category,
+      r.description ? ` — ${r.description}` : "",
+    ),
+    h(
+      "p",
+      { style: "margin: 0 0 10px;" },
+      h("a", { href: "#/reimbursements/" + encodeURIComponent(r.id), style: "text-decoration: underline; font-size: 13px;" }, () => {
+        useLocale();
+        return v282Copy().pendingExpensesTitle;
+      }),
+    ),
+    h("input", {
+      type: "text",
+      class: "input",
+      placeholder: () => { useLocale(); return v282Copy().rejectNotePlaceholder; },
+      value: () => note(),
+      onInput: (e: Event) => note.set((e.target as HTMLInputElement).value),
+    }),
+    () => (err() ? h("p", { class: "err" }, err()!) : null),
+    h(
+      "div",
+      { class: "row", style: "gap: 8px; margin-top: 10px;" },
+      h(
+        "button",
+        {
+          type: "button",
+          class: "btn primary sm",
+          disabled: () => busy(),
+          onClick: () => void decide("approved"),
+        },
+        () => { useLocale(); return v282Copy().approve; },
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "btn ghost sm",
+          disabled: () => busy(),
+          onClick: () => void decide("rejected"),
+        },
+        () => { useLocale(); return v282Copy().reject; },
+      ),
+    ),
+  );
+}
+
+function PayRateRequestCard({
+  req,
+  onDone,
+}: {
+  req: PayRateRequest;
+  onDone: (id: string) => void;
+}) {
+  const env = useEnv();
+  const note = signal("");
+  const busy = signal(false);
+  const err = signal<string | null>(null);
+
+  const decide = async (decision: "approved" | "rejected") => {
+    if (busy.peek()) return;
+    busy.set(true);
+    err.set(null);
+    try {
+      const trimmed = note.peek().trim();
+      await env.admin.decidePayRateRequest(req.id, {
+        decision,
+        note: trimmed ? trimmed : null,
+      });
+      onDone(req.id);
+    } catch (e) {
+      const msg = pageErrorText(e);
+      err.set(msg ?? "");
+    } finally {
+      busy.set(false);
+    }
+  };
+
+  return h(
+    "section",
+    { class: "card", "data-pending-rate": req.id },
+    h(
+      "div",
+      { class: "row", style: "justify-content: space-between; align-items: baseline; gap: 8px;" },
+      h("strong", req.userDisplayName),
+      Tag({ tone: "warn", children: () => { useLocale(); return v282Copy().rateRequestsTitle; } }),
+    ),
+    h("p", { style: "margin: 6px 0 4px; font-weight: 600;" }, req.projectName),
+    h("p", { class: "num", dir: "ltr", style: "margin: 0 0 6px;" }, () => {
+      useLocale();
+      return formatRateBrief(req);
+    }),
+    req.reason ? h("p", { class: "muted", style: "margin: 0 0 10px;" }, req.reason) : null,
+    h("input", {
+      type: "text",
+      class: "input",
+      placeholder: () => { useLocale(); return v282Copy().rejectNotePlaceholder; },
+      value: () => note(),
+      onInput: (e: Event) => note.set((e.target as HTMLInputElement).value),
+    }),
+    () => (err() ? h("p", { class: "err" }, err()!) : null),
+    h(
+      "div",
+      { class: "row", style: "gap: 8px; margin-top: 10px;" },
+      h(
+        "button",
+        {
+          type: "button",
+          class: "btn primary sm",
+          disabled: () => busy(),
+          onClick: () => void decide("approved"),
+        },
+        () => { useLocale(); return v282Copy().approve; },
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "btn ghost sm",
+          disabled: () => busy(),
+          onClick: () => void decide("rejected"),
+        },
+        () => { useLocale(); return v282Copy().reject; },
+      ),
+    ),
   );
 }
