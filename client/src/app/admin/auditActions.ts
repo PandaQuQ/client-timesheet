@@ -71,6 +71,10 @@ const ZH_CN: Record<AuditAction, string> = {
   "settlement.undone": "撤销结算",
   "work_schedule.updated": "更新工作时间",
   "time_entry.overtime_split": "分割加班时段",
+  "pay_rate.updated": "设置项目费率",
+  "pay_rate.requested": "提交费率申请",
+  "pay_rate.approved": "批准费率申请",
+  "pay_rate.rejected": "拒绝费率申请",
 };
 
 const ZH_HK: Record<AuditAction, string> = {
@@ -139,6 +143,10 @@ const ZH_HK: Record<AuditAction, string> = {
   "settlement.undone": "撤銷結算",
   "work_schedule.updated": "更新工作時間",
   "time_entry.overtime_split": "分割加班時段",
+  "pay_rate.updated": "設定項目費率",
+  "pay_rate.requested": "提交費率申請",
+  "pay_rate.approved": "批核費率申請",
+  "pay_rate.rejected": "拒絕費率申請",
 };
 
 const EN_GB: Record<AuditAction, string> = {
@@ -207,6 +215,10 @@ const EN_GB: Record<AuditAction, string> = {
   "settlement.undone": "Undid settlement",
   "work_schedule.updated": "Updated work schedule",
   "time_entry.overtime_split": "Split overtime segment",
+  "pay_rate.updated": "Updated project pay rate",
+  "pay_rate.requested": "Requested pay rate change",
+  "pay_rate.approved": "Approved pay rate request",
+  "pay_rate.rejected": "Rejected pay rate request",
 };
 
 const HI: Record<AuditAction, string> = {
@@ -275,6 +287,10 @@ const HI: Record<AuditAction, string> = {
   "settlement.undone": "निपटान रद्द किया",
   "work_schedule.updated": "कार्य समय अपडेट किया",
   "time_entry.overtime_split": "ओवरटाइम अवधि विभाजित की",
+  "pay_rate.updated": "प्रोजेक्ट वेतन दर अपडेट की",
+  "pay_rate.requested": "वेतन दर अनुरोध भेजा",
+  "pay_rate.approved": "वेतन दर अनुरोध स्वीकृत",
+  "pay_rate.rejected": "वेतन दर अनुरोध अस्वीकृत",
 };
 
 const UR: Record<AuditAction, string> = {
@@ -343,6 +359,10 @@ const UR: Record<AuditAction, string> = {
   "settlement.undone": "تصفیہ منسوخ کیا",
   "work_schedule.updated": "کام کے اوقات اپ ڈیٹ کیے",
   "time_entry.overtime_split": "اوور ٹائم دورانیہ تقسیم کیا",
+  "pay_rate.updated": "پروجیکٹ شرحِ اجرت اپ ڈیٹ کی",
+  "pay_rate.requested": "شرحِ اجرت کی درخواست بھیجی",
+  "pay_rate.approved": "شرحِ اجرت کی درخواست منظور",
+  "pay_rate.rejected": "شرحِ اجرت کی درخواست مسترد",
 };
 
 export const AUDIT_ACTION_LABELS_BY_LOCALE: Record<ResolvedLocale, Record<AuditAction, string>> = {

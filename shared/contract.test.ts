@@ -12,6 +12,10 @@ import {
   type AuditRow,
   type ChangeRequest,
   AUDIT_ACTIONS,
+  DEFAULT_PAY_CURRENCY,
+  PAY_RATE_REQUEST_STATUSES,
+  PAY_TYPES,
+  type SettlementSummaryTotals,
   CHANGE_ATTACHMENT_MAX_FILES,
   REIMBURSEMENT_MAX_RECEIPTS,
   SETTLEMENT_MAX_RANGE_DAYS,
@@ -443,7 +447,7 @@ test("v2.8 contract: personal work schedules and one-click overtime split error 
   assert.equal(ERROR_STATUS.project_not_assigned, 403);
   assert.ok(AUDIT_ACTIONS.includes("work_schedule.updated"));
   assert.ok(AUDIT_ACTIONS.includes("time_entry.overtime_split"));
-  assert.equal(AUDIT_ACTIONS.length, 65);
+  assert.equal(AUDIT_ACTIONS.length, 69);
   assert.deepEqual(SYSTEM_DEFAULT_WORK_SCHEDULE, {
     startTime: "09:00",
     endTime: "18:00",
@@ -476,4 +480,41 @@ test("v2.8 contract: personal work schedules and one-click overtime split error 
   assert.equal(resp.projectOverrides.length, 1);
   assert.equal(splitReq.dryRun, true);
   assert.equal(splitResp.segments.reduce((s, x) => s + x.durationMinutes, 0), 690);
+});
+
+test("v2.8.2 contract: pay-rate constants, error codes, audit actions, and settlement amount fields", () => {
+  assert.deepEqual(PAY_TYPES, ["daily", "hourly"]);
+  assert.deepEqual(PAY_RATE_REQUEST_STATUSES, ["pending", "approved", "rejected"]);
+  assert.equal(DEFAULT_PAY_CURRENCY, "GBP");
+  assert.equal(ERROR_STATUS.pay_rate_request_pending, 409);
+  assert.equal(ERROR_STATUS.pay_rate_request_already_decided, 409);
+  assert.equal(AUDIT_ACTIONS.length, 69);
+  for (const act of [
+    "pay_rate.updated",
+    "pay_rate.requested",
+    "pay_rate.approved",
+    "pay_rate.rejected",
+  ] as const) {
+    assert.ok(AUDIT_ACTIONS.includes(act), `missing audit action ${act}`);
+  }
+  const totals: SettlementSummaryTotals = {
+    calendarDays: 12,
+    memberCount: 1,
+    selectedTimeEntryCount: 15,
+    selectedReimbursementCount: 2,
+    regularMinutes: 3870,
+    overtimeMinutes: 595,
+    totalMinutes: 4465,
+    withheldRegularMinutes: 0,
+    withheldOvertimeMinutes: 0,
+    reimbursementByCurrency: { GBP: 3187 },
+    withheldReimbursementByCurrency: {},
+    regularPayByCurrency: { GBP: 129000 },
+    overtimePayByCurrency: { GBP: 29750 },
+    pendingReimbursementByCurrency: { GBP: 3143 },
+    totalPayableByCurrency: { GBP: 161937 },
+    hasMissingRate: false,
+  };
+  assert.equal(totals.totalPayableByCurrency?.GBP, 161937);
+  assert.equal(totals.pendingReimbursementByCurrency?.GBP, 3143);
 });
