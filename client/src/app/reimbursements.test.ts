@@ -202,3 +202,28 @@ test("15a: a receipt refused by the server (413) shows its error in the language
     setActiveLocale("zh-CN");
   }
 });
+
+test("15a: non-charging/fuel reimbursement accepts .pdf with non-standard PDF MIME, binary/octet-stream, or UTF-8 BOM header", async () => {
+  const t = renderApp("15a");
+  await screen.findByRole("heading", { name: "提交报销" });
+  const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+  assert.ok(input.accept.includes(".pdf"));
+
+  // 1) application/x-pdf with UTF-8 BOM before %PDF-
+  const bomPdf = new Uint8Array([0xef, 0xbb, 0xbf, 0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]);
+  pickFile(new File([bomPdf], "invoice.pdf", { type: "application/x-pdf" }));
+  await screen.findByText("invoice.pdf");
+  fireEvent.click(screen.getByRole("button", { name: "移除" }));
+
+  // 2) binary/octet-stream with .pdf extension
+  const plainPdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34]);
+  pickFile(new File([plainPdf], "statement.PDF", { type: "binary/octet-stream" }));
+  await screen.findByText("statement.PDF");
+  fireEvent.click(screen.getByRole("button", { name: "移除" }));
+
+  // 3) Unrelated text file is still rejected client-side
+  const beforeFiles = t.backend.state.files.length;
+  pickFile(new File(["hello"], "note.txt", { type: "text/plain" }));
+  await screen.findByText("只支持 JPG、PNG、WebP、HEIC、HEIF、AVIF、GIF、BMP 或 PDF。");
+  assert.equal(t.backend.state.files.length, beforeFiles);
+});
