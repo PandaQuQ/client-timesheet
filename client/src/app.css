@@ -1701,3 +1701,83 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
   margin: 0;
   line-height: 1.5;
 }
+
+/* ---------- Role-isolated Settings Guide ---------- */
+.guide-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  text-decoration: none;
+  color: var(--ink);
+  cursor: pointer;
+}
+.guide-entry:hover {
+  background: var(--soft);
+}
+.guide-entry-txt {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.guide-entry-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.guide-entry-sub {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.guide-chev {
+  flex: none;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--muted);
+  display: inline-block;
+  transition: transform var(--dur-fast) var(--ease-snap);
+}
+[dir="rtl"] .guide-chev {
+  transform: scaleX(-1);
+}
+.guide-list {
+  display: grid;
+  gap: 12px;
+}
+.guide-acc {
+  padding: 0;
+}
+.guide-acc-sum {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--ink);
+}
+.guide-acc-sum::-webkit-details-marker {
+  display: none;
+}
+.guide-acc[open] > .guide-acc-sum .guide-chev {
+  transform: rotate(90deg);
+}
+[dir="rtl"] .guide-acc[open] > .guide-acc-sum .guide-chev {
+  transform: rotate(-90deg);
+}
+.guide-steps {
+  margin: 0;
+  padding: 0 20px 18px;
+  padding-inline-start: 38px;
+  display: grid;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}

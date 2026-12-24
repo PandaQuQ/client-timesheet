@@ -9,6 +9,7 @@ import {
   type UserPreferences,
 } from "@shared/contract";
 import { ApiError } from "../api/errors";
+import { GuideEntryCard } from "./GuidePage";
 import {
   LOCALE_NAMES,
   accountBackHash,
@@ -399,6 +400,7 @@ export function AccountPage() {
     h(
       "div",
       { class: "stack" },
+      GuideEntryCard({ href: "#/guide" }),
       h(
         "section",
         { class: "card", "aria-labelledby": "acct-profile" },
