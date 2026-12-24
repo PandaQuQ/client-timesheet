@@ -240,5 +240,21 @@ pub fn register_all_tables(store: &mut LedgerStore) -> Result<()> {
         .with_secondary_index("uws_user_idx", vec!["user_id".into()], None),
     )?;
 
+    // 24. user_project_pay_rates (v2.8.2: member × project active pay rates)
+    store.register_table(
+        TableSchema::new(
+            "user_project_pay_rates",
+            vec!["user_id".into(), "project_id".into()],
+        )
+        .with_secondary_index("uppr_user_idx", vec!["user_id".into()], None),
+    )?;
+
+    // 25. pay_rate_requests (v2.8.2: member-submitted pay-rate change requests awaiting admin approval)
+    store.register_table(
+        TableSchema::new("pay_rate_requests", vec!["id".into()])
+            .with_secondary_index("prr_user_idx", vec!["user_id".into()], None)
+            .with_secondary_index("prr_status_idx", vec!["status".into()], None),
+    )?;
+
     Ok(())
 }

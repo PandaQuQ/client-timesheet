@@ -16,6 +16,7 @@ use crate::json::{parse_json, JsonValue};
 use crate::routes::common::{
     decode_cursor, encode_cursor, ledger_timezone, parse_date_range, parse_limit,
 };
+use crate::routes::pay_rates::{load_pay_rates_map, PayRateRecord};
 use crate::routes::work::{read_entry_photo_ids, read_receipt_ids};
 use crate::state::{row_bool, row_i64, row_str, AppState};
 use crate::time::{
@@ -368,6 +369,7 @@ struct ProjectAgg {
     overtime_selectable: bool,
     entry_count: i64,
     worked_dates: BTreeSet<String>,
+    regular_worked_dates: BTreeSet<String>,
     regular_minutes: i64,
     overtime_minutes: i64,
     withheld_regular_minutes: i64,
@@ -392,6 +394,80 @@ struct UserAgg {
     settled_reimbursement_by_currency: BTreeMap<String, i64>,
     pending_reimbursement_count: i64,
     pending_reimbursement_by_currency: BTreeMap<String, i64>,
+    regular_pay_by_currency: BTreeMap<String, i64>,
+    overtime_pay_by_currency: BTreeMap<String, i64>,
+    has_missing_rate: bool,
+}
+
+fn round_hourly_minor(minutes: i64, hourly_minor: i64) -> i64 {
+    ((minutes as i128 * hourly_minor as i128 + 30) / 60) as i64
+}
+
+fn sum_currency_maps(maps: &[&BTreeMap<String, i64>]) -> BTreeMap<String, i64> {
+    let mut out = BTreeMap::new();
+    for m in maps {
+        for (k, v) in *m {
+            *out.entry(k.clone()).or_insert(0) += *v;
+        }
+    }
+    out
+}
+
+fn accumulate_project_pay(
+    p: &ProjectAgg,
+    rate: Option<&PayRateRecord>,
+    u_agg: &mut UserAgg,
+    total_regular_pay: &mut BTreeMap<String, i64>,
+    total_overtime_pay: &mut BTreeMap<String, i64>,
+    total_has_missing_rate: &mut bool,
+) {
+    if p.regular_minutes > 0 {
+        let computed = rate.and_then(|r| match r.pay_type.as_str() {
+            "daily" => r.daily_rate_minor.map(|d| {
+                (
+                    (p.regular_worked_dates.len() as i64) * d,
+                    r.currency.as_str(),
+                )
+            }),
+            "hourly" => r.hourly_rate_minor.map(|h| {
+                (
+                    round_hourly_minor(p.regular_minutes, h),
+                    r.currency.as_str(),
+                )
+            }),
+            _ => None,
+        });
+        if let Some((pay, cur)) = computed {
+            *u_agg
+                .regular_pay_by_currency
+                .entry(cur.to_string())
+                .or_insert(0) += pay;
+            *total_regular_pay.entry(cur.to_string()).or_insert(0) += pay;
+        } else {
+            u_agg.has_missing_rate = true;
+            *total_has_missing_rate = true;
+        }
+    }
+    if p.overtime_minutes > 0 {
+        let computed = rate.and_then(|r| {
+            r.overtime_hourly_rate_minor.map(|ot| {
+                (
+                    round_hourly_minor(p.overtime_minutes, ot),
+                    r.currency.as_str(),
+                )
+            })
+        });
+        if let Some((pay, cur)) = computed {
+            *u_agg
+                .overtime_pay_by_currency
+                .entry(cur.to_string())
+                .or_insert(0) += pay;
+            *total_overtime_pay.entry(cur.to_string()).or_insert(0) += pay;
+        } else {
+            u_agg.has_missing_rate = true;
+            *total_has_missing_rate = true;
+        }
+    }
 }
 
 struct EvaluatedSelection {
@@ -433,6 +509,7 @@ fn evaluate_selection(
     let tz = ledger_timezone(store);
     let calendar_days = day_span(&input.from, &input.to).unwrap_or(0) + 1;
     let (users, projects, positions) = load_lookups(store);
+    let pay_rates = load_pay_rates_map(store);
     let pending_crs = pending_cr_targets(store);
 
     let mut open_entry_count: i64 = 0;
@@ -563,6 +640,7 @@ fn evaluate_selection(
                 p_agg.regular_minutes += mins;
                 p_agg.entry_count += 1;
                 p_agg.worked_dates.insert(work_date.clone());
+                p_agg.regular_worked_dates.insert(work_date.clone());
                 u_agg.regular_minutes += mins;
                 u_agg.worked_dates.insert(work_date);
                 total_regular += mins;
@@ -679,9 +757,39 @@ fn evaluate_selection(
         }
     }
 
+    // 3b. Compute regular/overtime pay & missing-rate flags (v2.8.2)
+    let mut total_regular_pay: BTreeMap<String, i64> = BTreeMap::new();
+    let mut total_overtime_pay: BTreeMap<String, i64> = BTreeMap::new();
+    let mut total_has_missing_rate = false;
+    for p in proj_aggs.values() {
+        if p.regular_minutes == 0 && p.overtime_minutes == 0 {
+            continue;
+        }
+        let rate = p
+            .project_id
+            .as_ref()
+            .and_then(|pid| pay_rates.get(&(p.user_id.clone(), pid.clone())));
+        if let Some(u_agg) = user_aggs.get_mut(&p.user_id) {
+            accumulate_project_pay(
+                p,
+                rate,
+                u_agg,
+                &mut total_regular_pay,
+                &mut total_overtime_pay,
+                &mut total_has_missing_rate,
+            );
+        }
+    }
+    let total_payable = sum_currency_maps(&[&total_regular_pay, &total_overtime_pay, &total_reimb]);
+
     // 4. Build JSON arrays
     let mut by_user_json = Vec::with_capacity(user_aggs.len());
     for u in user_aggs.values() {
+        let u_payable = sum_currency_maps(&[
+            &u.regular_pay_by_currency,
+            &u.overtime_pay_by_currency,
+            &u.reimbursement_by_currency,
+        ]);
         let disp = user_display_name(&users, &u.user_id);
         let pos = user_position_name(&users, &positions, &u.user_id);
         by_user_json.push(JsonValue::obj(vec![
@@ -729,6 +837,16 @@ fn evaluate_selection(
                 "pendingReimbursementByCurrency",
                 currency_map_to_json(&u.pending_reimbursement_by_currency),
             ),
+            (
+                "regularPayByCurrency",
+                currency_map_to_json(&u.regular_pay_by_currency),
+            ),
+            (
+                "overtimePayByCurrency",
+                currency_map_to_json(&u.overtime_pay_by_currency),
+            ),
+            ("totalPayableByCurrency", currency_map_to_json(&u_payable)),
+            ("hasMissingRate", JsonValue::Bool(u.has_missing_rate)),
         ]));
     }
 
@@ -830,6 +948,19 @@ fn evaluate_selection(
             "pendingReimbursementByCurrency",
             currency_map_to_json(&total_pending_reimb),
         ),
+        (
+            "regularPayByCurrency",
+            currency_map_to_json(&total_regular_pay),
+        ),
+        (
+            "overtimePayByCurrency",
+            currency_map_to_json(&total_overtime_pay),
+        ),
+        (
+            "totalPayableByCurrency",
+            currency_map_to_json(&total_payable),
+        ),
+        ("hasMissingRate", JsonValue::Bool(total_has_missing_rate)),
     ]);
 
     EvaluatedSelection {
@@ -896,6 +1027,10 @@ fn build_settlement_record_json(
     let mut total_regular: i64 = 0;
     let mut total_overtime: i64 = 0;
     let mut total_reimb: BTreeMap<String, i64> = BTreeMap::new();
+    let has_rate_snapshot = te_lines
+        .iter()
+        .any(|l| row_i64(l, "rate_snapshot").unwrap_or(0) == 1);
+    let mut snap_rates: HashMap<(String, String), PayRateRecord> = HashMap::new();
 
     for line in &te_lines {
         let tid = row_str(line, "time_entry_id").to_string();
@@ -915,12 +1050,41 @@ fn build_settlement_record_json(
         let is_ot = row_bool(line, "is_overtime");
         let mins = row_i64(line, "duration_minutes").unwrap_or(0);
 
-        let work_date = store
-            .get_row("time_entries", &[Value::Text(tid.clone())])
-            .ok()
-            .flatten()
-            .and_then(|e| parse_iso_unix(row_str(&e, "started_at")))
-            .map(|ts| local_date_of(ts, &tz));
+        let snap_wd = row_str(line, "work_date");
+        let work_date = if !snap_wd.is_empty() {
+            Some(snap_wd.to_string())
+        } else {
+            store
+                .get_row("time_entries", &[Value::Text(tid.clone())])
+                .ok()
+                .flatten()
+                .and_then(|e| parse_iso_unix(row_str(&e, "started_at")))
+                .map(|ts| local_date_of(ts, &tz))
+        };
+        if has_rate_snapshot {
+            let rpt = row_str(line, "rate_pay_type");
+            if !rpt.is_empty() {
+                if let Some(ref pid) = pid_opt {
+                    let cur = {
+                        let c = row_str(line, "rate_currency").to_ascii_uppercase();
+                        if c.is_empty() {
+                            "GBP".to_string()
+                        } else {
+                            c
+                        }
+                    };
+                    snap_rates
+                        .entry((uid.clone(), pid.clone()))
+                        .or_insert(PayRateRecord {
+                            pay_type: rpt.to_string(),
+                            daily_rate_minor: row_i64(line, "rate_daily_minor"),
+                            hourly_rate_minor: row_i64(line, "rate_hourly_minor"),
+                            overtime_hourly_rate_minor: row_i64(line, "rate_overtime_hourly_minor"),
+                            currency: cur,
+                        });
+                }
+            }
+        }
 
         te_ids.push(tid);
 
@@ -943,6 +1107,9 @@ fn build_settlement_record_json(
         p_agg.entry_count += 1;
         if let Some(d) = work_date {
             p_agg.worked_dates.insert(d.clone());
+            if !is_ot {
+                p_agg.regular_worked_dates.insert(d.clone());
+            }
             u_agg.worked_dates.insert(d);
         }
         if is_ot {
@@ -979,10 +1146,33 @@ fn build_settlement_record_json(
         *total_reimb.entry(currency).or_insert(0) += amount;
     }
 
+    let mut total_regular_pay: BTreeMap<String, i64> = BTreeMap::new();
+    let mut total_overtime_pay: BTreeMap<String, i64> = BTreeMap::new();
+    let mut total_has_missing_rate = false;
+    if has_rate_snapshot {
+        for p in proj_aggs.values() {
+            let rate = p
+                .project_id
+                .as_ref()
+                .and_then(|pid| snap_rates.get(&(p.user_id.clone(), pid.clone())));
+            if let Some(u_agg) = user_aggs.get_mut(&p.user_id) {
+                accumulate_project_pay(
+                    p,
+                    rate,
+                    u_agg,
+                    &mut total_regular_pay,
+                    &mut total_overtime_pay,
+                    &mut total_has_missing_rate,
+                );
+            }
+        }
+    }
+    let total_payable = sum_currency_maps(&[&total_regular_pay, &total_overtime_pay, &total_reimb]);
+
     let by_user_json: Vec<JsonValue> = user_aggs
         .values()
         .map(|u| {
-            JsonValue::obj(vec![
+            let mut fields = vec![
                 ("userId", JsonValue::from(u.user_id.as_str())),
                 (
                     "userDisplayName",
@@ -1027,7 +1217,25 @@ fn build_settlement_record_json(
                     "settledReimbursementByCurrency",
                     currency_map_to_json(&u.reimbursement_by_currency),
                 ),
-            ])
+            ];
+            if has_rate_snapshot {
+                let u_payable = sum_currency_maps(&[
+                    &u.regular_pay_by_currency,
+                    &u.overtime_pay_by_currency,
+                    &u.reimbursement_by_currency,
+                ]);
+                fields.push((
+                    "regularPayByCurrency",
+                    currency_map_to_json(&u.regular_pay_by_currency),
+                ));
+                fields.push((
+                    "overtimePayByCurrency",
+                    currency_map_to_json(&u.overtime_pay_by_currency),
+                ));
+                fields.push(("totalPayableByCurrency", currency_map_to_json(&u_payable)));
+                fields.push(("hasMissingRate", JsonValue::Bool(u.has_missing_rate)));
+            }
+            JsonValue::obj(fields)
         })
         .collect();
 
@@ -1102,6 +1310,32 @@ fn build_settlement_record_json(
             JsonValue::Object(BTreeMap::new()),
         ),
     ]);
+    let totals = if has_rate_snapshot {
+        match totals {
+            JsonValue::Object(mut map) => {
+                map.insert(
+                    "regularPayByCurrency".into(),
+                    currency_map_to_json(&total_regular_pay),
+                );
+                map.insert(
+                    "overtimePayByCurrency".into(),
+                    currency_map_to_json(&total_overtime_pay),
+                );
+                map.insert(
+                    "totalPayableByCurrency".into(),
+                    currency_map_to_json(&total_payable),
+                );
+                map.insert(
+                    "hasMissingRate".into(),
+                    JsonValue::Bool(total_has_missing_rate),
+                );
+                JsonValue::Object(map)
+            }
+            other => other,
+        }
+    } else {
+        totals
+    };
 
     let created_by = row_str(srow, "created_by");
     let undone_at = row_str(srow, "undone_at");
@@ -1282,6 +1516,7 @@ fn settlement_confirm_impl(
     }
 
     let (_users, projects, _positions) = load_lookups(&store);
+    let pay_rates = load_pay_rates_map(&store);
     let sid = new_id();
     let now = now_iso_minute();
 
@@ -1339,6 +1574,34 @@ fn settlement_confirm_impl(
         );
         line.insert("is_overtime".into(), Value::Int(if is_ot { 1 } else { 0 }));
         line.insert("duration_minutes".into(), Value::Int(mins));
+        line.insert("rate_snapshot".into(), Value::Int(1));
+        if let Some(ts) = parse_iso_unix(row_str(&entry, "started_at")) {
+            line.insert("work_date".into(), Value::Text(local_date_of(ts, &eval.tz)));
+        }
+        let uid_key = row_str(&entry, "user_id").to_string();
+        let pid_key = row_str(&entry, "project_id").to_string();
+        if !pid_key.is_empty() {
+            if let Some(rate) = pay_rates.get(&(uid_key, pid_key)) {
+                line.insert("rate_pay_type".into(), Value::Text(rate.pay_type.clone()));
+                line.insert(
+                    "rate_daily_minor".into(),
+                    rate.daily_rate_minor.map(Value::Int).unwrap_or(Value::Null),
+                );
+                line.insert(
+                    "rate_hourly_minor".into(),
+                    rate.hourly_rate_minor
+                        .map(Value::Int)
+                        .unwrap_or(Value::Null),
+                );
+                line.insert(
+                    "rate_overtime_hourly_minor".into(),
+                    rate.overtime_hourly_rate_minor
+                        .map(Value::Int)
+                        .unwrap_or(Value::Null),
+                );
+                line.insert("rate_currency".into(), Value::Text(rate.currency.clone()));
+            }
+        }
         te_lines.push(line);
 
         entry.insert("settled_at".into(), Value::Text(now.clone()));
