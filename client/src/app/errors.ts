@@ -63,6 +63,8 @@ export function pageErrorText(err: unknown): string | null {
       return APP_COPY.positionNameTaken;
     case "position_archived":
       return APP_COPY.positionArchivedError;
+    case "direct_edit_not_allowed":
+      return APP_COPY.directEditNotAllowed;
     case "validation_failed":
       if (err.details && (err.details as { field?: unknown }).field === "receiptFileId") {
         return APP_COPY.chargingFuelPhotoRequired;

@@ -10,6 +10,7 @@ import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } f
 import { dayLabel, fmtMinutes, hm, localDate, rangeLabel, toIsoMinute } from "./time";
 import { DateTimeRangeFields, dateTimeToUtcMs } from "./DateTimeRangeFields";
 import { Diff, entryTag, FieldMessage, money, Notice, Sheet, Tag , WorkTypeSeg } from "./ui";
+import { createAttachmentPicker } from "./AttachmentField";
 import type { LiveText } from "./errors";
 
 let fldSeq = 0;
@@ -68,14 +69,19 @@ function ConflictLink({ id, onOpen }: { id: string; onOpen(id: string): void }) 
 
 export function EntryChangeSheet({
   entry,
+  direct = Boolean(entry.canDirectEdit),
   onClose,
   onSubmitted,
+  onDirectSaved,
 }: {
   entry: TimeEntry;
+  direct?: boolean;
   onClose(): void;
   onSubmitted(cr: ChangeRequest | null): void;
+  onDirectSaved?(updated: TimeEntry): void;
 }) {
   const env = useEnv();
+  const attachments = createAttachmentPicker(env);
   const tz = env.tz;
   const startDay = localDate(entry.startedAt, tz);
   const startDate = signal(startDay);
@@ -109,7 +115,9 @@ export function EntryChangeSheet({
     const { startMs, endMs, rangeInvalid } = calc();
     const next: { start?: Child; end?: Child; reason?: LiveText; form?: LiveText } = {};
     const nowMinute = Math.floor(serverNowMs(env) / 60000) * 60000;
-    if (!reason.peek().trim()) next.reason = () => APP_COPY.reasonRequired;
+    const trimmedReason = reason.peek().trim();
+    const attIds = attachments.readyIds();
+    if (!direct && !trimmedReason) next.reason = () => APP_COPY.reasonRequired;
     if (!Number.isFinite(startMs)) next.start = () => APP_COPY.fieldInvalid;
     else if (startMs > nowMinute) next.start = () => APP_COPY.notInFuture;
     if (!Number.isFinite(endMs)) next.end = () => APP_COPY.fieldInvalid;
@@ -119,19 +127,31 @@ export function EntryChangeSheet({
     if (Number.isFinite(startMs) && toIsoMinute(startMs) !== entry.startedAt) diff.startedAt = toIsoMinute(startMs);
     if (Number.isFinite(endMs) && toIsoMinute(endMs) !== entry.endedAt) diff.endedAt = toIsoMinute(endMs);
     if (isOvertime.peek() !== Boolean(entry.isOvertime)) diff.isOvertime = isOvertime.peek();
-    if (!next.start && !next.end && Object.keys(diff).length === 0) next.form = () => APP_COPY.noChange;
+    if (!next.start && !next.end && Object.keys(diff).length === 0 && (!direct || attIds.length === 0)) next.form = () => APP_COPY.noChange;
     errors.set(next);
     if (Object.keys(next).length) return;
     busy.set(true);
     try {
-      const cr = await env.ts.createChangeRequest({
-        targetKind: "time_entry",
-        targetId: entry.id,
-        op: "update",
-        proposedDiff: diff,
-        reason: reason.peek().trim(),
-      });
-      onSubmitted(cr);
+      if (direct) {
+        const res = await env.ts.patchEntry(entry.id, {
+          ...diff,
+          ...(trimmedReason ? { reason: trimmedReason } : {}),
+          expectedVersion: entry.version,
+          ...(attIds.length > 0 ? { attachmentFileIds: attIds } : {}),
+        });
+        if (onDirectSaved) onDirectSaved(res.entry);
+        else onSubmitted(null);
+      } else {
+        const cr = await env.ts.createChangeRequest({
+          targetKind: "time_entry",
+          targetId: entry.id,
+          op: "update",
+          proposedDiff: diff,
+          reason: trimmedReason,
+          ...(attIds.length > 0 ? { attachmentFileIds: attIds } : {}),
+        });
+        onSubmitted(cr);
+      }
     } catch (e) {
       if (isRedirecting(e)) return;
       const conflict = overlapOf(e);
@@ -157,25 +177,26 @@ export function EntryChangeSheet({
   };
 
   return Sheet({
-    label: () => APP_COPY.requestChange,
+    label: () => (direct ? APP_COPY.editRecord : APP_COPY.requestChange),
     onClose,
     children: h(
       "form",
       { class: "sheet-form", onSubmit: (e: Event) => void submit(e), novalidate: true },
       SheetHead({
-        title: () => [APP_COPY.requestChange + " ", h("bdi", { dir: "ltr", class: "ltr-iso" }, dayLabel(startDay))],
+        title: () => [(direct ? APP_COPY.editRecord : APP_COPY.requestChange) + " ", h("bdi", { dir: "ltr", class: "ltr-iso" }, dayLabel(startDay))],
         tag: entry.latestChangeRequest,
       }),
       h("p", { class: "hintline" }, () => {
         const activeLocale = useLocale();
+        const hint = direct ? APP_COPY.directEditHint : APP_COPY.crSubmitHint;
         // Isolate the time range so "09:00–17:00" keeps its order inside RTL Urdu text.
         const r = h("bdi", { dir: "ltr", class: "ltr-iso" }, rangeLabel(entry.startedAt, entry.endedAt, tz));
         const b = fmtMinutes(before);
-        if (activeLocale === "en-GB") return ["Currently ", r, " (" + b + "). " + APP_COPY.crSubmitHint];
-        if (activeLocale === "hi") return ["वर्तमान: ", r, " (" + b + ")। " + APP_COPY.crSubmitHint];
-        if (activeLocale === "ur") return ["فی الحال: ", r, " (" + b + ")۔ " + APP_COPY.crSubmitHint];
-        if (activeLocale === "zh-HK") return ["現為 ", r, "，" + b + "。" + APP_COPY.crSubmitHint];
-        return ["现在是 ", r, "，" + b + "。" + APP_COPY.crSubmitHint];
+        if (activeLocale === "en-GB") return ["Currently ", r, " (" + b + "). " + hint];
+        if (activeLocale === "hi") return ["वर्तमान: ", r, " (" + b + ")। " + hint];
+        if (activeLocale === "ur") return ["فی الحال: ", r, " (" + b + ")۔ " + hint];
+        if (activeLocale === "zh-HK") return ["現為 ", r, "，" + b + "。" + hint];
+        return ["现在是 ", r, "，" + b + "。" + hint];
       }),
       DateTimeRangeFields({
         startLabel: () => APP_COPY.startLabel,
@@ -202,7 +223,7 @@ export function EntryChangeSheet({
         }),
       ),
       Fld({
-        label: () => APP_COPY.reasonFieldLabel,
+        label: () => (direct ? APP_COPY.reasonOptionalLabel : APP_COPY.reasonFieldLabel),
         error: () => errors().reason,
         children: (id, d) =>
           h("textarea", {
@@ -215,6 +236,7 @@ export function EntryChangeSheet({
             "aria-invalid": () => (errors().reason ? "true" : null),
           }),
       }),
+      attachments.render(),
       () => {
         const { afterMinutes } = calc();
         return Diff({
@@ -233,7 +255,7 @@ export function EntryChangeSheet({
         "div",
         { class: "actions end" },
         h("button", { type: "button", class: "btn ghost", onClick: onClose }, () => APP_COPY.cancel),
-        h("button", { type: "submit", class: "btn", disabled: () => busy() || countdown.locked || calc().rangeInvalid }, () => APP_COPY.submitRequest),
+        h("button", { type: "submit", class: "btn", disabled: () => busy() || attachments.uploading() || countdown.locked || calc().rangeInvalid }, () => (direct ? APP_COPY.saveChanges : APP_COPY.submitRequest)),
       ),
     ),
   });
@@ -257,6 +279,7 @@ export function ReimbursementChangeSheet({
   onSubmitted(cr: ChangeRequest | null): void;
 }) {
   const env = useEnv();
+  const attachments = createAttachmentPicker(env);
   const amount = signal((item.amountMinor / 100).toFixed(2));
   const date = signal(item.expenseDate);
   const text = signal(item.description);
@@ -291,12 +314,14 @@ export function ReimbursementChangeSheet({
     if (Object.keys(next).length) return;
     busy.set(true);
     try {
+      const attIds = attachments.readyIds();
       const cr = await env.ts.createChangeRequest({
         targetKind: "reimbursement",
         targetId: item.id,
         op: "update",
         proposedDiff: diff,
         reason: reason.peek().trim(),
+        ...(attIds.length > 0 ? { attachmentFileIds: attIds } : {}),
       });
       onSubmitted(cr);
     } catch (e) {
@@ -414,6 +439,7 @@ export function ReimbursementChangeSheet({
             "aria-describedby": d,
           }),
       }),
+      attachments.render(),
       () => {
         const minor = parseAmount(amount());
         return Diff({
@@ -432,7 +458,7 @@ export function ReimbursementChangeSheet({
         "div",
         { class: "actions end" },
         h("button", { type: "button", class: "btn ghost", onClick: onClose }, () => APP_COPY.cancel),
-        h("button", { type: "submit", class: "btn", disabled: () => busy() || countdown.locked || photoReceiptMissing() }, () => APP_COPY.submitRequest),
+        h("button", { type: "submit", class: "btn", disabled: () => busy() || attachments.uploading() || countdown.locked || photoReceiptMissing() }, () => APP_COPY.submitRequest),
       ),
     ),
   });

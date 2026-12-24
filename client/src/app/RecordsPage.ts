@@ -1,5 +1,5 @@
 import { Show, batch, effect, h, onCleanup, signal } from "signal-dom";
-import type { ChangeRequest, MyProjectsResponse, TimeEntry, UserTotals } from "@shared/contract";
+import type { ChangeRequest, EntryRevision, MyProjectsResponse, TimeEntry, UserTotals } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { Chips, HoldButton } from "./admin/m3ui";
 import { ADMIN_COPY } from "./admin/copy";
@@ -19,6 +19,7 @@ import {
 import { useLocale } from "../locale";
 import { PhotoGalleryCard } from "./PhotoProofs";
 import { EntryChangeSheet } from "./ChangeRequestSheet";
+import { AttachmentStrip, RevisionHistoryCard } from "./AttachmentField";
 import { serverNowMs, serverToday, useEnv, useTick } from "./env";
 import { isRedirecting, pageErrorText } from "./errors";
 import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, splitByDay, stampLabel, weekStart } from "./time";
@@ -412,8 +413,10 @@ export function RecordDetail({ id }: { id: string }) {
   const env = useEnv();
   const entry = signal<TimeEntry | null>(null);
   const cr = signal<ChangeRequest | null>(null);
+  const revisions = signal<EntryRevision[]>([]);
   const error = signal<LiveText | null>(null);
   const notice = signal<LiveText | null>(null);
+  const infoNotice = signal<LiveText | null>(null);
   const expiredNotice = signal<LiveText | null>(null);
   const voidExpired = signal(false);
   const sheet = signal(false);
@@ -430,13 +433,15 @@ export function RecordDetail({ id }: { id: string }) {
     try {
       const [e] = await Promise.all([env.ts.getEntry(id), env.serverClock.isSynced ? Promise.resolve(null) : env.clock.status().catch(() => null)]);
       if (disposed) return;
-      const [nextCr, adminProjects] = await Promise.all([
+      const [nextCr, adminProjects, revRes] = await Promise.all([
         e.latestChangeRequest ? env.ts.getChangeRequest(e.latestChangeRequest.id).catch(() => null) : Promise.resolve(null),
         env.me.user.role === "admin" && e.projectId ? env.admin.projects().catch(() => null) : Promise.resolve(null),
+        env.ts.entryRevisions(id).catch(() => ({ items: [] as EntryRevision[] })),
       ]);
       if (!disposed) batch(() => {
         entry.set(e);
         cr.set(nextCr);
+        revisions.set(revRes.items);
         projectArchived.set(Boolean(e.projectId && adminProjects?.projects.find((p) => p.id === e.projectId)?.status === "archived"));
       });
     } catch (e) {
@@ -547,8 +552,10 @@ export function RecordDetail({ id }: { id: string }) {
       ? h("div", { class: "diffs" }, crTimeDiffs(curCr, e, tz).map((r) => Diff({ beforeLabel: r.k, before: r.before, afterLabel: r.k, after: r.after })))
       : null;
 
+    const canDirectEdit = Boolean(e.canDirectEdit) && e.status === "closed" && status !== "pending";
     return [
       expiredNotice() ? Notice({ children: h("span", expiredNotice()!) }) : null,
+      infoNotice() ? Notice({ tone: "info", children: h("span", infoNotice()!) }) : null,
       back,
       h(
         "div",
@@ -592,6 +599,7 @@ export function RecordDetail({ id }: { id: string }) {
               reqCardHead,
               diffs,
               curCr ? h("div", { class: "quote" }, curCr.reason) : null,
+              AttachmentStrip({ attachments: curCr?.attachments }),
               h("p", { class: "hintline" }, APP_COPY.crWaitRecord),
               Show({ when: () => notice(), children: (msg) => Notice({ tone: "bad", children: msg }) }),
               h(
@@ -608,6 +616,7 @@ export function RecordDetail({ id }: { id: string }) {
                 reqCardHead,
                 diffs,
                 curCr ? h("div", { class: "quote" }, curCr.reason) : null,
+                AttachmentStrip({ attachments: curCr?.attachments }),
                 Notice({
                   tone: "bad",
                   children: [h("b", APP_COPY.rejectedTitle), curCr?.reviewNote ? h("span", reasonLine(curCr.reviewNote, activeLocale)) : null],
@@ -617,7 +626,7 @@ export function RecordDetail({ id }: { id: string }) {
                 h(
                   "div",
                   { class: "actions" },
-                  h("button", { type: "button", class: "btn", onClick: () => sheet.set(true) }, APP_COPY.requestAgain),
+                  h("button", { type: "button", class: "btn", onClick: () => { infoNotice.set(null); sheet.set(true); } }, canDirectEdit ? APP_COPY.editRecord : APP_COPY.requestAgain),
                   canSelfVoid
                     ? h("button", { type: "button", class: "btn danger", disabled: busy, onClick: () => voidSheet.set(true) }, APP_COPY.selfVoidAction)
                     : null,
@@ -633,18 +642,21 @@ export function RecordDetail({ id }: { id: string }) {
                     ? selfVoidDeadlineLine(deadlineMs, tz)
                     : status === "withdrawn" && lcr
                       ? withdrawnLine(lcr.updatedAt, tz)
-                      : APP_COPY.recordLocked,
+                      : canDirectEdit
+                        ? APP_COPY.directEditHint
+                        : APP_COPY.recordLocked,
                 ),
                 Show({ when: () => notice(), children: (msg) => Notice({ tone: "bad", children: msg }) }),
                 h(
                   "div",
                   { class: "actions" },
-                  h("button", { type: "button", class: "btn", onClick: () => sheet.set(true) }, APP_COPY.requestChange),
+                  h("button", { type: "button", class: "btn", onClick: () => { infoNotice.set(null); sheet.set(true); } }, canDirectEdit ? APP_COPY.editRecord : APP_COPY.requestChange),
                   canSelfVoid
                     ? h("button", { type: "button", class: "btn danger", disabled: busy, onClick: () => voidSheet.set(true) }, APP_COPY.selfVoidAction)
                     : null,
                 ),
               ),
+      RevisionHistoryCard({ revisions: revisions(), tz }),
       env.me.user.role === "admin" && !projectArchived()
         ? h(
             "div",
@@ -676,9 +688,16 @@ export function RecordDetail({ id }: { id: string }) {
         children: () =>
           EntryChangeSheet({
             entry: e,
+            direct: canDirectEdit,
             onClose: () => sheet.set(false),
-            onSubmitted: () => {
+            onDirectSaved: () => {
               sheet.set(false);
+              infoNotice.set(() => APP_COPY.recordUpdated);
+              void load();
+            },
+            onSubmitted: (nextCr) => {
+              sheet.set(false);
+              if (nextCr) infoNotice.set(() => APP_COPY.crSubmittedWait);
               void load();
             },
           }),

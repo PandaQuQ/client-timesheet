@@ -3,6 +3,7 @@ import type { ChangeRequest, Reimbursement, TimeEntry, UserSummary } from "@shar
 import { ApiError } from "../../api/errors";
 import { useCountdown } from "../../auth/countdown";
 import { Fld } from "../ChangeRequestSheet";
+import { AttachmentStrip, type AttachmentLike } from "../AttachmentField";
 import { APP_COPY, CATEGORY_LABEL, receiptLine, submittedStamp } from "../copy";
 import { useEnv } from "../env";
 import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "../errors";
@@ -179,6 +180,27 @@ function RequestCard({ item, users, onDone, onRefresh }: { item: Item; users: Ma
       );
     },
     h("div", { class: "quote" }, cr.reason),
+    () => {
+      useLocale();
+      const afterAtts = cr.attachments ?? [];
+      if (afterAtts.length === 0) return null;
+      const beforeAtts: AttachmentLike[] =
+        target?.kind === "time_entry"
+          ? (target.entry.photos ?? [])
+          : target?.kind === "reimbursement"
+            ? target.reimbursement.receipts && target.reimbursement.receipts.length > 0
+              ? target.reimbursement.receipts
+              : target.reimbursement.receiptFileId
+                ? [{ id: target.reimbursement.receiptFileId, mime: target.reimbursement.receipt?.mime ?? "application/octet-stream", sizeBytes: target.reimbursement.receipt?.sizeBytes ?? 0 }]
+                : []
+            : [];
+      return h(
+        "div",
+        { class: "att-compare", "data-testid": "cr-attachments-" + cr.id },
+        beforeAtts.length > 0 ? AttachmentStrip({ attachments: beforeAtts, label: () => APP_COPY.attachmentsBefore }) : null,
+        AttachmentStrip({ attachments: afterAtts, label: () => (beforeAtts.length > 0 ? APP_COPY.attachmentsAfter : APP_COPY.attachmentsLabel) }),
+      );
+    },
     () => {
       useLocale();
       const n = notice();

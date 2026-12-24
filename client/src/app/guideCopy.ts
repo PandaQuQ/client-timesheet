@@ -41,7 +41,7 @@ const ZH_CN: GuideLocaleCopy = {
         steps: [
           "在「记录」页可按本周、本月或自定义日期查看历史工时；点进某条记录返回后仍会留在原来的时间范围。",
           "发现记错了可以直接点进该记录，在页面底部长按「删除记录」确认移除。",
-          "如果需要修改已提交的时间或项目，点击「申请修改」填写原因，管理员通过后会自动更新。"
+          "当日记录可点击「修改记录」直接更改并立即生效；往日记录点击「申请修改」填写原因后由管理员确认。两种修改均支持附加图片或 PDF 证明（最多 10 份，单个 ≤ 50 MB）。"
         ]
       },
       {
@@ -89,8 +89,8 @@ const ZH_CN: GuideLocaleCopy = {
         id: "approvals",
         title: "2. 工时审批与直接调整",
         steps: [
-          "在「审批」中查看成员提交的修改申请，核对前后变动后点击批准或驳回。",
-          "在「工时」列表中点开任意成员的记录可直接修改时间、项目或长按删除，适合紧急代录与纠偏。"
+          "在「审批」中查看成员提交的往日修改申请，核对前后变动及附带的图片或 PDF 凭证后点击批准或驳回。",
+          "在「工时」列表中点开任意成员的记录可直接修改时间、项目、上传证明附件或长按删除，所有修改记录均会完整保留。"
         ]
       },
       {
@@ -143,7 +143,7 @@ const ZH_HK: GuideLocaleCopy = {
         steps: [
           "在「紀錄」頁可按本週、本月或自訂日期查閱歷史工時；點開某項紀錄返回後仍會停留在原來的時間範圍。",
           "若記錯可直接點開該紀錄，在頁面底部長按「刪除紀錄」確認移除。",
-          "如需更改已提交的時間或項目，按「申請修改」填寫原因，待管理員批准後會自動更新。"
+          "當日紀錄可按「修改紀錄」直接更改並即時生效；往日紀錄按「申請修改」填寫原因後由管理員確認。兩種修改均支援附加圖片或 PDF 證明（最多 10 份，單個 ≤ 50 MB）。"
         ]
       },
       {
@@ -191,8 +191,8 @@ const ZH_HK: GuideLocaleCopy = {
         id: "approvals",
         title: "2. 工時審批與直接調整",
         steps: [
-          "在「審批」查看成員提交的修改申請，核對前後變動後按批准或駁回。",
-          "在「工時」列表點開任何成員的紀錄即可直接修改時間、項目或長按刪除，方便代錄與更正。"
+          "在「審批」查看成員提交的往日修改申請，核對前後變動及附帶的圖片或 PDF 憑證後按批准或駁回。",
+          "在「工時」列表點開任何成員的紀錄即可直接修改時間、項目、上載證明附件或長按刪除，所有修改紀錄均會完整保留。"
         ]
       },
       {
@@ -245,7 +245,7 @@ const EN_GB: GuideLocaleCopy = {
         steps: [
           "In Records, browse by this week, this month, or a custom date range. Returning from a record keeps your chosen dates.",
           "Made a mistake? Open the record and press and hold Delete record at the bottom to remove it.",
-          "Need to adjust a submitted time or project? Tap Request edit, add a short reason, and it will update once approved."
+          "Today's records can be edited directly via Edit record without approval; earlier days use Request edit with a reason for admin approval. Both support up to 10 optional image or PDF attachments (up to 50 MB each)."
         ]
       },
       {
@@ -293,8 +293,8 @@ const EN_GB: GuideLocaleCopy = {
         id: "approvals",
         title: "2. Approving requests and adjusting hours",
         steps: [
-          "Review member edit requests in Approvals, compare the before-and-after values, then approve or reject.",
-          "Open any member's entry under Hours to edit times or projects directly, or press and hold to delete it."
+          "Review member edit requests for earlier days in Approvals, compare the before-and-after values and attached images or PDFs, then approve or reject.",
+          "Open any member's entry under Hours to edit times or projects directly, attach supporting files, or press and hold to delete it. Full edit history is kept automatically."
         ]
       },
       {
@@ -347,7 +347,7 @@ const HI: GuideLocaleCopy = {
         steps: [
           "«रिकॉर्ड» में इस सप्ताह, इस माह या अपनी चुनी तारीख़ों के घंटे देखें। किसी रिकॉर्ड से वापस आने पर वही तारीख़ें बनी रहती हैं।",
           "गलती होने पर रिकॉर्ड खोलें और नीचे «रिकॉर्ड हटाएँ» को दबाकर रखें।",
-          "जमा किए गए समय या प्रोजेक्ट में बदलाव के लिए «संशोधन अनुरोध» भेजें; व्यवस्थापक की मंज़ूरी के बाद रिकॉर्ड अपडेट हो जाएगा।"
+          "आज के रिकॉर्ड «रिकॉर्ड बदलें» से बिना अनुमोदन सीधे अपडेट किए जा सकते हैं; पुराने दिनों के लिए कारण सहित «संशोधन अनुरोध» भेजें। दोनों में अधिकतम 10 चित्र या PDF अटैचमेंट (प्रति फ़ाइल ≤ 50 MB) जोड़े जा सकते हैं।"
         ]
       },
       {
@@ -395,8 +395,8 @@ const HI: GuideLocaleCopy = {
         id: "approvals",
         title: "2. अनुरोध मंज़ूर करना और घंटे सुधारना",
         steps: [
-          "«मंज़ूरी» में सदस्यों के संशोधन अनुरोध देखें, पहले और बाद के विवरण मिलाकर मंज़ूर या अस्वीकार करें।",
-          "«घंटे» सूची में किसी भी सदस्य का रिकॉर्ड खोलकर सीधे समय/प्रोजेक्ट बदलें या दबाकर हटाएँ।"
+          "«मंज़ूरी» में सदस्यों के पुराने दिनों के संशोधन अनुरोध देखें, पहले-बाद के विवरण और संलग्न चित्र या PDF जांचकर मंज़ूर या अस्वीकार करें।",
+          "«घंटे» सूची में किसी भी सदस्य का रिकॉर्ड खोलकर सीधे समय/प्रोजेक्ट बदलें, प्रमाण फ़ाइलें जोड़ें या दबाकर हटाएँ; संशोधन इतिहास अपने आप सहेजा जाता है।"
         ]
       },
       {
@@ -449,7 +449,7 @@ const UR: GuideLocaleCopy = {
         steps: [
           "«ریکارڈ» میں اس ہفتے، اس ماہ یا اپنی منتخب تاریخوں کے اوقات دیکھیں۔ کسی ریکارڈ سے واپس آنے پر وہی تاریخیں برقرار رہتی ہیں۔",
           "غلطی ہو جائے تو ریکارڈ کھولیں اور نیچے «ریکارڈ حذف کریں» بٹن کو دبا کر رکھیں۔",
-          "جمع شدہ وقت یا پراجیکٹ بدلنے کے لیے «ترمیم کی درخواست» بھیجیں؛ منتظم کی منظوری کے بعد ریکارڈ خودکار طور پر اپڈیٹ ہو جائے گا۔"
+          "آج کے ریکارڈ «ریکارڈ ترمیم کریں» کے ذریعے بغیر منظوری براہِ راست تبدیل کیے جا سکتے ہیں؛ پچھلے دنوں کے لیے وجہ کے ساتھ «ترمیم کی درخواست» بھیجیں۔ دونوں میں 10 تک تصاویر یا PDF منسلکات (فی فائل ≤ 50 MB) شامل کیے جا سکتے ہیں۔"
         ]
       },
       {
@@ -497,8 +497,8 @@ const UR: GuideLocaleCopy = {
         id: "approvals",
         title: "2. درخواستوں کی منظوری اور اوقات کی درستی",
         steps: [
-          "«منظوری» میں اراکین کی ترمیم کی درخواستیں دیکھیں، پہلے اور بعد کی تفصیل جانچ کر منظور یا مسترد کریں۔",
-          "«اوقات» کی فہرست میں کسی بھی رکن کا ریکارڈ کھول کر براہِ راست وقت یا پراجیکٹ بدلیں یا دبا کر حذف کریں۔"
+          "«منظوری» میں اراکین کی پچھلے دنوں کی ترمیم کی درخواستیں دیکھیں، پہلے اور بعد کی تفصیل نیز منسلک تصاویر یا PDF جانچ کر منظور یا مسترد کریں۔",
+          "«اوقات» کی فہرست میں کسی بھی رکن کا ریکارڈ کھول کر براہِ راست وقت یا پراجیکٹ بدلیں، ثبوت کی فائلیں منسلک کریں یا دبا کر حذف کریں؛ ترمیم کی مکمل تاریخ محفوظ رہتی ہے۔"
         ]
       },
       {
