@@ -237,7 +237,7 @@ function closedPage(text, sub) {
 // ======================================================================================
 const TOKEN = "Q7mK2xV9dL4rTn8YbH3uZc0WfA6sPjE1oGiXeNtRyUk";
 if (TOKEN.length !== 43) throw new Error("sample token must be 43 chars (256 bits, base64url)");
-const URL_SAMPLE = "https://log.uksev.co.uk/s/" + TOKEN;
+const URL_SAMPLE = "https://timesheet.example.com/s/" + TOKEN;
 
 const MEM = {
   A: { name: "管理员 A", role: "admin", mfa: "两步验证已开启", joined: "2026-11-01" },

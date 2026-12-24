@@ -1,7 +1,7 @@
 {
   "name": "uksev-timesheet.uksev",
   "title": "MKPM 账本",
-  "description": "MKPM 账本 web app for Ubuntu Touch, loading https://log.uksev.co.uk",
+  "description": "MKPM 账本 web app for Ubuntu Touch",
   "version": "2.0.0",
   "maintainer": "PandaQuQ <105594350+PandaQuQ@users.noreply.github.com>",
   "framework": "ubuntu-sdk-20.04",

@@ -1,9 +1,9 @@
-/* Hallmark · v2.0.0 · shape: app screen · copy: verbatim from the shipped client and the v1.10 wireframes · theme: custom (by request: UKSEV, https://uksev.co.uk, crossed with postmodern structural layout) · posture: restrained · nav: linear top bar on desktop, docked bottom bar on phones · footer: none · hero: inverted charcoal clock block · surface: absolute */
+/* Hallmark · v2.0.0 · shape: app screen · copy: verbatim from the shipped client and the v1.10 wireframes · theme: custom (by request: UKSEV, custom brand palette, crossed with postmodern structural layout) · posture: restrained · nav: linear top bar on desktop, docked bottom bar on phones · footer: none · hero: inverted charcoal clock block · surface: absolute */
 /* critique: a British engineering brand's timesheet tool drawn as an editorial print layout: hairline grid, oversized numerals, inverted blocks, amber and teal as flat structural marks, not as pastel tints. */
 /* Hallmark · waive · 24b: spacing follows the shipped client's own rhythm (multiples of 2 and 4) so the frontend can swap tokens without re-spacing. */
 
 /* UKSEV theme tokens.
-   Source: https://uksev.co.uk, /_next/static/css/1820b24df8589491.css (:root), fetched 2026-12-18.
+   Source: custom brand palette, /_next/static/css/1820b24df8589491.css (:root), fetched 2026-12-18.
    The site is dark only. Its :root values are copied as the dark set below. The light set is the same palette
    turned over: the site's --photo-ground #f4f4f2 becomes the ground, the site's ground #0a0c0e becomes the ink.
    Every value the light set derives (not present on the site) is marked "derived" in README.md.

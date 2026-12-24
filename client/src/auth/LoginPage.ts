@@ -8,6 +8,7 @@ import { useCountdown } from "./countdown";
 import type { AuthEnv } from "./env";
 import { EnrollSecurity } from "./EnrollSecurity";
 import { AuthShell, Head, Notice, OtpField, TextField } from "./ui";
+import { ServerSwitchBar } from "../components/ServerSwitchBar";
 import { PasskeyCancelled } from "./webauthn";
 import { authErrorText, type AuthErrorKey } from "./errors";
 
@@ -73,20 +74,23 @@ export function LoginPage({ env }: { env: AuthEnv }) {
           backHref: "/login" + (next ? "?next=" + encodeURIComponent(next) : ""),
         });
       }
-      return Credentials({
-        env,
-        expired: params.get("reason") === "expired",
-        signedOut: params.get("reason") === "signed_out",
-        resetDone: params.get("reset") === "done",
-        onState: (state, m) => {
-          if (state === "active") done();
-          else if (state === "mfa_pending") {
-            methods.set(m);
-            fromLogin.set(true);
-            goStep("mfa");
-          } else goStep("enroll");
-        },
-      });
+      return [
+        Credentials({
+          env,
+          expired: params.get("reason") === "expired",
+          signedOut: params.get("reason") === "signed_out",
+          resetDone: params.get("reset") === "done",
+          onState: (state, m) => {
+            if (state === "active") done();
+            else if (state === "mfa_pending") {
+              methods.set(m);
+              fromLogin.set(true);
+              goStep("mfa");
+            } else goStep("enroll");
+          },
+        }),
+        ServerSwitchBar({ variant: "login" }),
+      ];
     },
   });
 }

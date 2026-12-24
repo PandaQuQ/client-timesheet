@@ -10,6 +10,7 @@ import {
 } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { GuideEntryCard } from "./GuidePage";
+import { ServerSwitchBar } from "../components/ServerSwitchBar";
 import {
   LOCALE_NAMES,
   accountBackHash,
@@ -484,6 +485,7 @@ export function AccountPage() {
         SignOutRow({ all: false }),
         SignOutRow({ all: true }),
       ),
+      ServerSwitchBar({ variant: "settings" }),
     ),
     Show({
       when: () => sheet() === "timeout",

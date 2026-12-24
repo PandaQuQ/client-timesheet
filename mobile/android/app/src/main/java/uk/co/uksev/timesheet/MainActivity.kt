@@ -7,13 +7,15 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
+import android.view.View
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
-import android.view.View
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
@@ -22,15 +24,63 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        private const val PREFS_NAME = "timesheet_shell"
+        private const val KEY_SERVER_ORIGIN = "server_origin"
+        private const val SETUP_BASE_URL = "https://setup.invalid/"
+        private const val HEALTH_TIMEOUT_MS = 8000
+    }
+
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingCameraUri: Uri? = null
+    private var isShowingSetup: Boolean = false
+    private val ioExecutor = Executors.newSingleThreadExecutor()
 
-    private val allowedHost: String by lazy {
-        Uri.parse(BuildConfig.APP_ORIGIN).host?.lowercase().orEmpty()
+    private val prefs by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
+
+    private fun getSavedOrigin(): String {
+        val saved = prefs.getString(KEY_SERVER_ORIGIN, null)?.trim()?.trimEnd('/').orEmpty()
+        if (saved.startsWith("https://")) return saved
+        val builtIn = BuildConfig.APP_ORIGIN.trim().trimEnd('/')
+        if (builtIn.startsWith("https://")) return builtIn
+        return ""
+    }
+
+    private fun saveOrigin(origin: String) {
+        prefs.edit().putString(KEY_SERVER_ORIGIN, origin.trimEnd('/')).apply()
+    }
+
+    private fun currentAllowedHost(): String {
+        val origin = getSavedOrigin()
+        if (origin.isEmpty()) return ""
+        return Uri.parse(origin).host?.lowercase().orEmpty()
+    }
+
+    private fun normalizeOrigin(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
+        val withScheme = if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://").containsMatchIn(trimmed)) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+        val uri = runCatching { Uri.parse(withScheme) }.getOrNull() ?: return null
+        if (uri.scheme?.lowercase() != "https") return null
+        if (!uri.userInfo.isNullOrEmpty()) return null
+        val host = uri.host?.lowercase().orEmpty()
+        if (host.isEmpty() || !host.contains(".") || host.startsWith(".") || host.endsWith(".") || host.contains("..")) {
+            return null
+        }
+        val port = if (uri.port != -1 && uri.port != 443) ":${uri.port}" else ""
+        return "https://$host$port"
     }
 
     private val fileChooserLauncher =
@@ -58,6 +108,63 @@ class MainActivity : ComponentActivity() {
             pendingCameraUri = null
             cb.onReceiveValue(uris)
         }
+
+    inner class ShellBridge {
+        @JavascriptInterface
+        fun getServerOrigin(): String = getSavedOrigin()
+
+        @JavascriptInterface
+        fun openServerSetup() {
+            runOnUiThread {
+                showSetupScreen(prefill = getSavedOrigin(), initialError = null)
+            }
+        }
+
+        @JavascriptInterface
+        fun verifyAndConnect(rawOrigin: String) {
+            val normalized = normalizeOrigin(rawOrigin)
+            if (normalized == null) {
+                runOnUiThread {
+                    webView.evaluateJavascript("window.__onShellVerifyResult && window.__onShellVerifyResult(false, 'invalid');", null)
+                }
+                return
+            }
+            ioExecutor.execute {
+                val ok = runCatching {
+                    val conn = (URL("$normalized/api/health").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = HEALTH_TIMEOUT_MS
+                        readTimeout = HEALTH_TIMEOUT_MS
+                        instanceFollowRedirects = false
+                        useCaches = false
+                    }
+                    try {
+                        conn.responseCode == 200
+                    } finally {
+                        conn.disconnect()
+                    }
+                }.getOrDefault(false)
+
+                runOnUiThread {
+                    if (ok) {
+                        saveOrigin(normalized)
+                        isShowingSetup = false
+                        webView.loadUrl(normalized)
+                    } else {
+                        webView.evaluateJavascript("window.__onShellVerifyResult && window.__onShellVerifyResult(false, 'unreachable');", null)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showSetupScreen(prefill: String? = null, initialError: String? = null) {
+        isShowingSetup = true
+        val html = assets.open("setup.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val initCall = "window.__initShellSetup && window.__initShellSetup(${JSONObject.quote(prefill ?: "")}, ${JSONObject.quote(initialError ?: "")});"
+        webView.tag = initCall
+        webView.loadDataWithBaseURL(SETUP_BASE_URL, html, "text/html", "UTF-8", null)
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -111,6 +218,8 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
         }
 
+        webView.addJavascriptInterface(ShellBridge(), "TimesheetShell")
+
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
                 view: WebView,
@@ -119,7 +228,8 @@ class MainActivity : ComponentActivity() {
                 val uri = request.url ?: return false
                 val scheme = uri.scheme?.lowercase()
                 val host = uri.host?.lowercase()
-                if (scheme == "https" && host == allowedHost) {
+                val allowed = currentAllowedHost()
+                if (scheme == "https" && allowed.isNotEmpty() && host == allowed) {
                     return false
                 }
                 // External links open in system browser / handler.
@@ -127,6 +237,29 @@ class MainActivity : ComponentActivity() {
                     startActivity(Intent(Intent.ACTION_VIEW, uri))
                 }
                 return true
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                super.onPageFinished(view, url)
+                if (isShowingSetup) {
+                    val initCall = view.tag as? String
+                    if (!initCall.isNullOrEmpty()) {
+                        view.tag = null
+                        view.evaluateJavascript(initCall, null)
+                    }
+                }
+            }
+
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                error: WebResourceError
+            ) {
+                super.onReceivedError(view, request, error)
+                // Fallback so a wrong or unreachable server never traps the user.
+                if (request.isForMainFrame && !isShowingSetup) {
+                    showSetupScreen(prefill = getSavedOrigin(), initialError = "unreachable")
+                }
             }
         }
 
@@ -176,7 +309,7 @@ class MainActivity : ComponentActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.canGoBack()) {
+                if (!isShowingSetup && webView.canGoBack()) {
                     webView.goBack()
                 } else {
                     finish()
@@ -184,14 +317,21 @@ class MainActivity : ComponentActivity() {
             }
         })
 
-        val initialUrl = resolveStartUrl(intent)
-        webView.loadUrl(initialUrl)
+        val initialOrigin = getSavedOrigin()
+        if (initialOrigin.isEmpty()) {
+            showSetupScreen()
+        } else {
+            webView.loadUrl(resolveStartUrl(intent, initialOrigin))
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        val url = resolveStartUrl(intent)
+        val saved = getSavedOrigin()
+        if (saved.isEmpty()) return
+        val url = resolveStartUrl(intent, saved)
         if (url != webView.url) {
+            isShowingSetup = false
             webView.loadUrl(url)
         }
     }
@@ -201,15 +341,22 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
-    private fun resolveStartUrl(intent: Intent?): String {
+    override fun onDestroy() {
+        ioExecutor.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun resolveStartUrl(intent: Intent?, savedOrigin: String): String {
         val data = intent?.data
+        val allowed = Uri.parse(savedOrigin).host?.lowercase().orEmpty()
         if (data != null &&
             data.scheme?.lowercase() == "https" &&
-            data.host?.lowercase() == allowedHost
+            allowed.isNotEmpty() &&
+            data.host?.lowercase() == allowed
         ) {
             return data.toString()
         }
-        return BuildConfig.APP_ORIGIN
+        return savedOrigin
     }
 
     private fun createCameraIntent(): Intent? {
