@@ -35,22 +35,25 @@ class MainActivity : ComponentActivity() {
         private const val PREFS_NAME = "timesheet_shell"
         private const val KEY_SERVER_ORIGIN = "server_origin"
         private const val SETUP_BASE_URL = "https://setup.invalid/"
-        private const val HEALTH_TIMEOUT_MS = 8000
+        private const val PROBE_TIMEOUT_MS = 8000
+        private const val PROBE_SERVICE_ID = "client-timesheet"
     }
 
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingCameraUri: Uri? = null
     private var isShowingSetup: Boolean = false
+    @Volatile
+    private var lastVerifiedOrigin: String = ""
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
     private val prefs by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
 
     private fun getSavedOrigin(): String {
         val saved = prefs.getString(KEY_SERVER_ORIGIN, null)?.trim()?.trimEnd('/').orEmpty()
-        if (saved.startsWith("https://")) return saved
+        if (saved.startsWith("https://") || saved.startsWith("http://")) return saved
         val builtIn = BuildConfig.APP_ORIGIN.trim().trimEnd('/')
-        if (builtIn.startsWith("https://")) return builtIn
+        if (builtIn.startsWith("https://") || builtIn.startsWith("http://")) return builtIn
         return ""
     }
 
@@ -58,29 +61,44 @@ class MainActivity : ComponentActivity() {
         prefs.edit().putString(KEY_SERVER_ORIGIN, origin.trimEnd('/')).apply()
     }
 
-    private fun currentAllowedHost(): String {
-        val origin = getSavedOrigin()
-        if (origin.isEmpty()) return ""
-        return Uri.parse(origin).host?.lowercase().orEmpty()
+    private fun isBareIpv4OrLocalhost(input: String): Boolean {
+        val host = input.substringBefore("/").substringBefore(":").lowercase()
+        if (host == "localhost") return true
+        val m = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$").matchEntire(host) ?: return false
+        return (1..4).all { m.groupValues[it].toIntOrNull()?.let { n -> n in 0..255 } == true }
     }
 
     private fun normalizeOrigin(raw: String): String? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
-        val withScheme = if (Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://").containsMatchIn(trimmed)) {
-            trimmed
-        } else {
-            "https://$trimmed"
-        }
+        val hasScheme = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://").containsMatchIn(trimmed)
+        val defaultScheme = if (isBareIpv4OrLocalhost(trimmed)) "http://" else "https://"
+        val withScheme = if (hasScheme) trimmed else "$defaultScheme$trimmed"
         val uri = runCatching { Uri.parse(withScheme) }.getOrNull() ?: return null
-        if (uri.scheme?.lowercase() != "https") return null
+        val scheme = uri.scheme?.lowercase() ?: return null
+        if (scheme != "https" && scheme != "http") return null
         if (!uri.userInfo.isNullOrEmpty()) return null
         val host = uri.host?.lowercase().orEmpty()
-        if (host.isEmpty() || !host.contains(".") || host.startsWith(".") || host.endsWith(".") || host.contains("..")) {
-            return null
-        }
-        val port = if (uri.port != -1 && uri.port != 443) ":${uri.port}" else ""
-        return "https://$host$port"
+        val validHost = host == "localhost" ||
+            (host.contains(".") && !host.startsWith(".") && !host.endsWith(".") && !host.contains(".."))
+        if (host.isEmpty() || !validHost) return null
+        val defaultPort = if (scheme == "https") 443 else 80
+        val port = if (uri.port != -1 && uri.port != defaultPort) ":${uri.port}" else ""
+        return "$scheme://$host$port"
+    }
+
+    private fun matchesOrigin(uri: Uri, origin: String): Boolean {
+        if (origin.isEmpty()) return false
+        val target = Uri.parse(origin)
+        val s1 = uri.scheme?.lowercase()
+        val s2 = target.scheme?.lowercase()
+        if (s1 != s2) return false
+        val h1 = uri.host?.lowercase()
+        val h2 = target.host?.lowercase()
+        if (h1.isNullOrEmpty() || h1 != h2) return false
+        val p1 = if (uri.port == -1) (if (s1 == "https") 443 else 80) else uri.port
+        val p2 = if (target.port == -1) (if (s2 == "https") 443 else 80) else target.port
+        return p1 == p2
     }
 
     private val fileChooserLauncher =
@@ -116,50 +134,83 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun openServerSetup() {
             runOnUiThread {
+                lastVerifiedOrigin = ""
                 showSetupScreen(prefill = getSavedOrigin(), initialError = null)
             }
         }
 
         @JavascriptInterface
-        fun verifyAndConnect(rawOrigin: String) {
+        fun probeServer(rawOrigin: String) {
             val normalized = normalizeOrigin(rawOrigin)
             if (normalized == null) {
+                lastVerifiedOrigin = ""
                 runOnUiThread {
-                    webView.evaluateJavascript("window.__onShellVerifyResult && window.__onShellVerifyResult(false, 'invalid');", null)
+                    webView.evaluateJavascript("window.__onShellProbeResult && window.__onShellProbeResult('invalid', '', '');", null)
                 }
                 return
             }
+            lastVerifiedOrigin = ""
             ioExecutor.execute {
-                val ok = runCatching {
-                    val conn = (URL("$normalized/api/health").openConnection() as HttpURLConnection).apply {
+                var status = "unreachable"
+                var version = ""
+                try {
+                    val conn = (URL("$normalized/api/probe").openConnection() as HttpURLConnection).apply {
                         requestMethod = "GET"
-                        connectTimeout = HEALTH_TIMEOUT_MS
-                        readTimeout = HEALTH_TIMEOUT_MS
+                        connectTimeout = PROBE_TIMEOUT_MS
+                        readTimeout = PROBE_TIMEOUT_MS
                         instanceFollowRedirects = false
                         useCaches = false
                     }
                     try {
-                        conn.responseCode == 200
+                        val code = conn.responseCode
+                        if (code == 200) {
+                            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                            val json = runCatching { JSONObject(body) }.getOrNull()
+                            val service = json?.optString("service", "") ?: ""
+                            val ok = json?.optBoolean("ok", false) ?: false
+                            val ver = json?.optString("version", "") ?: ""
+                            if (service == PROBE_SERVICE_ID && ok && ver.isNotEmpty()) {
+                                status = "ok"
+                                version = ver
+                                lastVerifiedOrigin = normalized
+                            } else {
+                                status = "not_timesheet"
+                            }
+                        } else if (code in 200..499) {
+                            status = "not_timesheet"
+                        } else {
+                            status = "unreachable"
+                        }
                     } finally {
                         conn.disconnect()
                     }
-                }.getOrDefault(false)
-
-                runOnUiThread {
-                    if (ok) {
-                        saveOrigin(normalized)
-                        isShowingSetup = false
-                        webView.loadUrl(normalized)
-                    } else {
-                        webView.evaluateJavascript("window.__onShellVerifyResult && window.__onShellVerifyResult(false, 'unreachable');", null)
-                    }
+                } catch (_: Exception) {
+                    status = "unreachable"
                 }
+
+                val js = "window.__onShellProbeResult && window.__onShellProbeResult(${JSONObject.quote(status)}, ${JSONObject.quote(version)}, ${JSONObject.quote(if (status == "ok") normalized else "")});"
+                runOnUiThread {
+                    webView.evaluateJavascript(js, null)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun connectVerified(rawOrigin: String) {
+            // Hard logic gate: refuse to persist or navigate unless exact origin passed /api/probe.
+            val normalized = normalizeOrigin(rawOrigin) ?: return
+            if (normalized != lastVerifiedOrigin) return
+            runOnUiThread {
+                saveOrigin(normalized)
+                isShowingSetup = false
+                webView.loadUrl(normalized)
             }
         }
     }
 
     private fun showSetupScreen(prefill: String? = null, initialError: String? = null) {
         isShowingSetup = true
+        lastVerifiedOrigin = ""
         val html = assets.open("setup.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
         val initCall = "window.__initShellSetup && window.__initShellSetup(${JSONObject.quote(prefill ?: "")}, ${JSONObject.quote(initialError ?: "")});"
         webView.tag = initCall
@@ -171,14 +222,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         webView = WebView(this)
-        // Turn off the system edge glow; the page draws its own overscroll bounce.
         webView.overScrollMode = View.OVER_SCROLL_NEVER
-        // Match the page background so the system-bar padding does not show as white strips.
         webView.setBackgroundColor(Color.parseColor("#0A0C0E"))
 
-        // WebView ignores padding set on itself, so padding the WebView directly left the
-        // page under the status bar. Put it in a container and pad the container instead,
-        // which moves and shrinks the WebView to the area inside the system bars.
         val container = FrameLayout(this)
         container.setBackgroundColor(Color.parseColor("#0A0C0E"))
         container.addView(
@@ -190,9 +236,6 @@ class MainActivity : ComponentActivity() {
         )
         setContentView(container)
 
-        // targetSdk 35 draws edge-to-edge, so the content extends under the status bar and
-        // navigation bar. Android WebView reports env(safe-area-inset-*) as 0 to the page,
-        // so keep the WebView inside the system bars and display cutout here instead.
         ViewCompat.setOnApplyWindowInsetsListener(container) { view, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or
@@ -226,13 +269,9 @@ class MainActivity : ComponentActivity() {
                 request: WebResourceRequest
             ): Boolean {
                 val uri = request.url ?: return false
-                val scheme = uri.scheme?.lowercase()
-                val host = uri.host?.lowercase()
-                val allowed = currentAllowedHost()
-                if (scheme == "https" && allowed.isNotEmpty() && host == allowed) {
+                if (matchesOrigin(uri, getSavedOrigin())) {
                     return false
                 }
-                // External links open in system browser / handler.
                 runCatching {
                     startActivity(Intent(Intent.ACTION_VIEW, uri))
                 }
@@ -256,7 +295,6 @@ class MainActivity : ComponentActivity() {
                 error: WebResourceError
             ) {
                 super.onReceivedError(view, request, error)
-                // Fallback so a wrong or unreachable server never traps the user.
                 if (request.isForMainFrame && !isShowingSetup) {
                     showSetupScreen(prefill = getSavedOrigin(), initialError = "unreachable")
                 }
@@ -348,12 +386,7 @@ class MainActivity : ComponentActivity() {
 
     private fun resolveStartUrl(intent: Intent?, savedOrigin: String): String {
         val data = intent?.data
-        val allowed = Uri.parse(savedOrigin).host?.lowercase().orEmpty()
-        if (data != null &&
-            data.scheme?.lowercase() == "https" &&
-            allowed.isNotEmpty() &&
-            data.host?.lowercase() == allowed
-        ) {
+        if (data != null && matchesOrigin(data, savedOrigin)) {
             return data.toString()
         }
         return savedOrigin

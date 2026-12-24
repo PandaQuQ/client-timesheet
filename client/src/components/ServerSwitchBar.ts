@@ -22,9 +22,13 @@ export const SHELL_COPY = createLocaleProxy<
     | "title"
     | "label"
     | "subtitle"
+    | "test"
+    | "testing"
     | "connect"
     | "checking"
     | "invalidFormat"
+    | "verifiedServer"
+    | "notTimesheetServer"
     | "unreachable"
     | "switchServer",
     string
@@ -33,80 +37,109 @@ export const SHELL_COPY = createLocaleProxy<
   "zh-CN": {
     title: "连接服务器",
     label: "服务器地址",
-    subtitle: "输入服务器域名或网址",
+    subtitle: "输入服务器域名或 IP:端口",
+    test: "检测",
+    testing: "检测中…",
     connect: "连接",
     checking: "正在验证连接…",
     invalidFormat: "请输入有效的服务器地址",
-    unreachable: "无法连接到服务器，请检查地址或网络",
+    verifiedServer: "已确认工时账本服务器 · v{version}",
+    notTimesheetServer: "该地址可访问，但不是工时账本服务器",
+    unreachable: "无法连接到该地址，请检查域名、IP 或网络",
     switchServer: "切换服务器",
   },
   "zh-HK": {
     title: "連接伺服器",
     label: "伺服器地址",
-    subtitle: "輸入伺服器域名或網址",
+    subtitle: "輸入伺服器域名或 IP:連接埠",
+    test: "檢測",
+    testing: "檢測中…",
     connect: "連接",
     checking: "正在驗證連接…",
     invalidFormat: "請輸入有效的伺服器地址",
-    unreachable: "無法連接到伺服器，請檢查地址或網絡",
+    verifiedServer: "已確認工時賬本伺服器 · v{version}",
+    notTimesheetServer: "該地址可存取，但不是工時賬本伺服器",
+    unreachable: "無法連接到該地址，請檢查域名、IP 或網絡",
     switchServer: "切換伺服器",
   },
   "en-GB": {
     title: "Connect to server",
     label: "Server address",
-    subtitle: "Enter your server domain or URL",
+    subtitle: "Enter server domain or IP:port",
+    test: "Test",
+    testing: "Testing…",
     connect: "Connect",
     checking: "Checking connection…",
     invalidFormat: "Enter a valid server address",
-    unreachable: "Unable to reach server. Check the address or network.",
+    verifiedServer: "Verified timesheet server · v{version}",
+    notTimesheetServer: "Reachable, but not a timesheet server",
+    unreachable: "Cannot reach address. Check domain, IP, or network.",
     switchServer: "Switch server",
   },
   hi: {
     title: "सर्वर से कनेक्ट करें",
     label: "सर्वर पता",
-    subtitle: "सर्वर डोमेन या URL दर्ज करें",
+    subtitle: "सर्वर डोमेन या IP:पोर्ट दर्ज करें",
+    test: "जाँचें",
+    testing: "जाँच हो रही है…",
     connect: "कनेक्ट करें",
     checking: "कनेक्शन जांचा जा रहा है…",
     invalidFormat: "कृपया मान्य सर्वर पता दर्ज करें",
-    unreachable: "सर्वर से कनेक्ट नहीं हो सका। पता या नेटवर्क जांचें।",
+    verifiedServer: "सत्यापित टाइमशीट सर्वर · v{version}",
+    notTimesheetServer: "पता उपलब्ध है, पर यह टाइमशीट सर्वर नहीं है",
+    unreachable: "इस पते से कनेक्ट नहीं हो सका। डोमेन, IP या नेटवर्क जांचें।",
     switchServer: "सर्वर बदलें",
   },
   ur: {
     title: "سرور سے منسلک ہوں",
     label: "سرور کا پتہ",
-    subtitle: "سرور کا ڈومین یا URL درج کریں",
+    subtitle: "سرور کا ڈومین یا IP:پورٹ درج کریں",
+    test: "جانچیں",
+    testing: "جانچ جاری ہے…",
     connect: "منسلک ہوں",
     checking: "کنکشن چیک کیا جا رہا ہے…",
     invalidFormat: "براہ کرم درست سرور پتہ درج کریں",
-    unreachable: "سرور تک رسائی ممکن نہیں۔ پتہ یا نیٹ ورک چیک کریں۔",
+    verifiedServer: "تصدیق شدہ ٹائم شیٹ سرور · v{version}",
+    notTimesheetServer: "پتہ قابلِ رسائی ہے، مگر یہ ٹائم شیٹ سرور نہیں",
+    unreachable: "اس پتے سے کنکشن نہیں ہو سکا۔ ڈومین، IP یا نیٹ ورک چیک کریں۔",
     switchServer: "سرور تبدیل کریں",
   },
 } satisfies Record<ResolvedLocale, Record<string, string>>);
 
+function isBareIpv4OrLocalhost(input: string): boolean {
+  const hostPart = input.split("/")[0].split(":")[0].toLowerCase();
+  if (hostPart === "localhost") return true;
+  const m = hostPart.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  return [1, 2, 3, 4].every((i) => Number(m[i]) <= 255);
+}
+
 /**
- * Normalize and validate a user-entered server domain or URL.
+ * Normalize and validate a user-entered server domain or IP[:port].
  * - Trims whitespace
- * - Prepends the HTTPS scheme when no scheme is provided
- * - Rejects non-https schemes, credentials, empty/invalid hosts, or whitespace inside
- * - Strips trailing slash and returns the canonical HTTPS origin
+ * - Preserves explicit HTTP/HTTPS scheme
+ * - Defaults bare IPv4 / localhost to HTTP and bare domain to HTTPS
+ * - Rejects other schemes, credentials, empty/invalid hosts, or whitespace inside
+ * - Strips trailing slash and returns the canonical origin
  */
 export function normalizeServerOrigin(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed || /\s/.test(trimmed)) return null;
-  const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)
-    ? trimmed
-    : "https:" + "//" + trimmed;
+  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
+  const defaultScheme = isBareIpv4OrLocalhost(trimmed) ? "http:" + "//" : "https:" + "//";
+  const withScheme = hasScheme ? trimmed : defaultScheme + trimmed;
   let parsed: URL;
   try {
     parsed = new URL(withScheme);
   } catch {
     return null;
   }
-  if (parsed.protocol !== "https:") return null;
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
   if (parsed.username || parsed.password) return null;
   const host = parsed.hostname;
-  if (!host || !host.includes(".") || host.startsWith(".") || host.endsWith(".") || host.includes("..")) {
-    return null;
-  }
+  const isLocal = host === "localhost";
+  const isValidDomainOrIp = isLocal || (host.includes(".") && !host.startsWith(".") && !host.endsWith(".") && !host.includes(".."));
+  if (!host || !isValidDomainOrIp) return null;
   return parsed.origin.replace(/\/+$/, "");
 }
 
