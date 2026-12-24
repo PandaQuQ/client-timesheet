@@ -20,9 +20,15 @@ import type {
   Reimbursement,
   ContractLocale,
   ReimbursementQuery,
+  ConfirmSettlementRequest,
+  SettlementDetailResponse,
   SettlementExportRequest,
   SettlementListQuery,
+  SettlementPreviewRequest,
+  SettlementPreviewResponse,
   SettlementRecord,
+  SettlementResponse,
+  UndoSettlementRequest,
   TimeEntry,
   TimeEntryQuery,
   UploadedFile,
@@ -89,7 +95,17 @@ export function createTimesheetApi(api: ApiClient) {
     listChangeRequests: (q: ChangeRequestQuery = {}) => api.get<Paged<ChangeRequest>>("/api/change-requests", { query: { ...q } }),
     getChangeRequest: async (id: Id) => unwrapChangeRequest(await api.get<ChangeRequestResponse>("/api/change-requests/" + seg(id))),
     withdrawChangeRequest: async (id: Id) => unwrapChangeRequest(await api.post<ChangeRequestResponse>("/api/change-requests/" + seg(id) + "/withdraw", {})),
-    // ---- v2.7 employee read-only settlements & ZIP export ----
+    // ---- v2.7.1 employee self-service settlements & ZIP export ----
+    previewMySettlement: (body: SettlementPreviewRequest) =>
+      api.post<SettlementPreviewResponse>("/api/me/settlements/preview", body),
+    confirmMySettlement: (body: ConfirmSettlementRequest, idempotencyKey: string) =>
+      api.post<SettlementResponse>("/api/me/settlements", body, {
+        headers: { "Idempotency-Key": idempotencyKey },
+      }),
+    getMySettlement: (id: Id) =>
+      api.get<SettlementDetailResponse>("/api/me/settlements/" + seg(id)),
+    undoMySettlement: (id: Id, body: UndoSettlementRequest = {}) =>
+      api.post<SettlementResponse>("/api/me/settlements/" + seg(id) + "/undo", body),
     listMySettlements: (q: SettlementListQuery = {}) =>
       api.get<Paged<SettlementRecord>>("/api/me/settlements", {
         query: {
