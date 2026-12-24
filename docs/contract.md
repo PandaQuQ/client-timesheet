@@ -1310,3 +1310,36 @@ Panda 2026-12-24 提出工作记录删除入口、单报销多凭证、多选上
 - 同步更新 `client/src/app/guideCopy.ts`：
   - **管理员指南**：新增「结算与导出」说明（按范围/成员/项目预览并勾选结算、已结自动锁定防误改、撤销结算解锁、一键下载 ZIP 结算包）。
   - **成员指南**：补充说明本人的结算记录查看、已结记录锁定不可再改，以及导出本人时间范围内的工时与报销 ZIP 包。
+---
+
+## v2.7.1 增量契约：成员自助结算权限与管理员选人边界
+
+本节在 v2.7 之上向后兼容增量扩展，**不修改**任何 v2.7 既有路由、错误码、审计动作总数（`AUDIT_ACTIONS` 维持 63 项）或表结构。
+
+### 1. 角色权限矩阵（管理员 vs 普通成员）
+
+- **管理员（`admin`）**：结算预览、确认、列表、详情、撤销与 ZIP 导出均支持**单选、多选或全选所有成员**（`userIds` 省略或空数组 `[]` 表示区间内全部有记录成员；传非空 `userIds` 表示仅处理所选成员）。
+- **普通成员（`employee`）**：只能查看、预览、安排结算与导出**本人**记录；后端对所有 `/api/me/*` 接口**强制锁定 `userIds = [caller.id]`**（忽略请求体中任何其他 `userIds`，并将 `choices` 过滤为仅含 `caller.id`）；调用任何 `/api/admin/*` 接口仍统一返回 `404 not_found`。
+
+### 2. 新增成员自助结算接口
+
+| 方法 路径 | Role | 请求 | 响应 / 错误 |
+|---|---|---|---|
+| POST /api/me/settlements/preview | 会话 | `SettlementPreviewRequest`（服务端强制 `userIds = [caller.id]`） | `200 SettlementPreviewResponse`（纯只读不落库，仅含本人切片）；非法日期或区间 > 366 天 → `400 range_invalid` |
+| POST /api/me/settlements | 会话 | `ConfirmSettlementRequest` + `Idempotency-Key` 头（服务端强制 `userIds = [caller.id]`） | `201 {settlement: SettlementRecord}`（`createdBy = caller.id`，仅纳入本人未结条目，同事务写 `settlement.confirmed` 审计日志）；无可结条目 → `409 settlement_empty`；存在待审修改申请 → `409 change_request_pending`；缺幂等键 → `400 idempotency_key_required` |
+| GET /api/me/settlements/:id | 会话 | — | `200 SettlementDetailResponse`（`totals`、`byUser`、`byProject`、`timeEntryIds`、`reimbursementIds` 严格裁切为仅含 `caller.id` 本人）；不存在或该结算不含本人明细行 → `404 not_found` |
+| POST /api/me/settlements/:id/undo | 会话 | `UndoSettlementRequest`（`{reason?}`，可选 ≤ 500 字） | `200 {settlement: SettlementRecord}`（复用 v2.7 原子撤销与按剩余有效结算行重算逻辑，同事务写 `settlement.undone` 审计日志）；不存在或不含本人行 → `404 not_found`；**非本人发起或包含其他成员行 → `403 forbidden`**；已撤销 → `409 settlement_already_undone` |
+
+### 3. 成员撤销边界与 `SettlementRecord.canUndo`
+
+- **撤销权限硬规则**：普通成员**仅可撤销本人发起且仅含本人的结算**（同时满足 `settlements.created_by === caller.id` 且该结算在 `settlement_time_entry_lines` 与 `settlement_reimbursement_lines` 中不包含任何 `user_id !== caller.id` 的明细行）。管理员发起的结算（无论单人或多人）对普通成员保持只读，仅可查看本人切片与下载本人 ZIP，防止误撤他人记录。
+- **便捷标识 `SettlementRecord.canUndo?: boolean`**：可选向后兼容字段，由服务端按调用者角色与上述规则计算返回：
+  - `/api/admin/settlements*`：`undoneAt === null`。
+  - `/api/me/settlements*`：`undoneAt === null && createdBy === caller.id && !containsOtherUsers`。
+  - 前端据此决定是否渲染长按「撤销」按钮，避免因 `byUser` 已裁切而误判多人批次。
+
+### 4. 前端交互边界与 5 语指南同步
+
+- **管理员「指定成员」空选保护**：管理员切到「指定成员」模式但勾选人数为 `0` 时，前端必须禁用预览/确认结算/导出按钮并给出明确提示（引导至少选择 1 位成员），**严禁**在「指定成员」模式下静默回落为全员。
+- **成员自助视图**：成员从 `#/records` 进入 `#/settlements` 后，开放本人的待结算预览、项目/报销勾选、长按确认结算与导出 ZIP，不渲染成员选择器与按人明细；历史列表仅对 `canUndo === true` 的条目展示长按撤销按钮。
+- **5 语指南同步**：更新 `client/src/app/guideCopy.ts` 中 5 语种（`zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur` 含 RTL）的成员指南，补充本人自助结算与「仅可撤销本人发起的个人结算」说明；保持零开发者术语、零中点 `·`、零「确定」。
