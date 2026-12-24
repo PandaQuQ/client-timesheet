@@ -31,7 +31,7 @@ test("20a: the members page ends with a 「展示页」 entry and the bottom nav
   const link = screen.getByRole("link", { name: /展示页/ });
   assert.equal(link.getAttribute("href"), "#/share-pages");
   assert.equal(document.querySelectorAll("nav.nav a").length, 3);
-  assert.deepEqual([...document.querySelectorAll(".entries .t")].map((e) => e.textContent), ["注册码", "账本设置", "项目管理", "职位管理", "展示页"]);
+  assert.deepEqual([...document.querySelectorAll(".entries .t")].map((e) => e.textContent), ["注册码", "账本设置", "结算与导出", "项目管理", "职位管理", "展示页"]);
 });
 
 test("26a: list rows show status, members, range, expiry and opens; every row including revoked has 删除, expired has 编辑 and 删除", async () => {
