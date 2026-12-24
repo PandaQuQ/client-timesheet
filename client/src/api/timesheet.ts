@@ -18,7 +18,11 @@ import type {
   SessionUser,
   Paged,
   Reimbursement,
+  ContractLocale,
   ReimbursementQuery,
+  SettlementExportRequest,
+  SettlementListQuery,
+  SettlementRecord,
   TimeEntry,
   TimeEntryQuery,
   UploadedFile,
@@ -85,6 +89,23 @@ export function createTimesheetApi(api: ApiClient) {
     listChangeRequests: (q: ChangeRequestQuery = {}) => api.get<Paged<ChangeRequest>>("/api/change-requests", { query: { ...q } }),
     getChangeRequest: async (id: Id) => unwrapChangeRequest(await api.get<ChangeRequestResponse>("/api/change-requests/" + seg(id))),
     withdrawChangeRequest: async (id: Id) => unwrapChangeRequest(await api.post<ChangeRequestResponse>("/api/change-requests/" + seg(id) + "/withdraw", {})),
+    // ---- v2.7 employee read-only settlements & ZIP export ----
+    listMySettlements: (q: SettlementListQuery = {}) =>
+      api.get<Paged<SettlementRecord>>("/api/me/settlements", {
+        query: {
+          from: q.from,
+          to: q.to,
+          includeUndone: q.includeUndone === false ? 0 : undefined,
+          limit: q.limit,
+          cursor: q.cursor,
+        },
+      }),
+    exportMySettlementZip: (body: SettlementExportRequest) =>
+      api.download("POST", "/api/me/exports/settlement.zip", body),
+    exportMySettlementByIdZip: (id: Id, locale?: ContractLocale) =>
+      api.download("GET", "/api/me/settlements/" + seg(id) + "/export.zip", undefined, {
+        query: locale ? { locale } : undefined,
+      }),
   };
 }
 

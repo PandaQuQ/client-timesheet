@@ -14,6 +14,7 @@ import { useLocale } from "../../locale";
 import { M3_COPY } from "./m3copy";
 import { Chips } from "./m3ui";
 import { memberEntryHref } from "./ReviewPage";
+import { settlementsHref } from "../SettlementsPage";
 import type { LiveText } from "../errors";
 
 export const memberHref = (userId: string) => "#/members/" + encodeURIComponent(userId);
@@ -166,6 +167,10 @@ export function MemberHours({ userId }: { userId: string }) {
           off ? Tag({ tone: "warn", children: M3_COPY.disabledTag }) : null,
           deleted ? Tag({ tone: "deleted", children: M3_COPY.deletedTag }) : null,
         ];
+      }),
+      h("a", { class: "btn settle-quick-link", href: settlementsHref(userId) }, () => {
+        useLocale();
+        return APP_COPY.settlementsNavBtn;
       }),
     ),
     Show({

@@ -13,6 +13,8 @@ import { projectsHref } from "./Projects";
 import { sharePagesHref } from "./SharePages";
 import { SHARE_COPY } from "../../share/copy";
 import { memberHref } from "./MemberHours";
+import { settlementsHref } from "../SettlementsPage";
+import { APP_COPY } from "../copy";
 import {
   deletedOnLine,
   deleteUserTitle,
@@ -351,6 +353,20 @@ export function MembersPage(): Node {
               h("span", { class: "s" }, () => ledgerTzEntryLine(tzDisplayName(env.tz).city)),
             ),
             h("span", { class: "go" }, ChevR()),
+          ),
+        ),
+        h(
+          "li",
+          null,
+          h(
+            "a",
+            { class: "row-link", href: settlementsHref() },
+            h(
+              "span",
+              { class: "main" },
+              h("span", { class: "t" }, () => { useLocale(); return APP_COPY.settlementsNavBtn; }),
+            ),
+            ChevR(),
           ),
         ),
         h(

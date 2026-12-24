@@ -23,7 +23,8 @@ import { AttachmentStrip, RevisionHistoryCard } from "./AttachmentField";
 import { serverNowMs, serverToday, useEnv, useTick } from "./env";
 import { isRedirecting, pageErrorText } from "./errors";
 import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, splitByDay, stampLabel, weekStart } from "./time";
-import { Back, Diff, entryTag, LoadError, Loading, Notice, Sheet, SplitIcon, Tag, UndoIcon , workTypeLabel } from "./ui";
+import { Back, Diff, entryTag, LoadError, Loading, Notice, Sheet, SplitIcon, Tag, UndoIcon, workTypeLabel } from "./ui";
+import { settlementsHref } from "./SettlementsPage";
 import { CustomRangeFields } from "./CustomRangeFields";
 import { clampTotalsWindow, loadHistoryView, presetRange, RANGE_COPY, saveHistoryView, validateRange, type DateRange, type HistoryRange } from "./historyRange";
 import type { LiveText } from "./errors";
@@ -208,7 +209,20 @@ export function RecordsPage() {
     "main",
     { class: "shell mid" },
     isAdmin ? Back({ href: "#/", children: () => APP_COPY.backToClock }) : null,
-    h("div", { class: "head" }, h("h1", () => APP_COPY.myRecords), isAdmin ? null : h("p", { class: "lede" }, () => APP_COPY.recordsLede)),
+    h(
+      "div",
+      { class: "head" },
+      h(
+        "div",
+        { class: "settle-head-row" },
+        h("h1", () => APP_COPY.myRecords),
+        h("a", { class: "btn settle-quick-link", href: settlementsHref() }, () => {
+          useLocale();
+          return isAdmin ? APP_COPY.settlementsNavBtn : APP_COPY.memberSettlementsNavBtn;
+        }),
+      ),
+      isAdmin ? null : h("p", { class: "lede" }, () => APP_COPY.recordsLede),
+    ),
     h(
       "div",
       { class: "range-chips" },
@@ -539,6 +553,7 @@ export function RecordDetail({ id }: { id: string }) {
     const deadlineMs = endedMs + SELF_VOID_WINDOW_MS;
     const within15m = Number.isFinite(endedMs) && serverNowMs(env) - endedMs <= SELF_VOID_WINDOW_MS;
     const canSelfVoid =
+      !e.settled &&
       e.status === "closed" &&
       Number.isFinite(endedMs) &&
       status !== "pending" &&
@@ -552,10 +567,12 @@ export function RecordDetail({ id }: { id: string }) {
       ? h("div", { class: "diffs" }, crTimeDiffs(curCr, e, tz).map((r) => Diff({ beforeLabel: r.k, before: r.before, afterLabel: r.k, after: r.after })))
       : null;
 
-    const canDirectEdit = Boolean(e.canDirectEdit) && e.status === "closed" && status !== "pending";
+    const isSettled = Boolean(e.settled);
+    const canDirectEdit = !isSettled && Boolean(e.canDirectEdit) && e.status === "closed" && status !== "pending";
     return [
       expiredNotice() ? Notice({ children: h("span", expiredNotice()!) }) : null,
       infoNotice() ? Notice({ tone: "info", children: h("span", infoNotice()!) }) : null,
+      isSettled ? Notice({ tone: "info", children: h("span", APP_COPY.recordSettledHint) }) : null,
       back,
       h(
         "div",
@@ -626,7 +643,7 @@ export function RecordDetail({ id }: { id: string }) {
                 h(
                   "div",
                   { class: "actions" },
-                  h("button", { type: "button", class: "btn", onClick: () => { infoNotice.set(null); sheet.set(true); } }, canDirectEdit ? APP_COPY.editRecord : APP_COPY.requestAgain),
+                  isSettled ? null : h("button", { type: "button", class: "btn", onClick: () => { infoNotice.set(null); sheet.set(true); } }, canDirectEdit ? APP_COPY.editRecord : APP_COPY.requestAgain),
                   canSelfVoid
                     ? h("button", { type: "button", class: "btn danger", disabled: busy, onClick: () => voidSheet.set(true) }, APP_COPY.selfVoidAction)
                     : null,
@@ -650,7 +667,7 @@ export function RecordDetail({ id }: { id: string }) {
                 h(
                   "div",
                   { class: "actions" },
-                  h("button", { type: "button", class: "btn", onClick: () => { infoNotice.set(null); sheet.set(true); } }, canDirectEdit ? APP_COPY.editRecord : APP_COPY.requestChange),
+                  isSettled ? null : h("button", { type: "button", class: "btn", onClick: () => { infoNotice.set(null); sheet.set(true); } }, canDirectEdit ? APP_COPY.editRecord : APP_COPY.requestChange),
                   canSelfVoid
                     ? h("button", { type: "button", class: "btn danger", disabled: busy, onClick: () => voidSheet.set(true) }, APP_COPY.selfVoidAction)
                     : null,
