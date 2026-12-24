@@ -165,7 +165,7 @@ export function SettlementDetailPage({ id }: { id: Id }) {
           h(
             "div",
             { class: "head" },
-            h("h1", { class: "num" }, `${rec.from} – ${rec.to}`),
+            h("h1", { class: "num", dir: "ltr" }, `${rec.from} – ${rec.to}`),
             h(
               "p",
               { class: "lede" },
@@ -229,7 +229,7 @@ export function SettlementDetailPage({ id }: { id: Id }) {
               "div",
               { class: "settle-kpi" },
               h("span", { class: "label" }, () => c().reimbursementsLabel),
-              h("strong", { class: "num" }, () =>
+              h("strong", { class: "num", dir: "ltr" }, () =>
                 formatCurrencies(rec.totals.reimbursementByCurrency, c().noReimbursements),
               ),
             ),

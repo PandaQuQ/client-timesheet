@@ -769,7 +769,7 @@ export function SettlementsPage({
                 { class: "settle-row-top" },
                 h(
                   "a",
-                  { class: "settle-row-link num", href: settlementDetailHref(rec.id) },
+                  { class: "settle-row-link num", dir: "ltr", href: settlementDetailHref(rec.id) },
                   `${rec.from} – ${rec.to}`,
                 ),
                 Tag({
