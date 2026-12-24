@@ -34,6 +34,10 @@ import type {
   ProjectStatus,
   RegistrationCodeItem,
   Reimbursement,
+  SettlementPreviewRequest,
+  SettlementPreviewResponse,
+  SettlementRecord,
+  SettlementUserRow,
   SessionUser,
   TimeEntry,
   UploadedFile,
@@ -165,7 +169,10 @@ export function createMockBackend(opts: MockBackendOptions) {
       createdAt: "2026-12-01T00:00:00Z",
       updatedAt: "2026-12-01T00:00:00Z",
     }));
-  const state: MockState & { projects: Project[]; positions: Position[] } = {
+  const settlements: SettlementRecord[] = [];
+  const settlementLinks = new Map<string, { entryIds: string[]; reimbursementIds: string[] }>();
+  const state: MockState & { projects: Project[]; positions: Position[]; settlements: SettlementRecord[] } = {
+    settlements,
     users: opts.state?.users ?? [],
     entries: opts.state?.entries ?? [],
     reimbursements: opts.state?.reimbursements ?? [],
@@ -1562,6 +1569,229 @@ export function createMockBackend(opts: MockBackendOptions) {
       const from = q.get("from") ?? localDate(opts.now(), tz);
       return [200, totals(ids.length ? ids : state.users.map((u) => u.id), from, q.get("to") ?? from, q.get("projectId"))];
     }
+
+    // ---- v2.7 multi-user settlements & streaming ZIP export ----
+    const buildSettlementPreview = (req: SettlementPreviewRequest, forcedUserId?: string): {
+      preview: SettlementPreviewResponse;
+      entryIds: string[];
+      reimbursementIds: string[];
+    } => {
+      const from = req.from;
+      const to = req.to;
+      const allowedUsers = forcedUserId ? new Set([forcedUserId]) : req.userIds?.length ? new Set(req.userIds) : null;
+      const allowedProjects = req.projectIds?.length ? new Set(req.projectIds) : null;
+      const matchEntries = state.entries.filter((e) => {
+        if (e.status !== "closed" || e.settled) return false;
+        const d = localDate(e.startedAt, tz);
+        if (d < from || d > to) return false;
+        if (allowedUsers && !allowedUsers.has(e.userId)) return false;
+        if (allowedProjects && (!e.projectId || !allowedProjects.has(e.projectId))) return false;
+        return true;
+      });
+      const matchReimbs = state.reimbursements.filter((r) => {
+        if (r.status !== "approved" || r.settled) return false;
+        if (r.expenseDate < from || r.expenseDate > to) return false;
+        if (allowedUsers && !allowedUsers.has(r.userId)) return false;
+        return true;
+      });
+      const byUserMap = new Map<string, SettlementUserRow>();
+      const ensureUser = (uid: string) => {
+        let row = byUserMap.get(uid);
+        if (!row) {
+          const u = state.users.find((x) => x.id === uid);
+          row = {
+            userId: uid,
+            userDisplayName: u?.displayName ?? uid,
+            positionName: null,
+            workedDays: 0,
+            regularMinutes: 0,
+            overtimeMinutes: 0,
+            totalMinutes: 0,
+            withheldMinutes: 0,
+            settledMinutes: 0,
+            includeReimbursements: true,
+            reimbursementSelectable: true,
+            reimbursementCount: 0,
+            reimbursementByCurrency: {},
+            withheldReimbursementByCurrency: {},
+            settledReimbursementByCurrency: {},
+          };
+          byUserMap.set(uid, row);
+        }
+        return row;
+      };
+      const totalReimbByCurrency: Record<string, number> = {};
+      let regularMinutes = 0;
+      let overtimeMinutes = 0;
+      for (const e of matchEntries) {
+        const mins = e.durationMinutes ?? 0;
+        const row = ensureUser(e.userId);
+        if (e.isOvertime) {
+          row.overtimeMinutes += mins;
+          overtimeMinutes += mins;
+        } else {
+          row.regularMinutes += mins;
+          regularMinutes += mins;
+        }
+        row.totalMinutes += mins;
+        row.workedDays += 1;
+      }
+      for (const r of matchReimbs) {
+        const row = ensureUser(r.userId);
+        row.reimbursementCount += 1;
+        row.reimbursementByCurrency[r.currency] = (row.reimbursementByCurrency[r.currency] ?? 0) + r.amountMinor;
+        totalReimbByCurrency[r.currency] = (totalReimbByCurrency[r.currency] ?? 0) + r.amountMinor;
+      }
+      const byUser = [...byUserMap.values()];
+      return {
+        preview: {
+          from,
+          to,
+          ledgerTimezone: tz,
+          totals: {
+            calendarDays: Math.max(1, Math.floor((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 86400000) + 1),
+            memberCount: byUser.length,
+            selectedTimeEntryCount: matchEntries.length,
+            selectedReimbursementCount: matchReimbs.length,
+            regularMinutes,
+            overtimeMinutes,
+            totalMinutes: regularMinutes + overtimeMinutes,
+            withheldRegularMinutes: 0,
+            withheldOvertimeMinutes: 0,
+            reimbursementByCurrency: totalReimbByCurrency,
+            withheldReimbursementByCurrency: {},
+          },
+          openEntryCount: 0,
+          pendingReimbursementCount: 0,
+          pendingChangeRequestCount: 0,
+          byUser,
+          byProject: [],
+        },
+        entryIds: matchEntries.map((e) => e.id),
+        reimbursementIds: matchReimbs.map((r) => r.id),
+      };
+    };
+
+    if (method === "POST" && path === "/api/admin/settlements/preview") {
+      if (!isAdmin()) throw new HttpError("not_found");
+      return [200, buildSettlementPreview(body as SettlementPreviewRequest).preview];
+    }
+    if (method === "POST" && path === "/api/admin/settlements") {
+      if (!isAdmin()) throw new HttpError("not_found");
+      if (!headers["idempotency-key"]) throw new HttpError("idempotency_key_required");
+      const req = body as SettlementPreviewRequest & { note?: string | null };
+      const built = buildSettlementPreview(req);
+      if (built.entryIds.length === 0 && built.reimbursementIds.length === 0) {
+        throw new HttpError("settlement_empty");
+      }
+      const id = "stl_" + newId();
+      const nowIso = toIsoMinute(opts.now());
+      const actor = state.users.find((u) => u.id === meId);
+      const rec: SettlementRecord = {
+        id,
+        from: req.from,
+        to: req.to,
+        note: req.note?.trim() || null,
+        createdBy: meId,
+        createdByDisplayName: actor?.displayName ?? meId,
+        createdAt: nowIso,
+        undoneAt: null,
+        undoneBy: null,
+        undoneByDisplayName: null,
+        undoReason: null,
+        totals: built.preview.totals,
+        byUser: built.preview.byUser,
+        byProject: built.preview.byProject,
+      };
+      settlements.unshift(rec);
+      settlementLinks.set(id, { entryIds: built.entryIds, reimbursementIds: built.reimbursementIds });
+      for (const e of state.entries) {
+        if (built.entryIds.includes(e.id)) {
+          e.settled = true;
+          e.settledAt = nowIso;
+          e.settlementId = id;
+        }
+      }
+      for (const r of state.reimbursements) {
+        if (built.reimbursementIds.includes(r.id)) {
+          r.settled = true;
+          r.settledAt = nowIso;
+          r.settlementId = id;
+        }
+      }
+      return [201, { settlement: rec }];
+    }
+    if (method === "GET" && path === "/api/admin/settlements") {
+      if (!isAdmin()) throw new HttpError("not_found");
+      const includeUndone = q.get("includeUndone") !== "0";
+      const uid = q.get("userId");
+      const items = settlements.filter((x) => (includeUndone || !x.undoneAt) && (!uid || x.byUser.some((u) => u.userId === uid)));
+      return [200, page(items, q)];
+    }
+    if (method === "POST" && /^\/api\/admin\/settlements\/[^/]+\/undo$/.test(path)) {
+      if (!isAdmin()) throw new HttpError("not_found");
+      const id = decodeURIComponent(path.split("/")[4]);
+      const rec = settlements.find((x) => x.id === id);
+      if (!rec) throw new HttpError("not_found");
+      if (rec.undoneAt) throw new HttpError("settlement_already_undone");
+      const nowIso = toIsoMinute(opts.now());
+      const actor = state.users.find((u) => u.id === meId);
+      rec.undoneAt = nowIso;
+      rec.undoneBy = meId;
+      rec.undoneByDisplayName = actor?.displayName ?? meId;
+      const links = settlementLinks.get(id);
+      if (links) {
+        for (const e of state.entries) {
+          if (links.entryIds.includes(e.id) && e.settlementId === id) {
+            e.settled = false;
+            e.settledAt = null;
+            e.settlementId = null;
+          }
+        }
+        for (const r of state.reimbursements) {
+          if (links.reimbursementIds.includes(r.id) && r.settlementId === id) {
+            r.settled = false;
+            r.settledAt = null;
+            r.settlementId = null;
+          }
+        }
+      }
+      return [200, { settlement: rec }];
+    }
+    if (method === "POST" && path === "/api/admin/exports/settlement.zip") {
+      if (!isAdmin()) throw new HttpError("not_found");
+      const req = body as SettlementPreviewRequest;
+      return [200, { __zip: new Uint8Array([0x50, 0x4b, 0x05, 0x06]), filename: `settlement-${req.from}_${req.to}.zip` }];
+    }
+    if (method === "GET" && /^\/api\/admin\/settlements\/[^/]+\/export\.zip$/.test(path)) {
+      if (!isAdmin()) throw new HttpError("not_found");
+      const id = decodeURIComponent(path.split("/")[4]);
+      const rec = settlements.find((x) => x.id === id);
+      if (!rec) throw new HttpError("not_found");
+      if (rec.undoneAt) throw new HttpError("settlement_already_undone");
+      return [200, { __zip: new Uint8Array([0x50, 0x4b, 0x05, 0x06]), filename: `settlement-${rec.from}_${rec.to}.zip` }];
+    }
+    if (method === "GET" && path === "/api/me/settlements") {
+      const includeUndone = q.get("includeUndone") !== "0";
+      const items = settlements
+        .filter((x) => (includeUndone || !x.undoneAt) && x.byUser.some((u) => u.userId === meId))
+        .map((x) => ({
+          ...x,
+          byUser: x.byUser.filter((u) => u.userId === meId),
+        }));
+      return [200, page(items, q)];
+    }
+    if (method === "POST" && path === "/api/me/exports/settlement.zip") {
+      const req = body as SettlementPreviewRequest;
+      return [200, { __zip: new Uint8Array([0x50, 0x4b, 0x05, 0x06]), filename: `my-settlement-${req.from}_${req.to}.zip` }];
+    }
+    if (method === "GET" && /^\/api\/me\/settlements\/[^/]+\/export\.zip$/.test(path)) {
+      const id = decodeURIComponent(path.split("/")[4]);
+      const rec = settlements.find((x) => x.id === id && x.byUser.some((u) => u.userId === meId));
+      if (!rec) throw new HttpError("not_found");
+      if (rec.undoneAt) throw new HttpError("settlement_already_undone");
+      return [200, { __zip: new Uint8Array([0x50, 0x4b, 0x05, 0x06]), filename: `my-settlement-${rec.from}_${rec.to}.zip` }];
+    }
     throw new HttpError("not_found");
   }
 
@@ -1587,6 +1817,16 @@ export function createMockBackend(opts: MockBackendOptions) {
     else if (init?.body !== undefined && init?.body !== null) body = init.body;
     try {
       const [status, json] = await handle(method, url.pathname, url.searchParams, headers, body);
+      if (json && typeof json === "object" && "__zip" in (json as Record<string, unknown>)) {
+        const z = json as { __zip: Uint8Array; filename: string };
+        return new Response(new Blob([z.__zip as BlobPart], { type: "application/zip" }), {
+          status,
+          headers: {
+            "Content-Type": "application/zip",
+            "Content-Disposition": `attachment; filename="${z.filename}"`,
+          },
+        });
+      }
       return respond(status, json);
     } catch (e) {
       if (e instanceof HttpError) {

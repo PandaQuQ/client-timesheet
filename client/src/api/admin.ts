@@ -31,6 +31,16 @@ import type {
   TimeEntry,
   UserStatus,
   UserTotals,
+  ConfirmSettlementRequest,
+  ContractLocale,
+  SettlementDetailResponse,
+  SettlementExportRequest,
+  SettlementListQuery,
+  SettlementPreviewRequest,
+  SettlementPreviewResponse,
+  SettlementRecord,
+  SettlementResponse,
+  UndoSettlementRequest,
 } from "@shared/contract";
 import type {
   AdminPositionsResponse,
@@ -117,6 +127,34 @@ export function createAdminApi(api: ApiClient) {
       api.get<AdminPositionsResponse>("/api/admin/positions", { query: opts?.includeArchived === false ? { includeArchived: 0 } : {} }),
     createPosition: (body: CreatePositionRequest) => api.post<PositionResponse>("/api/admin/positions", body),
     patchPosition: (id: Id, body: PatchPositionRequest) => api.patch<PositionResponse>("/api/admin/positions/" + seg(id), body),
+    // ---- v2.7 multi-user settlements & streaming ZIP export ----
+    previewSettlement: (body: SettlementPreviewRequest) =>
+      api.post<SettlementPreviewResponse>("/api/admin/settlements/preview", body),
+    confirmSettlement: (body: ConfirmSettlementRequest, idempotencyKey: string) =>
+      api.post<SettlementResponse>("/api/admin/settlements", body, {
+        headers: { "Idempotency-Key": idempotencyKey },
+      }),
+    listSettlements: (q: SettlementListQuery = {}) =>
+      api.get<Paged<SettlementRecord>>("/api/admin/settlements", {
+        query: {
+          userId: q.userId,
+          from: q.from,
+          to: q.to,
+          includeUndone: q.includeUndone === false ? 0 : undefined,
+          limit: q.limit,
+          cursor: q.cursor,
+        },
+      }),
+    getSettlement: (id: Id) =>
+      api.get<SettlementDetailResponse>("/api/admin/settlements/" + seg(id)),
+    undoSettlement: (id: Id, body: UndoSettlementRequest = {}) =>
+      api.post<SettlementResponse>("/api/admin/settlements/" + seg(id) + "/undo", body),
+    exportSettlementZip: (body: SettlementExportRequest) =>
+      api.download("POST", "/api/admin/exports/settlement.zip", body),
+    exportSettlementByIdZip: (id: Id, locale?: ContractLocale) =>
+      api.download("GET", "/api/admin/settlements/" + seg(id) + "/export.zip", undefined, {
+        query: locale ? { locale } : undefined,
+      }),
   };
 }
 

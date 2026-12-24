@@ -220,8 +220,10 @@ export function EditEntry({
 
     const who = nameOf(users(), e.userId);
 
+    const isSettled = Boolean(e.settled);
     const save = async (ev: Event) => {
       ev.preventDefault();
+      if (isSettled) return;
       const { startMs, endMs, diff, changed, rangeInvalid } = calc();
       const next: { start?: Child; end?: Child; reason?: LiveText } = {};
       const nowMinute = Math.floor(serverNowMs(env) / 60000) * 60000;

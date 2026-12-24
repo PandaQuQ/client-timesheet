@@ -1860,3 +1860,112 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
   gap: 6px;
   margin-top: 8px;
 }
+
+/* ---- v2.7 settlements & streaming ZIP export (RTL-safe logical properties) ---- */
+.settle-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.settle-quick-link {
+  text-decoration: none;
+  white-space: nowrap;
+}
+.settle-filter,
+.settle-preview,
+.settle-history {
+  display: grid;
+  gap: 14px;
+  margin-top: 14px;
+}
+.settle-members-box {
+  display: grid;
+  gap: 8px;
+}
+.settle-member-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.settle-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+}
+.settle-kpi {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: var(--u-hair) solid var(--line);
+  border-radius: 8px;
+  background: var(--soft);
+}
+.settle-by-user {
+  display: grid;
+  gap: 8px;
+}
+.settle-user-row {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: var(--u-hair) solid var(--line);
+  border-radius: 8px;
+}
+.settle-user-head,
+.settle-row-top,
+.settle-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.settle-user-metrics,
+.settle-row-metrics,
+.settle-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.settle-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.settle-list {
+  display: grid;
+  gap: 10px;
+}
+.settle-row {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: var(--u-hair) solid var(--line);
+  border-radius: 10px;
+  padding-inline: 14px;
+}
+.settle-row.is-undone {
+  opacity: 0.58;
+  background: var(--soft);
+}
+.settle-row-names {
+  font-size: 14px;
+}
+.settle-row-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.settle-actions,
+.settle-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}

@@ -65,6 +65,12 @@ export function pageErrorText(err: unknown): string | null {
       return APP_COPY.positionArchivedError;
     case "direct_edit_not_allowed":
       return APP_COPY.directEditNotAllowed;
+    case "record_settled":
+      return APP_COPY.recordSettled;
+    case "settlement_empty":
+      return APP_COPY.settlementEmpty;
+    case "settlement_already_undone":
+      return APP_COPY.settlementAlreadyUndone;
     case "validation_failed":
       if (err.details && (err.details as { field?: unknown }).field === "receiptFileId") {
         return APP_COPY.chargingFuelPhotoRequired;
