@@ -86,12 +86,12 @@ test("27a: validation on the form, nothing is sent until it passes", async () =>
   const t = await openCreate(renderApp("m4-26a"));
   const before = t.backend.state.shares.length;
   fireEvent.click(within(dialog()).getByRole("button", { name: "生成链接" }));
-  assert.ok(await within(dialog()).findByText("标题去掉首尾空格后要有 1 到 80 个字。"));
+  assert.ok(await within(dialog()).findByText("标题需 1–80 个字。"));
   assert.ok(within(dialog()).getByText("至少选 1 个成员，最多 200 个。"));
   setField("标题", "  " + "字".repeat(81) + "  ");
   pick("成员 B");
   fireEvent.click(within(dialog()).getByRole("button", { name: "生成链接" }));
-  assert.ok(await within(dialog()).findByText("标题去掉首尾空格后要有 1 到 80 个字。"));
+  assert.ok(await within(dialog()).findByText("标题需 1–80 个字。"));
   assert.equal(t.backend.state.shares.length, before);
 });
 

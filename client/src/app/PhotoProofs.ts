@@ -300,7 +300,7 @@ export function PhotoUploader({
 }
 
 /** Record detail / admin entry detail photo proof card with lightbox (v112-38c). */
-export function PhotoGalleryCard({ photos, showPrivacyHint = true }: { photos: readonly TimeEntryPhoto[]; showPrivacyHint?: boolean }) {
+export function PhotoGalleryCard({ photos, showPrivacyHint: _showPrivacyHint = true }: { photos: readonly TimeEntryPhoto[]; showPrivacyHint?: boolean }) {
   if (photos.length === 0) return null;
   const openIndex = signal<number | null>(null);
 
@@ -331,7 +331,7 @@ export function PhotoGalleryCard({ photos, showPrivacyHint = true }: { photos: r
           ),
         ),
     ),
-    showPrivacyHint ? h("p", { class: "hintline" }, () => APP_COPY.photoPrivacyHint) : null,
+    null,
     Show({
       when: () => openIndex() !== null,
       children: () =>

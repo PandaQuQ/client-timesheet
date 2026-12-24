@@ -38,7 +38,7 @@ test("admin 改工时: moving the end across days submits the exact ISO start an
   assert.match(diffText(), /49 时 30 分/);
   set("修改说明（必填）", "跨夜补记。");
   fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
-  await screen.findByText("已保存，记进了修改记录。");
+  await screen.findByText("已保存。");
   const e = t.backend.state.entries.find((x) => x.id === NIGHT)!;
   assert.equal(e.startedAt, "2026-12-03T10:31:00Z");
   assert.equal(e.endedAt, "2026-12-05T12:01:00Z");
