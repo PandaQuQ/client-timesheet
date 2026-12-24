@@ -11,6 +11,9 @@ import { serverNowMs, serverToday, useEnv, useTick } from "./env";
 import { isRedirecting, pageErrorText } from "./errors";
 import { ManualEntrySheet, type EntrySheetMode } from "./ManualEntrySheet";
 import { PhotoUploader, type PendingPhoto } from "./PhotoProofs";
+import type { WorkScheduleResponse } from "../api/timesheet";
+import { OvertimeSplitPanel } from "./OvertimeSplitPanel";
+import { WORK_SCHEDULE_COPY } from "./workScheduleCopy";
 import { addDays, durationDisplay, fmtHoursShort, fmtMinutes, hm, longDayLabel, rangeLabel, weekChars, weekStart, zonedToUtcMs } from "./time";
 import { entryTag, LoadError, Loading, Notice, Sheet, Tag, WorkTypeSeg } from "./ui";
 import { InstallBanner } from "./PwaInstallUi";
@@ -145,6 +148,7 @@ export function ClockPage() {
   const selectedProjectId = signal<string | null>(null);
   const manualPicked = signal(false);
   const toast = signal<ToastState | null>(null);
+  const workSchedule = signal<WorkScheduleResponse | null>(null);
   const countdown = useCountdown(env.now);
 
   let disposed = false;
@@ -157,15 +161,17 @@ export function ClockPage() {
       if (disposed) return;
       const date = serverToday(env);
       const ws = weekStart(date);
-      const [today, week, projects] = await Promise.all([
+      const [today, week, projects, sched] = await Promise.all([
         env.ts.listEntries({ from: date, to: date, ...(isAdmin ? { userId: env.me.user.id } : {}) }),
         env.ts.meTotals(ws, addDays(ws, 6)),
         env.ts.myProjects(),
+        env.ts.workSchedule().catch(() => null),
       ]);
       if (disposed) return;
       const entries = today.items.filter((e) => e.status !== "void");
       if (status.open && !entries.some((e) => e.id === status.open!.id)) entries.push(status.open);
       entries.sort((a, b) => (a.startedAt < b.startedAt ? -1 : 1));
+      workSchedule.set(sched);
       data.set({ open: status.open, today: entries, week, date, projects });
       const cur = selectedProjectId.peek();
       if (!cur || !projects.projects.some((p) => p.id === cur)) {
@@ -589,13 +595,26 @@ export function ClockPage() {
                       const tag = entryTag(e.latestChangeRequest);
                       return h(
                         "li",
+                        { class: "clock-seg-item" },
                         h(
                           "div",
-                          { class: "main" },
-                          h("span", { class: "t" }, useLocale() === "ur" ? h("bdi", { dir: "ltr", class: "ltr-iso" }, rangeLabel(e.startedAt, e.endedAt, env.tz)) : rangeLabel(e.startedAt, e.endedAt, env.tz)),
-                          h("span", { class: "s" }, fmtMinutes(e.durationMinutes ?? 0)),
+                          { class: "clock-seg-top" },
+                          h(
+                            "div",
+                            { class: "main" },
+                            h("span", { class: "t" }, useLocale() === "ur" ? h("bdi", { dir: "ltr", class: "ltr-iso" }, rangeLabel(e.startedAt, e.endedAt, env.tz)) : rangeLabel(e.startedAt, e.endedAt, env.tz)),
+                            h("span", { class: "s" }, fmtMinutes(e.durationMinutes ?? 0)),
+                          ),
+                          Tag({ tone: tag.tone, children: tag.text }),
                         ),
-                        Tag({ tone: tag.tone, children: tag.text }),
+                        OvertimeSplitPanel({
+                          entry: e,
+                          workSchedule: workSchedule(),
+                          onSplitDone: () => {
+                            infoNotice.set(() => WORK_SCHEDULE_COPY.splitDone);
+                            void load();
+                          },
+                        }),
                       );
                     });
                   }),

@@ -2047,3 +2047,33 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
   text-decoration: none;
   font-size: 0.85em;
 }
+
+/* v2.8 Work schedule & one-click overtime split */
+.ws-card .ws-default { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.ws-card .ws-subhead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ws-card .ws-subhead h3, .ws-card .ws-projects h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.ws-time-row { display: flex; gap: 12px; flex-wrap: wrap; margin: 10px 0; }
+.ws-time-fld { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.ws-time-fld input[type="time"] { font: inherit; font-size: 14px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font-variant-numeric: tabular-nums; }
+.ws-days { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 12px; }
+.ws-day { min-width: 32px; height: 32px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.ws-day.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.ws-projects { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.ws-proj-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ws-proj-item { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.ws-proj-row { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: none; background: transparent; color: var(--ink); font: inherit; text-align: start; cursor: pointer; }
+.ws-proj-name { font-weight: 500; }
+.ws-pill { margin-inline-start: auto; font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); }
+.ws-pill.mute { color: var(--muted); }
+.ws-pill.custom { color: var(--ink); background: var(--surface, rgba(0, 0, 0, 0.04)); }
+.ws-proj-editor { padding: 10px 12px 12px; border-top: 1px solid var(--line); }
+.clock-seg-item { flex-direction: column; align-items: stretch; gap: 8px; }
+.clock-seg-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; }
+.ws-split-wrap { margin-top: 8px; }
+.ws-split-preview { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface, rgba(0, 0, 0, 0.02)); display: flex; flex-direction: column; gap: 8px; }
+.ws-split-title { margin: 0; font-size: 13px; font-weight: 600; }
+.ws-split-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ws-split-seg { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.ws-split-range { font-weight: 600; }
+.ws-split-kind { color: var(--muted); font-size: 12px; }
+.ws-split-dur { margin-inline-start: auto; font-size: 12px; color: var(--muted); }

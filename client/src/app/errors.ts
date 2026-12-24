@@ -1,5 +1,6 @@
 import { ApiError } from "../api/errors";
 import { APP_COPY, rateLimitText } from "./copy";
+import { WORK_SCHEDULE_COPY } from "./workScheduleCopy";
 
 /** The API client is already redirecting (04e or the second step); the page shows nothing for these. */
 export function isRedirecting(err: unknown): boolean {
@@ -71,6 +72,10 @@ export function pageErrorText(err: unknown): string | null {
       return APP_COPY.settlementEmpty;
     case "settlement_already_undone":
       return APP_COPY.settlementAlreadyUndone;
+    case "entry_still_open":
+      return WORK_SCHEDULE_COPY.errEntryStillOpen;
+    case "split_not_needed":
+      return WORK_SCHEDULE_COPY.errSplitNotNeeded;
     case "validation_failed":
       if (err.details && (err.details as { field?: unknown }).field === "receiptFileId") {
         return APP_COPY.chargingFuelPhotoRequired;

@@ -18,6 +18,9 @@ import {
 } from "./copy";
 import { useLocale } from "../locale";
 import { PhotoGalleryCard } from "./PhotoProofs";
+import type { WorkScheduleResponse } from "../api/timesheet";
+import { OvertimeSplitPanel } from "./OvertimeSplitPanel";
+import { WORK_SCHEDULE_COPY } from "./workScheduleCopy";
 import { EntryChangeSheet } from "./ChangeRequestSheet";
 import { AttachmentStrip, RevisionHistoryCard } from "./AttachmentField";
 import { serverNowMs, serverToday, useEnv, useTick } from "./env";
@@ -428,6 +431,7 @@ export function RecordDetail({ id }: { id: string }) {
   const entry = signal<TimeEntry | null>(null);
   const cr = signal<ChangeRequest | null>(null);
   const revisions = signal<EntryRevision[]>([]);
+  const workSchedule = signal<WorkScheduleResponse | null>(null);
   const error = signal<LiveText | null>(null);
   const notice = signal<LiveText | null>(null);
   const infoNotice = signal<LiveText | null>(null);
@@ -447,15 +451,17 @@ export function RecordDetail({ id }: { id: string }) {
     try {
       const [e] = await Promise.all([env.ts.getEntry(id), env.serverClock.isSynced ? Promise.resolve(null) : env.clock.status().catch(() => null)]);
       if (disposed) return;
-      const [nextCr, adminProjects, revRes] = await Promise.all([
+      const [nextCr, adminProjects, revRes, sched] = await Promise.all([
         e.latestChangeRequest ? env.ts.getChangeRequest(e.latestChangeRequest.id).catch(() => null) : Promise.resolve(null),
         env.me.user.role === "admin" && e.projectId ? env.admin.projects().catch(() => null) : Promise.resolve(null),
         env.ts.entryRevisions(id).catch(() => ({ items: [] as EntryRevision[] })),
+        env.ts.workSchedule().catch(() => null),
       ]);
       if (!disposed) batch(() => {
         entry.set(e);
         cr.set(nextCr);
         revisions.set(revRes.items);
+        workSchedule.set(sched);
         projectArchived.set(Boolean(e.projectId && adminProjects?.projects.find((p) => p.id === e.projectId)?.status === "archived"));
       });
     } catch (e) {
@@ -640,6 +646,20 @@ export function RecordDetail({ id }: { id: string }) {
                 }),
                 canSelfVoid && within15m ? h("p", { class: "hintline" }, selfVoidDeadlineLine(deadlineMs, tz)) : null,
                 Show({ when: () => notice(), children: (msg) => Notice({ tone: "bad", children: msg }) }),
+                isSettled
+                  ? null
+                  : OvertimeSplitPanel({
+                      entry: e,
+                      workSchedule: workSchedule(),
+                      onSplitDone: () => {
+                        infoNotice.set(() => WORK_SCHEDULE_COPY.splitDone);
+                        void load();
+                      },
+                      onRequestChange: () => {
+                        infoNotice.set(null);
+                        sheet.set(true);
+                      },
+                    }),
                 h(
                   "div",
                   { class: "actions" },
@@ -664,6 +684,20 @@ export function RecordDetail({ id }: { id: string }) {
                         : APP_COPY.recordLocked,
                 ),
                 Show({ when: () => notice(), children: (msg) => Notice({ tone: "bad", children: msg }) }),
+                isSettled
+                  ? null
+                  : OvertimeSplitPanel({
+                      entry: e,
+                      workSchedule: workSchedule(),
+                      onSplitDone: () => {
+                        infoNotice.set(() => WORK_SCHEDULE_COPY.splitDone);
+                        void load();
+                      },
+                      onRequestChange: () => {
+                        infoNotice.set(null);
+                        sheet.set(true);
+                      },
+                    }),
                 h(
                   "div",
                   { class: "actions" },
