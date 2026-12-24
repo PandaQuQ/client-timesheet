@@ -3,11 +3,12 @@ use std::path::PathBuf;
 use std::process;
 use std::sync::Arc;
 
-use timesheet_server::migrate::{export_v2_sqlite, import_v1_sqlite, verify_ledger_dir};
 use timesheet_server::config::AppConfig;
 use timesheet_server::http::serve_blocking;
+use timesheet_server::migrate::{export_v2_sqlite, import_v1_sqlite, verify_ledger_dir};
 use timesheet_server::routes::dispatch;
 use timesheet_server::state::AppState;
+use timesheet_server::worklog_import::{import_worklog_settlements, WorklogImportOptions};
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -49,6 +50,102 @@ fn main() {
                 }
                 Err(e) => {
                     eprintln!("sqlite-export failed: {e}");
+                    process::exit(1);
+                }
+            }
+        }
+        "import-worklog-settlements" => {
+            if args.len() < 5 {
+                eprintln!(
+                    "usage: timesheet-server import-worklog-settlements <worklog-db> <worklog-receipts-dir> <ledger-dir> <files-dir> --user-id <id> [--dry-run] [--skip-undone]"
+                );
+                process::exit(2);
+            }
+            let mut user_id: Option<String> = None;
+            let mut dry_run = false;
+            let mut skip_undone = false;
+            let mut i = 5;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--user-id" => {
+                        i += 1;
+                        if i >= args.len() {
+                            eprintln!("--user-id requires a value");
+                            process::exit(2);
+                        }
+                        user_id = Some(args[i].clone());
+                    }
+                    "--dry-run" => dry_run = true,
+                    "--skip-undone" => skip_undone = true,
+                    other => {
+                        eprintln!("unknown flag: {other}");
+                        process::exit(2);
+                    }
+                }
+                i += 1;
+            }
+            let Some(user_id) = user_id else {
+                eprintln!("--user-id <id> is required");
+                process::exit(2);
+            };
+            let opts = WorklogImportOptions {
+                worklog_db: PathBuf::from(&args[1]),
+                worklog_receipts_dir: PathBuf::from(&args[2]),
+                ledger_dir: PathBuf::from(&args[3]),
+                files_dir: PathBuf::from(&args[4]),
+                user_id,
+                dry_run,
+                skip_undone,
+            };
+            match import_worklog_settlements(&opts) {
+                Ok(s) => {
+                    let mode = if s.dry_run { "DRY-RUN" } else { "APPLIED" };
+                    println!(
+                        "import-worklog-settlements {mode} ok (user_id={}): active_batches={} undone_batches={} skipped_undone={}",
+                        s.user_id, s.active_batches, s.undone_batches, s.skipped_undone_batches
+                    );
+                    for b in &s.batches {
+                        let st = b
+                            .undone_at
+                            .as_deref()
+                            .map(|u| format!("UNDONE({u})"))
+                            .unwrap_or_else(|| "ACTIVE".to_string());
+                        println!(
+                            "  #{} ({}) {}..{} [{}] te_lines={} reimb_lines={} wl_time={:.2} reimb={:.2}{}",
+                            b.worklog_settlement_id,
+                            b.settlement_id,
+                            b.from_date,
+                            b.to_date,
+                            st,
+                            b.time_entry_lines,
+                            b.reimbursement_lines,
+                            b.worklog_time_minor as f64 / 100.0,
+                            b.reimbursement_minor as f64 / 100.0,
+                            if b.already_existed { " (existing)" } else { "" }
+                        );
+                    }
+                    println!(
+                        "  settlements: +{} / skipped={} | te_lines: +{} | te_locked: {} | reimbs: +{} / skipped={} | reimb_lines: +{} | files: +{} / skipped={}",
+                        s.settlements_inserted,
+                        s.settlements_skipped,
+                        s.time_entry_lines_inserted,
+                        s.time_entries_locked,
+                        s.reimbursements_inserted,
+                        s.reimbursements_skipped,
+                        s.reimbursement_lines_inserted,
+                        s.files_copied,
+                        s.files_skipped
+                    );
+                    println!(
+                        "  active totals: worklog_time={:.2} + reimb={:.2} = {:.2}",
+                        s.active_worklog_time_minor as f64 / 100.0,
+                        s.active_reimbursement_minor as f64 / 100.0,
+                        (s.active_worklog_time_minor + s.active_reimbursement_minor) as f64 / 100.0
+                    );
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("import-worklog-settlements failed: {e}");
                     process::exit(1);
                 }
             }
