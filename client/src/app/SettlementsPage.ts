@@ -15,6 +15,7 @@ import { serverToday, useEnv } from "./env";
 import { isRedirecting, pageErrorText, type LiveText } from "./errors";
 import { presetRange, RANGE_COPY, validateRange, type DateRange, type HistoryRange } from "./historyRange";
 import { settlementCopy } from "./settlementCopy";
+import { v282Copy } from "./payRatesCopy";
 import { fmtMinutes, stampLabel } from "./time";
 import { Back, LoadError, Loading, money, Notice, Tag } from "./ui";
 
@@ -550,6 +551,7 @@ export function SettlementsPage({
                           "aria-pressed": () => (active() ? "true" : "false"),
                           onClick: () => toggleMember(u.id),
                         },
+                        () => (active() ? h("span", { class: "chip-check", "aria-hidden": "true" }, "✓") : null),
                         u.displayName,
                       );
                     }),
@@ -616,37 +618,82 @@ export function SettlementsPage({
               !isAdminPickEmpty() &&
               pv.pendingChangeRequestCount === 0 &&
               (pv.totals.selectedTimeEntryCount > 0 || pv.totals.selectedReimbursementCount > 0);
+            const pendingMap = pv.totals.pendingReimbursementByCurrency ?? {};
+            const hasPending = Object.keys(pendingMap).length > 0;
+            const pendingCountTotal = pv.byUser.reduce((acc, u) => acc + (u.pendingReimbursementCount ?? 0), 0);
+            const fmtPay = (map: Record<string, number> | undefined, minutes: number, missing?: boolean) => {
+              if (map && Object.keys(map).length > 0) return formatCurrencies(map, v282Copy().rateNotSet);
+              if (minutes > 0 && missing) return v282Copy().rateNotSet;
+              return minutes > 0 ? v282Copy().rateNotSet : c().noReimbursements;
+            };
             return h(
               "div",
               { class: "settle-summary" },
+              // Top full-width settlement total card
+              h(
+                "div",
+                { class: "settle-total-card", "data-testid": "settlement-total-card" },
+                h("span", { class: "label" }, () => { useLocale(); return v282Copy().settlementTotal; }),
+                h("strong", { class: "val num", dir: "ltr" }, () => {
+                  useLocale();
+                  const tot = pv.totals.totalPayableByCurrency;
+                  if (tot && Object.keys(tot).length > 0) return formatCurrencies(tot, v282Copy().rateNotSet);
+                  if (pv.totals.reimbursementByCurrency && Object.keys(pv.totals.reimbursementByCurrency).length > 0) {
+                    return formatCurrencies(pv.totals.reimbursementByCurrency, c().noReimbursements);
+                  }
+                  return pv.totals.hasMissingRate ? v282Copy().rateNotSet : c().noReimbursements;
+                }),
+                pv.totals.hasMissingRate
+                  ? h("span", { class: "sub" }, () => { useLocale(); return v282Copy().missingRateHint; })
+                  : null,
+              ),
+              // 4-tile amount breakdown (2x2 mobile / 4-col desktop)
               h(
                 "div",
                 { class: "settle-kpis num" },
                 h(
                   "div",
                   { class: "settle-kpi" },
-                  h("span", { class: "label" }, () => c().regularHours),
-                  h("strong", { class: "num" }, fmtMinutes(pv.totals.regularMinutes)),
+                  h("span", { class: "label" }, () => { useLocale(); return v282Copy().regularPay; }),
+                  h("strong", { class: "num", dir: "ltr" }, () => {
+                    useLocale();
+                    return fmtPay(pv.totals.regularPayByCurrency, pv.totals.regularMinutes, pv.totals.hasMissingRate);
+                  }),
+                  h("span", { class: "settle-kpi-sub" }, fmtMinutes(pv.totals.regularMinutes)),
                 ),
                 h(
                   "div",
                   { class: "settle-kpi" },
-                  h("span", { class: "label" }, () => c().overtimeHours),
-                  h("strong", { class: "num" }, fmtMinutes(pv.totals.overtimeMinutes)),
+                  h("span", { class: "label" }, () => { useLocale(); return v282Copy().overtimePay; }),
+                  h("strong", { class: "num", dir: "ltr" }, () => {
+                    useLocale();
+                    return fmtPay(pv.totals.overtimePayByCurrency, pv.totals.overtimeMinutes, pv.totals.hasMissingRate);
+                  }),
+                  h("span", { class: "settle-kpi-sub" }, fmtMinutes(pv.totals.overtimeMinutes)),
                 ),
                 h(
                   "div",
                   { class: "settle-kpi" },
-                  h("span", { class: "label" }, () => c().totalHours),
-                  h("strong", { class: "num" }, fmtMinutes(pv.totals.totalMinutes)),
-                ),
-                h(
-                  "div",
-                  { class: "settle-kpi" },
-                  h("span", { class: "label" }, () => c().reimbursementsLabel),
-                  h("strong", { class: "num" }, () =>
+                  h("span", { class: "label" }, () => { useLocale(); return v282Copy().approvedExpenses; }),
+                  h("strong", { class: "num", dir: "ltr" }, () =>
                     formatCurrencies(pv.totals.reimbursementByCurrency, c().noReimbursements),
                   ),
+                  h("span", { class: "settle-kpi-sub" }, () => c().reimbursementsCount(pv.totals.selectedReimbursementCount)),
+                ),
+                h(
+                  "div",
+                  { class: "settle-kpi settle-kpi-pending", "data-testid": "pending-reimb-tile" },
+                  h("span", { class: "label" }, () => { useLocale(); return v282Copy().pendingExpensesExcluded; }),
+                  h("strong", { class: "val num", dir: "ltr" }, () =>
+                    formatCurrencies(pendingMap, c().noReimbursements),
+                  ),
+                  isAdmin && (hasPending || pendingCountTotal > 0)
+                    ? h(
+                        "a",
+                        { class: "settle-kpi-sub", href: "#/review", style: "text-decoration: underline;" },
+                        () => { useLocale(); return v282Copy().goToReview; },
+                      )
+                    : h("span", { class: "settle-kpi-sub" }, () => c().reimbursementsCount(pendingCountTotal)),
                 ),
               ),
               h("p", { class: "hintline" }, () => {
@@ -658,27 +705,53 @@ export function SettlementsPage({
                     "div",
                     { class: "settle-by-user" },
                     h("h3", { class: "sub-title" }, () => c().memberBreakdown),
-                    ...pv.byUser.map((u) =>
-                      h(
+                    ...pv.byUser.map((u) => {
+                      const uPending = u.pendingReimbursementByCurrency ?? {};
+                      const hasUPending = Object.keys(uPending).length > 0;
+                      return h(
                         "div",
                         { class: "settle-user-row" },
                         h(
                           "div",
-                          { class: "settle-user-head" },
-                          h("strong", u.userDisplayName),
-                          u.positionName ? Tag({ tone: "mute", children: u.positionName }) : null,
+                          { class: "settle-user-head settle-member-head" },
+                          h(
+                            "span",
+                            { style: "display: inline-flex; align-items: center; gap: 6px;" },
+                            h("strong", u.userDisplayName),
+                            u.positionName ? Tag({ tone: "mute", children: u.positionName }) : null,
+                          ),
+                          h("span", { class: "settle-member-total num", dir: "ltr" }, () => {
+                            useLocale();
+                            if (u.totalPayableByCurrency && Object.keys(u.totalPayableByCurrency).length > 0) {
+                              return formatCurrencies(u.totalPayableByCurrency, v282Copy().rateNotSet);
+                            }
+                            return u.hasMissingRate ? v282Copy().rateNotSet : formatCurrencies(u.reimbursementByCurrency, c().noReimbursements);
+                          }),
                         ),
                         h(
                           "div",
                           { class: "settle-user-metrics num" },
-                          h("span", () => `${c().regularHours} ${fmtMinutes(u.regularMinutes)}`),
-                          h("span", () => `${c().overtimeHours} ${fmtMinutes(u.overtimeMinutes)}`),
-                          h("span", () =>
-                            `${c().reimbursementsLabel} ${formatCurrencies(u.reimbursementByCurrency, c().noReimbursements)}`,
-                          ),
+                          h("span", () => {
+                            useLocale();
+                            return `${v282Copy().regularPay} ${fmtPay(u.regularPayByCurrency, u.regularMinutes, u.hasMissingRate)} (${fmtMinutes(u.regularMinutes)})`;
+                          }),
+                          h("span", () => {
+                            useLocale();
+                            return `${v282Copy().overtimePay} ${fmtPay(u.overtimePayByCurrency, u.overtimeMinutes, u.hasMissingRate)} (${fmtMinutes(u.overtimeMinutes)})`;
+                          }),
+                          h("span", () => {
+                            useLocale();
+                            return `${v282Copy().approvedExpenses} ${formatCurrencies(u.reimbursementByCurrency, c().noReimbursements)}`;
+                          }),
+                          hasUPending
+                            ? h("span", { class: "muted" }, () => {
+                                useLocale();
+                                return `${v282Copy().pendingExpensesExcluded} ${formatCurrencies(uPending, c().noReimbursements)}`;
+                              })
+                            : null,
                         ),
-                      ),
-                    ),
+                      );
+                    }),
                   )
                 : pv.totals.selectedTimeEntryCount === 0 && pv.totals.selectedReimbursementCount === 0
                   ? h("p", { class: "empty" }, () => c().previewEmpty)

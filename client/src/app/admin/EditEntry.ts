@@ -12,6 +12,7 @@ import { dayLabel, fmtMinutes, hm, localDate, rangeLabel, stampLabel, toIsoMinut
 import { DateTimeRangeFields, dateTimeToUtcMs } from "../DateTimeRangeFields";
 import { HoldButton } from "./m3ui";
 import { Back, Diff, LoadError, Loading, Notice, WorkTypeSeg, workTypeLabel } from "../ui";
+import { SettledTag } from "../ui";
 import { useLocale } from "../../locale";
 import {
   ADMIN_COPY,
@@ -312,6 +313,7 @@ export function EditEntry({
         { class: "head" },
         h("h1", h("bdi", { dir: "ltr", class: "ltr-iso" }, dayLabel(startDay))),
         h("p", { class: "lede" }, editEntryLede(who, rangeLabel(e.startedAt, e.endedAt, tz), e.durationMinutes != null ? fmtMinutes(e.durationMinutes) : null)),
+        SettledTag({ settled: e.settled, settlementId: e.settlementId, withLink: true }),
       ),
       () => {
         if (voided() || e.status !== "closed" || isSettled) return null;

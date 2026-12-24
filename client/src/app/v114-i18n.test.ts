@@ -136,7 +136,7 @@ test("v1.14 account (admin): switching language re-renders Projects and SharePag
     t.go("#/projects");
     await screen.findByRole("heading", { level: 1, name: M3_COPY_BY_LOCALE[l].projectsTitle });
     assert.ok(screen.getByRole("button", { name: M3_COPY_BY_LOCALE[l].projectNew }));
-    assert.deepEqual(navLabels(), [APP_COPY_BY_LOCALE[l].navClock, APP_COPY_BY_LOCALE[l].navMembers, APP_COPY_BY_LOCALE[l].navApprovals]);
+    assert.deepEqual(navLabels().map((x) => x.replace(/\d+$/, "")), [APP_COPY_BY_LOCALE[l].navClock, APP_COPY_BY_LOCALE[l].navMembers, APP_COPY_BY_LOCALE[l].navApprovals]);
     t.go("#/share-pages");
     await screen.findByRole("heading", { level: 1, name: SHARE_COPY_BY_LOCALE[l].listTitle === "Share pages" ? "Share pages" : SHARE_COPY_BY_LOCALE[l].listTitle });
     t.go("#/account");

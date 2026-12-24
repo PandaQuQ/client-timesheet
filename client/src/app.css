@@ -2080,3 +2080,120 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
 
 .ws-split-card { padding: 14px 16px; margin-bottom: 16px; }
 .ws-split-card .ws-split-wrap { margin: 0; }
+
+/* ---- v2.8.2: high-contrast member selection chips, settlement amounts, 3-in-1 review tabs, pay-rate card ---- */
+.chip-list, .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+button.chip {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border, var(--line, #2a2a2a));
+  background: transparent;
+  color: var(--muted, #9a9a9a);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+button.chip:hover {
+  border-color: var(--fg, #f0efe8);
+  color: var(--fg, #f0efe8);
+}
+button.chip.on {
+  background: var(--fg, #f0efe8);
+  color: var(--bg, #0a0a0a);
+  border-color: var(--fg, #f0efe8);
+  font-weight: 600;
+}
+button.chip .chip-check {
+  margin-inline-end: 4px;
+  font-weight: 700;
+}
+
+.settle-total-card {
+  border: 1px solid var(--fg, #f0efe8);
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  background: var(--surface, rgba(255, 255, 255, 0.03));
+}
+.settle-total-card .label {
+  display: block;
+  font-size: 12px;
+  color: var(--muted, #9a9a9a);
+  margin-bottom: 6px;
+}
+.settle-total-card .val {
+  display: block;
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.settle-total-card .sub {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted, #9a9a9a);
+}
+.settle-kpi-pending {
+  border-style: dashed !important;
+  opacity: 0.85;
+}
+.settle-kpi-pending .val {
+  color: var(--muted, #9a9a9a);
+}
+.settle-kpi-sub {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted, #9a9a9a);
+}
+.settle-member-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.settle-member-total {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.review-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 16px;
+}
+.rate-row {
+  border: 1px solid var(--border, var(--line, #2a2a2a));
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 10px;
+}
+.rate-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.rate-form {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border, var(--line, #2a2a2a));
+  display: grid;
+  gap: 10px;
+}
+.rate-seg {
+  display: flex;
+  gap: 8px;
+}
+.settled-link {
+  font-size: 12px;
+  color: var(--muted, #9a9a9a);
+  text-decoration: underline;
+  margin-inline-start: 6px;
+}

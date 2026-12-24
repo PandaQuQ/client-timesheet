@@ -26,7 +26,7 @@ test("23a: queue shows before/after, names from /api/users, and the nav badge is
   assert.match(card(A.crCReimb).textContent!, /成员 C，12-11 的报销/);
   assert.match(card(A.crCReimb).textContent!, /金额改前£8.40.*金额改后£12.40/);
   const nav = screen.getByRole("navigation", { name: "主导航" });
-  await waitFor(() => assert.match(within(nav).getByRole("link", { name: /审批/ }).textContent!, /审批4/));
+  await waitFor(() => assert.match(within(nav).getByRole("link", { name: /审批/ }).textContent!, /审批6/));
 });
 
 test("23a: the admin's own request has no 批准 / 驳回, only the grey line", async () => {
@@ -46,7 +46,7 @@ test("23a: approve applies the change, removes the card and updates the badge", 
   await waitFor(() => assert.ok(screen.queryByTestId("cr-" + A.crCThu) === null, "card should be gone"));
   assert.equal(t.backend.state.entries.find((e) => e.id === A.cThu)!.startedAt, "2026-12-10T09:00:00Z");
   const nav = screen.getByRole("navigation", { name: "主导航" });
-  assert.match(within(nav).getByRole("link", { name: /审批/ }).textContent!, /审批3/);
+  assert.match(within(nav).getByRole("link", { name: /审批/ }).textContent!, /审批5/);
 });
 
 test("23b: reject needs a note (contract), and the note goes to the member", async () => {

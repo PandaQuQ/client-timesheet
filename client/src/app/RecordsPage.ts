@@ -26,7 +26,7 @@ import { AttachmentStrip, RevisionHistoryCard } from "./AttachmentField";
 import { serverNowMs, serverToday, useEnv, useTick } from "./env";
 import { isRedirecting, pageErrorText } from "./errors";
 import { addDays, dayLabel, fmtMinutes, hm, localDate, rangeLabel, splitByDay, stampLabel, weekStart } from "./time";
-import { Back, Diff, entryTag, LoadError, Loading, Notice, Sheet, SplitIcon, Tag, UndoIcon, workTypeLabel } from "./ui";
+import { Back, Diff, entryTag, LoadError, Loading, Notice, SettledTag, Sheet, SplitIcon, Tag, UndoIcon, workTypeLabel } from "./ui";
 import { settlementsHref } from "./SettlementsPage";
 import { CustomRangeFields } from "./CustomRangeFields";
 import { clampTotalsWindow, loadHistoryView, presetRange, RANGE_COPY, saveHistoryView, validateRange, type DateRange, type HistoryRange } from "./historyRange";
@@ -365,10 +365,11 @@ export function RecordsPage() {
                         "div",
                         { class: "end" },
                         h("span", { class: "hours" }, e.durationMinutes !== null ? fmtMinutes(e.durationMinutes) : APP_COPY.runningTag),
-                        e.isOvertime || tag
+                        e.isOvertime || tag || e.settled
                           ? h(
                               "span",
                               { class: "tag-row" },
+                              SettledTag({ settled: e.settled }),
                               e.isOvertime ? Tag({ tone: "warn", children: APP_COPY.overtimeTag }) : null,
                               e.isOvertime || tag
           ? h(
@@ -600,7 +601,14 @@ export function RecordDetail({ id }: { id: string }) {
             ? h("p", { class: "entry-meta" }, h("span", APP_COPY.manualSourceMeta), h("span", submittedAtLine(stampLabel(e.createdAt, tz))))
             : null,
         ),
-        tag ? Tag({ tone: tag.tone, children: tag.text }) : null,
+        e.settled || tag
+          ? h(
+              "span",
+              { class: "tag-row" },
+              SettledTag({ settled: e.settled, settlementId: e.settlementId, withLink: true }),
+              tag ? Tag({ tone: tag.tone, children: tag.text }) : null,
+            )
+          : null,
       ),
       e.note ? h("section", { class: "card" }, h("h2", APP_COPY.noteSectionTitle), h("p", e.note)) : null,
       e.photos && e.photos.length > 0 ? PhotoGalleryCard({ photos: e.photos }) : null,

@@ -2,7 +2,10 @@ import type {
   ChangeRequestResponse,
   ChangeRequest,
   CreateChangeRequestRequest,
+  CreatePayRateRequestBody,
   CreateReimbursementRequest,
+  MyPayRatesResponse,
+  PayRateRequest,
   CreateReimbursementResponse,
   DateString,
   EntryRevisionsResponse,
@@ -233,6 +236,10 @@ export function createTimesheetApi(api: ApiClient) {
       api.delete<WorkScheduleResponse>("/api/me/work-schedule/projects/" + seg(projectId)),
     splitOvertime: (entryId: Id, body: SplitOvertimeRequest = {}) =>
       api.post<SplitOvertimeResponse>("/api/time-entries/" + seg(entryId) + "/split-overtime", body),
+    // ---- v2.8.2 member pay rates & change requests ----
+    myPayRates: () => api.get<MyPayRatesResponse>("/api/me/pay-rates"),
+    createPayRateRequest: (body: CreatePayRateRequestBody) =>
+      api.post<{ request: PayRateRequest }>("/api/me/pay-rate-requests", body),
     exportMySettlementByIdZip: (id: Id, locale?: ContractLocale) =>
       api.download("GET", "/api/me/settlements/" + seg(id) + "/export.zip", undefined, {
         query: locale ? { locale } : undefined,

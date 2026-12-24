@@ -1,3 +1,4 @@
+import { v282Copy } from "./payRatesCopy";
 import { useSlidingIndicator } from "../components/useSlidingIndicator";
 import { Portal, Show, h, onCleanup, signal, type Child } from "signal-dom";
 import type { LatestChangeRequest } from "@shared/contract";
@@ -337,4 +338,38 @@ export function WorkTypeSeg({
       () => APP_COPY.workTypeOvertime,
     ),
   );
+}
+
+/**
+ * v2.8.2 settled badge (aligned with Worklog): fine-border capsule matching 已通过,
+ * optionally accompanied by a clickable settlement batch link on detail pages.
+ */
+export function SettledTag({
+  settled,
+  settlementId,
+  withLink = false,
+}: {
+  settled?: boolean | null;
+  settlementId?: string | null;
+  withLink?: boolean;
+}) {
+  if (!settled) return null;
+  const tag = Tag({ tone: "ok", children: () => v282Copy().settledTag });
+  if (withLink && settlementId) {
+    return h(
+      "span",
+      { class: "tag-row", "data-settled": "true" },
+      tag,
+      h(
+        "a",
+        {
+          class: "settled-link",
+          dir: "ltr",
+          href: "#/settlements/" + encodeURIComponent(settlementId),
+        },
+        "#" + settlementId.slice(0, 8),
+      ),
+    );
+  }
+  return tag;
 }

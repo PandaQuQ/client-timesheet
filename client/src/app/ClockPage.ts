@@ -15,7 +15,7 @@ import type { WorkScheduleResponse } from "../api/timesheet";
 import { OvertimeSplitPanel } from "./OvertimeSplitPanel";
 import { WORK_SCHEDULE_COPY } from "./workScheduleCopy";
 import { addDays, durationDisplay, fmtHoursShort, fmtMinutes, hm, longDayLabel, rangeLabel, weekChars, weekStart, zonedToUtcMs } from "./time";
-import { entryTag, LoadError, Loading, Notice, Sheet, Tag, WorkTypeSeg } from "./ui";
+import { entryTag, LoadError, Loading, Notice, SettledTag, Sheet, Tag, WorkTypeSeg } from "./ui";
 import { InstallBanner } from "./PwaInstallUi";
 import { useChangePulse } from "./motion";
 import type { LiveText } from "./errors";
@@ -605,7 +605,7 @@ export function ClockPage() {
                             h("span", { class: "t" }, useLocale() === "ur" ? h("bdi", { dir: "ltr", class: "ltr-iso" }, rangeLabel(e.startedAt, e.endedAt, env.tz)) : rangeLabel(e.startedAt, e.endedAt, env.tz)),
                             h("span", { class: "s" }, fmtMinutes(e.durationMinutes ?? 0)),
                           ),
-                          Tag({ tone: tag.tone, children: tag.text }),
+                          h("span", { class: "tag-row" }, SettledTag({ settled: e.settled }), Tag({ tone: tag.tone, children: tag.text })),
                         ),
                         OvertimeSplitPanel({
                           entry: e,

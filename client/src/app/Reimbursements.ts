@@ -10,7 +10,7 @@ import { AttachmentStrip, RevisionHistoryCard } from "./AttachmentField";
 import { serverToday, useEnv } from "./env";
 import { failedField, isRedirecting, pageErrorText } from "./errors";
 import { mdLabel, stampLabel } from "./time";
-import { Back, Diff, FileIcon, LoadError, Loading, money, Notice, PlusIcon, Tag, UndoIcon, type Tone } from "./ui";
+import { Back, Diff, FileIcon, LoadError, Loading, money, Notice, PlusIcon, SettledTag, Tag, UndoIcon, type Tone } from "./ui";
 import type { LiveText } from "./errors";
 
 function fieldBefore(label: string) {
@@ -122,6 +122,7 @@ export function ReimbursementsPage() {
                         h(
                           "span",
                           { class: "row-act" },
+                          SettledTag({ settled: r.settled }),
                           Tag({ tone: s.tone, children: s.text }),
                           !isAdmin && r.latestChangeRequest?.status === "pending" ? Tag({ tone: "warn", children: APP_COPY.inReview }) : null,
                         ),
@@ -542,7 +543,7 @@ export function ReimbursementDetail({ id }: { id: string }) {
           h("h1", t.title, activeLocale === "ur" ? "، " : activeLocale === "en-GB" || activeLocale === "hi" ? ", " : "，", h("span", { dir: "ltr", class: "ltr-iso" }, money(r.amountMinor, r.currency))),
           h("p", { class: "lede" }, t.sub),
         ),
-        h("span", { class: "row-act" }, Tag({ tone: s.tone, children: s.text }), !isAdmin && pending ? Tag({ tone: "warn", children: APP_COPY.inReview }) : null),
+        h("span", { class: "row-act" }, SettledTag({ settled: r.settled, settlementId: r.settlementId, withLink: true }), Tag({ tone: s.tone, children: s.text }), !isAdmin && pending ? Tag({ tone: "warn", children: APP_COPY.inReview }) : null),
       ),
       h(
         "div",
