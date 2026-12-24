@@ -1249,6 +1249,8 @@ export interface SettlementRecord {
   undoneBy: Id | null;
   undoneByDisplayName: string | null;
   undoReason: string | null;
+  /** v2.7.1: true when the current caller is permitted to undo this settlement (admin: active; member: active, self-created, single-user). */
+  canUndo?: boolean;
   totals: SettlementSummaryTotals;
   byUser: SettlementUserRow[];
   byProject: SettlementProjectRow[];

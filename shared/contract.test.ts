@@ -339,3 +339,20 @@ test("v2.7 contract: settlement error codes, audit actions, constants, and typed
   assert.equal(exportReq.locale, "zh-CN");
   assert.equal(detail.settlement.id, "st_1");
 });
+
+test("v2.7.1 contract: member self-service settlement routes, undo boundary, and canUndo", () => {
+  const md = readFileSync(new URL("../docs/contract.md", import.meta.url), "utf8");
+  const ts = readFileSync(new URL("./contract.ts", import.meta.url), "utf8");
+  for (const needle of [
+    "## v2.7.1",
+    "POST /api/me/settlements/preview",
+    "POST /api/me/settlements",
+    "GET /api/me/settlements/:id",
+    "POST /api/me/settlements/:id/undo",
+    "403 forbidden",
+    "canUndo",
+  ]) {
+    assert.ok(md.includes(needle), `docs/contract.md missing v2.7.1 spec: ${needle}`);
+  }
+  assert.ok(ts.includes("canUndo?: boolean;"), "shared/contract.ts missing SettlementRecord.canUndo");
+});
