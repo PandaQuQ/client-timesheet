@@ -356,3 +356,69 @@ test("v2.7.1 contract: member self-service settlement routes, undo boundary, and
   }
   assert.ok(ts.includes("canUndo?: boolean;"), "shared/contract.ts missing SettlementRecord.canUndo");
 });
+
+test('v2.7.2 contract: SettlementDetailResponse supports optional inline timeEntries and reimbursements with receipts', () => {
+  const detail: import('./contract.js').SettlementDetailResponse = {
+    settlement: {
+      id: 'stl_01',
+      from: '2026-12-01',
+      to: '2026-12-24',
+      note: null,
+      createdBy: 'usr_01',
+      createdByDisplayName: 'Panda',
+      createdAt: '2026-12-24T18:00:00Z',
+      undoneAt: null,
+      undoneBy: null,
+      undoneByDisplayName: null,
+      undoReason: null,
+      canUndo: true,
+      totals: {
+        regularMinutes: 480,
+        overtimeMinutes: 60,
+        totalMinutes: 540,
+        timeEntryCount: 1,
+        reimbursementCount: 1,
+        reimbursementByCurrency: [{ currency: 'GBP', amountMinor: 3680 }],
+      },
+      byUser: [],
+      byProject: [],
+    },
+    timeEntryIds: ['te_01'],
+    reimbursementIds: ['rb_01'],
+    timeEntries: [
+      {
+        id: 'te_01',
+        userId: 'usr_01',
+        userDisplayName: 'Panda',
+        projectId: 'prj_01',
+        projectName: 'HCT',
+        date: '2026-12-20',
+        startedAt: '2026-12-20T09:00:00Z',
+        endedAt: '2026-12-20T18:00:00Z',
+        durationMinutes: 540,
+        isOvertime: false,
+        note: null,
+      },
+    ],
+    reimbursements: [
+      {
+        id: 'rb_01',
+        userId: 'usr_01',
+        userDisplayName: 'Panda',
+        expenseDate: '2026-12-20',
+        category: 'transport',
+        currency: 'GBP',
+        amountMinor: 3680,
+        description: 'Taxi',
+        receiptFileId: 'fil_01',
+        receiptCount: 2,
+        receipts: [
+          { id: 'fil_01', mime: 'application/pdf', sizeBytes: 12345 },
+          { id: 'fil_02', mime: 'application/pdf', sizeBytes: 23456 },
+        ],
+      },
+    ],
+  };
+  assert.equal(detail.timeEntries?.length, 1);
+  assert.equal(detail.reimbursements?.[0]?.receipts.length, 2);
+});
