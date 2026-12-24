@@ -5,6 +5,7 @@ import type {
   CreateReimbursementRequest,
   CreateReimbursementResponse,
   DateString,
+  EntryRevisionsResponse,
   Id,
   MeResponse,
   MyProjectsResponse,
@@ -12,6 +13,8 @@ import type {
   PatchMePreferencesRequest,
   PatchMePreferencesResponse,
   PatchMeRequest,
+  PatchTimeEntryRequest,
+  PatchTimeEntryResponse,
   SessionUser,
   Paged,
   Reimbursement,
@@ -62,6 +65,12 @@ export function createTimesheetApi(api: ApiClient) {
     listEntries: (q: TimeEntryQuery = {}) => api.get<Paged<TimeEntry>>("/api/time-entries", { query: { ...q } }),
     getEntry: (id: Id) => api.get<TimeEntry>("/api/time-entries/" + seg(id)),
     selfVoidEntry: (id: Id, expectedVersion: number) => api.post<TimeEntry>("/api/time-entries/" + seg(id) + "/self-void", { expectedVersion }),
+    /** v2.6: employee same-day direct edit (no approval) or admin direct edit. */
+    patchEntry: (id: Id, body: PatchTimeEntryRequest) => api.patch<PatchTimeEntryResponse>("/api/time-entries/" + seg(id), body),
+    /** v2.6: immutable revision history for a time entry. */
+    entryRevisions: (id: Id) => api.get<EntryRevisionsResponse>("/api/time-entries/" + seg(id) + "/revisions"),
+    /** v2.6: immutable revision history for a reimbursement. */
+    reimbursementRevisions: (id: Id) => api.get<EntryRevisionsResponse>("/api/reimbursements/" + seg(id) + "/revisions"),
     listReimbursements: (q: ReimbursementQuery = {}) => api.get<Paged<Reimbursement>>("/api/reimbursements", { query: { ...q } }),
     getReimbursement: (id: Id) => api.get<Reimbursement>("/api/reimbursements/" + seg(id)),
     createReimbursement: async (body: CreateReimbursementRequest) =>

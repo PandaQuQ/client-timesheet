@@ -1,10 +1,11 @@
 import { Show, batch, h, onCleanup, signal, type Child } from "signal-dom";
-import type { AuditRow, Project, TimeEntry, UserSummary } from "@shared/contract";
+import type { AuditRow, EntryRevision, Project, TimeEntry, UserSummary } from "@shared/contract";
 import { ApiError } from "../../api/errors";
 import { useCountdown } from "../../auth/countdown";
 import { Fld } from "../ChangeRequestSheet";
 import { APP_COPY, overlapText } from "../copy";
 import { PhotoGalleryCard } from "../PhotoProofs";
+import { createAttachmentPicker, RevisionHistoryCard } from "../AttachmentField";
 import { serverNowMs, useEnv } from "../env";
 import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "../errors";
 import { dayLabel, fmtMinutes, hm, localDate, rangeLabel, stampLabel, toIsoMinute } from "../time";
@@ -102,6 +103,8 @@ export function EditEntry({
   const entry = signal<TimeEntry | null>(null);
   const users = signal<Map<string, UserSummary>>(new Map());
   const audit = signal<AuditRow[]>([]);
+  const revisions = signal<EntryRevision[]>([]);
+  const attachments = createAttachmentPicker(env);
   const loadError = signal<LiveText | null>(null);
   const projects = signal<Project[]>([]);
   const startDate = signal("");
@@ -132,11 +135,12 @@ export function EditEntry({
     });
     try {
       const tz = env.tz;
-      const [e, us, log, pr] = await Promise.all([
+      const [e, us, log, pr, revRes] = await Promise.all([
         env.ts.getEntry(entryId),
         env.admin.users(),
         env.admin.auditLog({ targetKind: "time_entry", targetId: entryId, limit: 50 }),
         env.admin.projects().catch(() => ({ projects: [] as Project[] })),
+        env.ts.entryRevisions(entryId).catch(() => ({ items: [] as EntryRevision[] })),
       ]);
       if (disposed) return;
       batch(() => {
@@ -152,6 +156,7 @@ export function EditEntry({
         reason.set("");
         users.set(new Map(us.items.map((u) => [u.id, u])));
         audit.set(log.items.filter((r) => isRecordTimelineAction(r.action)));
+        revisions.set(revRes.items);
       });
     } catch (err) {
       if (disposed) return;
@@ -207,7 +212,7 @@ export function EditEntry({
       const nextProjectId = projectId() || null;
       if (nextProjectId !== (e.projectId ?? null)) diff.projectId = nextProjectId;
       if (isOvertime() !== Boolean(e.isOvertime)) diff.isOvertime = isOvertime();
-      const changed = Object.keys(diff).length > 0;
+      const changed = Object.keys(diff).length > 0 || attachments.readySlots().length > 0;
       const afterMinutes = Number.isFinite(startMs) && Number.isFinite(endMs) && !rangeInvalid ? Math.round((endMs - startMs) / 60000) : null;
       return { startMs, endMs, rangeInvalid, diff, changed, afterMinutes };
     };
@@ -231,13 +236,24 @@ export function EditEntry({
       if (Object.keys(next).length || !changed) return;
       busy.set(true);
       try {
-        const updated = await env.admin.patchEntry(e.id, { ...diff, reason: reason.peek().trim(), expectedVersion: e.version });
+        const attIds = attachments.readyIds();
+        const updated = await env.admin.patchEntry(e.id, {
+          ...diff,
+          reason: reason.peek().trim(),
+          expectedVersion: e.version,
+          ...(attIds.length > 0 ? { attachmentFileIds: attIds } : {}),
+        });
         entry.set(updated);
         projectId.set(updated.projectId ?? "");
         isOvertime.set(Boolean(updated.isOvertime));
         reason.set("");
-        const log = await env.admin.auditLog({ targetKind: "time_entry", targetId: e.id, limit: 50 });
+        attachments.clear();
+        const [log, revRes] = await Promise.all([
+          env.admin.auditLog({ targetKind: "time_entry", targetId: e.id, limit: 50 }),
+          env.ts.entryRevisions(e.id).catch(() => ({ items: [] as EntryRevision[] })),
+        ]);
         audit.set(log.items.filter((r) => isRecordTimelineAction(r.action)));
+        revisions.set(revRes.items);
         notice.set({ tone: "info", text: () => ADMIN_COPY.saved });
       } catch (err) {
         if (isRedirecting(err)) return;
@@ -361,6 +377,7 @@ export function EditEntry({
                     "aria-describedby": d,
                   }),
               }),
+              attachments.render(),
               () => {
                 const am = calc().afterMinutes;
                 return Diff({
@@ -390,7 +407,7 @@ export function EditEntry({
                 "div",
                 { class: "actions end" },
                 h("a", { class: "btn ghost", href: returnHref }, () => APP_COPY.cancel),
-                h("button", { type: "submit", class: "btn", disabled: () => busy() || deleteBusy() || !calc().changed || calc().rangeInvalid || countdown.locked }, () => ADMIN_COPY.save),
+                h("button", { type: "submit", class: "btn", disabled: () => busy() || attachments.uploading() || deleteBusy() || !calc().changed || calc().rangeInvalid || countdown.locked }, () => ADMIN_COPY.save),
               ),
             );
           },
@@ -420,6 +437,7 @@ export function EditEntry({
           "div",
           { class: "stack" },
           e.photos && e.photos.length > 0 ? PhotoGalleryCard({ photos: e.photos, showPrivacyHint: false }) : null,
+          RevisionHistoryCard({ revisions: revisions(), tz }),
           h(
             "div",
             { class: "card" },

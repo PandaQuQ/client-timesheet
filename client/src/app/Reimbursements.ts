@@ -1,11 +1,12 @@
 import { Show, h, onCleanup, signal, type Child } from "signal-dom";
-import { REIMBURSEMENT_MAX_RECEIPTS, type ChangeRequest, type Reimbursement, type ReimbursementCategory } from "@shared/contract";
+import { REIMBURSEMENT_MAX_RECEIPTS, type ChangeRequest, type EntryRevision, type Reimbursement, type ReimbursementCategory } from "@shared/contract";
 import { ApiError } from "../api/errors";
 import { useCountdown } from "../auth/countdown";
 import { APP_COPY, CATEGORY_LABEL, receiptLine, receiptTruncatedLine, sizeLabel, submittedStamp, withdrawnLine } from "./copy";
 import { availableReimbursementCategories, IMAGE_FILE_ACCEPT, isVehicleEnergyCategory, RECEIPT_IMAGE_TYPES, userAllowsChargingFuel } from "./positions";
 import { getActiveLocale, useLocale } from "../locale";
 import { Fld, parseAmount, ReimbursementChangeSheet } from "./ChangeRequestSheet";
+import { AttachmentStrip, RevisionHistoryCard } from "./AttachmentField";
 import { serverToday, useEnv } from "./env";
 import { failedField, isRedirecting, pageErrorText } from "./errors";
 import { mdLabel, stampLabel } from "./time";
@@ -460,8 +461,10 @@ export function ReimbursementDetail({ id }: { id: string }) {
   const isAdmin = env.me.user.role === "admin";
   const item = signal<Reimbursement | null>(null);
   const cr = signal<ChangeRequest | null>(null);
+  const revisions = signal<EntryRevision[]>([]);
   const error = signal<LiveText | null>(null);
   const notice = signal<LiveText | null>(null);
+  const infoNotice = signal<LiveText | null>(null);
   const sheet = signal(false);
   const busy = signal(false);
 
@@ -471,9 +474,13 @@ export function ReimbursementDetail({ id }: { id: string }) {
   const load = async () => {
     error.set(null);
     try {
-      const r = await env.ts.getReimbursement(id);
+      const [r, revRes] = await Promise.all([
+        env.ts.getReimbursement(id),
+        env.ts.reimbursementRevisions(id).catch(() => ({ items: [] as EntryRevision[] })),
+      ]);
       if (disposed) return;
       item.set(r);
+      revisions.set(revRes.items);
       const nextCr = !isAdmin && r.latestChangeRequest?.status === "pending" ? await env.ts.getChangeRequest(r.latestChangeRequest.id).catch(() => null) : null;
       if (!disposed) cr.set(nextCr);
     } catch (e) {
@@ -524,6 +531,7 @@ export function ReimbursementDetail({ id }: { id: string }) {
     const curCr = cr();
 
     return [
+      infoNotice() ? Notice({ tone: "info", children: h("span", infoNotice()!) }) : null,
       back,
       h(
         "div",
@@ -581,6 +589,7 @@ export function ReimbursementDetail({ id }: { id: string }) {
               h("div", { class: "sec-head" }, h("h2", APP_COPY.myChangeRequest), curCr ? h("span", { class: "muted small" }, submittedStamp(stampLabel(curCr.createdAt, tz), activeLocale)) : null),
               curCr ? h("div", { class: "diffs" }, crMoneyDiff(curCr, r).map((row) => Diff({ beforeLabel: row.k, before: row.before, afterLabel: row.ka, after: row.after }))) : null,
               curCr ? h("div", { class: "quote" }, curCr.reason) : null,
+              AttachmentStrip({ attachments: curCr?.attachments }),
               h("p", { class: "hintline" }, APP_COPY.crWaitReimbursement),
               Show({ when: () => notice(), children: (msg) => Notice({ tone: "bad", children: msg }) }),
               h(
@@ -603,6 +612,7 @@ export function ReimbursementDetail({ id }: { id: string }) {
                 h("button", { type: "button", class: "btn", onClick: () => sheet.set(true) }, lcr?.status === "rejected" ? APP_COPY.requestAgain : APP_COPY.requestChange),
               ),
             ),
+      RevisionHistoryCard({ revisions: revisions(), tz }),
       Show({
         when: () => !isAdmin && sheet(),
         children: () =>
@@ -612,6 +622,7 @@ export function ReimbursementDetail({ id }: { id: string }) {
             onSubmitted: (nextCr) => {
               sheet.set(false);
               cr.set(nextCr);
+              if (nextCr) infoNotice.set(() => APP_COPY.crSubmittedWait);
               void load();
             },
           }),

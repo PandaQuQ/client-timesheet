@@ -10,7 +10,9 @@ import type {
   ApiErrorBody,
   AuditAction,
   AuditRow,
+  ChangeAttachment,
   ChangeRequest,
+  EntryRevision,
   ClockResponse,
   ClockStatusResponse,
   CreateSharePageResponse,
@@ -78,6 +80,7 @@ export interface MockState {
   entries: TimeEntry[];
   reimbursements: MockReimbursement[];
   changeRequests: ChangeRequest[];
+  revisions?: EntryRevision[];
   files: (UploadedFile & { ownerUserId: Id })[];
   audit: AuditRow[];
   /** M3 (contract §5.2): registration and password reset codes. */
@@ -1235,6 +1238,62 @@ export function createMockBackend(opts: MockBackendOptions) {
       audit("time_entry.voided", "time_entry", e.id, null, null, { reason });
       return [200, entryOut(e)];
     }
+
+    const resolveAttachments = (raw: unknown): ChangeAttachment[] => {
+      if (!Array.isArray(raw) || raw.length === 0) return [];
+      const out: ChangeAttachment[] = [];
+      for (const fid of raw) {
+        if (typeof fid !== "string") throw new HttpError("validation_failed", { field: "attachmentFileIds" });
+        const f = state.files.find((x) => x.id === fid);
+        if (!f) throw new HttpError("validation_failed", { field: "attachmentFileIds" });
+        out.push({ id: f.id, mime: f.mime, sizeBytes: f.sizeBytes, filename: (f as { filename?: string }).filename });
+      }
+      return out;
+    };
+    const revs = (state.revisions ??= []);
+    if (method === "GET" && (m = /^\/api\/time-entries\/([^/]+)\/revisions$/.exec(path))) {
+      const id = decodeURIComponent(m[1]);
+      ownEntry(id);
+      return [200, { items: revs.filter((r) => r.targetKind === "time_entry" && r.targetId === id) }];
+    }
+    if (method === "GET" && (m = /^\/api\/reimbursements\/([^/]+)\/revisions$/.exec(path))) {
+      const id = decodeURIComponent(m[1]);
+      ownReimb(id);
+      return [200, { items: revs.filter((r) => r.targetKind === "reimbursement" && r.targetId === id) }];
+    }
+    if (method === "PATCH" && (m = /^\/api\/time-entries\/([^/]+)$/.exec(path))) {
+      const id = decodeURIComponent(m[1]);
+      const e = ownEntry(id);
+      if (e.status === "void") throw new HttpError("validation_failed", { field: "status" });
+      if (!isAdmin() && !e.canDirectEdit) throw new HttpError("direct_edit_not_allowed");
+      const b = (body ?? {}) as Record<string, unknown>;
+      if (typeof b.expectedVersion === "number" && b.expectedVersion !== e.version) throw new HttpError("version_conflict");
+      const beforeSnap: Record<string, unknown> = { startedAt: e.startedAt, endedAt: e.endedAt, durationMinutes: e.durationMinutes, isOvertime: e.isOvertime, note: e.note };
+      if (typeof b.startedAt === "string") e.startedAt = b.startedAt;
+      if (typeof b.endedAt === "string") e.endedAt = b.endedAt;
+      if (typeof b.isOvertime === "boolean") e.isOvertime = b.isOvertime;
+      if (typeof b.note === "string") e.note = b.note;
+      if (e.endedAt) e.durationMinutes = Math.round((Date.parse(e.endedAt) - Date.parse(e.startedAt)) / 60000);
+      e.version += 1;
+      e.updatedAt = nowMinute();
+      const atts = resolveAttachments(b.attachmentFileIds);
+      const rev: EntryRevision = {
+        id: newId(),
+        targetKind: "time_entry",
+        targetId: e.id,
+        kind: isAdmin() ? "admin_edit" : "direct_edit",
+        actorUserId: meId,
+        actorDisplayName: user.displayName,
+        reason: typeof b.reason === "string" && b.reason.trim() ? b.reason.trim() : null,
+        before: beforeSnap,
+        after: { startedAt: e.startedAt, endedAt: e.endedAt, durationMinutes: e.durationMinutes, isOvertime: e.isOvertime, note: e.note },
+        attachments: atts,
+        changeRequestId: null,
+        createdAt: nowStamp(),
+      };
+      revs.unshift(rev);
+      return [200, { entry: entryOut(e), revision: rev }];
+    }
     if (method === "POST" && (m = /^\/api\/time-entries\/([^/]+)\/self-void$/.exec(path))) {
       const id = decodeURIComponent(m[1]);
       const e = state.entries.find((x) => x.id === id && x.userId === meId);
@@ -1394,6 +1453,7 @@ export function createMockBackend(opts: MockBackendOptions) {
         appliedAfter: null,
         createdAt: nowStamp(),
         decidedAt: null,
+        attachments: resolveAttachments((b as { attachmentFileIds?: unknown }).attachmentFileIds),
       };
       state.changeRequests.push(cr);
       return [201, { changeRequest: cr }];
