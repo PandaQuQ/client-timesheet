@@ -1,4 +1,4 @@
-# client-timesheet 后端数据模型与 API 契约（v2.5）
+# client-timesheet 后端数据模型与 API 契约（v2.6）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
 状态：**v1.10**（v1.9 已随 #56 合入 main `7f55474`；v1.10 由 PM 2026-12-18 定，待 PM 审批。v1.9 起草时：待 PM 审批；在 v1.8 基础上为 M4 展示页只增不改补充审计 action、targetKind 和展示页规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
@@ -1129,3 +1129,73 @@ Panda 2026-12-24 提出工作记录删除入口、单报销多凭证、多选上
 - **多选上传**：
   - 工时照片与报销凭证的 `<input type="file">` 均启用 `multiple`；一次选超剩余名额时按选择顺序截断至上限并提示；单文件超限/格式错仅独立报错该项，不阻断同批其余文件上传。
   - 5 种语言（`zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur` 含 RTL）同步覆盖删除按钮、确认交互与多凭证网格/报错文案。
+---
+
+## v2.6 增补：当日工作记录免审批直改与修改记录附件
+
+### 1. 当日工作记录免审批直改（`PATCH /api/time-entries/:id`）
+
+- **适用范围与判定口径（服务端权威判定）**：
+  - 开放 `PATCH /api/time-entries/:id` 给普通成员（`employee`）用于修改**本人当日**工作记录，直接生效、免管理员审批；管理员调用仍不限日期（`PATCH /api/admin/time-entries/:id` 保持管理员专用且 `reason` 必填）。
+  - 「当日」按账本时区 `ledgerTimezone`（默认 `Europe/London`）计算：`today = localDate(serverNow, ledgerTimezone)`（`YYYY-MM-DD`），记录归属日 `workDate = localDate(entry.startedAt, ledgerTimezone)`。
+  - 普通成员允许直改必须同时满足：
+    1. 记录归属本人（`entry.userId === caller.id`），否则返回 `404 not_found`（不泄露他人记录）。
+    2. `entry.status !== 'void'`；若本人记录已作废，返回 `422 validation_failed {field:'targetId'}`。
+    3. `workDate === today`；历史日期（`workDate < today`）或跨日非当日记录返回 **`409 direct_edit_not_allowed`**，客户端引导改走 `POST /api/change-requests` 提交修改申请。
+    4. 若请求修改了 `startedAt`，修改后的 `localDate(newStartedAt, ledgerTimezone)` 也必须等于 `today`（防止将当日记录改到历史日期绕过审批），否则返回 `409 direct_edit_not_allowed`。
+    5. 所属项目（及目标 `projectId`）未归档，否则返回 `409 project_archived`；普通成员切换 `projectId` 时目标项目必须已派遣给自己且为 `active`，否则返回 `403 project_not_assigned`。
+    6. 该记录当前没有 `pending` 修改申请，否则返回 `409 change_request_pending`。
+  - 时间与重叠校验沿用 §5.3 / §5.6：截断到分钟、不晚于服务器当前分钟、`endedAt > startedAt`（`422 validation_failed` 带 `details.field` 与 `details.reason`）、与同用户其他非 void 记录不重叠（`409 entry_overlap` 带 `details.conflicting`）。若传入 `expectedVersion` 且与当前 `version` 不一致，返回 `409 version_conflict`。
+- **请求体（`PatchTimeEntryRequest`）**：
+  - `{startedAt?, endedAt?, project?, projectId?, note?, isOvertime?, photoFileIds?, attachmentFileIds?, reason?, expectedVersion?}`。
+  - 普通成员当日直改 `reason` 为**可选**（trim 后 ≤ 500 字符）；至少修改一个有效字段（含 `photoFileIds` 或 `attachmentFileIds`），否则返回 `422 validation_failed {field:'body'}`。
+  - `photoFileIds?: Id[]`：可选，全量替换该时段打卡照片（`0..=3` 张，仅允许 8 种图片 MIME，同打卡规则）。
+  - `attachmentFileIds?: Id[]`：可选，本次修改记录的凭证附件（`0..=10` 份，支持全部 9 种 `UploadedFileMime` 含图片 + PDF，单文件 ≤ 50 MiB）。
+- **响应与强制修改记录**：
+  - 成功返回 `200 {entry, revision}`（`entry` 为更新后的 `TimeEntry`，`version + 1`；`revision` 为本次生成的 `EntryRevision`）。
+  - 同一事务内**强制写入审计日志与修改记录**：
+    - `audit_log` 新增只增动作 **`time_entry.self_edited`**（`targetKind = 'time_entry'`，`targetId = entry.id`，`before` / `after` 含改前/改后快照及 `photoFileIds`，`meta` 含 `{reason, attachmentFileIds, directEdit: true, workDate}`）。
+    - 同步持久化结构化修改记录（供本人与管理员在记录详情/修改记录列表中查阅与下载附件）。
+- **便捷标识（`TimeEntry.canDirectEdit`）**：
+  - `TimeEntry` JSON 增加可选布尔字段 `canDirectEdit?: boolean`（服务端按调用者角色与上述 6 条规则计算；v2.6 后端落地后始终返回）。客户端优先以 `canDirectEdit` 决定展示「修改记录」（免理由直改）还是「申请修改」（填理由走审批），避免本机时钟与 `ledgerTimezone` 偏差。
+
+### 2. 修改记录与修改申请附件（`attachmentFileIds` / `attachments`）
+
+- **上传与限制**：
+  - 复用 `POST /api/files`（`multipart/form-data`，字段名 `file`，单文件上限 50 MiB = `52,428,800` 字节，按文件魔数校验 8 种图片 + `application/pdf`，不信任扩展名与 `Content-Type`）。
+  - 单次修改或单条修改申请最多附带 **`10` 份**附件（`CHANGE_ATTACHMENT_MAX_FILES = 10`）；超限返回 `422 validation_failed {field:'attachmentFileIds'}`；重复 `fileId` 按原序去重。
+  - 文件归属校验：`attachmentFileIds` 中每个 `fileId` 必须存在于 `files` 表，且满足「由当前调用者上传（`owner_user_id === caller.id`）」或「已关联至当前目标记录/申请」或「调用者为 `admin`」，否则返回 `422 validation_failed {field:'attachmentFileIds'}`。
+- **附件对象结构（`ChangeAttachment`）**：
+  - `{id, mime, sizeBytes, filename?}`（与 `UploadedFile` 兼容，附加可选原始文件名 `filename` 供图片/PDF 预览与下载展示）。
+- **三处编辑/申请入口全覆盖**：
+  1. **当日直改**（`PATCH /api/time-entries/:id`）：支持 `attachmentFileIds?: Id[]`（修改记录凭证，0..=10，图片 + PDF）与 `photoFileIds?: Id[]`（时段照片，0..=3，图片）。
+  2. **跨日修改申请**（`POST /api/change-requests`）：
+     - 顶层请求体新增 `attachmentFileIds?: Id[]`（0..=10，图片 + PDF，适用于 `time_entry` 与 `reimbursement` 的 `update` / `void` 申请）。
+     - `TimeEntryDiff`（`proposedDiff`）白名单新增 `projectId?: Id | null` 与 `photoFileIds?: Id[]`（0..=3，图片），支持跨日工时申请一并增删时段照片；`ReimbursementDiff` 沿用 v2.5 的 `receiptFileIds?: Id[]`（0..=10，图片 + PDF）。
+     - `ChangeRequest` 响应对象新增 `attachments?: ChangeAttachment[]`（v2.6 后端落地后始终返回数组 `[]`；历史申请返回 `[]`）。审批页可同时对照原附件与申请附件/新照片。
+  3. **管理员直接修改**（`PATCH /api/admin/time-entries/:id` 与 `PATCH /api/admin/reimbursements/:id`）：
+     - 均新增可选 `attachmentFileIds?: Id[]`（0..=10，图片 + PDF）写入本次修改记录与审计；`PATCH /api/admin/time-entries/:id` 同时支持 `photoFileIds?: Id[]`（0..=3，图片）。
+- **附件读取与下载权限（`GET /api/files/:id` 扩展）**：
+  - 在原有「`admin` 或文件上传者本人（`owner_user_id === caller.id`）」基础上，v2.6 扩展：若文件已作为修改记录或修改申请的附件关联到某条 `time_entry` 或 `reimbursement`，则该**目标记录的所属成员（`target.userId === caller.id`）**同样有权调用 `GET /api/files/:id` 查看与下载（防止管理员替成员编辑并上传附件后，成员本人无法查看）。其余用户一律返回 `404 not_found`。
+
+### 3. 修改记录查询接口（`EntryRevision`）
+
+| 方法 路径 | Role | 请求 | 响应 / 错误 |
+|---|---|---|---|
+| GET /api/time-entries/:id/revisions | 会话 | — | `200 {items: EntryRevision[]}`，按 `createdAt DESC, id DESC` 排序；普通成员仅可查本人记录，他人或不存在 → `404 not_found` |
+| GET /api/reimbursements/:id/revisions | 会话 | — | `200 {items: EntryRevision[]}`，按 `createdAt DESC, id DESC` 排序；普通成员仅可查本人报销，他人或不存在 → `404 not_found` |
+
+- `EntryRevision` JSON：`{id, targetKind, targetId, kind, actorUserId, actorDisplayName, reason, before, after, attachments, changeRequestId, createdAt}`。
+  - `kind`：`'direct_edit'`（员工当日直改 `time_entry.self_edited`）| `'admin_edit'`（管理员直接修改）| `'change_request'`（修改申请批准生效 `change_request.approved`）。
+  - `attachments`：`ChangeAttachment[]`（无附件时为 `[]`）；`changeRequestId` 仅 `kind === 'change_request'` 时非 `null`。
+  - 修改记录对普通成员与管理员均只读，不可删除或篡改。
+
+### 4. 设置内分角色指南 5 语同步更新清单（`client/src/app/guideCopy.ts`）
+
+- 保持角色严格隔离（成员仅见 `member` 指南、管理员仅见 `admin` 指南），5 语（`zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur` 含 RTL）需同步更新以下两处条目：
+  1. **用户指南 `member.sections[id="records"]`（第 2 节，第 3 条步骤）**：
+     - 现行文案仅写「点击『申请修改』填写原因，管理员通过后会自动更新」。
+     - 更新为：区分**当日记录**（点「修改记录」可直接保存并上传图片或 PDF 附件，免审批、自动留存修改记录）与**往日记录**（点「申请修改」填写原因并可上传凭证附件，管理员批准后生效）。
+  2. **管理员指南 `admin.sections[id="approvals"]`（第 2 节，第 1–2 条步骤）**：
+     - 现行文案仅写「核对前后变动后批准或驳回」「在『工时』列表直接修改」。
+     - 更新为：在「审批」中核对跨日修改申请的前后变动与凭证附件（图片/PDF）后批准或驳回；成员当日直接修改的记录及附件会自动写入修改记录，管理员在记录详情与「工时」列表中可随时查看、下载附件或继续直接调整并补充附件。

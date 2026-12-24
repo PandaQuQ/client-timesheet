@@ -165,6 +165,7 @@ v1.3：重置码默认 24 小时有效，最长 72 小时。同一用户同一�
 
 - 同一条记录同时只能有一条 pending 申请（`409 change_request_pending`）。
 - 响应包装（v1.5）：所有返回单个修改申请的成功响应都包装为 `{changeRequest}`：创建返回 `201 {changeRequest}`；详情（`GET /api/change-requests/:id`）、撤回、批准、驳回返回 `200 {changeRequest}`。列表仍为 `{items:[changeRequest], nextCursor}`，列表项是 changeRequest 本身。
+- 当日直改与修改附件（v2.6）：普通成员对**本人当日**（按 `ledgerTimezone` 默认 `Europe/London` 匹配 `workDate`、未作废、项目未归档、无 pending 申请）工作记录可直接调用 `PATCH /api/time-entries/:id` 免审批生效（无需理由，强制写 `time_entry.self_edited` 审计与修改记录）；历史日期仍走 `POST /api/change-requests`（否则 `409 direct_edit_not_allowed`）。当日直改、修改申请与管理员直接修改均支持 `attachmentFileIds`（最多 10 份图片或 PDF，单文件 ≤ 50 MiB），修改记录与附件可通过 `GET /api/time-entries/:id/revisions`、`GET /api/reimbursements/:id/revisions` 与 `GET /api/files/:id` 查看下载。
 - 报销的 `proposedDiff`（v1.5 / v2.5）：白名单为 `amountMinor, currency, expenseDate, description, receiptFileId, receiptFileIds, category`（v2.5 新增 `receiptFileIds?: Id[]`，最多 10 个，与旧 `receiptFileId` 兼容且优先级更高）。`category` 的规则同创建：必须在枚举内，不能为 `null`，否则 `422 validation_failed {field:'category'}`。管理员直接修改报销（`PATCH /api/admin/reimbursements/:id`）用同一份白名单，也可以改 `category`。
 - 管理员不能发起修改申请，需要改时直接改并写审计。v1.4：管理员调用 `POST /api/change-requests` 返回 `404 not_found`。撤回只看申请人，不看申请人当前的角色。
 - 对已经是 `void` 的目标（工时记录或报销）发起修改申请，返回 `422 validation_failed {field:'targetId'}`（v1.4）。

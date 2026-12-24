@@ -11,7 +11,13 @@ import {
   type UploadedFileMime,
   type AuditRow,
   type ChangeRequest,
+  AUDIT_ACTIONS,
+  CHANGE_ATTACHMENT_MAX_FILES,
   REIMBURSEMENT_MAX_RECEIPTS,
+  type ChangeAttachment,
+  type EntryRevision,
+  type PatchTimeEntryRequest,
+  type TimeEntry,
   type Reimbursement,
   type ReimbursementCategory,
   type ReimbursementReceipt,
@@ -222,4 +228,39 @@ test("v2.5: multi-receipt reimbursements (max 10), all-category PDF, and time-en
   assert.ok(doc.includes("REIMBURSEMENT_MAX_RECEIPTS"));
   assert.ok(doc.includes("receiptFileIds"));
   assert.ok(doc.includes("1024"));
+});
+
+test("v2.6: same-day direct edit, revision history, and modification attachments", () => {
+  assert.equal(ERROR_STATUS.direct_edit_not_allowed, 409);
+  assert.equal(CHANGE_ATTACHMENT_MAX_FILES, 10);
+  assert.ok(AUDIT_ACTIONS.includes("time_entry.self_edited"));
+
+  const att: ChangeAttachment = { id: "f1", mime: "application/pdf", sizeBytes: 1024, filename: "proof.pdf" };
+  const patch: PatchTimeEntryRequest = {
+    startedAt: "2026-12-24T09:00:00Z",
+    endedAt: "2026-12-24T12:00:00Z",
+    photoFileIds: ["p1"],
+    attachmentFileIds: [att.id],
+  };
+  const rev: EntryRevision = {
+    id: "rev1",
+    targetKind: "time_entry",
+    targetId: "e1",
+    kind: "direct_edit",
+    actorUserId: "u1",
+    actorDisplayName: "Alice",
+    reason: null,
+    before: { endedAt: "2026-12-24T11:30:00Z" },
+    after: { endedAt: "2026-12-24T12:00:00Z" },
+    attachments: [att],
+    changeRequestId: null,
+    createdAt: "2026-12-24T13:00:00Z",
+  };
+  const canEdit: Pick<TimeEntry, "canDirectEdit"> = { canDirectEdit: true };
+  assert.equal(patch.attachmentFileIds?.length, 1);
+  assert.equal(rev.attachments[0].mime, "application/pdf");
+  assert.equal(canEdit.canDirectEdit, true);
+  assert.match(doc, /PATCH \/api\/time-entries\/:id/);
+  assert.match(doc, /GET \/api\/time-entries\/:id\/revisions/);
+  assert.match(doc, /time_entry\.self_edited/);
 });
