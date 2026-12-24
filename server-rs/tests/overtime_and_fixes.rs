@@ -153,7 +153,7 @@ fn as_arr(v: &JsonValue) -> &[JsonValue] {
 #[test]
 fn overtime_flag_all_routes_validation_audit_and_share_response() {
     let (state, dir) = open_test_state("overtime-e2e");
-    let admin = seed_user(&state, "admin@uksev.co.uk", "Admin", "admin", "AdminPass#2026!");
+    let admin = seed_user(&state, "admin@example.com", "Admin", "admin", "AdminPass#2026!");
     let admin_id = row_str(&admin, "id").to_string();
     let admin_sess = create_user_session(&state, &admin, "active");
 

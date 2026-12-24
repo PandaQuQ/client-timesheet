@@ -108,18 +108,18 @@ fn download_url_parser_matches_app_download_url_rules() {
         None,
         Some(""),
         Some("   "),
-        Some("http://log.uksev.co.uk/download/a.hap"),
+        Some("http://timesheet.example.com/download/a.hap"),
         Some("javascript:alert(1)"),
-        Some("https://user:pass@log.uksev.co.uk/a.hap"),
-        Some("https://log.uksev.co.uk/a.hap\nX"),
+        Some("https://user:pass@timesheet.example.com/a.hap"),
+        Some("https://timesheet.example.com/a.hap\nX"),
         Some("https://"),
         Some("/download/a.click"),
     ] {
         assert_eq!(parse_app_download_url(bad), None, "{bad:?}");
     }
     assert_eq!(
-        parse_app_download_url(Some(" https://log.uksev.co.uk/download/a.hap ")),
-        Some("https://log.uksev.co.uk/download/a.hap".into())
+        parse_app_download_url(Some(" https://timesheet.example.com/download/a.hap ")),
+        Some("https://timesheet.example.com/download/a.hap".into())
     );
 }
 
@@ -132,15 +132,15 @@ fn config_reads_harmony_and_ubuntu_download_urls_from_env() {
 
     let cases: [(Option<&str>, Option<&str>, Option<&str>); 5] = [
         (
-            Some("https://log.uksev.co.uk/download/uksev-timesheet.apk"),
-            Some("https://log.uksev.co.uk/download/entry-default-signed.hap"),
-            Some("https://log.uksev.co.uk/download/uksev.timesheet_2.0.0_all.click"),
+            Some("https://timesheet.example.com/download/uksev-timesheet.apk"),
+            Some("https://timesheet.example.com/download/entry-default-signed.hap"),
+            Some("https://timesheet.example.com/download/uksev.timesheet_2.0.0_all.click"),
         ),
-        (Some("https://log.uksev.co.uk/app.apk"), None, None),
+        (Some("https://timesheet.example.com/app.apk"), None, None),
         (
             None,
-            Some("http://log.uksev.co.uk/a.hap"),
-            Some("https://u:p@log.uksev.co.uk/a.click"),
+            Some("http://timesheet.example.com/a.hap"),
+            Some("https://u:p@timesheet.example.com/a.click"),
         ),
         (Some("http://insecure.example/app.apk"), Some(""), Some("javascript:alert(1)")),
         (None, None, None),
@@ -182,15 +182,15 @@ fn config_returns_fields_set_on_state_and_keeps_app_download_url() {
         }
         config_from_env_in(&dir)
     };
-    cfg.app_download_url = Some("https://log.uksev.co.uk/download/app.apk".into());
-    cfg.harmony_download_url = Some("https://log.uksev.co.uk/download/app.hap".into());
+    cfg.app_download_url = Some("https://timesheet.example.com/download/app.apk".into());
+    cfg.harmony_download_url = Some("https://timesheet.example.com/download/app.hap".into());
     cfg.ubuntu_download_url = None;
     let state = AppState::open(cfg).unwrap();
     let r = get(&state, "/api/config");
     let json = parse_json(std::str::from_utf8(&r.body).unwrap()).unwrap();
     let text = json.to_json_string();
-    assert!(text.contains("\"appDownloadUrl\":\"https://log.uksev.co.uk/download/app.apk\""), "{text}");
-    assert!(text.contains("\"harmonyDownloadUrl\":\"https://log.uksev.co.uk/download/app.hap\""), "{text}");
+    assert!(text.contains("\"appDownloadUrl\":\"https://timesheet.example.com/download/app.apk\""), "{text}");
+    assert!(text.contains("\"harmonyDownloadUrl\":\"https://timesheet.example.com/download/app.hap\""), "{text}");
     assert!(text.contains("\"ubuntuDownloadUrl\":null"), "{text}");
     let _ = fs::remove_dir_all(&dir);
 }

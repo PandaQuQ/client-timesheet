@@ -44,7 +44,7 @@ fn make_req(
         }
     }
     let mut headers = BTreeMap::new();
-    headers.insert("origin".into(), "https://log.uksev.co.uk".into());
+    headers.insert("origin".into(), "https://timesheet.example.com".into());
     headers.insert("content-type".into(), "application/json".into());
     let mut cookies = BTreeMap::new();
     if let Some(c) = cookie {
@@ -130,7 +130,7 @@ fn v21_positions_crud_preset_ur_and_charging_fuel_dual_validation() {
         host: "127.0.0.1".into(),
         port: 0,
         app_name: "工时账本".into(),
-        app_origin: "https://log.uksev.co.uk".into(),
+        app_origin: "https://timesheet.example.com".into(),
         csrf_hmac_key: b"0123456789abcdef0123456789abcdef".to_vec(),
         turnstile_site_key: String::new(),
         app_download_url: None,
@@ -143,7 +143,7 @@ fn v21_positions_crud_preset_ur_and_charging_fuel_dual_validation() {
         turnstile_secret: None,
         turnstile_verify_url: None,
         trusted_proxies: TrustedProxies::parse("127.0.0.1,::1").unwrap(),
-        webauthn_rp_id: "log.uksev.co.uk".into(),
+        webauthn_rp_id: "timesheet.example.com".into(),
         webauthn_rp_name: "工时账本".into(),
     };
     let state = Arc::new(AppState::open(cfg).unwrap());
