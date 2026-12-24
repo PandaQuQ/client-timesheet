@@ -29,6 +29,9 @@ import { memberHref } from "./MemberHours";
 import { memberEntryHref, nameOf } from "./ReviewPage";
 import { auditActionLabel, isRecordTimelineAction } from "./auditActions";
 import type { LiveText } from "../errors";
+import type { WorkScheduleResponse } from "../../api/timesheet";
+import { OvertimeSplitPanel } from "../OvertimeSplitPanel";
+import { WORK_SCHEDULE_COPY } from "../workScheduleCopy";
 
 function getTimeKeys(): [keyof TimeEntry, string][] {
   return [
@@ -107,6 +110,7 @@ export function EditEntry({
   const attachments = createAttachmentPicker(env);
   const loadError = signal<LiveText | null>(null);
   const projects = signal<Project[]>([]);
+  const workSchedule = signal<WorkScheduleResponse | null>(null);
   const startDate = signal("");
   const start = signal("");
   const endDate = signal("");
@@ -135,12 +139,13 @@ export function EditEntry({
     });
     try {
       const tz = env.tz;
-      const [e, us, log, pr, revRes] = await Promise.all([
+      const [e, us, log, pr, revRes, ws] = await Promise.all([
         env.ts.getEntry(entryId),
         env.admin.users(),
         env.admin.auditLog({ targetKind: "time_entry", targetId: entryId, limit: 50 }),
         env.admin.projects().catch(() => ({ projects: [] as Project[] })),
         env.ts.entryRevisions(entryId).catch(() => ({ items: [] as EntryRevision[] })),
+        env.ts.workSchedule().catch(() => null),
       ]);
       if (disposed) return;
       batch(() => {
@@ -157,6 +162,7 @@ export function EditEntry({
         users.set(new Map(us.items.map((u) => [u.id, u])));
         audit.set(log.items.filter((r) => isRecordTimelineAction(r.action)));
         revisions.set(revRes.items);
+        workSchedule.set(ws);
       });
     } catch (err) {
       if (disposed) return;
@@ -190,6 +196,16 @@ export function EditEntry({
   };
 
   const returnHref = backHref ?? memberHref(userId);
+  const handleSplitDone = async () => {
+    await load();
+    if (disposed) return;
+    const updated = entry.peek();
+    if (loadError.peek() || !updated || updated.status === "void") {
+      env.navigate(returnHref);
+      return;
+    }
+    notice.set({ tone: "info", text: () => WORK_SCHEDULE_COPY.splitDone });
+  };
   const resolvedBackLabel = () => (typeof backLabel === "function" ? backLabel() : backLabel ?? ADMIN_COPY.backToHours);
   const conflictHref = (id: string) => (backHref === "#/records" ? "#/records/" + encodeURIComponent(id) : memberEntryHref(userId, id));
   const openConflict = (id: string) => env.navigate(conflictHref(id));
@@ -321,7 +337,15 @@ export function EditEntry({
             if (e.status === "open" && users().get(e.userId)?.status !== "disabled") {
               return h("p", { class: "hintline" }, APP_COPY.openRecord);
             }
-            return h(
+            const isOwnEntry = e.userId === env.me.user.id;
+            return [
+              OvertimeSplitPanel({
+                entry: e,
+                workSchedule: isOwnEntry ? workSchedule() : null,
+                skipClientScheduleCheck: !isOwnEntry,
+                onSplitDone: () => void handleSplitDone(),
+              }),
+              h(
               "form",
               { class: "sheet-form", onSubmit: (ev: Event) => void save(ev), novalidate: true },
               DateTimeRangeFields({
@@ -412,7 +436,8 @@ export function EditEntry({
                 h("a", { class: "btn ghost", href: returnHref }, () => APP_COPY.cancel),
                 h("button", { type: "submit", class: "btn", disabled: () => isSettled || busy() || attachments.uploading() || deleteBusy() || !calc().changed || calc().rangeInvalid || countdown.locked }, () => ADMIN_COPY.save),
               ),
-            );
+            ),
+            ];
           },
           () => {
             if (voided() || isSettled) return null;

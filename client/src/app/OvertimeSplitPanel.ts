@@ -34,18 +34,26 @@ function kindLabel(kind: SplitOvertimeSegmentKind): string {
 export function OvertimeSplitPanel({
   entry,
   workSchedule,
+  skipClientScheduleCheck = false,
   onSplitDone,
   onRequestChange,
 }: {
   entry: TimeEntry;
   workSchedule: WorkScheduleResponse | null;
+  skipClientScheduleCheck?: boolean;
   onSplitDone: () => void;
   onRequestChange?: () => void;
 }) {
   const env = useEnv();
   const tz = env.tz;
 
-  if (!canOfferOvertimeSplit(entry, workSchedule, tz)) {
+  const eligible = skipClientScheduleCheck
+    ? entry.status === "closed" &&
+      Boolean(entry.endedAt) &&
+      !entry.settled &&
+      entry.latestChangeRequest?.status !== "pending"
+    : canOfferOvertimeSplit(entry, workSchedule, tz);
+  if (!eligible) {
     return null;
   }
 
