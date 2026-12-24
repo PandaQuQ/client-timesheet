@@ -148,3 +148,20 @@ test("13f: withdrawn request puts the tag back to 已提交 and shows the withdr
   assert.ok(screen.getByText("你在 12-12 18:40 撤回了这条记录的修改申请，记录保持原样。"));
   assert.ok(screen.getAllByText("已提交").length >= 1);
 });
+
+test("records list: an overtime entry renders exactly one 加班 tag inside a single tag-row", async () => {
+  let targetId = "";
+  renderApp("12a", {
+    setup: (b) => {
+      const target = b.state.entries.find((e) => e.status === "closed");
+      assert.ok(target);
+      target.isOvertime = true;
+      targetId = target.id;
+    },
+  });
+  await screen.findByText("加班");
+  const row = document.querySelector(`li[data-entry="${targetId}"]`);
+  assert.ok(row instanceof HTMLElement);
+  assert.equal(within(row).getAllByText("加班").length, 1);
+  assert.equal(row.querySelectorAll(".tag-row").length, 1);
+});

@@ -371,14 +371,7 @@ export function RecordsPage() {
                               { class: "tag-row" },
                               SettledTag({ settled: e.settled }),
                               e.isOvertime ? Tag({ tone: "warn", children: APP_COPY.overtimeTag }) : null,
-                              e.isOvertime || tag
-          ? h(
-              "span",
-              { class: "tag-row" },
-              e.isOvertime ? Tag({ tone: "warn", children: APP_COPY.overtimeTag }) : null,
-              tag ? Tag({ tone: tag.tone, children: tag.text }) : null,
-            )
-          : null,
+                              tag ? Tag({ tone: tag.tone, children: tag.text }) : null,
                             )
                           : null,
                       ),
