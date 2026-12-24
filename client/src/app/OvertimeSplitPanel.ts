@@ -51,6 +51,7 @@ export function OvertimeSplitPanel({
     ? entry.status === "closed" &&
       Boolean(entry.endedAt) &&
       !entry.settled &&
+      !entry.isOvertime &&
       entry.latestChangeRequest?.status !== "pending"
     : canOfferOvertimeSplit(entry, workSchedule, tz);
   if (!eligible) {

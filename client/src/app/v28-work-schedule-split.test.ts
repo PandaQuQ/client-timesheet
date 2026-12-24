@@ -339,6 +339,7 @@ test("v2.8.1: admin EditEntry (#/records/:id) shows one-click overtime split for
 
   await waitFor(() => {
     assert.equal(t.backend.state.entries.length, beforeCount + 2);
+    assert.equal(t.hash(), "#/records");
   });
 });
 

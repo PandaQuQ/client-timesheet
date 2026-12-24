@@ -2078,4 +2078,5 @@ code.iana { font-family: var(--mono); font-size: 12px; color: var(--muted); over
 .ws-split-kind { color: var(--muted); font-size: 12px; }
 .ws-split-dur { margin-inline-start: auto; font-size: 12px; color: var(--muted); }
 
-.card > .ws-split-wrap { margin: 0 0 14px; }
+.ws-split-card { padding: 14px 16px; margin-bottom: 16px; }
+.ws-split-card .ws-split-wrap { margin: 0; }
