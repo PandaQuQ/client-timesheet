@@ -127,15 +127,146 @@ test("v2.7: admin can preview, export ZIP, and see settlement history on #/settl
   assert.equal(undoneRow.querySelectorAll("button").length, 0);
 });
 
-test("v2.7: employee #/settlements is read-only (zero confirm/undo buttons) and can export own ZIP", async () => {
+test("v2.7.1: admin pick-members mode with 0 selected disables confirm and export ZIP", async () => {
+  renderApp("23a", { hash: "#/settlements" });
+  await screen.findByRole("heading", { name: "结算与导出" });
+  await screen.findByText("结算汇总");
+
+  const pickChip = await screen.findByRole("button", { name: "指定成员" });
+  fireEvent.click(pickChip);
+
+  await waitFor(() => {
+    const hints = screen.getAllByText("请至少选择一位成员。");
+    assert.ok(hints.length >= 1);
+  });
+  const confirmBtn = (await screen.findByRole("button", { name: /长按确认结算/ })) as HTMLButtonElement;
+  const exportBtn = (await screen.findByRole("button", { name: "导出 ZIP 归档" })) as HTMLButtonElement;
+  assert.equal(confirmBtn.disabled, true);
+  assert.equal(exportBtn.disabled, true);
+});
+
+test("v2.7.1: employee #/settlements supports self preview/settle/undo (own only), hides member selector, and exports own ZIP", async () => {
   const t = renderApp("12", { hash: "#/settlements" });
   await screen.findByRole("heading", { name: "导出与结算记录" });
-  assert.equal(screen.queryByRole("button", { name: "长按确认结算" }), null);
-  assert.equal(screen.queryByRole("button", { name: "长按撤销" }), null);
+  await screen.findByText("结算汇总");
+  // Employee never sees admin member selector or per-member breakdown
+  assert.equal(screen.queryByRole("button", { name: "全部成员" }), null);
+  assert.equal(screen.queryByRole("button", { name: "指定成员" }), null);
+  assert.equal(screen.queryByText("按成员明细"), null);
 
+  // Employee sees own hold-to-settle button and export own ZIP button
+  await screen.findByRole("button", { name: /长按确认结算/ });
   const exportBtn = await screen.findByRole("button", { name: "导出本人 ZIP 归档" });
   fireEvent.click(exportBtn);
   await screen.findByText("归档已开始下载。");
+
+  // Seed one self-created settlement (canUndo: true) and one admin-created settlement (canUndo: false)
+  const me = t.backend.state.users.find((u) => u.role === "employee");
+  assert.ok(me);
+  t.backend.state.settlements.push(
+    {
+      id: "stl_self",
+      from: "2026-12-01",
+      to: "2026-12-10",
+      note: "本人自助结算",
+      createdBy: me.id,
+      createdByDisplayName: me.displayName,
+      createdAt: "2026-12-11T10:00Z",
+      undoneAt: null,
+      undoneBy: null,
+      undoneByDisplayName: null,
+      undoReason: null,
+      totals: {
+        calendarDays: 10,
+        memberCount: 1,
+        selectedTimeEntryCount: 1,
+        selectedReimbursementCount: 0,
+        regularMinutes: 240,
+        overtimeMinutes: 0,
+        totalMinutes: 240,
+        withheldRegularMinutes: 0,
+        withheldOvertimeMinutes: 0,
+        reimbursementByCurrency: {},
+        withheldReimbursementByCurrency: {},
+      },
+      byUser: [
+        {
+          userId: me.id,
+          userDisplayName: me.displayName,
+          positionName: null,
+          workedDays: 1,
+          regularMinutes: 240,
+          overtimeMinutes: 0,
+          totalMinutes: 240,
+          withheldMinutes: 0,
+          settledMinutes: 0,
+          includeReimbursements: false,
+          reimbursementSelectable: false,
+          reimbursementCount: 0,
+          reimbursementByCurrency: {},
+          withheldReimbursementByCurrency: {},
+          settledReimbursementByCurrency: {},
+        },
+      ],
+      byProject: [],
+    },
+    {
+      id: "stl_admin_batch",
+      from: "2026-11-01",
+      to: "2026-11-30",
+      note: "管理员统一结算",
+      createdBy: "1",
+      createdByDisplayName: "Admin",
+      createdAt: "2026-12-01T10:00Z",
+      undoneAt: null,
+      undoneBy: null,
+      undoneByDisplayName: null,
+      undoReason: null,
+      totals: {
+        calendarDays: 30,
+        memberCount: 1,
+        selectedTimeEntryCount: 2,
+        selectedReimbursementCount: 0,
+        regularMinutes: 480,
+        overtimeMinutes: 0,
+        totalMinutes: 480,
+        withheldRegularMinutes: 0,
+        withheldOvertimeMinutes: 0,
+        reimbursementByCurrency: {},
+        withheldReimbursementByCurrency: {},
+      },
+      byUser: [
+        {
+          userId: me.id,
+          userDisplayName: me.displayName,
+          positionName: null,
+          workedDays: 2,
+          regularMinutes: 480,
+          overtimeMinutes: 0,
+          totalMinutes: 480,
+          withheldMinutes: 0,
+          settledMinutes: 0,
+          includeReimbursements: false,
+          reimbursementSelectable: false,
+          reimbursementCount: 0,
+          reimbursementByCurrency: {},
+          withheldReimbursementByCurrency: {},
+          settledReimbursementByCurrency: {},
+        },
+      ],
+      byProject: [],
+    },
+  );
+  const checkbox = document.querySelector(".settle-toggle input[type='checkbox']") as HTMLInputElement;
+  assert.ok(checkbox);
+  fireEvent.click(checkbox);
+  fireEvent.click(checkbox);
+
+  await screen.findByText("2026-12-01 – 2026-12-10");
+  await screen.findByText("2026-11-01 – 2026-11-30");
+  // Exactly one undo button (for stl_self only, NOT for stl_admin_batch)
+  const undoBtns = screen.getAllByRole("button", { name: /长按撤销/ });
+  assert.equal(undoBtns.length, 1);
 
   // Also verify locked settled entry hides edit buttons on RecordDetail
   const target = t.backend.state.entries.find((e) => e.status === "closed");

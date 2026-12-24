@@ -1725,7 +1725,9 @@ export function createMockBackend(opts: MockBackendOptions) {
       if (!isAdmin()) throw new HttpError("not_found");
       const includeUndone = q.get("includeUndone") !== "0";
       const uid = q.get("userId");
-      const items = settlements.filter((x) => (includeUndone || !x.undoneAt) && (!uid || x.byUser.some((u) => u.userId === uid)));
+      const items = settlements
+        .filter((x) => (includeUndone || !x.undoneAt) && (!uid || x.byUser.some((u) => u.userId === uid)))
+        .map((x) => ({ ...x, canUndo: !x.undoneAt }));
       return [200, page(items, q)];
     }
     if (method === "POST" && /^\/api\/admin\/settlements\/[^/]+\/undo$/.test(path)) {
@@ -1771,15 +1773,97 @@ export function createMockBackend(opts: MockBackendOptions) {
       if (rec.undoneAt) throw new HttpError("settlement_already_undone");
       return [200, { __zip: new Uint8Array([0x50, 0x4b, 0x05, 0x06]), filename: `settlement-${rec.from}_${rec.to}.zip` }];
     }
+    const memberCanUndo = (x: SettlementRecord) =>
+      !x.undoneAt && x.createdBy === meId && x.byUser.length === 1 && x.byUser[0].userId === meId;
+    if (method === "POST" && path === "/api/me/settlements/preview") {
+      const req = { ...(body as SettlementPreviewRequest), userIds: [meId] };
+      return [200, buildSettlementPreview(req).preview];
+    }
+    if (method === "POST" && path === "/api/me/settlements") {
+      if (!headers["idempotency-key"]) throw new HttpError("idempotency_key_required");
+      const req = { ...(body as SettlementPreviewRequest & { note?: string | null }), userIds: [meId] };
+      const built = buildSettlementPreview(req);
+      if (built.entryIds.length === 0 && built.reimbursementIds.length === 0) {
+        throw new HttpError("settlement_empty");
+      }
+      const id = "stl_" + newId();
+      const nowIso = toIsoMinute(opts.now());
+      const actor = state.users.find((u) => u.id === meId);
+      const rec: SettlementRecord = {
+        id,
+        from: req.from,
+        to: req.to,
+        note: req.note?.trim() || null,
+        createdBy: meId,
+        createdByDisplayName: actor?.displayName ?? meId,
+        createdAt: nowIso,
+        undoneAt: null,
+        undoneBy: null,
+        undoneByDisplayName: null,
+        undoReason: null,
+        canUndo: true,
+        totals: built.preview.totals,
+        byUser: built.preview.byUser,
+        byProject: built.preview.byProject,
+      };
+      settlements.unshift(rec);
+      settlementLinks.set(id, { entryIds: built.entryIds, reimbursementIds: built.reimbursementIds });
+      for (const e of state.entries) {
+        if (built.entryIds.includes(e.id)) {
+          e.settled = true;
+          e.settledAt = nowIso;
+          e.settlementId = id;
+        }
+      }
+      for (const r of state.reimbursements) {
+        if (built.reimbursementIds.includes(r.id)) {
+          r.settled = true;
+          r.settledAt = nowIso;
+          r.settlementId = id;
+        }
+      }
+      return [201, { settlement: rec }];
+    }
     if (method === "GET" && path === "/api/me/settlements") {
       const includeUndone = q.get("includeUndone") !== "0";
       const items = settlements
         .filter((x) => (includeUndone || !x.undoneAt) && x.byUser.some((u) => u.userId === meId))
         .map((x) => ({
           ...x,
+          canUndo: memberCanUndo(x),
           byUser: x.byUser.filter((u) => u.userId === meId),
         }));
       return [200, page(items, q)];
+    }
+    if (method === "POST" && /^\/api\/me\/settlements\/[^/]+\/undo$/.test(path)) {
+      const id = decodeURIComponent(path.split("/")[4]);
+      const rec = settlements.find((x) => x.id === id && x.byUser.some((u) => u.userId === meId));
+      if (!rec) throw new HttpError("not_found");
+      if (rec.undoneAt) throw new HttpError("settlement_already_undone");
+      if (!memberCanUndo(rec)) throw new HttpError("not_found");
+      const nowIso = toIsoMinute(opts.now());
+      const actor = state.users.find((u) => u.id === meId);
+      rec.undoneAt = nowIso;
+      rec.undoneBy = meId;
+      rec.undoneByDisplayName = actor?.displayName ?? meId;
+      const links = settlementLinks.get(id);
+      if (links) {
+        for (const e of state.entries) {
+          if (links.entryIds.includes(e.id) && e.settlementId === id) {
+            e.settled = false;
+            e.settledAt = null;
+            e.settlementId = null;
+          }
+        }
+        for (const r of state.reimbursements) {
+          if (links.reimbursementIds.includes(r.id) && r.settlementId === id) {
+            r.settled = false;
+            r.settledAt = null;
+            r.settlementId = null;
+          }
+        }
+      }
+      return [200, { settlement: { ...rec, canUndo: false } }];
     }
     if (method === "POST" && path === "/api/me/exports/settlement.zip") {
       const req = body as SettlementPreviewRequest;

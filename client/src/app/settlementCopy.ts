@@ -50,6 +50,7 @@ export interface SettlementCopy {
   undoneAt: (stamp: string) => string;
   rangeTooLong: string;
   membersSelected: (n: number) => string;
+  pickMembersRequired: string;
   memberExportIntro: string;
   multiCurrencyHint: string;
 }
@@ -104,7 +105,8 @@ const ZH_CN: SettlementCopy = {
   undoneAt: (s) => `撤销于 ${s}`,
   rangeTooLong: "单次筛选范围不能超过 366 天。",
   membersSelected: (n) => `已选 ${n} 人`,
-  memberExportIntro: "选择日期范围导出你的工时表格、报销凭证与打卡附件打包文件，或查看管理员已确认的结算记录。",
+  pickMembersRequired: "请至少选择一位成员。",
+  memberExportIntro: "选择日期范围查看并结算你本人的未结算工时与已批准报销，导出个人 ZIP 归档，或撤销本人发起的结算。",
   multiCurrencyHint: "不同币种分开汇总，不合并计算。",
 };
 
@@ -158,7 +160,8 @@ const ZH_HK: SettlementCopy = {
   undoneAt: (s) => `撤銷於 ${s}`,
   rangeTooLong: "單次篩選範圍不可超過 366 天。",
   membersSelected: (n) => `已選 ${n} 人`,
-  memberExportIntro: "選擇日期範圍匯出你的工時表格、報銷憑證與打卡附件打包檔案，或查看管理員已確認的結算紀錄。",
+  pickMembersRequired: "請至少選擇一位成員。",
+  memberExportIntro: "選擇日期範圍查看並結算你本人的未結算工時與已批准報銷，匯出個人 ZIP 歸檔，或撤銷本人發起的結算。",
   multiCurrencyHint: "不同幣種分開彙總，不合併計算。",
 };
 
@@ -212,7 +215,8 @@ const EN_GB: SettlementCopy = {
   undoneAt: (s) => `Undone ${s}`,
   rangeTooLong: "Date range cannot exceed 366 days.",
   membersSelected: (n) => `${n} selected`,
-  memberExportIntro: "Export your own timesheet workbook, receipts and attachments as a ZIP archive, or review settlements confirmed by an admin.",
+  pickMembersRequired: "Select at least one member.",
+  memberExportIntro: "Preview and settle your own unsettled hours and approved expenses, export your ZIP archive, or undo settlements you created.",
   multiCurrencyHint: "Amounts are grouped per currency and never combined.",
 };
 
@@ -266,7 +270,8 @@ const HI: SettlementCopy = {
   undoneAt: (s) => `${s} को रद्द`,
   rangeTooLong: "तिथि सीमा 366 दिन से अधिक नहीं हो सकती।",
   membersSelected: (n) => `${n} चुने गए`,
-  memberExportIntro: "अपनी टाइमशीट, रसीदें और अटैचमेंट ZIP के रूप में डाउनलोड करें, या एडमिन द्वारा किए गए अपने सेटलमेंट देखें।",
+  pickMembersRequired: "कम से कम एक सदस्य चुनें।",
+  memberExportIntro: "अपने अनसेटल घंटे और स्वीकृत खर्च देखें व सेटल करें, अपनी ZIP डाउनलोड करें, या अपने बनाए सेटलमेंट रद्द करें।",
   multiCurrencyHint: "अलग-अलग मुद्राएँ अलग जोड़ी जाती हैं।",
 };
 
@@ -320,7 +325,8 @@ const UR: SettlementCopy = {
   undoneAt: (s) => `منسوخ: ${s}`,
   rangeTooLong: "تاریخ کی حد 366 دن سے زیادہ نہیں ہو سکتی۔",
   membersSelected: (n) => `${n} منتخب`,
-  memberExportIntro: "اپنی ٹائم شیٹ، رسیدیں اور منسلکات ZIP فائل میں ڈاؤن لوڈ کریں یا ایڈمن کی تصدیق شدہ سیٹلمنٹ دیکھیں۔",
+  pickMembersRequired: "کم از کم ایک رکن منتخب کریں۔",
+  memberExportIntro: "اپنے غیر سیٹل گھنٹے اور منظور شدہ اخراجات دیکھیں اور سیٹل کریں، اپنی ZIP ڈاؤن لوڈ کریں یا اپنی بنائی سیٹلمنٹ منسوخ کریں۔",
   multiCurrencyHint: "مختلف کرنسیاں الگ الگ جمع کی جاتی ہیں۔",
 };
 

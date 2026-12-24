@@ -88,6 +88,11 @@ export function SettlementsPage({ initialUserId }: { initialUserId?: string } = 
     disposed = true;
   });
 
+  const isAdminPickEmpty = () =>
+    isAdmin && memberMode() === "pick" && selectedUserIds().length === 0;
+  const peekAdminPickEmpty = () =>
+    isAdmin && memberMode.peek() === "pick" && selectedUserIds.peek().length === 0;
+
   const buildFilterBody = () => {
     const { from, to } = applied.peek();
     const pid = projectFilter.peek();
@@ -101,7 +106,13 @@ export function SettlementsPage({ initialUserId }: { initialUserId?: string } = 
   };
 
   const loadPreview = async () => {
-    if (!isAdmin) return;
+    if (peekAdminPickEmpty()) {
+      ++previewSeq;
+      previewLoading.set(false);
+      previewError.set(null);
+      preview.set(null);
+      return;
+    }
     const { from, to } = applied.peek();
     if (daysBetween(from, to) > SETTLEMENT_MAX_RANGE_DAYS) {
       previewError.set(() => settlementCopy().rangeTooLong);
@@ -112,7 +123,10 @@ export function SettlementsPage({ initialUserId }: { initialUserId?: string } = 
     previewLoading.set(true);
     previewError.set(null);
     try {
-      const res = await env.admin.previewSettlement(buildFilterBody());
+      const body = buildFilterBody();
+      const res = isAdmin
+        ? await env.admin.previewSettlement(body)
+        : await env.ts.previewMySettlement(body);
       if (disposed || mine !== previewSeq) return;
       preview.set(res);
     } catch (e) {
@@ -165,7 +179,7 @@ export function SettlementsPage({ initialUserId }: { initialUserId?: string } = 
     projectFilter();
     memberMode();
     selectedUserIds();
-    if (isAdmin) void loadPreview();
+    void loadPreview();
   });
 
   effect(() => {
@@ -209,18 +223,25 @@ export function SettlementsPage({ initialUserId }: { initialUserId?: string } = 
   };
 
   const handleConfirm = async () => {
-    if (!isAdmin || actionBusy.peek()) return;
+    if (actionBusy.peek()) return;
+    if (peekAdminPickEmpty()) {
+      actionNotice.set({ tone: "warn", text: () => settlementCopy().pickMembersRequired });
+      return;
+    }
     actionBusy.set(true);
     actionNotice.set(null);
     try {
       const trimmedNote = note.peek().trim();
-      await env.admin.confirmSettlement(
-        {
-          ...buildFilterBody(),
-          ...(trimmedNote ? { note: trimmedNote } : {}),
-        },
-        newIdempotencyKey(),
-      );
+      const payload = {
+        ...buildFilterBody(),
+        ...(trimmedNote ? { note: trimmedNote } : {}),
+      };
+      const key = newIdempotencyKey();
+      if (isAdmin) {
+        await env.admin.confirmSettlement(payload, key);
+      } else {
+        await env.ts.confirmMySettlement(payload, key);
+      }
       if (disposed) return;
       note.set("");
       actionNotice.set({ tone: "info", text: () => settlementCopy().confirmDone });
@@ -236,6 +257,10 @@ export function SettlementsPage({ initialUserId }: { initialUserId?: string } = 
 
   const handleExportRange = async () => {
     if (exportBusy.peek()) return;
+    if (peekAdminPickEmpty()) {
+      actionNotice.set({ tone: "warn", text: () => settlementCopy().pickMembersRequired });
+      return;
+    }
     const { from, to } = applied.peek();
     if (daysBetween(from, to) > SETTLEMENT_MAX_RANGE_DAYS) {
       actionNotice.set({ tone: "bad", text: () => settlementCopy().rangeTooLong });
@@ -281,12 +306,17 @@ export function SettlementsPage({ initialUserId }: { initialUserId?: string } = 
     }
   };
 
-  const handleUndo = async (id: Id) => {
-    if (!isAdmin || undoBusyId.peek()) return;
-    undoBusyId.set(id);
+  const handleUndo = async (rec: SettlementRecord) => {
+    const allowed = rec.canUndo ?? isAdmin;
+    if (!allowed || undoBusyId.peek()) return;
+    undoBusyId.set(rec.id);
     actionNotice.set(null);
     try {
-      await env.admin.undoSettlement(id, {});
+      if (isAdmin) {
+        await env.admin.undoSettlement(rec.id, {});
+      } else {
+        await env.ts.undoMySettlement(rec.id, {});
+      }
       if (disposed) return;
       actionNotice.set({ tone: "info", text: () => settlementCopy().undoDone });
       await Promise.all([loadPreview(), loadHistory()]);
@@ -435,34 +465,21 @@ export function SettlementsPage({ initialUserId }: { initialUserId?: string } = 
                     }),
                 ),
             }),
-          )
-        : null,
-      // Employee export action directly inside filter card
-      !isAdmin
-        ? h(
-            "div",
-            { class: "row-actions" },
-            h(
-              "button",
-              {
-                type: "button",
-                class: "btn primary",
-                disabled: () => exportBusy(),
-                onClick: () => void handleExportRange(),
-              },
-              () => {
-                useLocale();
-                return exportBusy() ? settlementCopy().exportingZip : settlementCopy().exportOwnZip;
-              },
-            ),
+            Show({
+              when: () => isAdminPickEmpty(),
+              children: () =>
+                h("p", { class: "hintline" }, () => {
+                  useLocale();
+                  return settlementCopy().pickMembersRequired;
+                }),
+            }),
           )
         : null,
     ),
-    // ---- Admin Preview & Confirm card ----
-    isAdmin
-      ? h(
-          "section",
-          { class: "card settle-preview" },
+    // ---- Preview & Confirm card (admin + member self-service) ----
+    h(
+      "section",
+      { class: "card settle-preview" },
           h("h2", { class: "sec-title" }, () => {
             useLocale();
             return settlementCopy().previewTitle;
@@ -472,13 +489,41 @@ export function SettlementsPage({ initialUserId }: { initialUserId?: string } = 
             when: () => previewLoading() && !preview(),
             children: () => Loading({ variant: "list" }),
           }),
-          () => { const pv = preview(); if (!pv) return null;
+          () => {
             const c = () => {
               useLocale();
               return settlementCopy();
             };
+            if (isAdminPickEmpty()) {
+              return h(
+                "div",
+                { class: "settle-summary" },
+                h("p", { class: "empty" }, () => c().pickMembersRequired),
+                h(
+                  "div",
+                  { class: "row-actions settle-actions" },
+                  HoldButton({
+                    label: () => c().confirmHold,
+                    disabled: () => true,
+                    onConfirm: () => {},
+                  }),
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      class: "btn",
+                      disabled: () => true,
+                    },
+                    () => c().exportZip,
+                  ),
+                ),
+              );
+            }
+            const pv = preview();
+            if (!pv) return null;
             const canConfirm = () =>
               !actionBusy() &&
+              !isAdminPickEmpty() &&
               pv.pendingChangeRequestCount === 0 &&
               (pv.totals.selectedTimeEntryCount > 0 || pv.totals.selectedReimbursementCount > 0);
             return h(
@@ -518,7 +563,7 @@ export function SettlementsPage({ initialUserId }: { initialUserId?: string } = 
                 const cc = c();
                 return `${cc.entriesCount(pv.totals.selectedTimeEntryCount)} / ${cc.reimbursementsCount(pv.totals.selectedReimbursementCount)} (${cc.multiCurrencyHint})`;
               }),
-              pv.byUser.length > 0
+              isAdmin && pv.byUser.length > 0
                 ? h(
                     "div",
                     { class: "settle-by-user" },
@@ -545,7 +590,9 @@ export function SettlementsPage({ initialUserId }: { initialUserId?: string } = 
                       ),
                     ),
                   )
-                : h("p", { class: "empty" }, () => c().previewEmpty),
+                : pv.totals.selectedTimeEntryCount === 0 && pv.totals.selectedReimbursementCount === 0
+                  ? h("p", { class: "empty" }, () => c().previewEmpty)
+                  : null,
               h(
                 "label",
                 { class: "field" },
@@ -572,16 +619,15 @@ export function SettlementsPage({ initialUserId }: { initialUserId?: string } = 
                   {
                     type: "button",
                     class: "btn",
-                    disabled: () => exportBusy(),
+                    disabled: () => exportBusy() || isAdminPickEmpty(),
                     onClick: () => void handleExportRange(),
                   },
-                  () => (exportBusy() ? c().exportingZip : c().exportZip),
+                  () => (exportBusy() ? c().exportingZip : isAdmin ? c().exportZip : c().exportOwnZip),
                 ),
               ),
             );
           },
-        )
-      : null,
+    ),
     // ---- Settlement history ----
     h(
       "section",
@@ -623,7 +669,8 @@ export function SettlementsPage({ initialUserId }: { initialUserId?: string } = 
           { class: "settle-list" },
           ...items.map((rec) => {
             const undone = Boolean(rec.undoneAt);
-            const names = rec.byUser.map((u) => u.userDisplayName).join(", ");
+            const names = isAdmin ? rec.byUser.map((u) => u.userDisplayName).join(", ") : "";
+            const canUndo = rec.canUndo ?? isAdmin;
             return h(
               "article",
               { class: undone ? "settle-row is-undone" : "settle-row" },
@@ -669,12 +716,12 @@ export function SettlementsPage({ initialUserId }: { initialUserId?: string } = 
                       },
                       () => c().downloadZip,
                     ),
-                    isAdmin
+                    canUndo
                       ? HoldButton({
                           label: () => c().undoHold,
                           danger: true,
                           disabled: () => undoBusyId() !== null,
-                          onConfirm: () => void handleUndo(rec.id),
+                          onConfirm: () => void handleUndo(rec),
                         })
                       : null,
                   )
