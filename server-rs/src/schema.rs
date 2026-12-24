@@ -193,5 +193,14 @@ pub fn register_all_tables(store: &mut LedgerStore) -> Result<()> {
         ),
     )?;
 
+    // 20. entry_revisions (v2.6: immutable modification history + attachments for time_entries & reimbursements)
+    store.register_table(
+        TableSchema::new("entry_revisions", vec!["id".into()]).with_secondary_index(
+            "revisions_target_idx",
+            vec!["target_kind".into(), "target_id".into()],
+            None,
+        ),
+    )?;
+
     Ok(())
 }

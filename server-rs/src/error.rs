@@ -89,6 +89,7 @@ fn code_meta(code: &str) -> (u16, &'static str) {
         "position_name_taken" => (409, "职位名已被使用，换一个吧"),
         "position_archived" => (409, "该职位已归档，无法分配"),
         "position_reimbursement_not_allowed" => (403, "当前职位不支持充电或加油报销"),
+        "direct_edit_not_allowed" => (409, "非当日记录不能直接修改，请提交修改申请"),
         _ => (500, "服务器出错了，请稍后再试"),
     }
 }

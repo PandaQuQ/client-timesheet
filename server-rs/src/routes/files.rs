@@ -93,7 +93,10 @@ pub fn get_file(state: &AppState, req: &Request, id: &str) -> Result<Response, A
 
     let uid = row_str(&authed.user, "id");
     let role = row_str(&authed.user, "role");
-    if role != "admin" && row_str(&row, "owner_user_id") != uid {
+    if role != "admin"
+        && row_str(&row, "owner_user_id") != uid
+        && !crate::routes::work::user_can_read_linked_file(&store, uid, id)
+    {
         return Err(ApiError::new("not_found"));
     }
 
