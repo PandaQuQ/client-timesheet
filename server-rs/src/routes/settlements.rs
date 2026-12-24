@@ -390,12 +390,15 @@ struct UserAgg {
     reimbursement_by_currency: BTreeMap<String, i64>,
     withheld_reimbursement_by_currency: BTreeMap<String, i64>,
     settled_reimbursement_by_currency: BTreeMap<String, i64>,
+    pending_reimbursement_count: i64,
+    pending_reimbursement_by_currency: BTreeMap<String, i64>,
 }
 
 struct EvaluatedSelection {
     tz: String,
     open_entry_count: i64,
     pending_reimbursement_count: i64,
+    pending_reimbursement_by_currency: BTreeMap<String, i64>,
     pending_cr_count: i64,
     selected_entries: Vec<Row>,
     selected_reimbursements: Vec<Row>,
@@ -446,6 +449,7 @@ fn evaluate_selection(
     let mut total_withheld_overtime: i64 = 0;
     let mut total_reimb: BTreeMap<String, i64> = BTreeMap::new();
     let mut total_withheld_reimb: BTreeMap<String, i64> = BTreeMap::new();
+    let mut total_pending_reimb: BTreeMap<String, i64> = BTreeMap::new();
 
     // 1. Scan time_entries
     for row in store.scan_rows("time_entries").unwrap_or_default() {
@@ -593,6 +597,28 @@ fn evaluate_selection(
         };
         if status == "pending" || status == "submitted" {
             pending_reimbursement_count += 1;
+            let amount = row_i64(&row, "amount_minor").unwrap_or(0);
+            let currency = row_str(&row, "currency").to_ascii_uppercase();
+            if !currency.is_empty() && amount > 0 {
+                *total_pending_reimb.entry(currency.clone()).or_insert(0) += amount;
+            }
+            let inc_reimb = input
+                .choices
+                .get(uid)
+                .and_then(|uc| uc.include_reimbursements)
+                .unwrap_or(true);
+            let u_agg = user_aggs.entry(uid.to_string()).or_insert_with(|| UserAgg {
+                user_id: uid.to_string(),
+                include_reimbursements: inc_reimb,
+                ..Default::default()
+            });
+            u_agg.pending_reimbursement_count += 1;
+            if !currency.is_empty() && amount > 0 {
+                *u_agg
+                    .pending_reimbursement_by_currency
+                    .entry(currency)
+                    .or_insert(0) += amount;
+            }
             continue;
         }
         if status != "approved" {
@@ -695,6 +721,14 @@ fn evaluate_selection(
                 "settledReimbursementByCurrency",
                 currency_map_to_json(&u.settled_reimbursement_by_currency),
             ),
+            (
+                "pendingReimbursementCount",
+                JsonValue::Int(u.pending_reimbursement_count),
+            ),
+            (
+                "pendingReimbursementByCurrency",
+                currency_map_to_json(&u.pending_reimbursement_by_currency),
+            ),
         ]));
     }
 
@@ -792,12 +826,17 @@ fn evaluate_selection(
             "withheldReimbursementByCurrency",
             currency_map_to_json(&total_withheld_reimb),
         ),
+        (
+            "pendingReimbursementByCurrency",
+            currency_map_to_json(&total_pending_reimb),
+        ),
     ]);
 
     EvaluatedSelection {
         tz,
         open_entry_count,
         pending_reimbursement_count,
+        pending_reimbursement_by_currency: total_pending_reimb,
         pending_cr_count,
         selected_entries,
         selected_reimbursements,
@@ -1158,6 +1197,10 @@ fn settlement_preview_impl(
         (
             "pendingReimbursementCount",
             JsonValue::Int(eval.pending_reimbursement_count),
+        ),
+        (
+            "pendingReimbursementByCurrency",
+            currency_map_to_json(&eval.pending_reimbursement_by_currency),
         ),
         (
             "pendingChangeRequestCount",
