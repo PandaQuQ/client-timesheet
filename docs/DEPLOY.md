@@ -1,6 +1,6 @@
 # 部署说明
 
-适用：`PandaQuQ/client-timesheet`（private），以 main 上的代码为准。本文只写环境变量名和用途，不写任何值、主机名或地址。示例统一用 `https://app.example.com` 这类占位。部署需要 Panda 批准，Cloudflare 侧的配置由 Panda 手动完成。
+适用：`PandaQuQ/client-timesheet`，以 main 上的代码为准。本文只写环境变量名和用途，不写任何值、主机名或地址。示例统一用 `https://app.example.com` 这类占位。部署需要 Panda 批准，Cloudflare 侧的配置由 Panda 手动完成。
 
 ## 1. 运行环境
 
@@ -37,6 +37,9 @@
 | `WEBAUTHN_ORIGIN` | 通行密钥校验的来源 | 否，但设置后生产环境必须是 `https://` 开头 | `APP_ORIGIN` |
 | `DATABASE_PATH` | SQLite 文件路径 | 否 | 镜像：`/app/data/timesheet.db`；其他情况：`data/timesheet.db` |
 | `TRUSTED_PROXIES` | 允许设置 `CF-Connecting-IP` 的连接来源地址，即 cloudflared 的地址，逗号分隔，每项可以是精确 IP 或 CIDR 网段（IPv4 或 IPv6）。只有连接的来源地址在列表内时才采用该请求头，否则按来源地址计，防止伪造来源 IP | 否 | `127.0.0.1,::1` |
+| `APP_DOWNLOAD_URL` | Android APK 下载链接（经 `GET /api/config` 下发），生产环境需为 `https://`，未配置则前端隐藏下载入口 | 否 | 空 |
+| `UBUNTU_DOWNLOAD_URL` | Ubuntu Touch `.click` 下载链接（经 `GET /api/config` 下发），生产环境需为 `https://` | 否 | 空 |
+| `HARMONY_DOWNLOAD_URL` | HarmonyOS NEXT `.hap` 下载链接（经 `GET /api/config` 下发），生产环境需为 `https://` | 否 | 空 |
 | `HOST` | 监听地址 | 否 | 镜像：`0.0.0.0`；其他情况：`127.0.0.1` |
 | `PORT` | 监听端口 | 否 | `8787` |
 | `STATIC_DIR` | 前端构建产物目录 | 否 | `dist/client` |
@@ -54,6 +57,7 @@
 - cloudflared 运行在容器里时，它的容器 IP 重启后可能变化，应填写覆盖其所在 Docker 网络的网段。网段要尽量窄：网段内的任何来源都能伪造客户端 IP，从而绕过按 IP 的限频。
 - cloudflared 连接应用时的来源地址不在列表内时，按 IP 的限频会把所有访客算成同一个地址。
 - 更换域名会使已注册的通行密钥失效，`WEBAUTHN_RP_ID` 和 `WEBAUTHN_ORIGIN` 要在上线前定好。
+- 仓库内不写死任何生产域名：服务端与 Web 前端统一从部署时环境变量（`APP_ORIGIN`、`WEBAUTHN_RP_ID`、`WEBAUTHN_ORIGIN`、`APP_DOWNLOAD_URL`、`UBUNTU_DOWNLOAD_URL`、`HARMONY_DOWNLOAD_URL`）及当前访问 `Origin` 获取；移动端壳通过构建参数 `-PAPP_ORIGIN=https://app.example.com`（或 Actions repository variable `APP_ORIGIN`）注入。
 - **`TOTP_ENC_KEY` 丢失或更换后，已存储的 TOTP 密钥无法解密**，已绑定验证器的用户将无法通过 TOTP 验证。该密钥要和数据库备份分开妥善保存；确需更换时，受影响用户需要由管理员重置两步验证。
 - 更换 `CSRF_HMAC_KEY` 会使已发出的 CSRF token 失效，前端重新获取即可，不影响数据。
 

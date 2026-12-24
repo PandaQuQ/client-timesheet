@@ -2,9 +2,9 @@
 
 线 B「UKSEV 视觉 + 交互与动效重构」的设计稿。只动 docs/wireframes/uksev-theme/，不改 client/、server/、契约和任何文案规则。方向来自 Panda 的两句话：「参考 uksev 的官网风格」「尽量符合 uksev 风格和后现代主义」，以及「动画，交互什么的也太 ai 刻板了」。
 
-做法：取 https://uksev.co.uk 的真实色值、字体和线条，排版上借后现代主义的结构感（外露的发丝线网格、不对称分割、超大数字、反色整块），不做拼贴、不做花哨装饰。现在 client 的暖米白底、大圆角卡片、浮岛胶囊底栏、粉彩标签全部去掉。
+做法：取 参考设计站点 的真实色值、字体和线条，排版上借后现代主义的结构感（外露的发丝线网格、不对称分割、超大数字、反色整块），不做拼贴、不做花哨装饰。现在 client 的暖米白底、大圆角卡片、浮岛胶囊底栏、粉彩标签全部去掉。
 
-## 从 uksev.co.uk 抽到的真实 token
+## 抽到的设计 token
 
 来源：首页 HTML、/_next/static/css/1820b24df8589491.css（Tailwind v4.3.3）、/_next/static/css/6f3bd62b30a9d35f.css（字体声明）、两个 /_next/static/media/*.woff2，2026-12-18 用 curl 抓取，并用 Playwright 以 1280px 和 390px 渲染核对。
 
