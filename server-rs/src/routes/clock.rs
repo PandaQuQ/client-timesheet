@@ -66,11 +66,7 @@ pub fn post_clock_in(state: &AppState, req: &Request) -> Result<Response, ApiErr
             if t.chars().count() > PROJECT_MAX {
                 return Err(ApiError::validation("project"));
             }
-            if t.is_empty() {
-                None
-            } else {
-                Some(t.to_string())
-            }
+            if t.is_empty() { None } else { Some(t.to_string()) }
         }
         Some(_) => return Err(ApiError::validation("project")),
     };
@@ -81,11 +77,7 @@ pub fn post_clock_in(state: &AppState, req: &Request) -> Result<Response, ApiErr
             if t.chars().count() > NOTE_MAX {
                 return Err(ApiError::validation("note"));
             }
-            if t.is_empty() {
-                None
-            } else {
-                Some(t.to_string())
-            }
+            if t.is_empty() { None } else { Some(t.to_string()) }
         }
         Some(_) => return Err(ApiError::validation("note")),
     };
@@ -109,9 +101,7 @@ pub fn post_clock_in(state: &AppState, req: &Request) -> Result<Response, ApiErr
     };
 
     let mut store = state.lock_store();
-    if let Some(replay) =
-        state.check_idempotency(&store, &uid, "clock/in", idem_key, &payload_hash)?
-    {
+    if let Some(replay) = state.check_idempotency(&store, &uid, "clock/in", idem_key, &payload_hash)? {
         return Ok(replay);
     }
     let project_id = assert_can_clock_project(&store, &uid, &role, json.get("projectId"))?;
@@ -170,13 +160,7 @@ pub fn post_clock_in(state: &AppState, req: &Request) -> Result<Response, ApiErr
         ("entry", entry_json_with_store(&store, &row)),
         ("serverNow", JsonValue::from(now_iso_millis())),
     ]);
-    state.save_idempotency(
-        &mut store,
-        (&uid, "clock/in", idem_key),
-        &payload_hash,
-        201,
-        &out,
-    );
+    state.save_idempotency(&mut store, (&uid, "clock/in", idem_key), &payload_hash, 201, &out);
     Ok(Response::json(201, &out))
 }
 
@@ -205,11 +189,7 @@ pub fn post_clock_out(state: &AppState, req: &Request) -> Result<Response, ApiEr
             if t.chars().count() > NOTE_MAX {
                 return Err(ApiError::validation("note"));
             }
-            if t.is_empty() {
-                None
-            } else {
-                Some(t.to_string())
-            }
+            if t.is_empty() { None } else { Some(t.to_string()) }
         }
         Some(_) => return Err(ApiError::validation("note")),
     };
@@ -236,9 +216,7 @@ pub fn post_clock_out(state: &AppState, req: &Request) -> Result<Response, ApiEr
     };
 
     let mut store = state.lock_store();
-    if let Some(replay) =
-        state.check_idempotency(&store, &uid, "clock/out", idem_key, &payload_hash)?
-    {
+    if let Some(replay) = state.check_idempotency(&store, &uid, "clock/out", idem_key, &payload_hash)? {
         return Ok(replay);
     }
     let open = find_open_entry(&store, &uid).ok_or_else(|| ApiError::new("not_clocked_in"))?;
@@ -290,13 +268,7 @@ pub fn post_clock_out(state: &AppState, req: &Request) -> Result<Response, ApiEr
         ("entry", entry_json_with_store(&store, &next)),
         ("serverNow", JsonValue::from(now_iso_millis())),
     ]);
-    state.save_idempotency(
-        &mut store,
-        (&uid, "clock/out", idem_key),
-        &payload_hash,
-        200,
-        &out,
-    );
+    state.save_idempotency(&mut store, (&uid, "clock/out", idem_key), &payload_hash, 200, &out);
     Ok(Response::json(200, &out))
 }
 

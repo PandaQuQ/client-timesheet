@@ -25,10 +25,7 @@ pub fn get_config(state: &AppState) -> Response {
     Response::json(
         200,
         &JsonValue::obj(vec![
-            (
-                "turnstileSiteKey",
-                JsonValue::from(state.config.turnstile_site_key.clone()),
-            ),
+            ("turnstileSiteKey", JsonValue::from(state.config.turnstile_site_key.clone())),
             ("appName", JsonValue::from(state.config.app_name.clone())),
             (
                 "appDownloadUrl",
@@ -37,14 +34,8 @@ pub fn get_config(state: &AppState) -> Response {
                     None => JsonValue::Null,
                 },
             ),
-            (
-                "harmonyDownloadUrl",
-                optional_url(&state.config.harmony_download_url),
-            ),
-            (
-                "ubuntuDownloadUrl",
-                optional_url(&state.config.ubuntu_download_url),
-            ),
+            ("harmonyDownloadUrl", optional_url(&state.config.harmony_download_url)),
+            ("ubuntuDownloadUrl", optional_url(&state.config.ubuntu_download_url)),
         ]),
     )
 }
@@ -60,10 +51,7 @@ pub fn get_me(state: &AppState, req: &Request) -> Result<Response, ApiError> {
             "time_entries",
             "time_entries_user_start",
             &[Value::Text(uid.to_string()), Value::Text(String::new())],
-            &[
-                Value::Text(uid.to_string()),
-                Value::Text("\u{10ffff}".into()),
-            ],
+            &[Value::Text(uid.to_string()), Value::Text("\u{10ffff}".into())],
         )
         .map(|v| !v.is_empty())
         .unwrap_or(false);
@@ -76,10 +64,7 @@ pub fn get_me(state: &AppState, req: &Request) -> Result<Response, ApiError> {
         .unwrap_or_else(|| "Europe/London".into());
 
     let body = JsonValue::obj(vec![
-        (
-            "user",
-            to_session_user_json_with_store(Some(&store), &authed.user),
-        ),
+        ("user", to_session_user_json_with_store(Some(&store), &authed.user)),
         (
             "csrfToken",
             JsonValue::from(csrf_token_for(
@@ -112,9 +97,7 @@ pub fn patch_me_preferences(state: &AppState, req: &Request) -> Result<Response,
     let authed = state.require_session(req, &["active"])?;
     let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
     let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
-    let obj = json
-        .as_object()
-        .ok_or_else(|| ApiError::validation("body"))?;
+    let obj = json.as_object().ok_or_else(|| ApiError::validation("body"))?;
 
     let timeout_field = obj.get("sessionTimeoutHours");
     let locale_field = obj.get("locale");
@@ -216,9 +199,7 @@ pub fn patch_me(state: &AppState, req: &Request) -> Result<Response, ApiError> {
     let authed = state.require_session(req, &["active"])?;
     let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
     let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
-    let obj = json
-        .as_object()
-        .ok_or_else(|| ApiError::validation("body"))?;
+    let obj = json.as_object().ok_or_else(|| ApiError::validation("body"))?;
 
     let display_name_field = obj.get("displayName");
     let timezone_field = obj.get("timezone");
@@ -297,10 +278,7 @@ pub fn patch_me(state: &AppState, req: &Request) -> Result<Response, ApiError> {
         "user",
         &uid,
         JsonValue::obj(vec![
-            (
-                "displayName",
-                JsonValue::from(row_str(&updated, "display_name")),
-            ),
+            ("displayName", JsonValue::from(row_str(&updated, "display_name"))),
             ("timezone", JsonValue::from(row_str(&updated, "timezone"))),
         ]),
     );

@@ -59,9 +59,8 @@ impl AppConfig {
             _ => random_hex(32).into_bytes(),
         };
         let totp_enc_key = match env::var("TOTP_ENC_KEY") {
-            Ok(v) if !v.trim().is_empty() => decode_key_32(&v).ok_or_else(|| {
-                "TOTP_ENC_KEY must decode to 32 bytes (64 hex chars or base64)".to_string()
-            })?,
+            Ok(v) if !v.trim().is_empty() => decode_key_32(&v)
+                .ok_or_else(|| "TOTP_ENC_KEY must decode to 32 bytes (64 hex chars or base64)".to_string())?,
             _ => {
                 if production {
                     eprintln!("[timesheet-server] warning: TOTP_ENC_KEY not set; deriving fallback key from CSRF_HMAC_KEY");
@@ -186,24 +185,13 @@ mod tests {
         assert_eq!(parse_app_download_url(None), None);
         assert_eq!(parse_app_download_url(Some("")), None);
         assert_eq!(parse_app_download_url(Some("   ")), None);
-        assert_eq!(
-            parse_app_download_url(Some("http://example.com/app.apk")),
-            None
-        );
+        assert_eq!(parse_app_download_url(Some("http://example.com/app.apk")), None);
         assert_eq!(parse_app_download_url(Some("javascript:alert(1)")), None);
-        assert_eq!(
-            parse_app_download_url(Some("https://user:pass@example.com/app.apk")),
-            None
-        );
-        assert_eq!(
-            parse_app_download_url(Some("https://example.com/app.apk\nX")),
-            None
-        );
+        assert_eq!(parse_app_download_url(Some("https://user:pass@example.com/app.apk")), None);
+        assert_eq!(parse_app_download_url(Some("https://example.com/app.apk\nX")), None);
         assert_eq!(parse_app_download_url(Some("https://")), None);
         assert_eq!(
-            parse_app_download_url(Some(
-                "https://github.com/PandaQuQ/client-timesheet/releases/latest"
-            )),
+            parse_app_download_url(Some("https://github.com/PandaQuQ/client-timesheet/releases/latest")),
             Some("https://github.com/PandaQuQ/client-timesheet/releases/latest".into())
         );
     }

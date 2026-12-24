@@ -52,12 +52,8 @@ pub fn import_v1_sqlite(
         ));
     }
     let mut header = [0u8; 16];
-    let mut f = File::open(sqlite_path).map_err(|e| {
-        format!(
-            "failed to open SQLite source {}: {e}",
-            sqlite_path.display()
-        )
-    })?;
+    let mut f = File::open(sqlite_path)
+        .map_err(|e| format!("failed to open SQLite source {}: {e}", sqlite_path.display()))?;
     f.read_exact(&mut header).map_err(|_| {
         format!(
             "SQLite source {} is too small or unreadable",
@@ -141,7 +137,8 @@ pub fn import_v1_sqlite(
     crate::routes::positions::seed_builtin_positions(&mut v2_store)?;
     drop(v2_store);
 
-    fs::remove_dir_all(ledger_dir).map_err(|e| format!("failed to replace raw ledger dir: {e}"))?;
+    fs::remove_dir_all(ledger_dir)
+        .map_err(|e| format!("failed to replace raw ledger dir: {e}"))?;
     fs::rename(&stage_dir, ledger_dir)
         .map_err(|e| format!("failed to finalize migrated ledger dir: {e}"))?;
 
@@ -153,13 +150,13 @@ pub fn import_v1_sqlite(
 pub fn verify_ledger_dir(dir: impl AsRef<Path>) -> Result<VerifyReport, String> {
     let dir = dir.as_ref();
     if !dir.exists() {
-        return Err(format!(
-            "ledger directory does not exist: {}",
-            dir.display()
-        ));
+        return Err(format!("ledger directory does not exist: {}", dir.display()));
     }
     if !dir.is_dir() {
-        return Err(format!("ledger path is not a directory: {}", dir.display()));
+        return Err(format!(
+            "ledger path is not a directory: {}",
+            dir.display()
+        ));
     }
     let has_snap = dir.join("ledger.snap").is_file();
     let has_wal = dir.join("ledger.wal").is_file();
@@ -171,6 +168,7 @@ pub fn verify_ledger_dir(dir: impl AsRef<Path>) -> Result<VerifyReport, String> 
     }
     LedgerStore::verify_dir(dir).map_err(|e| format!("ledger verify failed: {e}"))
 }
+
 
 struct TempDirGuard(PathBuf);
 
@@ -685,15 +683,7 @@ fn transform_v1_rows(store: &mut LedgerStore) -> Result<(), String> {
 
     // 8. Sync settings -> app_settings (if settings exists)
     if let Ok(rows) = scan_decoded(store, "settings") {
-        let _ = store.register_table(ledger_store::TableSchema {
-            name: "app_settings".into(),
-            primary_key: vec!["key".into()],
-            unique_indexes: vec![],
-            secondary_indexes: vec![],
-            foreign_keys: vec![],
-            checks: vec![],
-            append_only: false,
-        });
+        let _ = store.register_table(ledger_store::TableSchema { name: "app_settings".into(), primary_key: vec!["key".into()], unique_indexes: vec![], secondary_indexes: vec![], foreign_keys: vec![], checks: vec![], append_only: false });
         let mut tx = store.begin_write();
         for (raw_key, row) in rows {
             tx.put("app_settings", raw_key, encode_row(&row))

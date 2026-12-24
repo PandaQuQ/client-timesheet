@@ -12,27 +12,8 @@ use crate::state::{row_i64, row_str, AppState};
 use crate::time::now_iso;
 
 pub const CONTRACT_LOCALES: &[&str] = &["zh-CN", "zh-HK", "en-GB", "hi", "ur"];
-pub const IMAGE_RECEIPT_MIMES: &[&str] = &[
-    "image/jpeg",
-    "image/png",
-    "image/webp",
-    "image/heic",
-    "image/heif",
-    "image/avif",
-    "image/gif",
-    "image/bmp",
-];
-pub const ALLOWED_RECEIPT_MIMES: &[&str] = &[
-    "image/jpeg",
-    "image/png",
-    "image/webp",
-    "image/heic",
-    "image/heif",
-    "image/avif",
-    "image/gif",
-    "image/bmp",
-    "application/pdf",
-];
+pub const IMAGE_RECEIPT_MIMES: &[&str] = &["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif", "image/gif", "image/bmp"];
+pub const ALLOWED_RECEIPT_MIMES: &[&str] = &["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif", "image/gif", "image/bmp", "application/pdf"];
 
 struct BuiltinPosition {
     id: &'static str,
@@ -75,11 +56,7 @@ pub fn seed_builtin_positions(store: &mut LedgerStore) -> Result<(), String> {
     let mut missing = Vec::new();
     for b in BUILTIN_POSITIONS {
         let existing = store
-            .query_index_eq(
-                "positions",
-                "positions_code_uniq",
-                &[Value::Text(b.code.into())],
-            )
+            .query_index_eq("positions", "positions_code_uniq", &[Value::Text(b.code.into())])
             .map_err(|e| format!("failed to query positions_code_uniq: {e}"))?;
         if existing.is_empty() {
             missing.push(b);
@@ -96,14 +73,8 @@ pub fn seed_builtin_positions(store: &mut LedgerStore) -> Result<(), String> {
         row.insert("code".into(), Value::Text(b.code.into()));
         row.insert("name".into(), Value::Text(b.name.into()));
         row.insert("name_norm".into(), Value::Text(b.name_norm.into()));
-        row.insert(
-            "name_i18n_json".into(),
-            Value::Text(b.name_i18n_json.into()),
-        );
-        row.insert(
-            "allow_charging_fuel".into(),
-            Value::Int(b.allow_charging_fuel),
-        );
+        row.insert("name_i18n_json".into(), Value::Text(b.name_i18n_json.into()));
+        row.insert("allow_charging_fuel".into(), Value::Int(b.allow_charging_fuel));
         row.insert("archived_at".into(), Value::Null);
         row.insert("created_at".into(), Value::Text(now.clone()));
         row.insert("updated_at".into(), Value::Text(now.clone()));
@@ -123,9 +94,7 @@ pub fn normalize_position_name(raw: &str) -> String {
 }
 
 fn parse_position_name(v: Option<&JsonValue>) -> Result<String, ApiError> {
-    let raw = v
-        .and_then(JsonValue::as_str)
-        .ok_or_else(|| ApiError::validation("name"))?;
+    let raw = v.and_then(JsonValue::as_str).ok_or_else(|| ApiError::validation("name"))?;
     let trimmed = raw.trim();
     let char_len = trimmed.chars().count();
     if char_len == 0 || char_len > 60 {
@@ -141,9 +110,7 @@ fn parse_name_i18n(v: Option<&JsonValue>) -> Result<Option<Option<String>>, ApiE
     if val.is_null() {
         return Ok(Some(None));
     }
-    let obj = val
-        .as_object()
-        .ok_or_else(|| ApiError::validation("nameI18n"))?;
+    let obj = val.as_object().ok_or_else(|| ApiError::validation("nameI18n"))?;
     let mut clean = BTreeMap::new();
     for (k, raw_v) in obj {
         if !CONTRACT_LOCALES.contains(&k.as_str()) {
@@ -284,10 +251,7 @@ pub fn assert_charging_fuel_allowed(
     let user = store
         .get_row("users", &[Value::Text(user_id.into())])
         .map_err(|_| ApiError::new("internal_error"))?;
-    let pos_id = user
-        .as_ref()
-        .map(|u| row_str(u, "position_id"))
-        .unwrap_or("");
+    let pos_id = user.as_ref().map(|u| row_str(u, "position_id")).unwrap_or("");
     let allowed = if pos_id.is_empty() {
         false
     } else {
@@ -407,10 +371,7 @@ pub fn post_admin_position(state: &AppState, req: &Request) -> Result<Response, 
     row.insert("id".into(), Value::Text(id.clone()));
     row.insert("code".into(), Value::Null);
     row.insert("name".into(), Value::Text(name.clone()));
-    row.insert(
-        "name_norm".into(),
-        Value::Text(normalize_position_name(&name)),
-    );
+    row.insert("name_norm".into(), Value::Text(normalize_position_name(&name)));
     row.insert(
         "name_i18n_json".into(),
         name_i18n.map(Value::Text).unwrap_or(Value::Null),
@@ -499,10 +460,7 @@ pub fn patch_admin_position(
 
     if let Some(name) = next_name {
         row.insert("name".into(), Value::Text(name.clone()));
-        row.insert(
-            "name_norm".into(),
-            Value::Text(normalize_position_name(&name)),
-        );
+        row.insert("name_norm".into(), Value::Text(normalize_position_name(&name)));
     }
     if let Some(i18n_opt) = next_i18n {
         row.insert(
@@ -511,10 +469,7 @@ pub fn patch_admin_position(
         );
     }
     if let Some(allow) = next_allow {
-        row.insert(
-            "allow_charging_fuel".into(),
-            Value::Int(if allow { 1 } else { 0 }),
-        );
+        row.insert("allow_charging_fuel".into(), Value::Int(if allow { 1 } else { 0 }));
     }
     let mut action = "position.updated";
     if let Some(arch) = next_archived {

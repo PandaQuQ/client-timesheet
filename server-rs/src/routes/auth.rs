@@ -3,16 +3,19 @@
 use ledger_store::{Row, Value};
 
 use crate::aes_gcm::{decrypt_totp_secret, encrypt_totp_secret};
+use crate::turnstile::{origin_hostname, verify_turnstile};
 use crate::crypto::{
-    base32_decode, base32_encode, csrf_token_for, generate_recovery_codes, hash_password, new_id,
-    normalize_code, random_bytes, sha256_hex, totp_step_matches, verify_password,
+    base32_decode, totp_step_matches,
+    base32_encode, csrf_token_for, generate_recovery_codes, hash_password, new_id, normalize_code,
+    random_bytes, sha256_hex, verify_password,
 };
 use crate::error::ApiError;
 use crate::http::{Request, Response};
 use crate::json::{parse_json, JsonValue};
-use crate::state::{row_i64, row_str, to_session_user_json_with_store, user_mfa_methods, AppState};
+use crate::state::{
+    row_i64, row_str, to_session_user_json_with_store, user_mfa_methods, AppState,
+};
 use crate::time::now_iso;
-use crate::turnstile::{origin_hostname, verify_turnstile};
 
 const ALL_STATES: &[&str] = &["mfa_pending", "enroll_required", "active"];
 
@@ -34,6 +37,7 @@ pub fn get_session(state: &AppState, req: &Request) -> Result<Response, ApiError
         ]),
     ))
 }
+
 
 fn require_turnstile(state: &AppState, req: &Request, json: &JsonValue) -> Result<(), ApiError> {
     let Some(secret) = state.config.turnstile_secret.as_deref() else {
@@ -107,11 +111,7 @@ pub fn post_register(state: &AppState, req: &Request) -> Result<Response, ApiErr
 
     let mut store = state.lock_store();
     let codes = store
-        .query_index_eq(
-            "registration_codes",
-            "codes_hash_uniq",
-            &[Value::Text(code_hash)],
-        )
+        .query_index_eq("registration_codes", "codes_hash_uniq", &[Value::Text(code_hash)])
         .map_err(|_| ApiError::new("internal_error"))?;
     let mut code_row = codes
         .into_iter()
@@ -275,10 +275,8 @@ pub fn post_logout(state: &AppState, req: &Request) -> Result<Response, ApiError
     let mut tx = store.begin_write();
     let _ = tx.delete_row("sessions", &[Value::Text(authed.session_id_hash)]);
     let _ = tx.commit();
-    Ok(
-        Response::json(200, &JsonValue::obj(vec![("ok", JsonValue::Bool(true))]))
-            .with_cookie(state.clear_session_cookie()),
-    )
+    Ok(Response::json(200, &JsonValue::obj(vec![("ok", JsonValue::Bool(true))]))
+        .with_cookie(state.clear_session_cookie()))
 }
 
 pub fn post_totp_enroll(state: &AppState, req: &Request) -> Result<Response, ApiError> {
@@ -303,7 +301,7 @@ pub fn post_totp_enroll(state: &AppState, req: &Request) -> Result<Response, Api
     tx.put_row("user_totp", row)
         .map_err(|_| ApiError::new("internal_error"))?;
     tx.commit().map_err(|_| ApiError::new("internal_error"))?;
-    state.sync_wal_len();
+        state.sync_wal_len();
 
     let otpauth_url = format!(
         "otpauth://totp/{}:{email}?secret={secret}&issuer={}",
@@ -523,10 +521,7 @@ pub fn delete_totp(state: &AppState, req: &Request) -> Result<Response, ApiError
         uid,
         JsonValue::obj(vec![]),
     );
-    Ok(Response::json(
-        200,
-        &JsonValue::obj(vec![("ok", JsonValue::Bool(true))]),
-    ))
+    Ok(Response::json(200, &JsonValue::obj(vec![("ok", JsonValue::Bool(true))])))
 }
 
 pub fn post_register_check(state: &AppState, req: &Request) -> Result<Response, ApiError> {
@@ -573,11 +568,7 @@ pub fn post_register_check(state: &AppState, req: &Request) -> Result<Response, 
                 r
             } else {
                 let r2 = row_str(&row, "role");
-                if r2.is_empty() {
-                    "employee"
-                } else {
-                    r2
-                }
+                if r2.is_empty() { "employee" } else { r2 }
             }
         };
         let preset_name = row_str(&row, "preset_display_name");

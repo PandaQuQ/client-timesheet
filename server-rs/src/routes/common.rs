@@ -17,9 +17,7 @@ pub fn parse_limit(raw: Option<&str>) -> Result<usize, ApiError> {
     if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
         return Err(ApiError::validation("limit"));
     }
-    let n = s
-        .parse::<usize>()
-        .map_err(|_| ApiError::validation("limit"))?;
+    let n = s.parse::<usize>().map_err(|_| ApiError::validation("limit"))?;
     if !(1..=200).contains(&n) {
         return Err(ApiError::validation("limit"));
     }

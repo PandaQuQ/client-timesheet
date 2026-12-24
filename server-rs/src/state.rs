@@ -47,6 +47,7 @@ impl AppState {
         })
     }
 
+
     fn disk_wal_len(data_dir: &std::path::Path) -> u64 {
         fs::metadata(data_dir.join("ledger.wal"))
             .map(|m| m.len())
@@ -153,10 +154,7 @@ impl AppState {
         row.insert("target_email".into(), Value::Text(email_norm));
         row.insert("target_user_id".into(), Value::Null);
         row.insert("created_at".into(), Value::Text(format_iso(now)));
-        row.insert(
-            "expires_at".into(),
-            Value::Text(format_iso(now + 72 * 3600)),
-        );
+        row.insert("expires_at".into(), Value::Text(format_iso(now + 72 * 3600)));
         row.insert("used_at".into(), Value::Null);
         row.insert("revoked_at".into(), Value::Null);
 
@@ -184,11 +182,7 @@ impl AppState {
             .query_index_eq("sessions", "sessions_user_idx", &[Value::Text(uid.clone())])
             .map_err(|e| e.to_string())?;
         let rec_codes = store
-            .query_index_eq(
-                "recovery_codes",
-                "recovery_user_idx",
-                &[Value::Text(uid.clone())],
-            )
+            .query_index_eq("recovery_codes", "recovery_user_idx", &[Value::Text(uid.clone())])
             .map_err(|e| e.to_string())?;
 
         let mut tx = store.begin_write();
@@ -235,23 +229,13 @@ impl AppState {
 
     pub fn format_session_cookie(&self, raw_token: &str, max_age_secs: i64) -> String {
         let name = self.config.session_cookie_name();
-        let secure = if self.config.production {
-            "; Secure"
-        } else {
-            ""
-        };
-        format!(
-            "{name}={raw_token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{secure}"
-        )
+        let secure = if self.config.production { "; Secure" } else { "" };
+        format!("{name}={raw_token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{secure}")
     }
 
     pub fn clear_session_cookie(&self) -> String {
         let name = self.config.session_cookie_name();
-        let secure = if self.config.production {
-            "; Secure"
-        } else {
-            ""
-        };
+        let secure = if self.config.production { "; Secure" } else { "" };
         format!("{name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure}")
     }
 
@@ -392,10 +376,7 @@ pub fn to_session_user_json_with_store(store: Option<&LedgerStore>, user: &Row) 
         JsonValue::from(row_str(user, "display_name")),
     );
     m.insert("role".into(), JsonValue::from(row_str(user, "role")));
-    m.insert(
-        "timezone".into(),
-        JsonValue::from(row_str(user, "timezone")),
-    );
+    m.insert("timezone".into(), JsonValue::from(row_str(user, "timezone")));
     let pos_id = row_str(user, "position_id");
     m.insert(
         "positionId".into(),

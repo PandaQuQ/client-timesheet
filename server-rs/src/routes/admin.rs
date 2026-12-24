@@ -63,7 +63,10 @@ pub fn post_registration_code(state: &AppState, req: &Request) -> Result<Respons
     row.insert("role".into(), Value::Text(role.into()));
     row.insert(
         "target_email".into(),
-        target_email.clone().map(Value::Text).unwrap_or(Value::Null),
+        target_email
+            .clone()
+            .map(Value::Text)
+            .unwrap_or(Value::Null),
     );
     row.insert("target_user_id".into(), Value::Null);
     row.insert(
@@ -401,10 +404,7 @@ pub fn patch_user(state: &AppState, req: &Request, id: &str) -> Result<Response,
         "user.updated",
         "user",
         id,
-        JsonValue::obj(vec![(
-            "status",
-            JsonValue::from(row_str(&updated, "status")),
-        )]),
+        JsonValue::obj(vec![("status", JsonValue::from(row_str(&updated, "status")))]),
     );
 
     let pos_id = row_str(&updated, "position_id");
@@ -499,26 +499,10 @@ pub fn get_audit_log(state: &AppState, req: &Request) -> Result<Response, ApiErr
         .and_then(|s| s.parse::<usize>().ok())
         .unwrap_or(50)
         .clamp(1, 500);
-    let f_actor = req
-        .query
-        .get("actorUserId")
-        .map(String::as_str)
-        .filter(|s| !s.is_empty());
-    let f_action = req
-        .query
-        .get("action")
-        .map(String::as_str)
-        .filter(|s| !s.is_empty());
-    let f_target_kind = req
-        .query
-        .get("targetKind")
-        .map(String::as_str)
-        .filter(|s| !s.is_empty());
-    let f_target_id = req
-        .query
-        .get("targetId")
-        .map(String::as_str)
-        .filter(|s| !s.is_empty());
+    let f_actor = req.query.get("actorUserId").map(String::as_str).filter(|s| !s.is_empty());
+    let f_action = req.query.get("action").map(String::as_str).filter(|s| !s.is_empty());
+    let f_target_kind = req.query.get("targetKind").map(String::as_str).filter(|s| !s.is_empty());
+    let f_target_id = req.query.get("targetId").map(String::as_str).filter(|s| !s.is_empty());
 
     let store = state.lock_store();
     let mut rows: Vec<Row> = store
@@ -553,22 +537,13 @@ pub fn get_audit_log(state: &AppState, req: &Request) -> Result<Response, ApiErr
     rows.sort_by(|a, b| {
         let ta = {
             let v = row_str(a, "at");
-            if v.is_empty() {
-                row_str(a, "created_at")
-            } else {
-                v
-            }
+            if v.is_empty() { row_str(a, "created_at") } else { v }
         };
         let tb = {
             let v = row_str(b, "at");
-            if v.is_empty() {
-                row_str(b, "created_at")
-            } else {
-                v
-            }
+            if v.is_empty() { row_str(b, "created_at") } else { v }
         };
-        tb.cmp(ta)
-            .then_with(|| row_str(b, "id").cmp(row_str(a, "id")))
+        tb.cmp(ta).then_with(|| row_str(b, "id").cmp(row_str(a, "id")))
     });
     rows.truncate(limit);
 
@@ -578,11 +553,7 @@ pub fn get_audit_log(state: &AppState, req: &Request) -> Result<Response, ApiErr
             let actor = row_str(&r, "actor_user_id");
             let at = {
                 let v = row_str(&r, "at");
-                if v.is_empty() {
-                    row_str(&r, "created_at")
-                } else {
-                    v
-                }
+                if v.is_empty() { row_str(&r, "created_at") } else { v }
             };
             let actor_kind = {
                 let k = row_str(&r, "actor_kind");
@@ -621,11 +592,7 @@ pub fn get_audit_log(state: &AppState, req: &Request) -> Result<Response, ApiErr
                             if let Some(obj) = d.as_object() {
                                 let rest: Vec<(String, JsonValue)> = obj
                                     .iter()
-                                    .filter(|(k, _)| {
-                                        k.as_str() != "before"
-                                            && k.as_str() != "after"
-                                            && k.as_str() != "meta"
-                                    })
+                                    .filter(|(k, _)| k.as_str() != "before" && k.as_str() != "after" && k.as_str() != "meta")
                                     .map(|(k, v)| (k.clone(), v.clone()))
                                     .collect();
                                 if rest.is_empty() {
@@ -647,49 +614,23 @@ pub fn get_audit_log(state: &AppState, req: &Request) -> Result<Response, ApiErr
                 ("at", JsonValue::from(at)),
                 (
                     "actorUserId",
-                    if actor.is_empty() {
-                        JsonValue::Null
-                    } else {
-                        JsonValue::from(actor)
-                    },
+                    if actor.is_empty() { JsonValue::Null } else { JsonValue::from(actor) },
                 ),
                 ("actorKind", JsonValue::from(actor_kind)),
                 ("action", JsonValue::from(row_str(&r, "action"))),
                 (
                     "targetKind",
-                    if target_kind.is_empty() {
-                        JsonValue::Null
-                    } else {
-                        JsonValue::from(target_kind)
-                    },
+                    if target_kind.is_empty() { JsonValue::Null } else { JsonValue::from(target_kind) },
                 ),
                 (
                     "targetId",
-                    if target_id.is_empty() {
-                        JsonValue::Null
-                    } else {
-                        JsonValue::from(target_id)
-                    },
+                    if target_id.is_empty() { JsonValue::Null } else { JsonValue::from(target_id) },
                 ),
                 ("before", before),
                 ("after", after),
                 ("meta", meta),
-                (
-                    "ip",
-                    if ip.is_empty() {
-                        JsonValue::Null
-                    } else {
-                        JsonValue::from(ip)
-                    },
-                ),
-                (
-                    "userAgent",
-                    if ua.is_empty() {
-                        JsonValue::Null
-                    } else {
-                        JsonValue::from(ua)
-                    },
-                ),
+                ("ip", if ip.is_empty() { JsonValue::Null } else { JsonValue::from(ip) }),
+                ("userAgent", if ua.is_empty() { JsonValue::Null } else { JsonValue::from(ua) }),
             ])
         })
         .collect();
@@ -728,7 +669,10 @@ pub fn get_admin_settings(state: &AppState, req: &Request) -> Result<Response, A
     ))
 }
 
-pub fn get_admin_settings_timezones(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+pub fn get_admin_settings_timezones(
+    state: &AppState,
+    req: &Request,
+) -> Result<Response, ApiError> {
     let _authed = state.require_admin(req)?;
     let list: Vec<JsonValue> = crate::time::supported_timezones()
         .iter()
@@ -813,11 +757,7 @@ pub fn post_user_mfa_reset(
         .filter(|r| row_str(r, "user_id") == user_id)
         .collect();
     let sessions = store
-        .query_index_eq(
-            "sessions",
-            "sessions_user_idx",
-            &[Value::Text(user_id.into())],
-        )
+        .query_index_eq("sessions", "sessions_user_idx", &[Value::Text(user_id.into())])
         .unwrap_or_default();
 
     let now = now_unix_secs();
@@ -895,11 +835,7 @@ pub fn post_user_sessions_revoke(
     }
 
     let sessions = store
-        .query_index_eq(
-            "sessions",
-            "sessions_user_idx",
-            &[Value::Text(user_id.into())],
-        )
+        .query_index_eq("sessions", "sessions_user_idx", &[Value::Text(user_id.into())])
         .unwrap_or_default();
     let now = now_unix_secs();
     let live_count = sessions
@@ -1033,3 +969,4 @@ pub fn post_user_password_reset_code(
         ]),
     ))
 }
+
