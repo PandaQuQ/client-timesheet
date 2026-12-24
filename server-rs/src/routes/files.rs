@@ -167,6 +167,22 @@ fn sniff_isobmff_image(bytes: &[u8]) -> Option<&'static str> {
     None
 }
 
+fn is_pdf_magic(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(1024)];
+    // Reject HTML/XML/SVG polyglots that embed "%PDF-" later in the header.
+    let trimmed = head.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(head);
+    if trimmed
+        .iter()
+        .find(|b| !b.is_ascii_whitespace())
+        .is_some_and(|&b| b == b'<')
+    {
+        return false;
+    }
+    head.windows(5)
+        .enumerate()
+        .any(|(i, w)| w == b"%PDF-" && head.get(i + 5).is_some_and(|b| b.is_ascii_digit()))
+}
+
 pub fn sniff_magic_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.len() >= 8 && bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
         return Some("image/png");
@@ -186,7 +202,7 @@ pub fn sniff_magic_mime(bytes: &[u8]) -> Option<&'static str> {
     if let Some(mime) = sniff_isobmff_image(bytes) {
         return Some(mime);
     }
-    if bytes.len() >= 5 && bytes.starts_with(b"%PDF-") {
+    if is_pdf_magic(bytes) {
         return Some("application/pdf");
     }
     None
