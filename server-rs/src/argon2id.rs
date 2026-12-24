@@ -196,7 +196,8 @@ pub fn argon2id_raw(
                     };
 
                     let mut rel_pos = (j1 as u64).wrapping_mul(j1 as u64) >> 32;
-                    rel_pos = (ref_area_size as u64) - 1 - (((ref_area_size as u64) * rel_pos) >> 32);
+                    rel_pos =
+                        (ref_area_size as u64) - 1 - (((ref_area_size as u64) * rel_pos) >> 32);
 
                     let start_pos = if pass == 0 || slice == SYNC_POINTS - 1 {
                         0
@@ -266,7 +267,8 @@ fn block_to_bytes(block: &[u64; BLOCK_U64S]) -> [u8; BLOCK_BYTES] {
 fn f_blamka(x: u64, y: u64) -> u64 {
     let xl = x & 0xffff_ffff;
     let yl = y & 0xffff_ffff;
-    x.wrapping_add(y).wrapping_add(2u64.wrapping_mul(xl.wrapping_mul(yl)))
+    x.wrapping_add(y)
+        .wrapping_add(2u64.wrapping_mul(xl.wrapping_mul(yl)))
 }
 
 #[inline]

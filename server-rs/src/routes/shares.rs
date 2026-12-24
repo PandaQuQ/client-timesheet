@@ -10,8 +10,8 @@ use crate::crypto::{base64url_encode, hmac_sha256, new_id, random_bytes, sha256_
 use crate::error::ApiError;
 use crate::http::{Request, Response};
 use crate::json::{parse_json, JsonValue};
-use crate::state::{row_bool, row_i64, row_str, AppState};
 use crate::routes::common::ledger_timezone;
+use crate::state::{row_bool, row_i64, row_str, AppState};
 use crate::time::{
     add_days, date_to_days, days_to_date, floor_minute, format_iso, format_iso_minute,
     local_midnight_utc, now_iso, now_iso_minute, now_unix_secs, parse_iso_unix, slice_by_local_day,
@@ -29,7 +29,11 @@ fn share_token_key(totp_enc_key: &[u8; 32]) -> [u8; 32] {
 }
 
 fn encrypt_share_token(totp_enc_key: &[u8; 32], page_id: &str, token: &str) -> String {
-    encrypt_totp_secret(&share_token_key(totp_enc_key), token.as_bytes(), page_id.as_bytes())
+    encrypt_totp_secret(
+        &share_token_key(totp_enc_key),
+        token.as_bytes(),
+        page_id.as_bytes(),
+    )
 }
 
 fn decrypt_share_token(totp_enc_key: &[u8; 32], page_id: &str, stored: &str) -> Option<String> {
@@ -89,7 +93,9 @@ pub fn post_share_page(state: &AppState, req: &Request) -> Result<Response, ApiE
 
     let now = now_iso();
     let expires_at: Option<String> = match json.get("expiresAt") {
-        None => Some(format_iso(floor_minute(now_unix_secs() + SHARE_DEFAULT_EXPIRY_SECS))),
+        None => Some(format_iso(floor_minute(
+            now_unix_secs() + SHARE_DEFAULT_EXPIRY_SECS,
+        ))),
         Some(v) => parse_expires_at(v, &now)?,
     };
 
@@ -114,8 +120,14 @@ pub fn post_share_page(state: &AppState, req: &Request) -> Result<Response, ApiE
     row.insert("title".into(), Value::Text(title.into()));
     row.insert("from_date".into(), Value::Text(from.into()));
     row.insert("to_date".into(), Value::Text(to.into()));
-    row.insert("show_photos".into(), Value::Int(if show_photos { 1 } else { 0 }));
-    row.insert("user_ids_json".into(), Value::Text(user_ids_json.to_json_string()));
+    row.insert(
+        "show_photos".into(),
+        Value::Int(if show_photos { 1 } else { 0 }),
+    );
+    row.insert(
+        "user_ids_json".into(),
+        Value::Text(user_ids_json.to_json_string()),
+    );
     row.insert(
         "project_ids_json".into(),
         Value::Text(project_ids_json.to_json_string()),
@@ -149,7 +161,10 @@ pub fn post_share_page(state: &AppState, req: &Request) -> Result<Response, ApiE
             ("url", JsonValue::from(url)),
             (
                 "expiresAt",
-                expires_at.clone().map(JsonValue::from).unwrap_or(JsonValue::Null),
+                expires_at
+                    .clone()
+                    .map(JsonValue::from)
+                    .unwrap_or(JsonValue::Null),
             ),
             ("title", JsonValue::from(title)),
             ("showPhotos", JsonValue::Bool(show_photos)),
@@ -217,7 +232,12 @@ pub fn get_public_share(state: &AppState, token: &str) -> Response {
         .scan_rows("projects")
         .unwrap_or_default()
         .into_iter()
-        .map(|p| (row_str(&p, "id").to_string(), row_str(&p, "name").to_string()))
+        .map(|p| {
+            (
+                row_str(&p, "id").to_string(),
+                row_str(&p, "name").to_string(),
+            )
+        })
         .collect();
 
     let users_by_id: BTreeMap<String, String> = store
@@ -242,7 +262,11 @@ pub fn get_public_share(state: &AppState, token: &str) -> Response {
                 mt.to_string()
             } else {
                 let m = row_str(&f, "mime");
-                if m.is_empty() { "image/jpeg".to_string() } else { m.to_string() }
+                if m.is_empty() {
+                    "image/jpeg".to_string()
+                } else {
+                    m.to_string()
+                }
             };
             files_mime.insert(fid, mime);
         }
@@ -598,7 +622,12 @@ pub fn get_share_pages(state: &AppState, req: &Request) -> Result<Response, ApiE
         .scan_rows("projects")
         .unwrap_or_default()
         .into_iter()
-        .map(|p| (row_str(&p, "id").to_string(), row_str(&p, "name").to_string()))
+        .map(|p| {
+            (
+                row_str(&p, "id").to_string(),
+                row_str(&p, "name").to_string(),
+            )
+        })
         .collect();
 
     let mut rows: Vec<Row> = store
@@ -664,7 +693,9 @@ pub fn patch_share_page(
     let authed = state.require_admin(req)?;
     let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
     let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
-    let obj = json.as_object().ok_or_else(|| ApiError::validation("body"))?;
+    let obj = json
+        .as_object()
+        .ok_or_else(|| ApiError::validation("body"))?;
 
     let title_field = obj.get("title");
     let expires_field = obj.get("expiresAt");
@@ -678,7 +709,10 @@ pub fn patch_share_page(
         return Err(ApiError::validation("body"));
     }
     for k in obj.keys() {
-        if !matches!(k.as_str(), "title" | "expiresAt" | "showPhotos" | "projectIds") {
+        if !matches!(
+            k.as_str(),
+            "title" | "expiresAt" | "showPhotos" | "projectIds"
+        ) {
             return Err(ApiError::validation(k));
         }
     }
@@ -765,10 +799,17 @@ pub fn patch_share_page(
     if let Some(exp_opt) = next_expires {
         let cur = {
             let s = row_str(&existing, "expires_at");
-            if s.is_empty() { None } else { Some(s.to_string()) }
+            if s.is_empty() {
+                None
+            } else {
+                Some(s.to_string())
+            }
         };
         if exp_opt != cur {
-            next.insert("expires_at".into(), exp_opt.map(Value::Text).unwrap_or(Value::Null));
+            next.insert(
+                "expires_at".into(),
+                exp_opt.map(Value::Text).unwrap_or(Value::Null),
+            );
             changed = true;
         }
     }
@@ -782,8 +823,8 @@ pub fn patch_share_page(
     if let Some(pids) = next_project_ids {
         let cur = parse_id_vec(row_str(&existing, "project_ids_json"));
         if pids != cur {
-            let json_str = JsonValue::Array(pids.into_iter().map(JsonValue::from).collect())
-                .to_json_string();
+            let json_str =
+                JsonValue::Array(pids.into_iter().map(JsonValue::from).collect()).to_json_string();
             next.insert("project_ids_json".into(), Value::Text(json_str));
             changed = true;
         }
@@ -811,7 +852,12 @@ pub fn patch_share_page(
         .scan_rows("projects")
         .unwrap_or_default()
         .into_iter()
-        .map(|p| (row_str(&p, "id").to_string(), row_str(&p, "name").to_string()))
+        .map(|p| {
+            (
+                row_str(&p, "id").to_string(),
+                row_str(&p, "name").to_string(),
+            )
+        })
         .collect();
     let out = share_page_item_json(state, &next, &now, &projects_by_id);
     Ok(Response::json(200, &out))
@@ -947,11 +993,19 @@ fn share_page_item_json(
 ) -> JsonValue {
     let from = {
         let f = row_str(row, "from_date");
-        if f.is_empty() { row_str(row, "range_start") } else { f }
+        if f.is_empty() {
+            row_str(row, "range_start")
+        } else {
+            f
+        }
     };
     let to = {
         let t = row_str(row, "to_date");
-        if t.is_empty() { row_str(row, "range_end") } else { t }
+        if t.is_empty() {
+            row_str(row, "range_end")
+        } else {
+            t
+        }
     };
     let user_ids = parse_id_vec(row_str(row, "user_ids_json"));
     let project_ids = parse_id_vec(row_str(row, "project_ids_json"));
@@ -979,12 +1033,21 @@ fn share_page_item_json(
     JsonValue::obj(vec![
         ("id", JsonValue::from(row_str(row, "id"))),
         ("shareUrl", share_url),
-        ("showPhotos", JsonValue::Bool(row_i64(row, "show_photos").unwrap_or(0) != 0)),
-        ("projectIds", JsonValue::Array(project_ids.into_iter().map(JsonValue::from).collect())),
+        (
+            "showPhotos",
+            JsonValue::Bool(row_i64(row, "show_photos").unwrap_or(0) != 0),
+        ),
+        (
+            "projectIds",
+            JsonValue::Array(project_ids.into_iter().map(JsonValue::from).collect()),
+        ),
         ("projects", JsonValue::Array(projects)),
         ("title", JsonValue::from(row_str(row, "title"))),
         ("status", JsonValue::from(share_page_status(row, now))),
-        ("userIds", JsonValue::Array(user_ids.into_iter().map(JsonValue::from).collect())),
+        (
+            "userIds",
+            JsonValue::Array(user_ids.into_iter().map(JsonValue::from).collect()),
+        ),
         ("from", JsonValue::from(from)),
         ("to", JsonValue::from(to)),
         ("expiresAt", opt_str_json(row_str(row, "expires_at"))),
@@ -992,7 +1055,13 @@ fn share_page_item_json(
         ("revokedBy", opt_str_json(row_str(row, "revoked_by"))),
         ("createdBy", JsonValue::from(row_str(row, "created_by"))),
         ("createdAt", JsonValue::from(row_str(row, "created_at"))),
-        ("lastAccessedAt", opt_str_json(row_str(row, "last_accessed_at"))),
-        ("accessCount", JsonValue::Int(row_i64(row, "access_count").unwrap_or(0))),
+        (
+            "lastAccessedAt",
+            opt_str_json(row_str(row, "last_accessed_at")),
+        ),
+        (
+            "accessCount",
+            JsonValue::Int(row_i64(row, "access_count").unwrap_or(0)),
+        ),
     ])
 }

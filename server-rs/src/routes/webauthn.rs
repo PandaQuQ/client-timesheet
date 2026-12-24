@@ -76,7 +76,11 @@ pub fn get_credentials(state: &AppState, req: &Request) -> Result<Response, ApiE
     ))
 }
 
-pub fn delete_credential(state: &AppState, req: &Request, cred_id: &str) -> Result<Response, ApiError> {
+pub fn delete_credential(
+    state: &AppState,
+    req: &Request,
+    cred_id: &str,
+) -> Result<Response, ApiError> {
     let authed = state.require_session(req, &["active"])?;
     let uid = row_str(&authed.user, "id");
     let role = row_str(&authed.user, "role");
@@ -109,7 +113,9 @@ pub fn delete_credential(state: &AppState, req: &Request, cred_id: &str) -> Resu
             .get_row("user_totp", &[Value::Text(uid.into())])
             .ok()
             .flatten()
-            .is_some_and(|t| !row_str(&t, "verified_at").is_empty() && row_str(&t, "disabled_at").is_empty());
+            .is_some_and(|t| {
+                !row_str(&t, "verified_at").is_empty() && row_str(&t, "disabled_at").is_empty()
+            });
         if live_passkeys <= 1 && !has_totp {
             return Err(ApiError::new("mfa_last_method"));
         }
@@ -131,7 +137,10 @@ pub fn delete_credential(state: &AppState, req: &Request, cred_id: &str) -> Resu
         cred_id,
         JsonValue::obj(vec![]),
     );
-    Ok(Response::json(200, &JsonValue::obj(vec![("ok", JsonValue::Bool(true))])))
+    Ok(Response::json(
+        200,
+        &JsonValue::obj(vec![("ok", JsonValue::Bool(true))]),
+    ))
 }
 
 pub fn post_register_options(state: &AppState, req: &Request) -> Result<Response, ApiError> {
@@ -183,7 +192,10 @@ pub fn post_register_options(state: &AppState, req: &Request) -> Result<Response
             "rp",
             JsonValue::obj(vec![
                 ("id", JsonValue::from(state.config.webauthn_rp_id.clone())),
-                ("name", JsonValue::from(state.config.webauthn_rp_name.clone())),
+                (
+                    "name",
+                    JsonValue::from(state.config.webauthn_rp_name.clone()),
+                ),
             ]),
         ),
         (
@@ -220,7 +232,10 @@ pub fn post_register_options(state: &AppState, req: &Request) -> Result<Response
         ("timeout", JsonValue::Int(CHALLENGE_TTL_SECS * 1000)),
     ]);
 
-    Ok(Response::json(200, &JsonValue::obj(vec![("options", options)])))
+    Ok(Response::json(
+        200,
+        &JsonValue::obj(vec![("options", options)]),
+    ))
 }
 
 pub fn post_register_verify(state: &AppState, req: &Request) -> Result<Response, ApiError> {
@@ -235,13 +250,16 @@ pub fn post_register_verify(state: &AppState, req: &Request) -> Result<Response,
         .map(str::trim)
         .filter(|s| !s.is_empty() && s.len() <= 80)
         .unwrap_or("Passkey");
-    let resp_obj = json.get("response").ok_or_else(|| ApiError::validation("response"))?;
+    let resp_obj = json
+        .get("response")
+        .ok_or_else(|| ApiError::validation("response"))?;
     let cred_id_b64 = resp_obj
         .get("id")
         .and_then(JsonValue::as_str)
         .or_else(|| resp_obj.get("rawId").and_then(JsonValue::as_str))
         .ok_or_else(|| ApiError::validation("response.id"))?;
-    let cred_id_bytes = base64url_decode(cred_id_b64).ok_or_else(|| ApiError::validation("response.id"))?;
+    let cred_id_bytes =
+        base64url_decode(cred_id_b64).ok_or_else(|| ApiError::validation("response.id"))?;
 
     let inner = resp_obj
         .get("response")
@@ -252,15 +270,17 @@ pub fn post_register_verify(state: &AppState, req: &Request) -> Result<Response,
         .ok_or_else(|| ApiError::validation("clientDataJSON"))?;
     let client_data_bytes =
         base64url_decode(client_data_b64).ok_or_else(|| ApiError::validation("clientDataJSON"))?;
-    let client_data_str =
-        std::str::from_utf8(&client_data_bytes).map_err(|_| ApiError::validation("clientDataJSON"))?;
+    let client_data_str = std::str::from_utf8(&client_data_bytes)
+        .map_err(|_| ApiError::validation("clientDataJSON"))?;
     let client_data =
         parse_json(client_data_str).map_err(|_| ApiError::validation("clientDataJSON"))?;
 
     if client_data.get("type").and_then(JsonValue::as_str) != Some("webauthn.create") {
         return Err(ApiError::new("invalid_mfa_code"));
     }
-    if client_data.get("origin").and_then(JsonValue::as_str) != Some(state.config.app_origin.as_str()) {
+    if client_data.get("origin").and_then(JsonValue::as_str)
+        != Some(state.config.app_origin.as_str())
+    {
         return Err(ApiError::new("invalid_mfa_code"));
     }
     let challenge = client_data
@@ -274,8 +294,8 @@ pub fn post_register_verify(state: &AppState, req: &Request) -> Result<Response,
         .and_then(JsonValue::as_str)
         .and_then(base64url_decode)
         .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
-    let auth_data =
-        attestation_auth_data(&attestation_object).ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
+    let auth_data = attestation_auth_data(&attestation_object)
+        .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
     let attested = parse_attested_credential(&auth_data, &state.config.webauthn_rp_id)
         .ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
     if !constant_time_eq(&attested.credential_id, &cred_id_bytes) {
@@ -335,7 +355,11 @@ pub fn post_register_verify(state: &AppState, req: &Request) -> Result<Response,
     };
     let old_recovery_ids: Vec<String> = if first_factor {
         store
-            .query_index_eq("recovery_codes", "recovery_user_idx", &[Value::Text(uid.into())])
+            .query_index_eq(
+                "recovery_codes",
+                "recovery_user_idx",
+                &[Value::Text(uid.into())],
+            )
             .unwrap_or_default()
             .iter()
             .map(|r| row_str(r, "id").to_string())
@@ -394,7 +418,10 @@ pub fn post_register_verify(state: &AppState, req: &Request) -> Result<Response,
 
     let (csrf, cookie) = if upgrade {
         let (_raw, new_hash, cookie) = state.create_session(&mut store, &authed.user, "active")?;
-        (csrf_token_for(&state.config.csrf_hmac_key, &new_hash), Some(cookie))
+        (
+            csrf_token_for(&state.config.csrf_hmac_key, &new_hash),
+            Some(cookie),
+        )
     } else {
         (
             csrf_token_for(&state.config.csrf_hmac_key, &authed.session_id_hash),
@@ -470,7 +497,10 @@ pub fn post_authenticate_options(state: &AppState, req: &Request) -> Result<Resp
         ("timeout", JsonValue::Int(CHALLENGE_TTL_SECS * 1000)),
     ]);
 
-    Ok(Response::json(200, &JsonValue::obj(vec![("options", options)])))
+    Ok(Response::json(
+        200,
+        &JsonValue::obj(vec![("options", options)]),
+    ))
 }
 
 pub fn post_authenticate_verify(state: &AppState, req: &Request) -> Result<Response, ApiError> {
@@ -479,13 +509,16 @@ pub fn post_authenticate_verify(state: &AppState, req: &Request) -> Result<Respo
     let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
     let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
 
-    let resp_obj = json.get("response").ok_or_else(|| ApiError::validation("response"))?;
+    let resp_obj = json
+        .get("response")
+        .ok_or_else(|| ApiError::validation("response"))?;
     let cred_id_b64 = resp_obj
         .get("id")
         .and_then(JsonValue::as_str)
         .or_else(|| resp_obj.get("rawId").and_then(JsonValue::as_str))
         .ok_or_else(|| ApiError::validation("response.id"))?;
-    let cred_id_bytes = base64url_decode(cred_id_b64).ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
+    let cred_id_bytes =
+        base64url_decode(cred_id_b64).ok_or_else(|| ApiError::new("invalid_mfa_code"))?;
 
     let inner = resp_obj
         .get("response")
@@ -512,7 +545,9 @@ pub fn post_authenticate_verify(state: &AppState, req: &Request) -> Result<Respo
     if client_data.get("type").and_then(JsonValue::as_str) != Some("webauthn.get") {
         return Err(ApiError::new("invalid_mfa_code"));
     }
-    if client_data.get("origin").and_then(JsonValue::as_str) != Some(state.config.app_origin.as_str()) {
+    if client_data.get("origin").and_then(JsonValue::as_str)
+        != Some(state.config.app_origin.as_str())
+    {
         return Err(ApiError::new("invalid_mfa_code"));
     }
     let challenge = client_data
@@ -538,8 +573,9 @@ pub fn post_authenticate_verify(state: &AppState, req: &Request) -> Result<Respo
             row_str(r, "revoked_at").is_empty()
                 && match r.get("credential_id") {
                     Some(Value::Blob(b)) => constant_time_eq(b, &cred_id_bytes),
-                    Some(Value::Text(t)) => base64url_decode(t)
-                        .is_some_and(|b| constant_time_eq(&b, &cred_id_bytes)),
+                    Some(Value::Text(t)) => {
+                        base64url_decode(t).is_some_and(|b| constant_time_eq(&b, &cred_id_bytes))
+                    }
                     _ => false,
                 }
         })

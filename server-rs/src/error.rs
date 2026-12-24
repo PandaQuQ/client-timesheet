@@ -33,11 +33,33 @@ impl ApiError {
         e
     }
 
+    pub fn record_settled(target_kind: &str, target_id: &str, settlement_id: &str) -> Self {
+        let mut details = BTreeMap::new();
+        details.insert(
+            "targetKind".to_string(),
+            JsonValue::String(target_kind.to_string()),
+        );
+        details.insert(
+            "targetId".to_string(),
+            JsonValue::String(target_id.to_string()),
+        );
+        details.insert(
+            "settlementId".to_string(),
+            JsonValue::String(settlement_id.to_string()),
+        );
+        let mut e = Self::new("record_settled");
+        e.details = Some(details);
+        e
+    }
+
     pub fn to_json(&self, request_id: &str) -> JsonValue {
         let mut inner = BTreeMap::new();
         inner.insert("code".into(), JsonValue::String(self.code.to_string()));
         inner.insert("message".into(), JsonValue::String(self.message.clone()));
-        inner.insert("requestId".into(), JsonValue::String(request_id.to_string()));
+        inner.insert(
+            "requestId".into(),
+            JsonValue::String(request_id.to_string()),
+        );
         if let Some(d) = &self.details {
             inner.insert("details".into(), JsonValue::Object(d.clone()));
         }
@@ -62,7 +84,10 @@ fn code_meta(code: &str) -> (u16, &'static str) {
         "code_not_active" => (409, "这个码已经不能撤销"),
         "email_taken" => (409, "这个邮箱已经注册过了"),
         "display_name_taken" => (409, "这个名字已经有人用了，换一个吧"),
-        "weak_password" => (422, "密码太弱：12–128 个字符，不能是常见密码，也不能和邮箱相同"),
+        "weak_password" => (
+            422,
+            "密码太弱：12–128 个字符，不能是常见密码，也不能和邮箱相同",
+        ),
         "validation_failed" => (422, "输入不合法"),
         "too_many_attempts" => (429, "尝试太频繁，请稍后再试"),
         "range_invalid" => (422, "日期区间不对"),
@@ -79,7 +104,10 @@ fn code_meta(code: &str) -> (u16, &'static str) {
         "version_conflict" => (409, "记录已经被改过，请刷新后再试"),
         "void_window_expired" => (409, "已超过 15 分钟，不能直接撤销"),
         "file_too_large" => (413, "文件超过 50 MiB"),
-        "unsupported_file_type" => (415, "只支持 JPEG、PNG、WebP、HEIC、HEIF、AVIF、GIF、BMP 和 PDF"),
+        "unsupported_file_type" => (
+            415,
+            "只支持 JPEG、PNG、WebP、HEIC、HEIF、AVIF、GIF、BMP 和 PDF",
+        ),
         "project_not_assigned" => (403, "你没有被派遣到该项目"),
         "project_archived" => (409, "该项目已归档，无法打卡"),
         "project_name_taken" => (409, "项目名已被使用，换一个吧"),
@@ -90,6 +118,9 @@ fn code_meta(code: &str) -> (u16, &'static str) {
         "position_archived" => (409, "该职位已归档，无法分配"),
         "position_reimbursement_not_allowed" => (403, "当前职位不支持充电或加油报销"),
         "direct_edit_not_allowed" => (409, "非当日记录不能直接修改，请提交修改申请"),
+        "record_settled" => (409, "该记录已结算锁定，请先撤销对应结算再修改"),
+        "settlement_empty" => (409, "当前筛选与勾选下没有可结算的未结记录"),
+        "settlement_already_undone" => (409, "该结算记录已撤销"),
         _ => (500, "服务器出错了，请稍后再试"),
     }
 }

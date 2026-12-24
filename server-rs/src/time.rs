@@ -271,14 +271,8 @@ fn parse_tzif_offset(data: &[u8], unix_secs: i64) -> Option<i64> {
         let timecnt = read_be_u32(data, 32)?;
         let typecnt = read_be_u32(data, 36)?;
         let charcnt = read_be_u32(data, 40)?;
-        let v1_end = 44
-            + timecnt * 4
-            + timecnt
-            + typecnt * 6
-            + charcnt
-            + leapcnt * 8
-            + isstdcnt
-            + isutcnt;
+        let v1_end =
+            44 + timecnt * 4 + timecnt + typecnt * 6 + charcnt + leapcnt * 8 + isstdcnt + isutcnt;
         if v1_end + 44 <= data.len() && &data[v1_end..v1_end + 4] == b"TZif" {
             (v1_end, true)
         } else {

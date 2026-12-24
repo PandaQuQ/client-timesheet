@@ -39,11 +39,7 @@ pub fn is_member_assigned(store: &LedgerStore, user_id: &str, project_id: &str) 
 
 pub fn get_admin_projects(state: &AppState, req: &Request) -> Result<Response, ApiError> {
     let _authed = state.require_admin(req)?;
-    let status_filter = req
-        .query
-        .get("status")
-        .map(String::as_str)
-        .unwrap_or("all");
+    let status_filter = req.query.get("status").map(String::as_str).unwrap_or("all");
     if !matches!(status_filter, "active" | "archived" | "all") {
         return Err(ApiError::validation("status"));
     }
@@ -197,7 +193,10 @@ pub fn post_admin_project(state: &AppState, req: &Request) -> Result<Response, A
     );
 
     let proj = project_json(&store, &row);
-    Ok(Response::json(201, &JsonValue::obj(vec![("project", proj)])))
+    Ok(Response::json(
+        201,
+        &JsonValue::obj(vec![("project", proj)]),
+    ))
 }
 
 pub fn patch_admin_project(
@@ -208,7 +207,9 @@ pub fn patch_admin_project(
     let authed = state.require_admin(req)?;
     let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
     let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
-    let obj = json.as_object().ok_or_else(|| ApiError::validation("body"))?;
+    let obj = json
+        .as_object()
+        .ok_or_else(|| ApiError::validation("body"))?;
 
     let name_field = obj.get("name");
     let desc_field = obj.get("description");
@@ -291,7 +292,11 @@ pub fn patch_admin_project(
     if let Some(desc_opt) = parsed_desc {
         let cur_desc = {
             let s = row_str(&existing, "description");
-            if s.is_empty() { None } else { Some(s.to_string()) }
+            if s.is_empty() {
+                None
+            } else {
+                Some(s.to_string())
+            }
         };
         if desc_opt != cur_desc {
             next.insert(
@@ -358,7 +363,10 @@ pub fn patch_admin_project(
     }
 
     let proj = project_json(&store, &next);
-    Ok(Response::json(200, &JsonValue::obj(vec![("project", proj)])))
+    Ok(Response::json(
+        200,
+        &JsonValue::obj(vec![("project", proj)]),
+    ))
 }
 
 pub fn put_project_members(

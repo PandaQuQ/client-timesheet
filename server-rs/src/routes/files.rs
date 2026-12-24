@@ -29,12 +29,17 @@ pub fn post_file(state: &AppState, req: &Request) -> Result<Response, ApiError> 
     let mime = sniff_magic_mime(&bytes).ok_or_else(|| ApiError::new("unsupported_file_type"))?;
 
     let uid = row_str(&authed.user, "id");
-    let idem_key = req.header("idempotency-key").map(str::trim).filter(|s| !s.is_empty());
+    let idem_key = req
+        .header("idempotency-key")
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let payload_hash = sha256_hex(&bytes);
 
     let mut store = state.lock_store();
     if let Some(key) = idem_key {
-        if let Some(replay) = state.check_idempotency(&store, uid, "POST /api/files", key, &payload_hash)? {
+        if let Some(replay) =
+            state.check_idempotency(&store, uid, "POST /api/files", key, &payload_hash)?
+        {
             return Ok(replay);
         }
     }
@@ -66,7 +71,13 @@ pub fn post_file(state: &AppState, req: &Request) -> Result<Response, ApiError> 
         ("sizeBytes", JsonValue::Int(bytes.len() as i64)),
     ]);
     if let Some(key) = idem_key {
-        state.save_idempotency(&mut store, (uid, "POST /api/files", key), &payload_hash, 201, &body);
+        state.save_idempotency(
+            &mut store,
+            (uid, "POST /api/files", key),
+            &payload_hash,
+            201,
+            &body,
+        );
     }
 
     Ok(Response::json(201, &body))
@@ -104,8 +115,8 @@ pub fn get_file(state: &AppState, req: &Request, id: &str) -> Result<Response, A
         .strip_prefix("files/")
         .filter(|s| is_safe_file_id(s))
         .unwrap_or(id);
-    let data = fs::read(state.config.files_dir.join(disk_name))
-        .map_err(|_| ApiError::new("not_found"))?;
+    let data =
+        fs::read(state.config.files_dir.join(disk_name)).map_err(|_| ApiError::new("not_found"))?;
     let mime = {
         let mt = row_str(&row, "mime_type");
         if mt.is_empty() {

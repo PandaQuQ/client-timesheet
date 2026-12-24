@@ -9,7 +9,10 @@ pub fn register_all_tables(store: &mut LedgerStore) -> Result<()> {
             .with_unique_index(
                 "users_email_live",
                 vec!["email".into()],
-                Some(Predicate::Ne("status".into(), Value::Text("deleted".into()))),
+                Some(Predicate::Ne(
+                    "status".into(),
+                    Value::Text("deleted".into()),
+                )),
             )
             .with_check(
                 "users_role_chk",
@@ -46,8 +49,11 @@ pub fn register_all_tables(store: &mut LedgerStore) -> Result<()> {
 
     // 3. registration_codes (bootstrap / invite / password_reset)
     store.register_table(
-        TableSchema::new("registration_codes", vec!["id".into()])
-            .with_unique_index("codes_hash_uniq", vec!["code_hash".into()], None),
+        TableSchema::new("registration_codes", vec!["id".into()]).with_unique_index(
+            "codes_hash_uniq",
+            vec!["code_hash".into()],
+            None,
+        ),
     )?;
 
     // 4. user_totp
@@ -85,8 +91,11 @@ pub fn register_all_tables(store: &mut LedgerStore) -> Result<()> {
 
     // 7. project_members
     store.register_table(
-        TableSchema::new("project_members", vec!["project_id".into(), "user_id".into()])
-            .with_secondary_index("pm_user_idx", vec!["user_id".into()], None),
+        TableSchema::new(
+            "project_members",
+            vec!["project_id".into(), "user_id".into()],
+        )
+        .with_secondary_index("pm_user_idx", vec!["user_id".into()], None),
     )?;
 
     // 8. time_entries (partial unique: at most one live open entry per user)
@@ -136,8 +145,11 @@ pub fn register_all_tables(store: &mut LedgerStore) -> Result<()> {
 
     // 12. share_pages
     store.register_table(
-        TableSchema::new("share_pages", vec!["id".into()])
-            .with_unique_index("share_token_uniq", vec!["token_hash".into()], None),
+        TableSchema::new("share_pages", vec!["id".into()]).with_unique_index(
+            "share_token_uniq",
+            vec!["token_hash".into()],
+            None,
+        ),
     )?;
 
     // 13. audit_log (append-only)
@@ -200,6 +212,23 @@ pub fn register_all_tables(store: &mut LedgerStore) -> Result<()> {
             vec!["target_kind".into(), "target_id".into()],
             None,
         ),
+    )?;
+
+    // 20. settlements (v2.7 append-only settlement headers; undone via undone_at)
+    store.register_table(TableSchema::new("settlements", vec!["id".into()]))?;
+
+    // 21. settlement_time_entry_lines (v2.7 settled time entry snapshots)
+    store.register_table(
+        TableSchema::new("settlement_time_entry_lines", vec!["id".into()])
+            .with_secondary_index("stel_settlement_idx", vec!["settlement_id".into()], None)
+            .with_secondary_index("stel_entry_idx", vec!["time_entry_id".into()], None),
+    )?;
+
+    // 22. settlement_reimbursement_lines (v2.7 settled reimbursement snapshots)
+    store.register_table(
+        TableSchema::new("settlement_reimbursement_lines", vec!["id".into()])
+            .with_secondary_index("srl_settlement_idx", vec!["settlement_id".into()], None)
+            .with_secondary_index("srl_reimb_idx", vec!["reimbursement_id".into()], None),
     )?;
 
     Ok(())

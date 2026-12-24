@@ -190,10 +190,8 @@ fn compute_totals(
         }
     }
 
-    let mut per_user_totals: BTreeMap<String, i64> = user_ids
-        .iter()
-        .map(|u| (u.clone(), 0))
-        .collect();
+    let mut per_user_totals: BTreeMap<String, i64> =
+        user_ids.iter().map(|u| (u.clone(), 0)).collect();
     let mut grand_total = 0i64;
     let mut days_json = Vec::with_capacity(dates.len());
 

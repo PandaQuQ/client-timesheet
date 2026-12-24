@@ -25,7 +25,9 @@ pub struct Request {
 
 impl Request {
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.get(&name.to_ascii_lowercase()).map(String::as_str)
+        self.headers
+            .get(&name.to_ascii_lowercase())
+            .map(String::as_str)
     }
 
     pub fn cookie(&self, name: &str) -> Option<&str> {
@@ -33,24 +35,31 @@ impl Request {
     }
 }
 
-#[derive(Debug, Clone)]
+pub type StreamBodyFn = Box<dyn FnOnce(&mut dyn Write) -> std::io::Result<()> + Send>;
+
 pub struct Response {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub cookies: Vec<String>,
     pub body: Vec<u8>,
+    pub stream_body: Option<StreamBodyFn>,
 }
 
 impl Response {
     pub fn json(status: u16, value: &JsonValue) -> Self {
         let mut headers = base_headers();
-        set_header(&mut headers, "Content-Type", "application/json; charset=utf-8".into());
+        set_header(
+            &mut headers,
+            "Content-Type",
+            "application/json; charset=utf-8".into(),
+        );
         set_header(&mut headers, "Cache-Control", "no-store".into());
         Self {
             status,
             headers,
             cookies: Vec::new(),
             body: value.to_json_string().into_bytes(),
+            stream_body: None,
         }
     }
 
@@ -62,6 +71,7 @@ impl Response {
             headers,
             cookies: Vec::new(),
             body: Vec::new(),
+            stream_body: None,
         }
     }
 
@@ -74,6 +84,23 @@ impl Response {
             headers,
             cookies: Vec::new(),
             body,
+            stream_body: None,
+        }
+    }
+
+    pub fn stream<F>(status: u16, content_type: &str, writer: F) -> Self
+    where
+        F: FnOnce(&mut dyn Write) -> std::io::Result<()> + Send + 'static,
+    {
+        let mut headers = base_headers();
+        set_header(&mut headers, "Content-Type", content_type.to_string());
+        set_header(&mut headers, "Cache-Control", "no-store".into());
+        Self {
+            status,
+            headers,
+            cookies: Vec::new(),
+            body: Vec::new(),
+            stream_body: Some(Box::new(writer)),
         }
     }
 
@@ -85,6 +112,7 @@ impl Response {
             headers: h,
             cookies: Vec::new(),
             body: content.as_bytes().to_vec(),
+            stream_body: None,
         }
     }
 
@@ -96,6 +124,7 @@ impl Response {
             headers: h,
             cookies: Vec::new(),
             body: bytes,
+            stream_body: None,
         }
     }
 
@@ -169,7 +198,7 @@ fn read_line_limited<R: BufRead>(
 
 fn write_simple_error(stream: &mut TcpStream, status: u16, msg: &str) -> std::io::Result<()> {
     let resp = Response::text(status, msg, Vec::new());
-    write_response(stream, "GET", &resp)
+    write_response(stream, "GET", resp)
 }
 
 pub fn spawn_server<F>(addr: &str, handler: Arc<F>) -> std::io::Result<ServerHandle>
@@ -273,7 +302,9 @@ where
         let line = match read_line_limited(&mut reader, MAX_LINE_BYTES) {
             Ok(Some(l)) => l,
             Ok(None) => break,
-            Err(_) => return write_simple_error(&mut stream, 431, "Request Header Fields Too Large"),
+            Err(_) => {
+                return write_simple_error(&mut stream, 431, "Request Header Fields Too Large")
+            }
         };
         total_header_bytes = total_header_bytes.saturating_add(line.len());
         if total_header_bytes > MAX_TOTAL_HEADER_BYTES {
@@ -370,16 +401,44 @@ where
         headers,
         cookies,
         body,
-        peer_ip: stream.peer_addr().map(|a| a.ip().to_string()).unwrap_or_else(|_| "127.0.0.1".into()),
+        peer_ip: stream
+            .peer_addr()
+            .map(|a| a.ip().to_string())
+            .unwrap_or_else(|_| "127.0.0.1".into()),
     };
     let resp = handler(&req);
-    write_response(&mut stream, &req.method, &resp)
+    write_response(&mut stream, &req.method, resp)
 }
 
-fn write_response(stream: &mut TcpStream, req_method: &str, resp: &Response) -> std::io::Result<()> {
+struct ChunkedWriter<'a, W: Write> {
+    inner: &'a mut W,
+}
+
+impl<W: Write> Write for ChunkedWriter<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        write!(self.inner, "{:x}\r\n", buf.len())?;
+        self.inner.write_all(buf)?;
+        self.inner.write_all(b"\r\n")?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+fn write_response(stream: &mut TcpStream, req_method: &str, resp: Response) -> std::io::Result<()> {
     let reason = status_reason(resp.status);
     let mut head = format!("HTTP/1.1 {} {reason}\r\n", resp.status);
-    head.push_str(&format!("Content-Length: {}\r\n", resp.body.len()));
+    let is_stream = resp.stream_body.is_some();
+    if is_stream {
+        head.push_str("Transfer-Encoding: chunked\r\n");
+    } else {
+        head.push_str(&format!("Content-Length: {}\r\n", resp.body.len()));
+    }
     head.push_str("Connection: close\r\n");
     for (k, v) in &resp.headers {
         if !k.contains(['\r', '\n']) && !v.contains(['\r', '\n']) {
@@ -392,9 +451,18 @@ fn write_response(stream: &mut TcpStream, req_method: &str, resp: &Response) -> 
         }
     }
     head.push_str("\r\n");
+    if is_stream {
+        let _ = stream.set_write_timeout(Some(UPLOAD_IO_TIMEOUT));
+    }
     stream.write_all(head.as_bytes())?;
     if req_method != "HEAD" && resp.status != 204 {
-        stream.write_all(&resp.body)?;
+        if let Some(writer_fn) = resp.stream_body {
+            let mut cw = ChunkedWriter { inner: stream };
+            writer_fn(&mut cw)?;
+            cw.inner.write_all(b"0\r\n\r\n")?;
+        } else {
+            stream.write_all(&resp.body)?;
+        }
     }
     stream.flush()
 }

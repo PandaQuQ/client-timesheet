@@ -126,7 +126,10 @@ fn int_value(v: &Cbor) -> Option<i64> {
 pub enum PublicKey {
     /// Uncompressed SEC1 point `04 || x || y`.
     P256(Vec<u8>),
-    Rsa { n: Vec<u8>, e: Vec<u8> },
+    Rsa {
+        n: Vec<u8>,
+        e: Vec<u8>,
+    },
 }
 
 fn parse_cose_key(item: &Cbor) -> Option<PublicKey> {
@@ -296,11 +299,9 @@ pub fn parse_public_key(bytes: &[u8]) -> Option<PublicKey> {
 /// Verify `signature` over `data` using a stored COSE or SPKI public key.
 pub fn verify_signature(public_key: &[u8], data: &[u8], signature: &[u8]) -> bool {
     match parse_public_key(public_key) {
-        Some(PublicKey::P256(point)) => {
-            UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point)
-                .verify(data, signature)
-                .is_ok()
-        }
+        Some(PublicKey::P256(point)) => UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point)
+            .verify(data, signature)
+            .is_ok(),
         Some(PublicKey::Rsa { n, e }) => RsaPublicKeyComponents { n, e }
             .verify(&RSA_PKCS1_2048_8192_SHA256, data, signature)
             .is_ok(),
