@@ -81,6 +81,10 @@ export const ERROR_STATUS = {
   entry_still_open: 409,
   /** v2.8: POST /api/time-entries/:id/split-overtime when the entry does not cross any schedule boundary. */
   split_not_needed: 409,
+  /** v2.8.2: POST /api/me/pay-rate-requests when a pending request already exists for (userId, projectId). */
+  pay_rate_request_pending: 409,
+  /** v2.8.2: POST /api/admin/pay-rate-requests/:id/decision when the request was already approved or rejected. */
+  pay_rate_request_already_decided: 409,
   file_too_large: 413,
   unsupported_file_type: 415,
   weak_password: 422,
@@ -1043,6 +1047,10 @@ export const AUDIT_ACTIONS = [
   // v2.8: personal work schedules & one-click overtime split
   "work_schedule.updated",
   "time_entry.overtime_split",
+  "pay_rate.updated",
+  "pay_rate.requested",
+  "pay_rate.approved",
+  "pay_rate.rejected",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -1213,6 +1221,18 @@ export interface SettlementUserRow {
   reimbursementByCurrency: CurrencyMinorTotals;
   withheldReimbursementByCurrency: CurrencyMinorTotals;
   settledReimbursementByCurrency: CurrencyMinorTotals;
+  /** v2.8.2: regular wage totals by ISO currency (minor units), computed from user×project pay rates. */
+  regularPayByCurrency?: CurrencyMinorTotals;
+  /** v2.8.2: overtime wage totals by ISO currency (minor units), computed from overtimeHourlyRateMinor. */
+  overtimePayByCurrency?: CurrencyMinorTotals;
+  /** v2.8.2: submitted/pending reimbursements in range for this member (display-only, excluded from total). */
+  pendingReimbursementCount?: number;
+  /** v2.8.2: submitted/pending reimbursement totals by currency (display-only, excluded from totalPayableByCurrency). */
+  pendingReimbursementByCurrency?: CurrencyMinorTotals;
+  /** v2.8.2: regularPay + overtimePay + approved reimbursementByCurrency per currency (never summed across currencies). */
+  totalPayableByCurrency?: CurrencyMinorTotals;
+  /** v2.8.2: true when at least one selected regular or overtime entry lacks a configured pay rate. */
+  hasMissingRate?: boolean;
 }
 
 export interface SettlementSummaryTotals {
@@ -1227,6 +1247,16 @@ export interface SettlementSummaryTotals {
   withheldOvertimeMinutes: number;
   reimbursementByCurrency: CurrencyMinorTotals;
   withheldReimbursementByCurrency: CurrencyMinorTotals;
+  /** v2.8.2: regular wage totals by ISO currency (minor units). */
+  regularPayByCurrency?: CurrencyMinorTotals;
+  /** v2.8.2: overtime wage totals by ISO currency (minor units). */
+  overtimePayByCurrency?: CurrencyMinorTotals;
+  /** v2.8.2: submitted/pending reimbursement totals by currency (display-only, excluded from totalPayableByCurrency). */
+  pendingReimbursementByCurrency?: CurrencyMinorTotals;
+  /** v2.8.2: regularPay + overtimePay + approved reimbursementByCurrency per currency. */
+  totalPayableByCurrency?: CurrencyMinorTotals;
+  /** v2.8.2: true when any member row has hasMissingRate === true. */
+  hasMissingRate?: boolean;
 }
 
 export interface SettlementPreviewResponse {
@@ -1382,4 +1412,98 @@ export interface SplitOvertimeResponse {
   segments: SplitOvertimeSegment[];
   /** Present when dryRun is false/omitted; ordered by startedAt ascending. */
   entries?: TimeEntry[];
+}
+
+// ---------- v2.8.2 member × project pay rates & approval requests ----------
+
+export const PAY_TYPES = ["daily", "hourly"] as const;
+export type PayType = (typeof PAY_TYPES)[number];
+
+export const PAY_RATE_REQUEST_STATUSES = ["pending", "approved", "rejected"] as const;
+export type PayRateRequestStatus = (typeof PAY_RATE_REQUEST_STATUSES)[number];
+
+export const DEFAULT_PAY_CURRENCY = "GBP";
+export const PAY_RATE_REASON_MAX = 300;
+export const PAY_RATE_DECISION_NOTE_MAX = 300;
+
+/** Active pay rate configured for one (userId, projectId) pair. */
+export interface UserProjectPayRate {
+  userId: Id;
+  projectId: Id;
+  projectName: string;
+  payType: PayType;
+  /** Daily wage in integer minor units; non-null when payType === "daily", null otherwise. */
+  dailyRateMinor: number | null;
+  /** Regular hourly wage in integer minor units; non-null when payType === "hourly", null otherwise. */
+  hourlyRateMinor: number | null;
+  /** Independent overtime hourly wage in integer minor units (aligned with Worklog); null if not set. */
+  overtimeHourlyRateMinor: number | null;
+  /** ISO 4217 uppercase currency code (default "GBP"). */
+  currency: string;
+  updatedAt: IsoMinute;
+  updatedBy: Id;
+  updatedByDisplayName: string;
+}
+
+/** PUT /api/admin/users/:userId/projects/:projectId/pay-rate request body. */
+export interface AdminSetPayRateRequest {
+  payType: PayType;
+  dailyRateMinor: number | null;
+  hourlyRateMinor: number | null;
+  overtimeHourlyRateMinor: number | null;
+  /** ISO 4217 uppercase currency code; defaults to "GBP" when omitted. */
+  currency?: string;
+}
+
+/** POST /api/me/pay-rate-requests request body (member submits for admin approval). */
+export interface CreatePayRateRequestBody extends AdminSetPayRateRequest {
+  projectId: Id;
+  reason?: string | null;
+}
+
+/** Member-submitted pay-rate change request awaiting or resolved by admin review. */
+export interface PayRateRequest {
+  id: Id;
+  userId: Id;
+  userDisplayName: string;
+  projectId: Id;
+  projectName: string;
+  payType: PayType;
+  dailyRateMinor: number | null;
+  hourlyRateMinor: number | null;
+  overtimeHourlyRateMinor: number | null;
+  currency: string;
+  reason: string | null;
+  status: PayRateRequestStatus;
+  createdAt: IsoMinute;
+  decidedAt: IsoMinute | null;
+  decidedBy: Id | null;
+  decidedByDisplayName: string | null;
+  decisionNote: string | null;
+}
+
+/** POST /api/admin/pay-rate-requests/:id/decision request body. */
+export interface PayRateRequestDecisionBody {
+  decision: "approved" | "rejected";
+  note?: string | null;
+}
+
+export interface MyPayRatesResponse {
+  rates: UserProjectPayRate[];
+  pendingRequests: PayRateRequest[];
+}
+
+export interface AdminUserPayRatesResponse {
+  userId: Id;
+  rates: UserProjectPayRate[];
+}
+
+export interface PayRateRequestListResponse {
+  requests: PayRateRequest[];
+}
+
+export interface PayRateRequestDecisionResponse {
+  request: PayRateRequest;
+  /** Upserted active pay rate when decision === "approved"; null when rejected. */
+  rate: UserProjectPayRate | null;
 }

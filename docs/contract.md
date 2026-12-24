@@ -1435,3 +1435,39 @@ Panda 2026-12-24 提出工作记录删除入口、单报销多凭证、多选上
 
 - 个人设置「我的工作时间」及打卡/记录页「一键分割加班」文案覆盖 `zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur`（同步更新 `client/src/app/guideCopy.ts` 成员指南）。
 - 所有时间段文本（如 `09:00 – 18:00`）显式加 `dir="ltr"` 防 `ur` RTL 反转；全站保持零 `·`、零「确定」、零开发术语。
+
+
+## v2.8.2 — Member × Project Pay Rates, Settlement Amounts, Reimbursement Review & Settled Badges
+
+### 1. Reimbursement Status Normalization & Admin Self-Review
+- `POST /api/reimbursements` writes `status = "submitted"` (never `"pending"`).
+- `GET /api/reimbursements?status=submitted` and `POST /api/settlements/preview` normalize any legacy database rows with `status = "pending"` to `"submitted"`.
+- `POST /api/admin/reimbursements/:id/decision` allows an admin to approve or reject their own submitted reimbursements, recording `reimbursement.approved` / `reimbursement.rejected` in the audit log as usual.
+
+### 2. Member × Project Pay Rates & Approval Flow
+- Dimension: `(userId, projectId)` stored in `user_project_pay_rates`.
+- Fields (`UserProjectPayRate`): `payType: "daily" | "hourly"`, `dailyRateMinor: number | null`, `hourlyRateMinor: number | null`, `overtimeHourlyRateMinor: number | null` (independent overtime hourly rate, aligned with Worklog), `currency: string` (ISO 4217 uppercase, default `"GBP"`).
+- Validation:
+  - `payType === "daily"` requires `dailyRateMinor` as a non-negative integer and `hourlyRateMinor === null`.
+  - `payType === "hourly"` requires `hourlyRateMinor` as a non-negative integer and `dailyRateMinor === null`.
+  - `overtimeHourlyRateMinor` is either `null` or a non-negative integer.
+  - `currency` is a 3-letter uppercase ISO 4217 code (default `"GBP"`).
+- Endpoints:
+  - `GET /api/me/pay-rates` → `200 MyPayRatesResponse` (`{ rates, pendingRequests }`).
+  - `POST /api/me/pay-rate-requests` (`CreatePayRateRequestBody`) → `201 { request: PayRateRequest }`. Member submits a rate change for admin approval (`409 pay_rate_request_pending` if an open pending request already exists for the same `(userId, projectId)`). Audit action: `pay_rate.requested`.
+  - `GET /api/admin/users/:userId/pay-rates` → `200 AdminUserPayRatesResponse`.
+  - `PUT /api/admin/users/:userId/projects/:projectId/pay-rate` (`AdminSetPayRateRequest`) → `200 { rate: UserProjectPayRate }`. Admin sets or updates directly. Audit action: `pay_rate.updated`.
+  - `DELETE /api/admin/users/:userId/projects/:projectId/pay-rate` → `204 No Content` (removes configured rate). Audit action: `pay_rate.updated`.
+  - `GET /api/admin/pay-rate-requests?status=pending|approved|rejected|all` (default `pending`) → `200 PayRateRequestListResponse`.
+  - `POST /api/admin/pay-rate-requests/:id/decision` (`PayRateRequestDecisionBody`) → `200 PayRateRequestDecisionResponse` (`{ request, rate }`). When `decision === "approved"`, atomically upserts `user_project_pay_rates` and logs `pay_rate.approved`; when `"rejected"`, logs `pay_rate.rejected` (`409 pay_rate_request_already_decided` if already decided).
+
+### 3. Settlement Preview & Snapshot Amount Fields
+Additive optional fields on both `SettlementSummaryTotals` and `SettlementUserRow` (all currency maps use integer minor units and never sum across currencies; pre-v2.8.2 historical snapshots without these fields remain valid):
+- `regularPayByCurrency?: CurrencyMinorTotals` — `daily`: `dailyRateMinor` per distinct worked calendar day on that project with regular time; `hourly`: `Math.round(regularMinutes * hourlyRateMinor / 60)`.
+- `overtimePayByCurrency?: CurrencyMinorTotals` — `Math.round(overtimeMinutes * overtimeHourlyRateMinor / 60)` when `overtimeHourlyRateMinor != null`.
+- `pendingReimbursementByCurrency?: CurrencyMinorTotals` (and `pendingReimbursementCount?: number` on `SettlementUserRow`) — submitted/pending reimbursements in range; **display-only and never included in `totalPayableByCurrency`**.
+- `totalPayableByCurrency?: CurrencyMinorTotals` — `regularPayByCurrency + overtimePayByCurrency + reimbursementByCurrency` per currency.
+- `hasMissingRate?: boolean` — `true` when at least one selected regular/overtime entry lacks a configured rate; UI renders an explicit "Rate not set" ("未设费率") indicator instead of silently displaying `£0.00`.
+
+### 4. Settled Badges on Daily Records & Reimbursements
+- Existing `TimeEntry` (clock endpoints, `GET /api/time-entries`, `GET /api/time-entries/:id`) and `Reimbursement` (`GET /api/reimbursements`) responses already carry `settled: boolean`, `settledAt: IsoMinute | null`, and `settlementId: Id | null`, including historical records imported from `worklog.db`. Clients render the `已结算` badge directly from `settled === true`.
