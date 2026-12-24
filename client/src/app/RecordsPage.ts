@@ -207,7 +207,7 @@ export function RecordsPage() {
     "main",
     { class: "shell mid" },
     isAdmin ? Back({ href: "#/", children: () => APP_COPY.backToClock }) : null,
-    h("div", { class: "head" }, h("h1", () => APP_COPY.myRecords), h("p", { class: "lede" }, () => (isAdmin ? APP_COPY.adminRecordsLede : APP_COPY.recordsLede))),
+    h("div", { class: "head" }, h("h1", () => APP_COPY.myRecords), isAdmin ? null : h("p", { class: "lede" }, () => APP_COPY.recordsLede)),
     h(
       "div",
       { class: "range-chips" },

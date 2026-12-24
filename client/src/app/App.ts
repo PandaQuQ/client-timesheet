@@ -17,6 +17,7 @@ import { SharePagesPage } from "./admin/SharePages";
 import { pendingCount, usePendingCount } from "./admin/pending";
 import { ReviewPage } from "./admin/ReviewPage";
 import { AccountPage } from "./AccountPage";
+import { GuidePage } from "./GuidePage";
 import { ClockPage } from "./ClockPage";
 import { APP_COPY, accountAriaLabel } from "./copy";
 import { provideEnv, type AppEnv } from "./env";
@@ -48,11 +49,13 @@ export type Route =
   | { name: "projects" }
   | { name: "positions" }
   | { name: "sharePages" }
-  | { name: "account" };
+  | { name: "account" }
+  | { name: "guide" };
 
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("?")[0].split("/").filter(Boolean).map(decodeURIComponent);
   if (parts[0] === "account") return { name: "account" };
+  if (parts[0] === "guide") return { name: "guide" };
   if (parts[0] === "records") return parts[1] ? { name: "record", id: parts[1] } : { name: "records" };
   if (parts[0] === "reimbursements") {
     if (parts[1] === "new") return { name: "reimbursementNew" };
@@ -116,6 +119,7 @@ export function Shell({ env, route }: { env: AppEnv; route: Route | (() => Route
     if (admin && r.name === "sharePages") return SharePagesPage();
     if (admin && r.name === "memberEntry") return EditEntry({ userId: r.userId, entryId: r.entryId });
     if (r.name === "account") return AccountPage();
+    if (r.name === "guide") return GuidePage();
     if (r.name === "records") return RecordsPage();
     if (r.name === "record") {
       return admin

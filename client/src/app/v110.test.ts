@@ -53,7 +53,7 @@ test("v110-34b: admin #/records shows back to 打卡, highlights 打卡 nav, pas
   let calls: ReturnType<typeof spyFetch> = [];
   const t = renderApp("v110-34b", { setup: (b) => { calls = spyFetch(b); } });
   await screen.findByText("12-11 周五");
-  assert.ok(screen.getByText("点任意记录可直接修改。"));
+  assert.equal(screen.queryByText("点任意记录可直接修改。"), null);
   // Back link to 打卡
   const back = document.querySelector("a.back") as HTMLAnchorElement | null;
   assert.ok(back);
@@ -237,7 +237,7 @@ test("v110: self-void handles 409 version_conflict and 500 internal_error withou
 
 test("v110-34c: admin can submit a new reimbursement and approved own reimbursement omits self-approval notice", async () => {
   const t = renderApp("v110-34c", { hash: "#/reimbursements/new" });
-  await screen.findByText("提交后不能自己改，需由其他管理员处理。");
+  await screen.findByRole("heading", { name: "提交报销" });
   assert.equal(screen.queryByText(/发修改申请/), null);
 
   // Approved own reimbursement: no self-approval notice, no approve/reject

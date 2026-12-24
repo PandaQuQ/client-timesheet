@@ -132,7 +132,8 @@ test("v1.13 clock: auto-selects defaultProjectId, switches project via sheet, se
   mountWith({ fetch: spyFetch });
 
   // Default project is Beta (from last non-void entry)
-  await screen.findByText("已自动选中上次使用的项目");
+  await screen.findByLabelText("当前项目");
+  assert.equal(screen.queryByText("已自动选中上次使用的项目"), null);
   assert.equal(screen.getByLabelText("当前项目").textContent?.includes("伯明翰变电站维护"), true);
 
   // Switch project to Alpha via single-layer Sheet
@@ -321,7 +322,7 @@ test("v1.13 admin EditEntry: can change and clear projectId on an entry", async 
   fireEvent.change(sel, { target: { value: "" } });
   fireEvent.change(screen.getByLabelText("修改说明（必填）"), { target: { value: "清除历史项目" } });
   fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
-  await screen.findByText("已保存，记进了修改记录。");
+  await screen.findByText("已保存。");
   assert.equal(backend.state.entries[0].projectId, null);
 });
 

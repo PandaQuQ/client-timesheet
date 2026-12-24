@@ -2,6 +2,7 @@ import { Show, h, onCleanup, signal } from "signal-dom";
 import { useLocale } from "../../locale";
 import type { AuditRow, UserSummary } from "@shared/contract";
 import { useEnv, serverNowMs, serverToday } from "../env";
+import { GuideEntryCard } from "../GuidePage";
 import { failedField, pageErrorText } from "../errors";
 import { addDays, fmtHoursShort, fmtMinutes, mdLabel, rangeLabel, splitByDay, stampLabel, zonedToUtcMs } from "../time";
 import { DEFAULT_TZ, matchTimezone, orderTimezones, tzDisplayName, tzOffset, tzTimeLabel } from "../tz";
@@ -120,6 +121,7 @@ export function SettingsPage() {
       h("h1", { class: "title-tags" }, () => M3_COPY.settingsTitle, Tag({ tone: "mute", children: () => M3_COPY.adminOnlyEdit })),
       h("p", { class: "lede" }, () => M3_COPY.settingsLede),
     ),
+    GuideEntryCard({ href: "#/guide" }),
     () => {
       useLocale();
       if (error()) return LoadError({ text: error()!, onRetry: () => void load() });

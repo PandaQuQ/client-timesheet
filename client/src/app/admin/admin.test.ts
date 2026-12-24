@@ -138,7 +138,7 @@ test("25a: save is disabled until a value changes; saving sends only changed fie
   const orig = t.backend.fetch;
   void orig;
   fireEvent.click(save());
-  await screen.findByText("已保存，记进了修改记录。");
+  await screen.findByText("已保存。");
   const e = t.backend.state.entries.find((x) => x.id === E.fri)!;
   assert.equal(e.endedAt, "2026-12-11T17:30:00Z");
   assert.equal(e.startedAt, "2026-12-11T09:00:00Z");

@@ -167,7 +167,6 @@ export function MemberHours({ userId }: { userId: string }) {
           deleted ? Tag({ tone: "deleted", children: M3_COPY.deletedTag }) : null,
         ];
       }),
-      h("p", { class: "lede" }, () => ADMIN_COPY.hoursLede),
     ),
     Show({
       when: () => {

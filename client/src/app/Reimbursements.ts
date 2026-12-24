@@ -130,7 +130,7 @@ export function ReimbursementsPage() {
                 }),
               ),
         ),
-        !isAdmin ? h("p", { class: "hintline" }, APP_COPY.statusLegend) : null,
+        null,
       ];
     },
   );
@@ -140,7 +140,6 @@ const kb = sizeLabel;
 
 export function ReimbursementNew() {
   const env = useEnv();
-  const isAdmin = env.me.user.role === "admin";
   type ReceiptSlot = {
     key: number;
     file?: File;
@@ -282,7 +281,7 @@ export function ReimbursementNew() {
     "main",
     { class: "shell mid" },
     Back({ href: "#/reimbursements", children: () => APP_COPY.myReimbursements }),
-    h("div", { class: "head" }, h("h1", () => APP_COPY.newReimbursement), h("p", { class: "lede" }, () => (isAdmin ? APP_COPY.adminReimbursementLocked : APP_COPY.newReimbursementLede))),
+    h("div", { class: "head" }, h("h1", () => APP_COPY.newReimbursement)),
     h(
       "form",
       { class: "card sheet-form", onSubmit: (e: Event) => void submit(e), novalidate: true },

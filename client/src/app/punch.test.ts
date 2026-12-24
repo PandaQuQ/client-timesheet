@@ -105,6 +105,6 @@ test("10e: the admin's own punch page says edits apply directly", async () => {
   renderApp("10e");
   await screen.findByRole("button", { name: "上班打卡" });
   assert.equal(screen.getByRole("heading", { level: 1 }).textContent, "打卡");
-  assert.ok(screen.getByText("管理员改自己的记录，直接改。"));
-  assert.ok(screen.getByText("不用发修改申请。每次修改都会写进修改记录。"));
+  assert.equal(screen.queryByText("管理员改自己的记录，直接改。"), null);
+  assert.equal(screen.queryByText("不用发修改申请。每次修改都会写进修改记录。"), null);
 });
