@@ -286,3 +286,141 @@ test("v2.8: RecordDetail hides split when settled, and guides member to change r
   assert.equal(document.querySelector('[data-testid="overtime-split-confirm"]'), null);
   assert.ok(document.querySelector('[data-testid="overtime-split-request-change"]'));
 });
+
+test("v2.8.1: admin EditEntry (#/records/:id) shows one-click overtime split for own over-shift entry, previews dryRun, and splits", async () => {
+  const t = renderApp("24a", {
+    hash: "#/records/te_admin_own",
+    setup: (backend) => {
+      const admin = backend.state.users.find((u) => u.role === "admin")!;
+      const proj = backend.state.projects[0];
+      backend.state.entries.push({
+        id: "te_admin_own",
+        userId: admin.id,
+        projectId: proj.id,
+        projectName: proj.name,
+        project: proj.name,
+        startedAt: "2026-12-23T08:30:00Z",
+        endedAt: "2026-12-23T21:30:00Z",
+        durationMinutes: 780,
+        status: "closed",
+        source: "clock",
+        isOvertime: false,
+        note: "admin long shift",
+        photos: [],
+        version: 1,
+        createdAt: "2026-12-23T08:30:00Z",
+        updatedAt: "2026-12-23T21:30:00Z",
+        latestChangeRequest: null,
+        canDirectEdit: true,
+        settled: false,
+        settledAt: null,
+        settlementId: null,
+      });
+    },
+  });
+
+  const trigger = await waitFor(() => {
+    const el = document.querySelector('[data-testid="overtime-split-trigger"]') as HTMLButtonElement | null;
+    if (!el) throw new Error("admin EditEntry split trigger missing");
+    return el;
+  });
+  fireEvent.click(trigger);
+
+  const preview = await waitFor(() => {
+    const el = document.querySelector('[data-testid="overtime-split-preview"]');
+    if (!el) throw new Error("preview missing");
+    return el;
+  });
+  // 08:30-21:30 vs 09:00-18:00 -> 3 segments (early 30m, regular 540m, late 210m)
+  assert.equal(preview.querySelectorAll(".ws-split-seg").length, 3);
+
+  const beforeCount = t.backend.state.entries.length;
+  fireEvent.click(preview.querySelector('[data-testid="overtime-split-confirm"]') as HTMLButtonElement);
+
+  await waitFor(() => {
+    assert.equal(t.backend.state.entries.length, beforeCount + 2);
+    assert.equal(t.hash(), "#/records");
+  });
+});
+
+test("v2.8.1: admin EditEntry (#/members/:userId/entries/:entryId) allows splitting member entry via backend schedule and hides when settled", async () => {
+  let memberId = "";
+  const t = renderApp("24a", {
+    hash: "#/records",
+    setup: (backend) => {
+      const emp = backend.state.users.find((u) => u.role === "employee")!;
+      memberId = emp.id;
+      const proj = backend.state.projects[0];
+      backend.state.entries.push(
+        {
+          id: "te_member_edit_ot",
+          userId: emp.id,
+          projectId: proj.id,
+          projectName: proj.name,
+          project: proj.name,
+          startedAt: "2026-12-23T09:00:00Z",
+          endedAt: "2026-12-23T20:00:00Z",
+          durationMinutes: 660,
+          status: "closed",
+          source: "clock",
+          isOvertime: false,
+          note: null,
+          photos: [],
+          version: 1,
+          createdAt: "2026-12-23T09:00:00Z",
+          updatedAt: "2026-12-23T20:00:00Z",
+          latestChangeRequest: null,
+          canDirectEdit: false,
+          settled: false,
+          settledAt: null,
+          settlementId: null,
+        },
+        {
+          id: "te_member_edit_settled",
+          userId: emp.id,
+          projectId: proj.id,
+          projectName: proj.name,
+          project: proj.name,
+          startedAt: "2026-12-22T09:00:00Z",
+          endedAt: "2026-12-22T20:00:00Z",
+          durationMinutes: 660,
+          status: "closed",
+          source: "clock",
+          isOvertime: false,
+          note: null,
+          photos: [],
+          version: 1,
+          createdAt: "2026-12-22T09:00:00Z",
+          updatedAt: "2026-12-22T20:00:00Z",
+          latestChangeRequest: null,
+          canDirectEdit: false,
+          settled: true,
+          settledAt: "2026-12-23T00:00:00Z",
+          settlementId: "st_99",
+        },
+      );
+    },
+  });
+
+  t.go(`#/members/${memberId}/entries/te_member_edit_ot`);
+  const trigger = await waitFor(() => {
+    const el = document.querySelector('[data-testid="overtime-split-trigger"]') as HTMLButtonElement | null;
+    if (!el) throw new Error("member EditEntry split trigger missing");
+    return el;
+  });
+  fireEvent.click(trigger);
+
+  const preview = await waitFor(() => {
+    const el = document.querySelector('[data-testid="overtime-split-preview"]');
+    if (!el) throw new Error("preview missing");
+    return el;
+  });
+  assert.equal(preview.querySelectorAll(".ws-split-seg").length, 2);
+  assert.ok(preview.querySelector('[data-testid="overtime-split-confirm"]'));
+
+  t.go(`#/members/${memberId}/entries/te_member_edit_settled`);
+  await waitFor(() => {
+    assert.ok(document.querySelector("h1"));
+    assert.equal(document.querySelector('[data-testid="overtime-split-trigger"]'), null);
+  });
+});

@@ -29,6 +29,8 @@ import { memberHref } from "./MemberHours";
 import { memberEntryHref, nameOf } from "./ReviewPage";
 import { auditActionLabel, isRecordTimelineAction } from "./auditActions";
 import type { LiveText } from "../errors";
+import type { WorkScheduleResponse } from "../../api/timesheet";
+import { OvertimeSplitPanel } from "../OvertimeSplitPanel";
 
 function getTimeKeys(): [keyof TimeEntry, string][] {
   return [
@@ -107,6 +109,7 @@ export function EditEntry({
   const attachments = createAttachmentPicker(env);
   const loadError = signal<LiveText | null>(null);
   const projects = signal<Project[]>([]);
+  const workSchedule = signal<WorkScheduleResponse | null>(null);
   const startDate = signal("");
   const start = signal("");
   const endDate = signal("");
@@ -135,12 +138,13 @@ export function EditEntry({
     });
     try {
       const tz = env.tz;
-      const [e, us, log, pr, revRes] = await Promise.all([
+      const [e, us, log, pr, revRes, ws] = await Promise.all([
         env.ts.getEntry(entryId),
         env.admin.users(),
         env.admin.auditLog({ targetKind: "time_entry", targetId: entryId, limit: 50 }),
         env.admin.projects().catch(() => ({ projects: [] as Project[] })),
         env.ts.entryRevisions(entryId).catch(() => ({ items: [] as EntryRevision[] })),
+        env.ts.workSchedule().catch(() => null),
       ]);
       if (disposed) return;
       batch(() => {
@@ -157,6 +161,7 @@ export function EditEntry({
         users.set(new Map(us.items.map((u) => [u.id, u])));
         audit.set(log.items.filter((r) => isRecordTimelineAction(r.action)));
         revisions.set(revRes.items);
+        workSchedule.set(ws);
       });
     } catch (err) {
       if (disposed) return;
@@ -190,6 +195,9 @@ export function EditEntry({
   };
 
   const returnHref = backHref ?? memberHref(userId);
+  const handleSplitDone = () => {
+    env.navigate(returnHref);
+  };
   const resolvedBackLabel = () => (typeof backLabel === "function" ? backLabel() : backLabel ?? ADMIN_COPY.backToHours);
   const conflictHref = (id: string) => (backHref === "#/records" ? "#/records/" + encodeURIComponent(id) : memberEntryHref(userId, id));
   const openConflict = (id: string) => env.navigate(conflictHref(id));
@@ -305,6 +313,18 @@ export function EditEntry({
         h("h1", h("bdi", { dir: "ltr", class: "ltr-iso" }, dayLabel(startDay))),
         h("p", { class: "lede" }, editEntryLede(who, rangeLabel(e.startedAt, e.endedAt, tz), e.durationMinutes != null ? fmtMinutes(e.durationMinutes) : null)),
       ),
+      () => {
+        if (voided() || e.status !== "closed" || isSettled) return null;
+        const isOwnEntry = e.userId === env.me.user.id;
+        const panel = OvertimeSplitPanel({
+          entry: e,
+          workSchedule: isOwnEntry ? workSchedule() : null,
+          skipClientScheduleCheck: !isOwnEntry,
+          onSplitDone: handleSplitDone,
+        });
+        if (!panel) return null;
+        return h("div", { class: "card ws-split-card" }, panel);
+      },
       h(
         "div",
         { class: "cols" },
