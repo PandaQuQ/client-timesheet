@@ -852,3 +852,331 @@ fn v27_multi_user_settlement_locks_undo_and_streaming_zip_export() {
 
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn v271_member_self_settlement_and_isolation() {
+    let (state, dir) = open_test_state("ct-v271");
+    let admin_row = seed_user(
+        &state,
+        "admin271@test.local",
+        "Admin",
+        "admin",
+        "AdminPass!12345",
+    );
+    let alice_row = seed_user(
+        &state,
+        "alice271@test.local",
+        "Alice",
+        "employee",
+        "AlicePass!12345",
+    );
+    let bob_row = seed_user(
+        &state,
+        "bob271@test.local",
+        "Bob",
+        "employee",
+        "BobPass!12345",
+    );
+    let admin = row_str(&admin_row, "id").to_string();
+    let alice = row_str(&alice_row, "id").to_string();
+    let bob = row_str(&bob_row, "id").to_string();
+
+    let admin_sess = seed_session(&state, &admin_row);
+    let alice_sess = seed_session(&state, &alice_row);
+    let bob_sess = seed_session(&state, &bob_row);
+
+    // Seed one project + 2 entries for Alice (different dates) and 1 entry for Bob.
+    let r_proj = req(
+        &state,
+        "POST",
+        "/api/admin/projects",
+        Some(&admin_sess),
+        Some(r#"{"name":"Proj271"}"#),
+        &[],
+    );
+    assert_eq!(r_proj.status, 201);
+    let proj_id = json_of(&r_proj)
+        .get("project")
+        .and_then(|p| p.get("id"))
+        .and_then(JsonValue::as_str)
+        .unwrap()
+        .to_string();
+    let r_mem = req(
+        &state,
+        "PUT",
+        &format!("/api/admin/projects/{proj_id}/members"),
+        Some(&admin_sess),
+        Some(&format!(r#"{{"userIds":["{alice}","{bob}"]}}"#)),
+        &[],
+    );
+    assert_eq!(r_mem.status, 200);
+
+    for (sess, date) in [
+        (&alice_sess, "2026-12-01"),
+        (&alice_sess, "2026-12-02"),
+        (&bob_sess, "2026-12-01"),
+    ] {
+        let body = format!(
+            r#"{{"startedAt":"{date}T09:00:00Z","endedAt":"{date}T13:00:00Z","projectId":"{proj_id}","note":"work"}}"#
+        );
+        let r_add = req(
+            &state,
+            "POST",
+            "/api/time-entries/manual",
+            Some(sess),
+            Some(&body),
+            &[],
+        );
+        assert_eq!(r_add.status, 201);
+    }
+
+    // 1. Member calling /api/admin/settlements/preview -> 404 not_found
+    let r_admin_deny = req(
+        &state,
+        "POST",
+        "/api/admin/settlements/preview",
+        Some(&alice_sess),
+        Some(r#"{"from":"2026-12-01","to":"2026-12-05"}"#),
+        &[],
+    );
+    assert_eq!(r_admin_deny.status, 404);
+
+    // 2. Alice previews /api/me/settlements/preview even passing Bob's userId -> forced to Alice only
+    let prev_body = format!(r#"{{"from":"2026-12-01","to":"2026-12-01","userIds":["{bob}"]}}"#);
+    let r_prev = req(
+        &state,
+        "POST",
+        "/api/me/settlements/preview",
+        Some(&alice_sess),
+        Some(&prev_body),
+        &[],
+    );
+    assert_eq!(r_prev.status, 200);
+    let prev_json = json_of(&r_prev);
+    let prev_users = match prev_json.get("byUser") {
+        Some(JsonValue::Array(v)) => v,
+        _ => panic!("byUser not array"),
+    };
+    assert_eq!(prev_users.len(), 1);
+    assert_eq!(
+        prev_users[0].get("userId").and_then(JsonValue::as_str),
+        Some(alice.as_str())
+    );
+
+    // 3. Alice confirms without Idempotency-Key -> 400 idempotency_key_required
+    let r_no_idem = req(
+        &state,
+        "POST",
+        "/api/me/settlements",
+        Some(&alice_sess),
+        Some(&prev_body),
+        &[],
+    );
+    assert_eq!(r_no_idem.status, 400);
+    assert_eq!(
+        json_of(&r_no_idem)
+            .get("error")
+            .and_then(|e| e.get("code"))
+            .and_then(JsonValue::as_str),
+        Some("idempotency_key_required")
+    );
+
+    // 4. Alice confirms her own 2026-12-01 settlement (even with Bob in userIds/choices) -> 201, only Alice settled
+    let confirm_body = format!(
+        r#"{{"from":"2026-12-01","to":"2026-12-01","userIds":["{bob}"],"note":"alice self","choices":[{{"userId":"{bob}","includeReimbursements":true}}]}}"#
+    );
+    let r_self = req(
+        &state,
+        "POST",
+        "/api/me/settlements",
+        Some(&alice_sess),
+        Some(&confirm_body),
+        &[("idempotency-key", "alice-self-1")],
+    );
+    assert_eq!(r_self.status, 201);
+    let self_s = json_of(&r_self);
+    let self_rec = self_s.get("settlement").unwrap();
+    let self_sid = self_rec
+        .get("id")
+        .and_then(JsonValue::as_str)
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        self_rec.get("createdBy").and_then(JsonValue::as_str),
+        Some(alice.as_str())
+    );
+    assert_eq!(
+        self_rec.get("canUndo").and_then(JsonValue::as_bool),
+        Some(true)
+    );
+
+    // Idempotent replay returns same settlement id
+    let r_replay = req(
+        &state,
+        "POST",
+        "/api/me/settlements",
+        Some(&alice_sess),
+        Some(&confirm_body),
+        &[("idempotency-key", "alice-self-1")],
+    );
+    assert_eq!(r_replay.status, 201);
+    assert_eq!(
+        json_of(&r_replay)
+            .get("settlement")
+            .and_then(|s| s.get("id"))
+            .and_then(JsonValue::as_str),
+        Some(self_sid.as_str())
+    );
+
+    // 5. GET /api/me/settlements/:id: Alice gets 200 with canUndo=true; Bob gets 404
+    let r_alice_det = req(
+        &state,
+        "GET",
+        &format!("/api/me/settlements/{self_sid}"),
+        Some(&alice_sess),
+        None,
+        &[],
+    );
+    assert_eq!(r_alice_det.status, 200);
+    assert_eq!(
+        json_of(&r_alice_det)
+            .get("settlement")
+            .and_then(|s| s.get("canUndo"))
+            .and_then(JsonValue::as_bool),
+        Some(true)
+    );
+
+    let r_bob_det = req(
+        &state,
+        "GET",
+        &format!("/api/me/settlements/{self_sid}"),
+        Some(&bob_sess),
+        None,
+        &[],
+    );
+    assert_eq!(r_bob_det.status, 404);
+
+    // Bob trying to undo Alice's settlement -> 404 not_found
+    let r_bob_undo = req(
+        &state,
+        "POST",
+        &format!("/api/me/settlements/{self_sid}/undo"),
+        Some(&bob_sess),
+        Some("{}"),
+        &[],
+    );
+    assert_eq!(r_bob_undo.status, 404);
+
+    // 6. Admin creates a multi-user settlement covering Alice (Dec 2) + Bob (Dec 1)
+    let r_admin_s = req(
+        &state,
+        "POST",
+        "/api/admin/settlements",
+        Some(&admin_sess),
+        Some(r#"{"from":"2026-12-01","to":"2026-12-02","note":"admin batch"}"#),
+        &[("idempotency-key", "admin-batch-271")],
+    );
+    assert_eq!(r_admin_s.status, 201);
+    let admin_sid = json_of(&r_admin_s)
+        .get("settlement")
+        .and_then(|s| s.get("id"))
+        .and_then(JsonValue::as_str)
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        json_of(&r_admin_s)
+            .get("settlement")
+            .and_then(|s| s.get("createdBy"))
+            .and_then(JsonValue::as_str),
+        Some(admin.as_str())
+    );
+    assert_eq!(
+        json_of(&r_admin_s)
+            .get("settlement")
+            .and_then(|s| s.get("canUndo"))
+            .and_then(JsonValue::as_bool),
+        Some(true)
+    );
+
+    // Alice views admin batch via /api/me/settlements/:id -> 200, sliced to Alice only, canUndo=false
+    let r_alice_admin_det = req(
+        &state,
+        "GET",
+        &format!("/api/me/settlements/{admin_sid}"),
+        Some(&alice_sess),
+        None,
+        &[],
+    );
+    assert_eq!(r_alice_admin_det.status, 200);
+    let aad = json_of(&r_alice_admin_det);
+    assert_eq!(
+        aad.get("settlement")
+            .and_then(|s| s.get("canUndo"))
+            .and_then(JsonValue::as_bool),
+        Some(false)
+    );
+    let aad_users = match aad.get("settlement").and_then(|s| s.get("byUser")) {
+        Some(JsonValue::Array(v)) => v,
+        _ => panic!("byUser not array"),
+    };
+    assert_eq!(aad_users.len(), 1);
+    assert_eq!(
+        aad_users[0].get("userId").and_then(JsonValue::as_str),
+        Some(alice.as_str())
+    );
+
+    // Alice trying to undo admin batch -> 403 forbidden
+    let r_alice_undo_admin = req(
+        &state,
+        "POST",
+        &format!("/api/me/settlements/{admin_sid}/undo"),
+        Some(&alice_sess),
+        Some(r#"{"reason":"nope"}"#),
+        &[],
+    );
+    assert_eq!(r_alice_undo_admin.status, 403);
+    assert_eq!(
+        json_of(&r_alice_undo_admin)
+            .get("error")
+            .and_then(|e| e.get("code"))
+            .and_then(JsonValue::as_str),
+        Some("forbidden")
+    );
+
+    // 7. Alice undoes her own self-created settlement -> 200, canUndo=false; second undo -> 409
+    let r_alice_undo_self = req(
+        &state,
+        "POST",
+        &format!("/api/me/settlements/{self_sid}/undo"),
+        Some(&alice_sess),
+        Some(r#"{"reason":"fix mistake"}"#),
+        &[],
+    );
+    assert_eq!(r_alice_undo_self.status, 200);
+    assert_eq!(
+        json_of(&r_alice_undo_self)
+            .get("settlement")
+            .and_then(|s| s.get("canUndo"))
+            .and_then(JsonValue::as_bool),
+        Some(false)
+    );
+
+    let r_alice_undo_again = req(
+        &state,
+        "POST",
+        &format!("/api/me/settlements/{self_sid}/undo"),
+        Some(&alice_sess),
+        Some("{}"),
+        &[],
+    );
+    assert_eq!(r_alice_undo_again.status, 409);
+    assert_eq!(
+        json_of(&r_alice_undo_again)
+            .get("error")
+            .and_then(|e| e.get("code"))
+            .and_then(JsonValue::as_str),
+        Some("settlement_already_undone")
+    );
+
+    let _ = fs::remove_dir_all(dir);
+}
