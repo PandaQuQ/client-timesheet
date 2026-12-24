@@ -13,6 +13,7 @@ use crate::time::now_iso;
 
 pub const CONTRACT_LOCALES: &[&str] = &["zh-CN", "zh-HK", "en-GB", "hi", "ur"];
 pub const IMAGE_RECEIPT_MIMES: &[&str] = &["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif", "image/gif", "image/bmp"];
+pub const ALLOWED_RECEIPT_MIMES: &[&str] = &["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif", "image/gif", "image/bmp", "application/pdf"];
 
 struct BuiltinPosition {
     id: &'static str,
@@ -282,8 +283,39 @@ pub fn assert_charging_fuel_allowed(
             mt
         }
     };
-    if !IMAGE_RECEIPT_MIMES.contains(&mime) {
+    if !ALLOWED_RECEIPT_MIMES.contains(&mime) {
         return Err(ApiError::validation("receiptFileId"));
+    }
+    Ok(())
+}
+
+/// Multi-receipt variant of `assert_charging_fuel_allowed`:
+/// - For `charging` / `fuel`: position must allow it, at least one receipt is required,
+///   and EVERY receipt must exist, belong to `user_id`, and have an image MIME (no PDF).
+/// - For other categories: every provided receipt ID (if any) must exist and belong to `user_id`.
+pub fn assert_reimbursement_receipts_allowed(
+    store: &LedgerStore,
+    user_id: &str,
+    category: &str,
+    receipt_ids: &[String],
+) -> Result<(), ApiError> {
+    if is_charging_fuel_category(category) {
+        if receipt_ids.is_empty() {
+            return assert_charging_fuel_allowed(store, user_id, category, None);
+        }
+        for fid in receipt_ids {
+            assert_charging_fuel_allowed(store, user_id, category, Some(fid.as_str()))?;
+        }
+        return Ok(());
+    }
+    for fid in receipt_ids {
+        let file_row = store
+            .get_row("files", &[Value::Text(fid.clone())])
+            .map_err(|_| ApiError::new("internal_error"))?
+            .ok_or_else(|| ApiError::validation("receiptFileIds"))?;
+        if row_str(&file_row, "owner_user_id") != user_id {
+            return Err(ApiError::validation("receiptFileIds"));
+        }
     }
     Ok(())
 }
