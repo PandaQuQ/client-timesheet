@@ -1,5 +1,6 @@
 //! Time entries (clock-in/out & manual), reimbursements, and change-request routes.
 
+use crate::routes::settlements::{assert_not_settled, record_settlement_info};
 use ledger_store::{Row, Value};
 
 use crate::crypto::{new_id, sha256_hex};
@@ -20,7 +21,6 @@ pub fn parse_optional_is_overtime(raw: Option<&JsonValue>) -> Result<Option<bool
         Some(_) => Err(ApiError::validation("isOvertime")),
     }
 }
-
 
 /// Read ordered, deduplicated receipt file IDs from a reimbursement row.
 /// Backward-compatible with legacy single-receipt rows that only have `receipt_file_id`.
@@ -52,10 +52,7 @@ pub fn read_receipt_ids(row: &Row) -> Vec<String> {
 pub fn write_receipt_ids(row: &mut Row, ids: &[String]) {
     row.insert(
         "receipt_file_id".into(),
-        ids.first()
-            .cloned()
-            .map(Value::Text)
-            .unwrap_or(Value::Null),
+        ids.first().cloned().map(Value::Text).unwrap_or(Value::Null),
     );
     if ids.is_empty() {
         row.insert("receipt_file_ids_json".into(), Value::Null);
@@ -245,7 +242,10 @@ fn file_linked_to_target(
     file_id: &str,
 ) -> bool {
     if target_kind == "time_entry" {
-        if read_entry_photo_ids(store, target_id).iter().any(|p| p == file_id) {
+        if read_entry_photo_ids(store, target_id)
+            .iter()
+            .any(|p| p == file_id)
+        {
             return true;
         }
     } else if target_kind == "reimbursement" {
@@ -258,12 +258,16 @@ fn file_linked_to_target(
     if let Ok(revs) = store.query_index_eq(
         "entry_revisions",
         "revisions_target_idx",
-        &[Value::Text(target_kind.into()), Value::Text(target_id.into())],
+        &[
+            Value::Text(target_kind.into()),
+            Value::Text(target_id.into()),
+        ],
     ) {
-        if revs
-            .iter()
-            .any(|r| read_json_str_array(row_str(r, "attachment_file_ids_json")).iter().any(|a| a == file_id))
-        {
+        if revs.iter().any(|r| {
+            read_json_str_array(row_str(r, "attachment_file_ids_json"))
+                .iter()
+                .any(|a| a == file_id)
+        }) {
             return true;
         }
     }
@@ -271,11 +275,19 @@ fn file_linked_to_target(
         for cr in crs {
             let ck = {
                 let k = row_str(&cr, "target_kind");
-                if k.is_empty() { "time_entry" } else { k }
+                if k.is_empty() {
+                    "time_entry"
+                } else {
+                    k
+                }
             };
             let cid = {
                 let t = row_str(&cr, "target_id");
-                if t.is_empty() { row_str(&cr, "time_entry_id") } else { t }
+                if t.is_empty() {
+                    row_str(&cr, "time_entry_id")
+                } else {
+                    t
+                }
             };
             if ck == target_kind
                 && cid == target_id
@@ -388,11 +400,19 @@ pub fn user_can_read_linked_file(
             {
                 let tk = {
                     let k = row_str(&cr, "target_kind");
-                    if k.is_empty() { "time_entry" } else { k }
+                    if k.is_empty() {
+                        "time_entry"
+                    } else {
+                        k
+                    }
                 };
                 let tid = {
                     let t = row_str(&cr, "target_id");
-                    if t.is_empty() { row_str(&cr, "time_entry_id") } else { t }
+                    if t.is_empty() {
+                        row_str(&cr, "time_entry_id")
+                    } else {
+                        t
+                    }
                 };
                 if target_owned_by(tk, tid) {
                     return true;
@@ -467,24 +487,40 @@ fn entry_audit_snapshot_with_photos(row: &Row, photo_ids: &[String]) -> JsonValu
         ("isOvertime", JsonValue::Bool(row_bool(row, "is_overtime"))),
         (
             "photoFileIds",
-            JsonValue::Array(photo_ids.iter().map(|s| JsonValue::from(s.as_str())).collect()),
+            JsonValue::Array(
+                photo_ids
+                    .iter()
+                    .map(|s| JsonValue::from(s.as_str()))
+                    .collect(),
+            ),
         ),
         ("status", JsonValue::from(row_str(row, "status"))),
-        ("version", JsonValue::Int(row_i64(row, "version").unwrap_or(1))),
+        (
+            "version",
+            JsonValue::Int(row_i64(row, "version").unwrap_or(1)),
+        ),
     ])
 }
 
 fn reimbursement_audit_snapshot(row: &Row) -> JsonValue {
     let receipt_ids = read_receipt_ids(row);
     JsonValue::obj(vec![
-        ("amountMinor", JsonValue::Int(row_i64(row, "amount_minor").unwrap_or(0))),
+        (
+            "amountMinor",
+            JsonValue::Int(row_i64(row, "amount_minor").unwrap_or(0)),
+        ),
         ("currency", JsonValue::from(row_str(row, "currency"))),
         ("category", JsonValue::from(row_str(row, "category"))),
         ("expenseDate", JsonValue::from(row_str(row, "incurred_on"))),
         ("description", JsonValue::from(row_str(row, "description"))),
         (
             "receiptFileIds",
-            JsonValue::Array(receipt_ids.iter().map(|s| JsonValue::from(s.as_str())).collect()),
+            JsonValue::Array(
+                receipt_ids
+                    .iter()
+                    .map(|s| JsonValue::from(s.as_str()))
+                    .collect(),
+            ),
         ),
         ("status", JsonValue::from(row_str(row, "status"))),
     ])
@@ -509,7 +545,10 @@ fn build_revision_row(input: RevisionInput<'_>) -> Row {
     rev.insert("target_kind".into(), Value::Text(input.target_kind.into()));
     rev.insert("target_id".into(), Value::Text(input.target_id.into()));
     rev.insert("kind".into(), Value::Text(input.kind.into()));
-    rev.insert("actor_user_id".into(), Value::Text(input.actor_user_id.into()));
+    rev.insert(
+        "actor_user_id".into(),
+        Value::Text(input.actor_user_id.into()),
+    );
     rev.insert(
         "reason".into(),
         input
@@ -518,8 +557,14 @@ fn build_revision_row(input: RevisionInput<'_>) -> Row {
             .map(|s| Value::Text(s.into()))
             .unwrap_or(Value::Null),
     );
-    rev.insert("before_json".into(), Value::Text(input.before.to_json_string()));
-    rev.insert("after_json".into(), Value::Text(input.after.to_json_string()));
+    rev.insert(
+        "before_json".into(),
+        Value::Text(input.before.to_json_string()),
+    );
+    rev.insert(
+        "after_json".into(),
+        Value::Text(input.after.to_json_string()),
+    );
     rev.insert(
         "attachment_file_ids_json".into(),
         Value::Text(write_json_str_array(input.attachment_ids)),
@@ -566,7 +611,10 @@ pub fn entry_revision_json(store: &ledger_store::LedgerStore, row: &Row) -> Json
         ("before", before),
         ("after", after),
         ("attachments", JsonValue::Array(attachments)),
-        ("changeRequestId", opt_str_or_null(row_str(row, "change_request_id"))),
+        (
+            "changeRequestId",
+            opt_str_or_null(row_str(row, "change_request_id")),
+        ),
         ("createdAt", JsonValue::from(row_str(row, "created_at"))),
     ])
 }
@@ -609,7 +657,10 @@ fn is_project_archived(store: &ledger_store::LedgerStore, project_id: &str) -> b
 }
 
 fn can_direct_edit_entry(store: &ledger_store::LedgerStore, row: &Row) -> bool {
-    if !row_str(row, "deleted_at").is_empty() || row_str(row, "status") == "void" {
+    if !row_str(row, "deleted_at").is_empty()
+        || row_str(row, "status") == "void"
+        || !row_str(row, "settled_by_settlement_id").is_empty()
+    {
         return false;
     }
     let Some(start_s) = parse_iso_unix(row_str(row, "started_at")) else {
@@ -667,10 +718,7 @@ pub fn post_manual_time_entry(state: &AppState, req: &Request) -> Result<Respons
         return Err(ApiError::validation("endedAt"));
     }
 
-    let note = json
-        .get("note")
-        .and_then(JsonValue::as_str)
-        .unwrap_or("");
+    let note = json.get("note").and_then(JsonValue::as_str).unwrap_or("");
     let project_id = json
         .get("projectId")
         .and_then(JsonValue::as_str)
@@ -726,7 +774,9 @@ pub fn post_manual_time_entry(state: &AppState, req: &Request) -> Result<Respons
     row.insert("note".into(), Value::Text(note.into()));
     row.insert(
         "project_id".into(),
-        project_id.map(|s| Value::Text(s.into())).unwrap_or(Value::Null),
+        project_id
+            .map(|s| Value::Text(s.into()))
+            .unwrap_or(Value::Null),
     );
     row.insert("is_overtime".into(), Value::Int(i64::from(is_overtime)));
     row.insert("status".into(), Value::Text("closed".into()));
@@ -864,7 +914,10 @@ pub fn post_reimbursement(state: &AppState, req: &Request) -> Result<Response, A
         JsonValue::obj(vec![("amountMinor", JsonValue::Int(amount_minor))]),
     );
 
-    let body = JsonValue::obj(vec![("reimbursement", reimbursement_json_with_store(&store, &row))]);
+    let body = JsonValue::obj(vec![(
+        "reimbursement",
+        reimbursement_json_with_store(&store, &row),
+    )]);
     if let Some(key) = idem_key {
         state.save_idempotency(
             &mut store,
@@ -896,16 +949,14 @@ pub fn post_reimbursement_decision(
         "reject" | "rejected" => "rejected",
         _ => return Err(ApiError::validation("decision")),
     };
-    let note = json
-        .get("note")
-        .and_then(JsonValue::as_str)
-        .unwrap_or("");
+    let note = json.get("note").and_then(JsonValue::as_str).unwrap_or("");
 
     let mut store = state.lock_store();
     let mut row = store
         .get_row("reimbursements", &[Value::Text(id.into())])
         .map_err(|_| ApiError::new("internal_error"))?
         .ok_or_else(|| ApiError::new("not_found"))?;
+    assert_not_settled(&row, "reimbursement")?;
 
     row.insert("status".into(), Value::Text(new_status.into()));
     row.insert("decision_note".into(), Value::Text(note.into()));
@@ -933,7 +984,10 @@ pub fn post_reimbursement_decision(
         &JsonValue::obj(vec![
             ("id", JsonValue::from(id)),
             ("status", JsonValue::from(new_status)),
-            ("reimbursement", reimbursement_json_with_store(&store, &updated)),
+            (
+                "reimbursement",
+                reimbursement_json_with_store(&store, &updated),
+            ),
         ]),
     ))
 }
@@ -952,6 +1006,7 @@ pub fn patch_reimbursement(
         .get_row("reimbursements", &[Value::Text(id.into())])
         .map_err(|_| ApiError::new("internal_error"))?
         .ok_or_else(|| ApiError::new("not_found"))?;
+    assert_not_settled(&row, "reimbursement")?;
     let before_snap = reimbursement_audit_snapshot(&row);
     let reason = match json.get("reason") {
         None | Some(JsonValue::Null) => None,
@@ -960,7 +1015,11 @@ pub fn patch_reimbursement(
             if t.chars().count() > 500 {
                 return Err(ApiError::validation("reason"));
             }
-            if t.is_empty() { None } else { Some(t.to_string()) }
+            if t.is_empty() {
+                None
+            } else {
+                Some(t.to_string())
+            }
         }
         Some(_) => return Err(ApiError::validation("reason")),
     };
@@ -1082,7 +1141,8 @@ pub fn post_change_request(state: &AppState, req: &Request) -> Result<Response, 
     let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
 
     let entry_id = json
-        .get("targetId").or_else(|| json.get("timeEntryId"))
+        .get("targetId")
+        .or_else(|| json.get("timeEntryId"))
         .or_else(|| json.get("entryId"))
         .and_then(JsonValue::as_str)
         .filter(|s| !s.is_empty())
@@ -1114,6 +1174,7 @@ pub fn post_change_request(state: &AppState, req: &Request) -> Result<Response, 
             .get_row("reimbursements", &[Value::Text(entry_id.into())])
             .map_err(|_| ApiError::new("internal_error"))?
             .ok_or_else(|| ApiError::new("not_found"))?;
+        assert_not_settled(&reimb, "reimbursement")?;
         let eff_cat = diff
             .get("category")
             .and_then(JsonValue::as_str)
@@ -1122,12 +1183,18 @@ pub fn post_change_request(state: &AppState, req: &Request) -> Result<Response, 
             Some(ids) => ids,
             None => read_receipt_ids(&reimb),
         };
-        assert_reimbursement_receipts_allowed(&store, row_str(&reimb, "user_id"), eff_cat, &eff_receipts)?;
+        assert_reimbursement_receipts_allowed(
+            &store,
+            row_str(&reimb, "user_id"),
+            eff_cat,
+            &eff_receipts,
+        )?;
     } else {
         let entry = store
             .get_row("time_entries", &[Value::Text(entry_id.into())])
             .map_err(|_| ApiError::new("internal_error"))?
             .ok_or_else(|| ApiError::new("not_found"))?;
+        assert_not_settled(&entry, "time_entry")?;
         let diff_is_ot = parse_optional_is_overtime(diff.get("isOvertime"))?;
         if op == "update" {
             let mut changed = false;
@@ -1198,7 +1265,10 @@ pub fn post_change_request(state: &AppState, req: &Request) -> Result<Response, 
     row.insert("op".into(), Value::Text(op.into()));
     row.insert("requester_user_id".into(), Value::Text(uid.into()));
     row.insert("reason".into(), Value::Text(reason.into()));
-    row.insert("proposed_diff_json".into(), Value::Text(diff.to_json_string()));
+    row.insert(
+        "proposed_diff_json".into(),
+        Value::Text(diff.to_json_string()),
+    );
     row.insert(
         "attachment_file_ids_json".into(),
         Value::Text(write_json_str_array(&att_ids)),
@@ -1222,18 +1292,24 @@ pub fn post_change_request(state: &AppState, req: &Request) -> Result<Response, 
         &id,
         JsonValue::obj(vec![
             ("timeEntryId", JsonValue::from(entry_id)),
-            ("after", JsonValue::obj(vec![
-                ("targetKind", JsonValue::from(target_kind)),
-                ("targetId", JsonValue::from(entry_id)),
-                ("op", JsonValue::from(op)),
-                ("proposedDiff", diff.clone()),
-            ])),
+            (
+                "after",
+                JsonValue::obj(vec![
+                    ("targetKind", JsonValue::from(target_kind)),
+                    ("targetId", JsonValue::from(entry_id)),
+                    ("op", JsonValue::from(op)),
+                    ("proposedDiff", diff.clone()),
+                ]),
+            ),
         ]),
     );
 
     Ok(Response::json(
         201,
-        &JsonValue::obj(vec![("changeRequest", change_request_json_with_store(&store, &row))]),
+        &JsonValue::obj(vec![(
+            "changeRequest",
+            change_request_json_with_store(&store, &row),
+        )]),
     ))
 }
 
@@ -1252,7 +1328,11 @@ pub fn post_approve_change_request(
     let entry_id = row_str(&cr, "time_entry_id").to_string();
     let target_kind = {
         let tk = row_str(&cr, "target_kind");
-        if tk.is_empty() { "time_entry" } else { tk }
+        if tk.is_empty() {
+            "time_entry"
+        } else {
+            tk
+        }
     }
     .to_string();
     let diff = parse_json(row_str(&cr, "proposed_diff_json")).unwrap_or(JsonValue::Null);
@@ -1263,6 +1343,7 @@ pub fn post_approve_change_request(
             .get_row("reimbursements", &[Value::Text(entry_id.clone())])
             .map_err(|_| ApiError::new("internal_error"))?
             .ok_or_else(|| ApiError::new("not_found"))?;
+        assert_not_settled(&reimb, "reimbursement")?;
         let before_snap = reimbursement_audit_snapshot(&reimb);
         if let Some(cat) = diff.get("category").and_then(JsonValue::as_str) {
             reimb.insert("category".into(), Value::Text(cat.into()));
@@ -1296,10 +1377,19 @@ pub fn post_approve_change_request(
             created_at: &now,
         });
         cr.insert("status".into(), Value::Text("approved".into()));
-        cr.insert("reviewer_id".into(), Value::Text(row_str(&authed.user, "id").into()));
+        cr.insert(
+            "reviewer_id".into(),
+            Value::Text(row_str(&authed.user, "id").into()),
+        );
         cr.insert("decided_at".into(), Value::Text(now.clone()));
-        cr.insert("applied_before".into(), Value::Text(before_snap.to_json_string()));
-        cr.insert("applied_after".into(), Value::Text(after_snap.to_json_string()));
+        cr.insert(
+            "applied_before".into(),
+            Value::Text(before_snap.to_json_string()),
+        );
+        cr.insert(
+            "applied_after".into(),
+            Value::Text(after_snap.to_json_string()),
+        );
         cr.insert("updated_at".into(), Value::Text(now));
         let u = cr.clone();
         let mut tx = store.begin_write();
@@ -1317,13 +1407,18 @@ pub fn post_approve_change_request(
             .get_row("time_entries", &[Value::Text(entry_id.clone())])
             .map_err(|_| ApiError::new("internal_error"))?
             .ok_or_else(|| ApiError::new("not_found"))?;
+        assert_not_settled(&entry, "time_entry")?;
         let before_photos = read_entry_photo_ids(&store, &entry_id);
         let before_snap = entry_audit_snapshot_with_photos(&entry, &before_photos);
 
         if let Some(v) = diff.get("note") {
             match v {
-                JsonValue::Null => { entry.insert("note".into(), Value::Null); }
-                JsonValue::String(s) => { entry.insert("note".into(), Value::Text(s.clone())); }
+                JsonValue::Null => {
+                    entry.insert("note".into(), Value::Null);
+                }
+                JsonValue::String(s) => {
+                    entry.insert("note".into(), Value::Text(s.clone()));
+                }
                 _ => {}
             }
         }
@@ -1335,20 +1430,38 @@ pub fn post_approve_change_request(
         }
         if let Some(v) = diff.get("project") {
             match v {
-                JsonValue::Null => { entry.insert("project".into(), Value::Null); }
+                JsonValue::Null => {
+                    entry.insert("project".into(), Value::Null);
+                }
                 JsonValue::String(s) => {
                     let t = s.trim();
-                    entry.insert("project".into(), if t.is_empty() { Value::Null } else { Value::Text(t.into()) });
+                    entry.insert(
+                        "project".into(),
+                        if t.is_empty() {
+                            Value::Null
+                        } else {
+                            Value::Text(t.into())
+                        },
+                    );
                 }
                 _ => {}
             }
         }
         if let Some(v) = diff.get("projectId") {
             match v {
-                JsonValue::Null => { entry.insert("project_id".into(), Value::Null); }
+                JsonValue::Null => {
+                    entry.insert("project_id".into(), Value::Null);
+                }
                 JsonValue::String(s) => {
                     let t = s.trim();
-                    entry.insert("project_id".into(), if t.is_empty() { Value::Null } else { Value::Text(t.into()) });
+                    entry.insert(
+                        "project_id".into(),
+                        if t.is_empty() {
+                            Value::Null
+                        } else {
+                            Value::Text(t.into())
+                        },
+                    );
                 }
                 _ => {}
             }
@@ -1368,7 +1481,9 @@ pub fn post_approve_change_request(
         } else {
             Vec::new()
         };
-        let after_photos = next_photos_opt.clone().unwrap_or_else(|| before_photos.clone());
+        let after_photos = next_photos_opt
+            .clone()
+            .unwrap_or_else(|| before_photos.clone());
         let cur_ver = row_i64(&entry, "version").unwrap_or(1);
         entry.insert("version".into(), Value::Int(cur_ver + 1));
         entry.insert("updated_at".into(), Value::Text(now.clone()));
@@ -1388,17 +1503,32 @@ pub fn post_approve_change_request(
             created_at: &now,
         });
         cr.insert("status".into(), Value::Text("approved".into()));
-        cr.insert("reviewer_id".into(), Value::Text(row_str(&authed.user, "id").into()));
+        cr.insert(
+            "reviewer_id".into(),
+            Value::Text(row_str(&authed.user, "id").into()),
+        );
         cr.insert("decided_at".into(), Value::Text(now.clone()));
-        cr.insert("applied_before".into(), Value::Text(before_snap.to_json_string()));
-        cr.insert("applied_after".into(), Value::Text(after_snap.to_json_string()));
+        cr.insert(
+            "applied_before".into(),
+            Value::Text(before_snap.to_json_string()),
+        );
+        cr.insert(
+            "applied_after".into(),
+            Value::Text(after_snap.to_json_string()),
+        );
         cr.insert("updated_at".into(), Value::Text(now.clone()));
         let u = cr.clone();
         let mut tx = store.begin_write();
         tx.put_row("time_entries", entry)
             .map_err(|_| ApiError::new("internal_error"))?;
         if let Some(ref next_photos) = next_photos_opt {
-            replace_entry_photos_in_tx(&mut tx, &existing_photo_rows, &entry_id, next_photos, &now)?;
+            replace_entry_photos_in_tx(
+                &mut tx,
+                &existing_photo_rows,
+                &entry_id,
+                next_photos,
+                &now,
+            )?;
         }
         tx.put_row("change_requests", cr)
             .map_err(|_| ApiError::new("internal_error"))?;
@@ -1410,11 +1540,19 @@ pub fn post_approve_change_request(
     };
     let audit_before = {
         let raw = row_str(&updated_cr, "applied_before");
-        if raw.is_empty() { JsonValue::Null } else { parse_json(raw).unwrap_or(JsonValue::Null) }
+        if raw.is_empty() {
+            JsonValue::Null
+        } else {
+            parse_json(raw).unwrap_or(JsonValue::Null)
+        }
     };
     let audit_after = {
         let raw = row_str(&updated_cr, "applied_after");
-        if raw.is_empty() { JsonValue::Null } else { parse_json(raw).unwrap_or(JsonValue::Null) }
+        if raw.is_empty() {
+            JsonValue::Null
+        } else {
+            parse_json(raw).unwrap_or(JsonValue::Null)
+        }
     };
     state.append_audit(
         &mut store,
@@ -1433,7 +1571,10 @@ pub fn post_approve_change_request(
         200,
         &JsonValue::obj(vec![
             ("status", JsonValue::from("approved")),
-            ("changeRequest", change_request_json_with_store(&store, &updated_cr)),
+            (
+                "changeRequest",
+                change_request_json_with_store(&store, &updated_cr),
+            ),
         ]),
     ))
 }
@@ -1462,7 +1603,6 @@ fn entry_json(row: &Row, photo_ids: &[String]) -> JsonValue {
     ])
 }
 
-
 /// v2.6 direct edit of a time entry (`PATCH /api/time-entries/:id`).
 /// - Employees can directly edit their own same-day (in `ledgerTimezone`) non-void entries
 ///   when the project is active and no pending change request exists, without approval.
@@ -1481,7 +1621,9 @@ pub fn patch_time_entry(
 
     let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
     let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
-    let obj = json.as_object().ok_or_else(|| ApiError::validation("body"))?;
+    let obj = json
+        .as_object()
+        .ok_or_else(|| ApiError::validation("body"))?;
 
     let reason = match obj.get("reason") {
         None | Some(JsonValue::Null) => None,
@@ -1490,7 +1632,11 @@ pub fn patch_time_entry(
             if t.chars().count() > 500 {
                 return Err(ApiError::validation("reason"));
             }
-            if t.is_empty() { None } else { Some(t.to_string()) }
+            if t.is_empty() {
+                None
+            } else {
+                Some(t.to_string())
+            }
         }
         Some(_) => return Err(ApiError::validation("reason")),
     };
@@ -1525,6 +1671,7 @@ pub fn patch_time_entry(
             Err(ApiError::validation("targetId"))
         };
     }
+    assert_not_settled(&entry, "time_entry")?;
 
     let cur_ver = row_i64(&entry, "version").unwrap_or(1);
     if let Some(ev) = expected_ver {
@@ -1555,7 +1702,9 @@ pub fn patch_time_entry(
     let (start_s, next_started) = match obj.get("startedAt") {
         None => (cur_start_s, row_str(&entry, "started_at").to_string()),
         Some(v) => {
-            let s = v.as_str().ok_or_else(|| ApiError::validation("startedAt"))?;
+            let s = v
+                .as_str()
+                .ok_or_else(|| ApiError::validation("startedAt"))?;
             crate::time::parse_utc_iso_to_minute(s)
                 .ok_or_else(|| ApiError::validation("startedAt"))?
         }
@@ -1671,7 +1820,11 @@ pub fn patch_time_entry(
                 let t = raw_p.trim();
                 next.insert(
                     "project".into(),
-                    if t.is_empty() { Value::Null } else { Value::Text(t.into()) },
+                    if t.is_empty() {
+                        Value::Null
+                    } else {
+                        Value::Text(t.into())
+                    },
                 );
             }
             _ => return Err(ApiError::validation("project")),
@@ -1692,7 +1845,11 @@ pub fn patch_time_entry(
                 let t = raw_n.trim();
                 next.insert(
                     "note".into(),
-                    if t.is_empty() { Value::Null } else { Value::Text(t.into()) },
+                    if t.is_empty() {
+                        Value::Null
+                    } else {
+                        Value::Text(t.into())
+                    },
                 );
             }
             _ => return Err(ApiError::validation("note")),
@@ -1726,14 +1883,20 @@ pub fn patch_time_entry(
     } else {
         Vec::new()
     };
-    let after_photos = next_photos_opt.clone().unwrap_or_else(|| before_photos.clone());
+    let after_photos = next_photos_opt
+        .clone()
+        .unwrap_or_else(|| before_photos.clone());
     let now = now_iso();
     let before_snap = entry_audit_snapshot_with_photos(&entry, &before_photos);
     next.insert("version".into(), Value::Int(cur_ver + 1));
     next.insert("updated_at".into(), Value::Text(now.clone()));
     let after_snap = entry_audit_snapshot_with_photos(&next, &after_photos);
 
-    let rev_kind = if is_admin { "admin_edit" } else { "direct_edit" };
+    let rev_kind = if is_admin {
+        "admin_edit"
+    } else {
+        "direct_edit"
+    };
     let rev_row = build_revision_row(RevisionInput {
         target_kind: "time_entry",
         target_id: entry_id,
@@ -1777,7 +1940,12 @@ pub fn patch_time_entry(
             ("reason", opt_str_or_null(reason.as_deref().unwrap_or(""))),
             (
                 "attachmentFileIds",
-                JsonValue::Array(attachment_ids.iter().map(|a| JsonValue::from(a.as_str())).collect()),
+                JsonValue::Array(
+                    attachment_ids
+                        .iter()
+                        .map(|a| JsonValue::from(a.as_str()))
+                        .collect(),
+                ),
             ),
             ("directEdit", JsonValue::Bool(!is_admin)),
             ("workDate", JsonValue::from(work_date)),
@@ -1795,17 +1963,12 @@ pub fn patch_time_entry(
 
 // ── Shared helpers for clock, time entries, reimbursements, and change requests ──
 
-
 pub fn find_open_entry(store: &ledger_store::LedgerStore, user_id: &str) -> Option<Row> {
-    store
-        .scan_rows("time_entries")
-        .ok()?
-        .into_iter()
-        .find(|r| {
-            row_str(r, "user_id") == user_id
-                && row_str(r, "status") == "open"
-                && row_str(r, "deleted_at").is_empty()
-        })
+    store.scan_rows("time_entries").ok()?.into_iter().find(|r| {
+        row_str(r, "user_id") == user_id
+            && row_str(r, "status") == "open"
+            && row_str(r, "deleted_at").is_empty()
+    })
 }
 
 pub fn assert_no_overlap(
@@ -1939,11 +2102,19 @@ fn latest_cr_for(
         .filter(|r| {
             let tk = {
                 let k = row_str(r, "target_kind");
-                if k.is_empty() { "time_entry" } else { k }
+                if k.is_empty() {
+                    "time_entry"
+                } else {
+                    k
+                }
             };
             let tid = {
                 let t = row_str(r, "target_id");
-                if t.is_empty() { row_str(r, "time_entry_id") } else { t }
+                if t.is_empty() {
+                    row_str(r, "time_entry_id")
+                } else {
+                    t
+                }
             };
             tk == target_kind && tid == target_id
         })
@@ -1958,7 +2129,11 @@ fn latest_cr_for(
         Some(cr) => {
             let op = {
                 let o = row_str(cr, "op");
-                if o.is_empty() { "update" } else { o }
+                if o.is_empty() {
+                    "update"
+                } else {
+                    o
+                }
             };
             JsonValue::obj(vec![
                 ("id", JsonValue::from(row_str(cr, "id"))),
@@ -1972,11 +2147,7 @@ fn latest_cr_for(
     }
 }
 
-fn has_pending_cr(
-    store: &ledger_store::LedgerStore,
-    target_kind: &str,
-    target_id: &str,
-) -> bool {
+fn has_pending_cr(store: &ledger_store::LedgerStore, target_kind: &str, target_id: &str) -> bool {
     store
         .scan_rows("change_requests")
         .unwrap_or_default()
@@ -1984,11 +2155,19 @@ fn has_pending_cr(
         .any(|r| {
             let tk = {
                 let k = row_str(&r, "target_kind");
-                if k.is_empty() { "time_entry" } else { k }
+                if k.is_empty() {
+                    "time_entry"
+                } else {
+                    k
+                }
             };
             let tid = {
                 let t = row_str(&r, "target_id");
-                if t.is_empty() { row_str(&r, "time_entry_id") } else { t }
+                if t.is_empty() {
+                    row_str(&r, "time_entry_id")
+                } else {
+                    t
+                }
             };
             tk == target_kind && tid == target_id && row_str(&r, "status") == "pending"
         })
@@ -2025,12 +2204,19 @@ pub fn entry_json_with_store(store: &ledger_store::LedgerStore, row: &Row) -> Js
             continue;
         }
         photo_ids.push(JsonValue::from(fid.as_str()));
-        let frow = store.get_row("files", &[Value::Text(fid.clone())]).ok().flatten();
+        let frow = store
+            .get_row("files", &[Value::Text(fid.clone())])
+            .ok()
+            .flatten();
         let mime = frow
             .as_ref()
             .map(|f| {
                 let m = row_str(f, "mime_type");
-                if m.is_empty() { row_str(f, "mime").to_string() } else { m.to_string() }
+                if m.is_empty() {
+                    row_str(f, "mime").to_string()
+                } else {
+                    m.to_string()
+                }
             })
             .unwrap_or_else(|| "application/octet-stream".into());
         let size = frow
@@ -2061,12 +2247,20 @@ pub fn entry_json_with_store(store: &ledger_store::LedgerStore, row: &Row) -> Js
     };
     let source = {
         let s = row_str(row, "source");
-        if s.is_empty() { "clock" } else { s }
+        if s.is_empty() {
+            "clock"
+        } else {
+            s
+        }
     };
     let created_at = row_str(row, "created_at");
     let updated_at = {
         let u = row_str(row, "updated_at");
-        if u.is_empty() { created_at } else { u }
+        if u.is_empty() {
+            created_at
+        } else {
+            u
+        }
     };
 
     JsonValue::obj(vec![
@@ -2078,15 +2272,39 @@ pub fn entry_json_with_store(store: &ledger_store::LedgerStore, row: &Row) -> Js
         ("project", opt_str_or_null(row_str(row, "project"))),
         ("note", opt_str_or_null(row_str(row, "note"))),
         ("isOvertime", JsonValue::Bool(row_bool(row, "is_overtime"))),
-        ("canDirectEdit", JsonValue::Bool(can_direct_edit_entry(store, row))),
+        (
+            "canDirectEdit",
+            JsonValue::Bool(can_direct_edit_entry(store, row)),
+        ),
         ("status", JsonValue::from(status)),
         ("source", JsonValue::from(source)),
-        ("version", JsonValue::Int(row_i64(row, "version").unwrap_or(1))),
+        (
+            "version",
+            JsonValue::Int(row_i64(row, "version").unwrap_or(1)),
+        ),
         ("photos", JsonValue::Array(photos)),
         ("photoIds", JsonValue::Array(photo_ids)),
         ("projectId", opt_str_or_null(pid)),
         ("projectName", project_name),
-        ("latestChangeRequest", latest_cr_for(store, "time_entry", id)),
+        (
+            "latestChangeRequest",
+            latest_cr_for(store, "time_entry", id),
+        ),
+        ("settled", JsonValue::Bool(record_settlement_info(row).0)),
+        (
+            "settledAt",
+            record_settlement_info(row)
+                .1
+                .map(JsonValue::from)
+                .unwrap_or(JsonValue::Null),
+        ),
+        (
+            "settlementId",
+            record_settlement_info(row)
+                .2
+                .map(JsonValue::from)
+                .unwrap_or(JsonValue::Null),
+        ),
         ("createdAt", JsonValue::from(created_at)),
         ("updatedAt", JsonValue::from(updated_at)),
     ])
@@ -2104,7 +2322,11 @@ pub fn reimbursement_json_with_store(store: &ledger_store::LedgerStore, row: &Ro
             .map(|f| {
                 let m = {
                     let mt = row_str(&f, "mime_type");
-                    if mt.is_empty() { row_str(&f, "mime") } else { mt }
+                    if mt.is_empty() {
+                        row_str(&f, "mime")
+                    } else {
+                        mt
+                    }
                 };
                 let sz = row_i64(&f, "size_bytes")
                     .or_else(|| row_i64(&f, "byte_size"))
@@ -2129,7 +2351,11 @@ pub fn reimbursement_json_with_store(store: &ledger_store::LedgerStore, row: &Ro
             .map(|f| {
                 let m = {
                     let mt = row_str(&f, "mime_type");
-                    if mt.is_empty() { row_str(&f, "mime") } else { mt }
+                    if mt.is_empty() {
+                        row_str(&f, "mime")
+                    } else {
+                        mt
+                    }
                 };
                 let sz = row_i64(&f, "size_bytes")
                     .or_else(|| row_i64(&f, "byte_size"))
@@ -2147,21 +2373,36 @@ pub fn reimbursement_json_with_store(store: &ledger_store::LedgerStore, row: &Ro
         .collect();
     let expense_date = {
         let ed = row_str(row, "expense_date");
-        if ed.is_empty() { row_str(row, "incurred_on") } else { ed }
+        if ed.is_empty() {
+            row_str(row, "incurred_on")
+        } else {
+            ed
+        }
     };
     let category = {
         let c = row_str(row, "category");
-        if c.is_empty() { "other" } else { c }
+        if c.is_empty() {
+            "other"
+        } else {
+            c
+        }
     };
     let status = {
         let s = row_str(row, "status");
-        if s.is_empty() { "submitted" } else { s }
+        if s.is_empty() {
+            "submitted"
+        } else {
+            s
+        }
     };
 
     JsonValue::obj(vec![
         ("id", JsonValue::from(id)),
         ("userId", JsonValue::from(row_str(row, "user_id"))),
-        ("amountMinor", JsonValue::Int(row_i64(row, "amount_minor").unwrap_or(0))),
+        (
+            "amountMinor",
+            JsonValue::Int(row_i64(row, "amount_minor").unwrap_or(0)),
+        ),
         ("currency", JsonValue::from(row_str(row, "currency"))),
         ("expenseDate", JsonValue::from(expense_date)),
         ("incurredOn", JsonValue::from(expense_date)),
@@ -2174,9 +2415,33 @@ pub fn reimbursement_json_with_store(store: &ledger_store::LedgerStore, row: &Ro
         ("status", JsonValue::from(status)),
         ("decidedBy", opt_str_or_null(row_str(row, "decided_by"))),
         ("decidedAt", opt_str_or_null(row_str(row, "decided_at"))),
-        ("decisionNote", opt_str_or_null(row_str(row, "decision_note"))),
-        ("version", JsonValue::Int(row_i64(row, "version").unwrap_or(1))),
-        ("latestChangeRequest", latest_cr_for(store, "reimbursement", id)),
+        (
+            "decisionNote",
+            opt_str_or_null(row_str(row, "decision_note")),
+        ),
+        (
+            "version",
+            JsonValue::Int(row_i64(row, "version").unwrap_or(1)),
+        ),
+        (
+            "latestChangeRequest",
+            latest_cr_for(store, "reimbursement", id),
+        ),
+        ("settled", JsonValue::Bool(record_settlement_info(row).0)),
+        (
+            "settledAt",
+            record_settlement_info(row)
+                .1
+                .map(JsonValue::from)
+                .unwrap_or(JsonValue::Null),
+        ),
+        (
+            "settlementId",
+            record_settlement_info(row)
+                .2
+                .map(JsonValue::from)
+                .unwrap_or(JsonValue::Null),
+        ),
         ("createdAt", JsonValue::from(row_str(row, "created_at"))),
     ])
 }
@@ -2196,21 +2461,37 @@ fn cr_requester_id(row: &Row) -> &str {
 pub fn change_request_json_full(row: &Row) -> JsonValue {
     let target_kind = {
         let k = row_str(row, "target_kind");
-        if k.is_empty() { "time_entry" } else { k }
+        if k.is_empty() {
+            "time_entry"
+        } else {
+            k
+        }
     };
     let target_id = {
         let t = row_str(row, "target_id");
-        if t.is_empty() { row_str(row, "time_entry_id") } else { t }
+        if t.is_empty() {
+            row_str(row, "time_entry_id")
+        } else {
+            t
+        }
     };
     let requester_id = cr_requester_id(row);
     let op = {
         let o = row_str(row, "op");
-        if o.is_empty() { "update" } else { o }
+        if o.is_empty() {
+            "update"
+        } else {
+            o
+        }
     };
     let proposed_diff = {
         let raw = {
             let p = row_str(row, "proposed_diff");
-            if p.is_empty() { row_str(row, "proposed_diff_json") } else { p }
+            if p.is_empty() {
+                row_str(row, "proposed_diff_json")
+            } else {
+                p
+            }
         };
         if raw.is_empty() {
             JsonValue::obj(vec![])
@@ -2243,7 +2524,10 @@ pub fn change_request_json_full(row: &Row) -> JsonValue {
         ("timeEntryId", JsonValue::from(target_id)),
         ("op", JsonValue::from(op)),
         ("proposedDiff", proposed_diff),
-        ("baseVersion", JsonValue::Int(row_i64(row, "base_version").unwrap_or(1))),
+        (
+            "baseVersion",
+            JsonValue::Int(row_i64(row, "base_version").unwrap_or(1)),
+        ),
         ("reason", JsonValue::from(row_str(row, "reason"))),
         ("status", JsonValue::from(row_str(row, "status"))),
         ("reviewerId", opt_str_or_null(row_str(row, "reviewer_id"))),
@@ -2256,10 +2540,7 @@ pub fn change_request_json_full(row: &Row) -> JsonValue {
     ])
 }
 
-pub fn change_request_json_with_store(
-    store: &ledger_store::LedgerStore,
-    row: &Row,
-) -> JsonValue {
+pub fn change_request_json_with_store(store: &ledger_store::LedgerStore, row: &Row) -> JsonValue {
     let mut val = change_request_json_full(row);
     let att_ids = read_json_str_array(row_str(row, "attachment_file_ids_json"));
     let attachments = resolve_attachments(store, &att_ids);
@@ -2279,8 +2560,10 @@ pub fn get_time_entries(state: &AppState, req: &Request) -> Result<Response, Api
             return Err(ApiError::validation("status"));
         }
     }
-    let scoped_uid =
-        crate::routes::common::scope_user_id(&authed.user, req.query.get("userId").map(String::as_str))?;
+    let scoped_uid = crate::routes::common::scope_user_id(
+        &authed.user,
+        req.query.get("userId").map(String::as_str),
+    )?;
     let (from_opt, to_opt) = crate::routes::common::parse_date_range(
         req.query.get("from").map(String::as_str),
         req.query.get("to").map(String::as_str),
@@ -2460,6 +2743,7 @@ pub fn delete_time_entry(
     if row_str(&row, "status") == "void" || !row_str(&row, "deleted_at").is_empty() {
         return Err(ApiError::new("not_found"));
     }
+    assert_not_settled(&row, "time_entry")?;
     let pid = row_str(&row, "project_id");
     if !pid.is_empty() {
         if let Some(proj) = store
@@ -2536,6 +2820,7 @@ pub fn post_self_void_time_entry(
     if row_str(&row, "status") == "void" || !row_str(&row, "deleted_at").is_empty() {
         return Err(ApiError::validation("status"));
     }
+    assert_not_settled(&row, "time_entry")?;
     let cur_ver = row_i64(&row, "version").unwrap_or(1);
     if cur_ver != expected_ver {
         return Err(ApiError::new("version_conflict"));
@@ -2660,7 +2945,9 @@ pub fn post_admin_time_entry(state: &AppState, req: &Request) -> Result<Response
     row.insert("ended_at".into(), Value::Text(ended_at));
     row.insert(
         "project".into(),
-        project_text.map(|s| Value::Text(s.into())).unwrap_or(Value::Null),
+        project_text
+            .map(|s| Value::Text(s.into()))
+            .unwrap_or(Value::Null),
     );
     row.insert(
         "project_id".into(),
@@ -2709,7 +2996,9 @@ pub fn patch_admin_time_entry(
     let authed = state.require_admin(req)?;
     let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
     let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
-    let obj = json.as_object().ok_or_else(|| ApiError::validation("body"))?;
+    let obj = json
+        .as_object()
+        .ok_or_else(|| ApiError::validation("body"))?;
 
     let reason = obj
         .get("reason")
@@ -2749,6 +3038,7 @@ pub fn patch_admin_time_entry(
     if row_str(&row, "status") == "void" || !row_str(&row, "deleted_at").is_empty() {
         return Err(ApiError::validation("status"));
     }
+    assert_not_settled(&row, "time_entry")?;
     let cur_ver = row_i64(&row, "version").unwrap_or(1);
     if let Some(ev) = expected_ver {
         if ev != cur_ver {
@@ -2759,7 +3049,9 @@ pub fn patch_admin_time_entry(
     let next_started = match obj.get("startedAt") {
         None => row_str(&row, "started_at").to_string(),
         Some(v) => {
-            let s = v.as_str().ok_or_else(|| ApiError::validation("startedAt"))?;
+            let s = v
+                .as_str()
+                .ok_or_else(|| ApiError::validation("startedAt"))?;
             let (_, iso) = crate::time::parse_utc_iso_to_minute(s)
                 .ok_or_else(|| ApiError::validation("startedAt"))?;
             iso
@@ -2768,7 +3060,11 @@ pub fn patch_admin_time_entry(
     let next_ended: Option<String> = match obj.get("endedAt") {
         None => {
             let e = row_str(&row, "ended_at");
-            if e.is_empty() { None } else { Some(e.to_string()) }
+            if e.is_empty() {
+                None
+            } else {
+                Some(e.to_string())
+            }
         }
         Some(JsonValue::Null) => None,
         Some(v) => {
@@ -2827,7 +3123,11 @@ pub fn patch_admin_time_entry(
                 let t = s.trim();
                 next.insert(
                     "project".into(),
-                    if t.is_empty() { Value::Null } else { Value::Text(t.into()) },
+                    if t.is_empty() {
+                        Value::Null
+                    } else {
+                        Value::Text(t.into())
+                    },
                 );
             }
             _ => return Err(ApiError::validation("project")),
@@ -2848,7 +3148,11 @@ pub fn patch_admin_time_entry(
                 let t = s.trim();
                 next.insert(
                     "note".into(),
-                    if t.is_empty() { Value::Null } else { Value::Text(t.into()) },
+                    if t.is_empty() {
+                        Value::Null
+                    } else {
+                        Value::Text(t.into())
+                    },
                 );
             }
             _ => return Err(ApiError::validation("note")),
@@ -2900,7 +3204,9 @@ pub fn patch_admin_time_entry(
     } else {
         Vec::new()
     };
-    let after_photos = next_photos_opt.clone().unwrap_or_else(|| before_photos.clone());
+    let after_photos = next_photos_opt
+        .clone()
+        .unwrap_or_else(|| before_photos.clone());
     let now = now_iso();
     let before_snap = entry_audit_snapshot_with_photos(&row, &before_photos);
     next.insert("version".into(), Value::Int(cur_ver + 1));
@@ -2972,6 +3278,7 @@ pub fn post_admin_void_time_entry(
     if row_str(&row, "status") == "void" || !row_str(&row, "deleted_at").is_empty() {
         return Err(ApiError::validation("status"));
     }
+    assert_not_settled(&row, "time_entry")?;
     let pid = row_str(&row, "project_id");
     if !pid.is_empty() {
         if let Some(proj) = store
@@ -3022,8 +3329,10 @@ pub fn get_reimbursements(state: &AppState, req: &Request) -> Result<Response, A
             return Err(ApiError::validation("status"));
         }
     }
-    let scoped_uid =
-        crate::routes::common::scope_user_id(&authed.user, req.query.get("userId").map(String::as_str))?;
+    let scoped_uid = crate::routes::common::scope_user_id(
+        &authed.user,
+        req.query.get("userId").map(String::as_str),
+    )?;
     let limit = crate::routes::common::parse_limit(req.query.get("limit").map(String::as_str))?;
     let cursor = crate::routes::common::decode_cursor(req.query.get("cursor").map(String::as_str))?;
 
@@ -3040,7 +3349,11 @@ pub fn get_reimbursements(state: &AppState, req: &Request) -> Result<Response, A
             }
             let st = {
                 let s = row_str(r, "status");
-                if s.is_empty() { "submitted" } else { s }
+                if s.is_empty() {
+                    "submitted"
+                } else {
+                    s
+                }
             };
             match status_filter {
                 Some(want) => {
@@ -3183,7 +3496,11 @@ pub fn get_change_requests(state: &AppState, req: &Request) -> Result<Response, 
             if let Some(want_k) = kind_filter {
                 let tk = {
                     let k = row_str(r, "target_kind");
-                    if k.is_empty() { "time_entry" } else { k }
+                    if k.is_empty() {
+                        "time_entry"
+                    } else {
+                        k
+                    }
                 };
                 if tk != want_k {
                     return false;
@@ -3192,7 +3509,11 @@ pub fn get_change_requests(state: &AppState, req: &Request) -> Result<Response, 
             if let Some(want_tid) = target_id_filter {
                 let tid = {
                     let t = row_str(r, "target_id");
-                    if t.is_empty() { row_str(r, "time_entry_id") } else { t }
+                    if t.is_empty() {
+                        row_str(r, "time_entry_id")
+                    } else {
+                        t
+                    }
                 };
                 if tid != want_tid {
                     return false;
@@ -3225,7 +3546,10 @@ pub fn get_change_requests(state: &AppState, req: &Request) -> Result<Response, 
         None
     };
 
-    let items: Vec<JsonValue> = rows.iter().map(|r| change_request_json_with_store(&store, r)).collect();
+    let items: Vec<JsonValue> = rows
+        .iter()
+        .map(|r| change_request_json_with_store(&store, r))
+        .collect();
     Ok(Response::json(
         200,
         &JsonValue::obj(vec![
@@ -3255,7 +3579,10 @@ pub fn get_change_request(
     }
     Ok(Response::json(
         200,
-        &JsonValue::obj(vec![("changeRequest", change_request_json_with_store(&store, &row))]),
+        &JsonValue::obj(vec![(
+            "changeRequest",
+            change_request_json_with_store(&store, &row),
+        )]),
     ))
 }
 
@@ -3306,11 +3633,19 @@ pub fn post_reject_change_request(
 
     let tk = {
         let k = row_str(&next, "target_kind");
-        if k.is_empty() { "time_entry" } else { k }
+        if k.is_empty() {
+            "time_entry"
+        } else {
+            k
+        }
     };
     let tid = {
         let t = row_str(&next, "target_id");
-        if t.is_empty() { row_str(&next, "time_entry_id") } else { t }
+        if t.is_empty() {
+            row_str(&next, "time_entry_id")
+        } else {
+            t
+        }
     };
     state.append_audit(
         &mut store,
@@ -3326,7 +3661,10 @@ pub fn post_reject_change_request(
 
     Ok(Response::json(
         200,
-        &JsonValue::obj(vec![("changeRequest", change_request_json_with_store(&store, &next))]),
+        &JsonValue::obj(vec![(
+            "changeRequest",
+            change_request_json_with_store(&store, &next),
+        )]),
     ))
 }
 
@@ -3366,11 +3704,19 @@ pub fn post_withdraw_change_request(
 
     let tk = {
         let k = row_str(&next, "target_kind");
-        if k.is_empty() { "time_entry" } else { k }
+        if k.is_empty() {
+            "time_entry"
+        } else {
+            k
+        }
     };
     let tid = {
         let t = row_str(&next, "target_id");
-        if t.is_empty() { row_str(&next, "time_entry_id") } else { t }
+        if t.is_empty() {
+            row_str(&next, "time_entry_id")
+        } else {
+            t
+        }
     };
     state.append_audit(
         &mut store,
@@ -3383,10 +3729,12 @@ pub fn post_withdraw_change_request(
 
     Ok(Response::json(
         200,
-        &JsonValue::obj(vec![("changeRequest", change_request_json_with_store(&store, &next))]),
+        &JsonValue::obj(vec![(
+            "changeRequest",
+            change_request_json_with_store(&store, &next),
+        )]),
     ))
 }
-
 
 // ── v2.6: read-only revision history endpoints ──
 
@@ -3399,7 +3747,10 @@ fn list_target_revisions(
         .query_index_eq(
             "entry_revisions",
             "revisions_target_idx",
-            &[Value::Text(target_kind.into()), Value::Text(target_id.into())],
+            &[
+                Value::Text(target_kind.into()),
+                Value::Text(target_id.into()),
+            ],
         )
         .unwrap_or_default();
     rows.sort_by(|a, b| {
@@ -3407,10 +3758,7 @@ fn list_target_revisions(
             .cmp(row_str(a, "created_at"))
             .then_with(|| row_str(b, "id").cmp(row_str(a, "id")))
     });
-    let items: Vec<JsonValue> = rows
-        .iter()
-        .map(|r| entry_revision_json(store, r))
-        .collect();
+    let items: Vec<JsonValue> = rows.iter().map(|r| entry_revision_json(store, r)).collect();
     JsonValue::obj(vec![("items", JsonValue::Array(items))])
 }
 

@@ -9,6 +9,7 @@ pub mod me;
 pub mod positions;
 pub mod projects;
 pub mod reports;
+pub mod settlements;
 pub mod shares;
 pub mod webauthn;
 pub mod work;
@@ -66,7 +67,10 @@ pub fn dispatch(state: &AppState, req: &Request) -> Response {
 /// `.hap` (HarmonyOS NEXT) and `.click` (Ubuntu Touch). Returns a header-safe file name
 /// and the lower-cased extension; `None` for every other file.
 fn install_package_download_name(path: &std::path::Path) -> Option<(String, &'static str)> {
-    let ext = path.extension().and_then(|e| e.to_str())?.to_ascii_lowercase();
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())?
+        .to_ascii_lowercase();
     let kind = match ext.as_str() {
         "apk" => "apk",
         "hap" => "hap",
@@ -141,8 +145,8 @@ fn serve_static_asset(state: &AppState, req_path: &str) -> Response {
         Some(_) => "application/octet-stream",
         None => content_type,
     };
-    let mut resp = Response::bytes(200, content_type, bytes)
-        .with_header("Cache-Control", cache.to_string());
+    let mut resp =
+        Response::bytes(200, content_type, bytes).with_header("Cache-Control", cache.to_string());
     if let Some((name, _)) = download_name {
         resp = resp.with_header(
             "Content-Disposition",
@@ -241,6 +245,19 @@ fn dispatch_api(state: &AppState, req: &Request) -> Result<Response, ApiError> {
 
         // Admin reports, audit & settings
         ("GET", "/api/admin/totals") => reports::get_admin_totals(state, req),
+        // Settlements & streaming ZIP exports (v2.7)
+        ("POST", "/api/admin/settlements/preview") => {
+            settlements::post_admin_settlement_preview(state, req)
+        }
+        ("POST", "/api/admin/settlements") => {
+            settlements::post_admin_settlement_confirm(state, req)
+        }
+        ("GET", "/api/admin/settlements") => settlements::get_admin_settlements(state, req),
+        ("POST", "/api/admin/exports/settlement.zip") => {
+            settlements::post_admin_export_zip(state, req)
+        }
+        ("GET", "/api/me/settlements") => settlements::get_me_settlements(state, req),
+        ("POST", "/api/me/exports/settlement.zip") => settlements::post_me_export_zip(state, req),
         ("GET", "/api/admin/audit-log") => admin::get_audit_log(state, req),
         ("GET", "/api/admin/settings") => admin::get_admin_settings(state, req),
         ("GET", "/api/admin/settings/timezones") => admin::get_admin_settings_timezones(state, req),
@@ -412,6 +429,30 @@ fn dispatch_dynamic(
             return shares::patch_share_page(state, req, rest);
         } else if method == "DELETE" && !rest.contains('/') {
             return shares::delete_share_page(state, req, rest);
+        }
+    }
+
+    // /api/admin/settlements/:id, /undo, and /export.zip (v2.7)
+    if let Some(rest) = path.strip_prefix("/api/admin/settlements/") {
+        if let Some(id) = rest.strip_suffix("/undo") {
+            if method == "POST" && !id.contains('/') {
+                return settlements::post_admin_settlement_undo(state, req, id);
+            }
+        } else if let Some(id) = rest.strip_suffix("/export.zip") {
+            if method == "GET" && !id.contains('/') {
+                return settlements::get_admin_settlement_export_zip(state, req, id);
+            }
+        } else if method == "GET" && !rest.contains('/') {
+            return settlements::get_admin_settlement_detail(state, req, rest);
+        }
+    }
+
+    // /api/me/settlements/:id/export.zip (v2.7)
+    if let Some(rest) = path.strip_prefix("/api/me/settlements/") {
+        if let Some(id) = rest.strip_suffix("/export.zip") {
+            if method == "GET" && !id.contains('/') {
+                return settlements::get_me_settlement_export_zip(state, req, id);
+            }
         }
     }
 

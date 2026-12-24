@@ -14,3 +14,4 @@ pub mod time;
 pub mod trusted_proxies;
 pub mod turnstile;
 pub mod webauthn_crypto;
+pub mod zip_xlsx;
