@@ -12,7 +12,12 @@
       --line: #262A30;
       --ink: #F5F2EB;
       --muted: #9AA0A6;
-      --danger: #F26D6D;
+      --ok-border: #2D9D78;
+      --ok-ink: #6FE3B9;
+      --warn-border: #C48A2C;
+      --warn-ink: #F2C97D;
+      --err-border: #B84242;
+      --err-ink: #F26D6D;
       --ivory: #F5F2EB;
       --ivory-ink: #0A0C0E;
     }
@@ -96,7 +101,7 @@
       color: var(--ink);
       border: 1px solid var(--line);
       border-radius: 8px;
-      font-size: 15px;
+      font-size: 14px;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       outline: none;
     }
@@ -104,29 +109,68 @@
       border-color: var(--ivory);
     }
     input[type="url"][aria-invalid="true"] {
-      border-color: var(--danger);
+      border-color: var(--err-border);
     }
-    .err {
-      min-height: 20px;
-      margin: 8px 0 0;
+    .probe-card {
+      display: none;
+      margin-top: 10px;
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
       font-size: 13px;
-      line-height: 1.35;
-      color: var(--danger);
+      line-height: 1.4;
+    }
+    .probe-card.show { display: block; }
+    .probe-card.ok {
+      border-color: var(--ok-border);
+      color: var(--ok-ink);
+      background: rgba(45, 157, 120, 0.08);
+    }
+    .probe-card.warn {
+      border-color: var(--warn-border);
+      color: var(--warn-ink);
+      background: rgba(196, 138, 44, 0.08);
+    }
+    .probe-card.err {
+      border-color: var(--err-border);
+      color: var(--err-ink);
+      background: rgba(184, 66, 66, 0.08);
+    }
+    .ver {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      direction: ltr;
+      unicode-bidi: isolate;
+    }
+    .btn-row {
+      display: flex;
+      gap: 10px;
+      margin-top: 16px;
     }
     .btn {
-      margin-top: 16px;
-      width: 100%;
       min-height: 44px;
-      border: 0;
       border-radius: 8px;
-      background: var(--ivory);
-      color: var(--ivory-ink);
       font-size: 15px;
       font-weight: 600;
       cursor: pointer;
+      padding: 0 12px;
+    }
+    .btn-test {
+      flex: 0 0 35%;
+      background: transparent;
+      color: var(--ink);
+      border: 1px solid var(--line);
+    }
+    .btn-test:hover:not(:disabled) {
+      border-color: var(--ivory);
+    }
+    .btn-connect {
+      flex: 1 1 65%;
+      border: 0;
+      background: var(--ivory);
+      color: var(--ivory-ink);
     }
     .btn:disabled {
-      opacity: 0.6;
+      opacity: 0.42;
       cursor: default;
     }
   </style>
@@ -145,7 +189,7 @@
     <form id="form" class="card" novalidate>
       <p id="brand" class="brand">MKPM 账本</p>
       <h1 id="title">连接服务器</h1>
-      <p id="subtitle" class="sub">输入服务器域名或网址</p>
+      <p id="subtitle" class="sub">输入服务器域名或 IP:端口</p>
       <label id="label" for="server">服务器地址</label>
       <input
         id="server"
@@ -157,10 +201,13 @@
         autocapitalize="off"
         autocorrect="off"
         spellcheck="false"
-        placeholder="timesheet.example.com"
+        placeholder="timesheet.example.com / 192.168.1.10:8787"
       />
-      <p id="err" class="err" role="alert" aria-live="polite"></p>
-      <button id="submit" class="btn" type="submit">连接</button>
+      <div id="probe-card" class="probe-card" role="status" aria-live="polite"></div>
+      <div class="btn-row">
+        <button id="test-btn" class="btn btn-test" type="button">检测</button>
+        <button id="connect-btn" class="btn btn-connect" type="submit" disabled>连接</button>
+      </div>
     </form>
   </main>
   <script>
@@ -170,51 +217,66 @@
           brand: "MKPM 账本",
           title: "连接服务器",
           label: "服务器地址",
-          subtitle: "输入服务器域名或网址",
+          subtitle: "输入服务器域名或 IP:端口",
+          test: "检测",
+          testing: "检测中…",
           connect: "连接",
-          checking: "正在验证连接…",
           invalid: "请输入有效的服务器地址",
-          unreachable: "无法连接到服务器，请检查地址或网络"
+          verifiedPrefix: "✓ 已确认工时账本服务器 · ",
+          notTimesheet: "! 该地址可访问，但不是工时账本服务器",
+          unreachable: "× 无法连接到该地址，请检查域名、IP 或网络"
         },
         "zh-HK": {
           brand: "MKPM 帳本",
           title: "連接伺服器",
           label: "伺服器地址",
-          subtitle: "輸入伺服器域名或網址",
+          subtitle: "輸入伺服器域名或 IP:連接埠",
+          test: "檢測",
+          testing: "檢測中…",
           connect: "連接",
-          checking: "正在驗證連接…",
           invalid: "請輸入有效的伺服器地址",
-          unreachable: "無法連接到伺服器，請檢查地址或網絡"
+          verifiedPrefix: "✓ 已確認工時賬本伺服器 · ",
+          notTimesheet: "! 該地址可存取，但不是工時賬本伺服器",
+          unreachable: "× 無法連接到該地址，請檢查域名、IP 或網絡"
         },
         "en-GB": {
           brand: "MKPM Timesheet",
           title: "Connect to server",
           label: "Server address",
-          subtitle: "Enter your server domain or URL",
+          subtitle: "Enter server domain or IP:port",
+          test: "Test",
+          testing: "Testing…",
           connect: "Connect",
-          checking: "Checking connection…",
           invalid: "Enter a valid server address",
-          unreachable: "Unable to reach server. Check the address or network."
+          verifiedPrefix: "✓ Verified timesheet server · ",
+          notTimesheet: "! Reachable, but not a timesheet server",
+          unreachable: "× Cannot reach address. Check domain, IP, or network."
         },
         "hi": {
           brand: "MKPM कार्य समय बही",
           title: "सर्वर से कनेक्ट करें",
           label: "सर्वर पता",
-          subtitle: "सर्वर डोमेन या URL दर्ज करें",
+          subtitle: "सर्वर डोमेन या IP:पोर्ट दर्ज करें",
+          test: "जाँचें",
+          testing: "जाँच हो रही है…",
           connect: "कनेक्ट करें",
-          checking: "कनेक्शन जांचा जा रहा है…",
           invalid: "कृपया मान्य सर्वर पता दर्ज करें",
-          unreachable: "सर्वर से कनेक्ट नहीं हो सका। पता या नेटवर्क जांचें।"
+          verifiedPrefix: "✓ सत्यापित टाइमशीट सर्वर · ",
+          notTimesheet: "! पता उपलब्ध है, पर यह टाइमशीट सर्वर नहीं है",
+          unreachable: "× इस पते से कनेक्ट नहीं हो सका। डोमेन, IP या नेटवर्क जांचें।"
         },
         "ur": {
           brand: "MKPM ٹائم شیٹ",
           title: "سرور سے منسلک ہوں",
           label: "سرور کا پتہ",
-          subtitle: "سرور کا ڈومین یا URL درج کریں",
+          subtitle: "سرور کا ڈومین یا IP:پورٹ درج کریں",
+          test: "جانچیں",
+          testing: "جانچ جاری ہے…",
           connect: "منسلک ہوں",
-          checking: "کنکشن چیک کیا جا رہا ہے…",
           invalid: "براہ کرم درست سرور پتہ درج کریں",
-          unreachable: "سرور تک رسائی ممکن نہیں۔ پتہ یا نیٹ ورک چیک کریں۔"
+          verifiedPrefix: "✓ تصدیق شدہ ٹائم شیٹ سرور · ",
+          notTimesheet: "! پتہ قابلِ رسائی ہے، مگر یہ ٹائم شیٹ سرور نہیں",
+          unreachable: "× اس پتے سے کنکشن نہیں ہو سکا۔ ڈومین، IP یا نیٹ ورک چیک کریں۔"
         }
       };
 
@@ -222,11 +284,15 @@
       var ORIGIN_KEY = "timesheet_server_origin";
       var langSel = document.getElementById("lang");
       var input = document.getElementById("server");
-      var errEl = document.getElementById("err");
-      var submitBtn = document.getElementById("submit");
+      var probeCard = document.getElementById("probe-card");
+      var testBtn = document.getElementById("test-btn");
+      var connectBtn = document.getElementById("connect-btn");
       var form = document.getElementById("form");
-      var busy = false;
-      var lastErrorCode = "";
+
+      var testing = false;
+      var probeStatus = ""; // "" | "ok" | "not_timesheet" | "unreachable" | "invalid"
+      var verifiedOrigin = "";
+      var verifiedVersion = "";
 
       function pickInitialLocale() {
         try {
@@ -243,6 +309,79 @@
 
       var locale = pickInitialLocale();
 
+      function isBareIpv4OrLocalhost(raw) {
+        var host = raw.split("/")[0].split(":")[0].toLowerCase();
+        if (host === "localhost") return true;
+        var m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+        if (!m) return false;
+        return Number(m[1]) <= 255 && Number(m[2]) <= 255 && Number(m[3]) <= 255 && Number(m[4]) <= 255;
+      }
+
+      function normalizeOrigin(raw) {
+        var s = String(raw || "").trim();
+        if (!s || /\s/.test(s)) return null;
+        var hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s);
+        var defaultScheme = isBareIpv4OrLocalhost(s) ? "http://" : "https://";
+        var withScheme = hasScheme ? s : defaultScheme + s;
+        var u;
+        try { u = new URL(withScheme); } catch (_) { return null; }
+        if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+        if (u.username || u.password) return null;
+        var host = u.hostname;
+        var validHost = host === "localhost" || (host.indexOf(".") !== -1 && host.charAt(0) !== "." && host.charAt(host.length - 1) !== "." && host.indexOf("..") === -1);
+        if (!host || !validHost) return null;
+        return u.origin.replace(/\/+$/, "");
+      }
+
+      function renderProbeCard() {
+        var t = COPY[locale];
+        probeCard.className = "probe-card";
+        probeCard.textContent = "";
+        input.removeAttribute("aria-invalid");
+        if (!probeStatus) return;
+
+        if (probeStatus === "ok") {
+          probeCard.className = "probe-card show ok";
+          probeCard.appendChild(document.createTextNode(t.verifiedPrefix));
+          var ver = document.createElement("span");
+          ver.className = "ver";
+          ver.setAttribute("dir", "ltr");
+          ver.textContent = "v" + verifiedVersion;
+          probeCard.appendChild(ver);
+        } else if (probeStatus === "not_timesheet") {
+          probeCard.className = "probe-card show warn";
+          probeCard.textContent = t.notTimesheet;
+          input.setAttribute("aria-invalid", "true");
+        } else if (probeStatus === "invalid") {
+          probeCard.className = "probe-card show err";
+          probeCard.textContent = "× " + t.invalid;
+          input.setAttribute("aria-invalid", "true");
+        } else {
+          probeCard.className = "probe-card show err";
+          probeCard.textContent = t.unreachable;
+          input.setAttribute("aria-invalid", "true");
+        }
+      }
+
+      function updateButtons() {
+        var t = COPY[locale];
+        var currentNorm = normalizeOrigin(input.value);
+        var canConnect = !testing && probeStatus === "ok" && Boolean(verifiedOrigin) && currentNorm === verifiedOrigin;
+        testBtn.disabled = testing;
+        input.disabled = testing;
+        testBtn.textContent = testing ? t.testing : t.test;
+        connectBtn.textContent = t.connect;
+        connectBtn.disabled = !canConnect;
+      }
+
+      function resetProbe() {
+        probeStatus = "";
+        verifiedOrigin = "";
+        verifiedVersion = "";
+        renderProbeCard();
+        updateButtons();
+      }
+
       function applyLocale(next) {
         locale = COPY[next] ? next : "zh-CN";
         try { localStorage.setItem(LOCALE_KEY, locale); } catch (_) {}
@@ -255,120 +394,153 @@
         document.getElementById("title").textContent = t.title;
         document.getElementById("subtitle").textContent = t.subtitle;
         document.getElementById("label").textContent = t.label;
-        submitBtn.textContent = busy ? t.checking : t.connect;
-        if (lastErrorCode) {
-          errEl.textContent = lastErrorCode === "invalid" ? t.invalid : t.unreachable;
+        renderProbeCard();
+        updateButtons();
+      }
+
+      function isValidProbePayload(data) {
+        return Boolean(
+          data &&
+          typeof data === "object" &&
+          data.service === "client-timesheet" &&
+          data.ok === true &&
+          typeof data.version === "string" &&
+          data.version.length > 0
+        );
+      }
+
+      window.__onShellProbeResult = function (status, version, origin) {
+        testing = false;
+        if (status === "ok" && origin && version) {
+          probeStatus = "ok";
+          verifiedOrigin = origin;
+          verifiedVersion = version;
+        } else if (status === "not_timesheet") {
+          probeStatus = "not_timesheet";
+          verifiedOrigin = "";
+          verifiedVersion = "";
+        } else if (status === "invalid") {
+          probeStatus = "invalid";
+          verifiedOrigin = "";
+          verifiedVersion = "";
+        } else {
+          probeStatus = "unreachable";
+          verifiedOrigin = "";
+          verifiedVersion = "";
         }
-      }
-
-      function normalizeOrigin(raw) {
-        var s = String(raw || "").trim();
-        if (!s || /\s/.test(s)) return null;
-        var withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s) ? s : "https://" + s;
-        var u;
-        try { u = new URL(withScheme); } catch (_) { return null; }
-        if (u.protocol !== "https:") return null;
-        if (u.username || u.password) return null;
-        var host = u.hostname;
-        if (!host || host.indexOf(".") === -1 || host.charAt(0) === "." || host.charAt(host.length - 1) === "." || host.indexOf("..") !== -1) {
-          return null;
-        }
-        return u.origin.replace(/\/+$/, "");
-      }
-
-      function setBusy(state) {
-        busy = state;
-        submitBtn.disabled = state;
-        input.disabled = state;
-        submitBtn.textContent = state ? COPY[locale].checking : COPY[locale].connect;
-      }
-
-      function showError(code) {
-        lastErrorCode = code;
-        errEl.textContent = code === "invalid" ? COPY[locale].invalid : COPY[locale].unreachable;
-        input.setAttribute("aria-invalid", "true");
-      }
-
-      function clearError() {
-        lastErrorCode = "";
-        errEl.textContent = "";
-        input.removeAttribute("aria-invalid");
-      }
-
-      window.__onShellVerifyResult = function (ok, code) {
-        if (ok) return;
-        setBusy(false);
-        showError(code === "invalid" ? "invalid" : "unreachable");
+        renderProbeCard();
+        updateButtons();
       };
 
       window.__initShellSetup = function (prefill, initialErr) {
         if (prefill) input.value = prefill;
-        if (initialErr) showError(initialErr === "invalid" ? "invalid" : "unreachable");
+        verifiedOrigin = "";
+        verifiedVersion = "";
+        probeStatus = initialErr ? (initialErr === "invalid" ? "invalid" : initialErr === "not_timesheet" ? "not_timesheet" : "unreachable") : "";
+        renderProbeCard();
+        updateButtons();
       };
 
-      langSel.addEventListener("change", function () {
-        applyLocale(langSel.value);
-      });
-
-      input.addEventListener("input", function () {
-        if (lastErrorCode) clearError();
-      });
-
-      form.addEventListener("submit", function (e) {
-        e.preventDefault();
-        if (busy) return;
-        clearError();
+      function runProbe() {
+        if (testing) return;
         var origin = normalizeOrigin(input.value);
         if (!origin) {
-          showError("invalid");
+          verifiedOrigin = "";
+          verifiedVersion = "";
+          probeStatus = "invalid";
+          renderProbeCard();
+          updateButtons();
           return;
         }
-        setBusy(true);
+        testing = true;
+        verifiedOrigin = "";
+        verifiedVersion = "";
+        probeStatus = "";
+        renderProbeCard();
+        updateButtons();
 
-        // Android native bridge verifies GET <origin>/api/health with 8s timeout (no CORS issues).
-        if (window.TimesheetShell && typeof window.TimesheetShell.verifyAndConnect === "function") {
-          window.TimesheetShell.verifyAndConnect(origin);
+        // Android native bridge probes GET <origin>/api/probe with 8s timeout (no CORS issues).
+        if (window.TimesheetShell && typeof window.TimesheetShell.probeServer === "function") {
+          window.TimesheetShell.probeServer(origin);
           return;
         }
 
-        // Browser / Ubuntu Touch fallback: GET <origin>/api/health with 8s timeout.
+        // Browser / Ubuntu Touch probe: GET <origin>/api/probe with 8s timeout.
         var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
         var timer = setTimeout(function () {
           if (controller) controller.abort();
         }, 8000);
-        fetch(origin + "/api/health", {
+        fetch(origin + "/api/probe", {
           method: "GET",
           mode: "cors",
           cache: "no-store",
           signal: controller ? controller.signal : undefined
         }).then(function (res) {
           clearTimeout(timer);
-          if (res && res.status === 200) {
-            try { localStorage.setItem(ORIGIN_KEY, origin); } catch (_) {}
-            var setupBase = window.location.href.split("?")[0];
-            window.location.replace(origin + "/?shell_setup_url=" + encodeURIComponent(setupBase));
-          } else {
-            setBusy(false);
-            showError("unreachable");
+          if (!res || res.status !== 200) {
+            // Reached HTTP server, but non-200 on /api/probe -> not a valid timesheet server (404/etc.) or unreachable (5xx)
+            window.__onShellProbeResult(res && res.status >= 200 && res.status < 500 ? "not_timesheet" : "unreachable", "", "");
+            return;
           }
+          return res.json().then(function (data) {
+            if (isValidProbePayload(data)) {
+              window.__onShellProbeResult("ok", data.version, origin);
+            } else {
+              window.__onShellProbeResult("not_timesheet", "", "");
+            }
+          }).catch(function () {
+            window.__onShellProbeResult("not_timesheet", "", "");
+          });
         }).catch(function () {
           clearTimeout(timer);
-          setBusy(false);
-          showError("unreachable");
+          window.__onShellProbeResult("unreachable", "", "");
         });
+      }
+
+      langSel.addEventListener("change", function () {
+        applyLocale(langSel.value);
+      });
+
+      input.addEventListener("input", function () {
+        // Hard gate: any edit immediately clears verified state and re-disables Connect.
+        resetProbe();
+      });
+
+      testBtn.addEventListener("click", runProbe);
+
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        if (testing) return;
+        // Hard logic gate: never allow connect unless current normalized input matches verified /api/probe origin.
+        var currentNorm = normalizeOrigin(input.value);
+        if (probeStatus !== "ok" || !verifiedOrigin || currentNorm !== verifiedOrigin) {
+          updateButtons();
+          return;
+        }
+        if (window.TimesheetShell && typeof window.TimesheetShell.connectVerified === "function") {
+          window.TimesheetShell.connectVerified(verifiedOrigin);
+          return;
+        }
+        try { localStorage.setItem(ORIGIN_KEY, verifiedOrigin); } catch (_) {}
+        var setupBase = window.location.href.split("?")[0];
+        window.location.replace(verifiedOrigin + "/?shell_setup_url=" + encodeURIComponent(setupBase));
       });
 
       applyLocale(locale);
 
-      // Ubuntu Touch / standalone setup.html: auto-enter saved origin unless ?switch=1 is set.
       var params = new URLSearchParams(window.location.search);
       var isSwitch = params.get("switch") === "1";
       var currentParam = params.get("current");
       var errParam = params.get("error");
       if (currentParam) input.value = currentParam;
-      if (errParam) showError(errParam);
+      if (errParam) {
+        probeStatus = errParam;
+        renderProbeCard();
+      }
+      updateButtons();
 
-      if (!(window.TimesheetShell && typeof window.TimesheetShell.verifyAndConnect === "function")) {
+      // Ubuntu Touch / standalone setup.html: auto-enter previously verified origin unless ?switch=1 is set.
+      if (!(window.TimesheetShell && typeof window.TimesheetShell.probeServer === "function")) {
         var savedOrigin = "";
         try { savedOrigin = localStorage.getItem(ORIGIN_KEY) || ""; } catch (_) {}
         if (savedOrigin && !isSwitch) {
