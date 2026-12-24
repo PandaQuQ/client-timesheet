@@ -1507,3 +1507,37 @@ export interface PayRateRequestDecisionResponse {
   /** Upserted active pay rate when decision === "approved"; null when rejected. */
   rate: UserProjectPayRate | null;
 }
+
+
+// ---------------------------------------------------------------------------
+// Server / Client Probe (GET /api/probe)
+// ---------------------------------------------------------------------------
+
+/** Canonical service identifier returned by GET /api/probe. */
+export const PROBE_SERVICE_ID = "client-timesheet" as const;
+
+/**
+ * Unauthenticated GET /api/probe response used by mobile shells and clients
+ * to verify that a user-supplied domain or IP:port hosts this service and to
+ * display its version. Never includes secrets, hostnames, or internal paths.
+ */
+export interface ProbeResponse {
+  service: typeof PROBE_SERVICE_ID;
+  ok: true;
+  version: string;
+  apiVersion: string;
+}
+
+/** Runtime type guard for validating a parsed GET /api/probe JSON payload. */
+export function isProbeResponse(value: unknown): value is ProbeResponse {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  return (
+    v.service === PROBE_SERVICE_ID &&
+    v.ok === true &&
+    typeof v.version === "string" &&
+    v.version.length > 0 &&
+    typeof v.apiVersion === "string" &&
+    v.apiVersion.length > 0
+  );
+}

@@ -15,6 +15,9 @@ import {
   DEFAULT_PAY_CURRENCY,
   PAY_RATE_REQUEST_STATUSES,
   PAY_TYPES,
+  PROBE_SERVICE_ID,
+  isProbeResponse,
+  type ProbeResponse,
   type SettlementSummaryTotals,
   CHANGE_ATTACHMENT_MAX_FILES,
   REIMBURSEMENT_MAX_RECEIPTS,
@@ -517,4 +520,19 @@ test("v2.8.2 contract: pay-rate constants, error codes, audit actions, and settl
   };
   assert.equal(totals.totalPayableByCurrency?.GBP, 161937);
   assert.equal(totals.pendingReimbursementByCurrency?.GBP, 3143);
+});
+
+test("GET /api/probe contract: PROBE_SERVICE_ID and isProbeResponse guard", () => {
+  assert.equal(PROBE_SERVICE_ID, "client-timesheet");
+  const valid: ProbeResponse = {
+    service: "client-timesheet",
+    ok: true,
+    version: "2.8.2",
+    apiVersion: "2.8.2",
+  };
+  assert.equal(isProbeResponse(valid), true);
+  assert.equal(isProbeResponse({ service: "other", ok: true, version: "1.0.0", apiVersion: "1.0.0" }), false);
+  assert.equal(isProbeResponse({ service: "client-timesheet", ok: false, version: "2.8.2", apiVersion: "2.8.2" }), false);
+  assert.equal(isProbeResponse({ service: "client-timesheet", ok: true, version: "", apiVersion: "2.8.2" }), false);
+  assert.equal(isProbeResponse(null), false);
 });
