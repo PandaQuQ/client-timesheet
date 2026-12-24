@@ -124,6 +124,8 @@ fn code_meta(code: &str) -> (u16, &'static str) {
         "settlement_already_undone" => (409, "该结算记录已撤销"),
         "entry_still_open" => (409, "这条记录还在进行中，请先结束打卡再分割"),
         "split_not_needed" => (409, "这条记录未跨班次边界，无需分割"),
+        "pay_rate_request_pending" => (409, "该项目已有待审核的费率申请，请等待管理员处理"),
+        "pay_rate_request_already_decided" => (409, "该费率申请已处理"),
         _ => (500, "服务器出错了，请稍后再试"),
     }
 }

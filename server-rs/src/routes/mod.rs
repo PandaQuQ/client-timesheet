@@ -6,6 +6,7 @@ pub mod clock;
 pub mod common;
 pub mod files;
 pub mod me;
+pub mod pay_rates;
 pub mod positions;
 pub mod projects;
 pub mod reports;
@@ -172,6 +173,11 @@ fn dispatch_api(state: &AppState, req: &Request) -> Result<Response, ApiError> {
         ("PATCH", "/api/me/preferences") => me::patch_me_preferences(state, req),
         ("GET", "/api/me/work-schedule") => work_schedule::get_me_work_schedule(state, req),
         ("PUT", "/api/me/work-schedule") => work_schedule::put_me_work_schedule(state, req),
+        ("GET", "/api/me/pay-rates") => pay_rates::get_me_pay_rates(state, req),
+        ("POST", "/api/me/pay-rate-requests") => pay_rates::post_me_pay_rate_request(state, req),
+        ("GET", "/api/admin/pay-rate-requests") => {
+            pay_rates::get_admin_pay_rate_requests(state, req)
+        }
         ("GET", "/api/me/totals") => reports::get_me_totals(state, req),
 
         // Auth & MFA
@@ -455,6 +461,43 @@ fn dispatch_dynamic(
             }
         } else if method == "GET" && !rest.contains('/') {
             return settlements::get_admin_settlement_detail(state, req, rest);
+        }
+    }
+
+    // /api/admin/pay-rate-requests/:id/decision (v2.8.2)
+    if let Some(rest) = path.strip_prefix("/api/admin/pay-rate-requests/") {
+        if let Some(id) = rest.strip_suffix("/decision") {
+            if method == "POST" && !id.is_empty() && !id.contains('/') {
+                return pay_rates::post_admin_pay_rate_request_decision(state, req, id);
+            }
+        }
+    }
+
+    // /api/admin/users/:userId/pay-rates & /api/admin/users/:userId/projects/:projectId/pay-rate (v2.8.2)
+    if let Some(rest) = path.strip_prefix("/api/admin/users/") {
+        if let Some(uid) = rest.strip_suffix("/pay-rates") {
+            if method == "GET" && !uid.is_empty() && !uid.contains('/') {
+                return pay_rates::get_admin_user_pay_rates(state, req, uid);
+            }
+        }
+        if let Some(before_tail) = rest.strip_suffix("/pay-rate") {
+            if let Some((uid, pid)) = before_tail.split_once("/projects/") {
+                if !uid.is_empty() && !uid.contains('/') && !pid.is_empty() && !pid.contains('/') {
+                    match method {
+                        "PUT" => {
+                            return pay_rates::put_admin_user_project_pay_rate(
+                                state, req, uid, pid,
+                            );
+                        }
+                        "DELETE" => {
+                            return pay_rates::delete_admin_user_project_pay_rate(
+                                state, req, uid, pid,
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+            }
         }
     }
 
