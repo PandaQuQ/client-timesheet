@@ -129,7 +129,7 @@ test("v2.1 error mapping: 403 position_reimbursement_not_allowed & 422 receiptFi
   setActiveLocale("en-GB");
   const err422 = new ApiError("validation_failed", 422, "raw receipt err", "req-456", { field: "receiptFileId" });
   const msg422En = pageErrorText(err422) ?? "";
-  assert.ok(msg422En.includes("photo receipt"));
+  assert.ok(msg422En.includes("image or PDF receipt"));
   assert.ok(!msg422En.includes("req-456"));
 });
 
@@ -192,7 +192,7 @@ test("v2.1 mock backend: positions CRUD, archive/restore, assignment, and chargi
   assert.equal(noReceipt.status, 422);
   assert.equal((noReceipt.body as { error: { details?: { field?: string } } }).error.details?.field, "receiptFileId");
 
-  // PDF receipt -> 422 receiptFileId
+  // v2.5: PDF receipt is accepted on charging/fuel
   const pdfReceipt = await apiJson(empB, "POST", "/api/reimbursements", {
     amountMinor: 2500,
     currency: "GBP",
@@ -201,7 +201,7 @@ test("v2.1 mock backend: positions CRUD, archive/restore, assignment, and chargi
     category: "charging",
     receiptFileId: "01JFILE00000000000000000F1", // PDF
   });
-  assert.equal(pdfReceipt.status, 422);
+  assert.equal(pdfReceipt.status, 201);
 
   // JPEG receipt -> 201 Created
   const imgReceipt = await apiJson(empB, "POST", "/api/reimbursements", {
@@ -242,7 +242,7 @@ test("v2.1 UI: reimbursement form gates charging/fuel and enforces mandatory pho
   fireEvent.change(catSelect, { target: { value: "charging" } });
 
   // Inline required photo notice appears and submit is disabled
-  await screen.findByText(/充电和加油报销必须上传图片凭证/);
+  await screen.findByText(/充电和加油报销必须上传至少 1 份图片或 PDF 凭证/);
   const submitBtn = screen.getByRole("button", { name: "提交报销" }) as HTMLButtonElement;
   assert.equal(submitBtn.disabled, true);
 
@@ -250,7 +250,7 @@ test("v2.1 UI: reimbursement form gates charging/fuel and enforces mandatory pho
   const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
   assert.equal(
     fileInput.accept,
-    "image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif,image/gif,image/bmp,.heic,.heif,.avif",
+    "image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif,image/gif,image/bmp,.heic,.heif,.avif,application/pdf,.pdf",
   );
 });
 
