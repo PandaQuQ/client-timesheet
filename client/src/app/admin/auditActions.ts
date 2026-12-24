@@ -67,6 +67,8 @@ const ZH_CN: Record<AuditAction, string> = {
   "position.updated": "修改职位",
   "position.archived": "归档职位",
   "position.restored": "恢复职位",
+  "settlement.confirmed": "确认结算",
+  "settlement.undone": "撤销结算",
 };
 
 const ZH_HK: Record<AuditAction, string> = {
@@ -131,6 +133,8 @@ const ZH_HK: Record<AuditAction, string> = {
   "position.updated": "修改職位",
   "position.archived": "封存職位",
   "position.restored": "還原職位",
+  "settlement.confirmed": "確認結算",
+  "settlement.undone": "撤銷結算",
 };
 
 const EN_GB: Record<AuditAction, string> = {
@@ -195,6 +199,8 @@ const EN_GB: Record<AuditAction, string> = {
   "position.updated": "Updated position",
   "position.archived": "Archived position",
   "position.restored": "Restored position",
+  "settlement.confirmed": "Confirmed settlement",
+  "settlement.undone": "Undid settlement",
 };
 
 const HI: Record<AuditAction, string> = {
@@ -259,6 +265,8 @@ const HI: Record<AuditAction, string> = {
   "position.updated": "पद बदला",
   "position.archived": "पद संग्रहित किया",
   "position.restored": "पद बहाल किया",
+  "settlement.confirmed": "निपटान की पुष्टि की",
+  "settlement.undone": "निपटान रद्द किया",
 };
 
 const UR: Record<AuditAction, string> = {
@@ -323,6 +331,8 @@ const UR: Record<AuditAction, string> = {
   "position.updated": "عہدہ تبدیل کیا",
   "position.archived": "عہدہ محفوظ کیا",
   "position.restored": "عہدہ بحال کیا",
+  "settlement.confirmed": "تصفیہ کی تصدیق کی",
+  "settlement.undone": "تصفیہ منسوخ کیا",
 };
 
 export const AUDIT_ACTION_LABELS_BY_LOCALE: Record<ResolvedLocale, Record<AuditAction, string>> = {

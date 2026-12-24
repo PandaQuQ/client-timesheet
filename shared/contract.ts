@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v2.6 (docs/contract.md, sha256 prefix 55c3e5d2616b).
+ * TypeScript types for the backend contract v2.7 (docs/contract.md, sha256 prefix 1d461d1d2ac1).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -71,6 +71,12 @@ export const ERROR_STATUS = {
   position_reimbursement_not_allowed: 403,
   /** v2.6: PATCH /api/time-entries/:id by employee on a non-today entry (or moving startedAt off today in ledgerTimezone). */
   direct_edit_not_allowed: 409,
+  /** v2.7: mutating a time entry or reimbursement that is locked by an active settlement. */
+  record_settled: 409,
+  /** v2.7: confirming a settlement when zero eligible unsettled items are selected. */
+  settlement_empty: 409,
+  /** v2.7: undoing or exporting a settlement that has already been undone. */
+  settlement_already_undone: 409,
   file_too_large: 413,
   unsupported_file_type: 415,
   weak_password: 422,
@@ -215,6 +221,12 @@ export interface TimeEntry {
   isOvertime?: boolean;
   /** v2.6: server-computed flag: true when caller can directly edit via PATCH /api/time-entries/:id without approval. */
   canDirectEdit?: boolean;
+  /** v2.7: true when this entry belongs to an active settlement and is locked from edits. */
+  settled?: boolean;
+  /** v2.7: timestamp of the active settlement locking this entry; null when unsettled. */
+  settledAt?: IsoMinute | null;
+  /** v2.7: id of the active settlement locking this entry; null when unsettled. */
+  settlementId?: Id | null;
   /** v1.1: present on every endpoint that returns an entry (lists, detail, clock in/out, clock/status open, admin create/patch). */
   latestChangeRequest: LatestChangeRequest | null;
   createdAt: IsoMinute;
@@ -258,6 +270,12 @@ export interface Reimbursement {
    * v1.2: newest change request (any status) for this reimbursement; same semantics as TimeEntry. Present on every
    * endpoint that returns a reimbursement. Independent of `status`, which is the admin's decision on the claim.
    */
+  /** v2.7: true when this reimbursement belongs to an active settlement and is locked from edits. */
+  settled?: boolean;
+  /** v2.7: timestamp of the active settlement locking this reimbursement; null when unsettled. */
+  settledAt?: IsoMinute | null;
+  /** v2.7: id of the active settlement locking this reimbursement; null when unsettled. */
+  settlementId?: Id | null;
   latestChangeRequest: LatestChangeRequest | null;
   createdAt: IsoMinute;
 }
@@ -1015,6 +1033,9 @@ export const AUDIT_ACTIONS = [
   "share.deleted",
   // v2.6: employee same-day direct edit of own time entry; targetKind time_entry
   "time_entry.self_edited",
+  // v2.7: multi-user settlements; targetKind settlement
+  "settlement.confirmed",
+  "settlement.undone",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -1089,4 +1110,156 @@ export interface PatchPositionRequest {
   nameI18n?: PositionI18n;
   allowChargingFuel?: boolean;
   archived?: boolean;
+}
+
+// ---------- v2.7 multi-user settlements & streaming ZIP export ----------
+export const SETTLEMENT_MAX_RANGE_DAYS = 366;
+export const SETTLEMENT_NOTE_MAX = 500;
+
+/** Currency code (ISO 4217 uppercase) -> integer minor units. Never summed across currencies. */
+export type CurrencyMinorTotals = Record<string, number>;
+
+export interface SettlementProjectChoice {
+  /** null = legacy entries without a projectId. */
+  projectId: Id | null;
+  includeRegular: boolean;
+  includeOvertime: boolean;
+}
+
+export interface SettlementUserChoice {
+  userId: Id;
+  /** Per-project toggles for this user's closed time entries. Omitted projects default to true/true. */
+  projects?: SettlementProjectChoice[];
+  /** Whether to include this user's approved unsettled reimbursements (default true). */
+  includeReimbursements?: boolean;
+}
+
+export interface SettlementPreviewRequest {
+  from: DateString;
+  to: DateString;
+  /** Optional member filter; omitted/empty means all members with eligible items in [from, to]. */
+  userIds?: Id[];
+  /** Optional project filter for time entries; omitted/empty means all projects (including unassigned). */
+  projectIds?: Id[];
+  /** When projectIds is non-empty, whether to also include legacy entries with projectId === null (default false). */
+  includeUnassignedProject?: boolean;
+  /** Optional per-user granular selection toggles. */
+  choices?: SettlementUserChoice[];
+}
+
+export interface ConfirmSettlementRequest extends SettlementPreviewRequest {
+  /** Optional settlement memo (trimmed, <= 500 chars). */
+  note?: string | null;
+}
+
+export interface UndoSettlementRequest {
+  /** Optional undo reason (trimmed, <= 500 chars). */
+  reason?: string | null;
+}
+
+export interface SettlementExportRequest extends SettlementPreviewRequest {
+  /** Optional locale for workbook labels; defaults to caller's active locale. */
+  locale?: ContractLocale;
+}
+
+export interface SettlementListQuery extends ListQuery {
+  userId?: Id;
+  from?: DateString;
+  to?: DateString;
+  /** Default true (include undone settlements); pass false / 0 to hide undone rows. */
+  includeUndone?: boolean;
+}
+
+export interface SettlementProjectRow {
+  userId: Id;
+  userDisplayName: string;
+  projectId: Id | null;
+  projectName: string | null;
+  includeRegular: boolean;
+  includeOvertime: boolean;
+  regularSelectable: boolean;
+  overtimeSelectable: boolean;
+  entryCount: number;
+  workedDays: number;
+  regularMinutes: number;
+  overtimeMinutes: number;
+  totalMinutes: number;
+  withheldRegularMinutes: number;
+  withheldOvertimeMinutes: number;
+  settledRegularMinutes: number;
+  settledOvertimeMinutes: number;
+}
+
+export interface SettlementUserRow {
+  userId: Id;
+  userDisplayName: string;
+  positionName: string | null;
+  workedDays: number;
+  regularMinutes: number;
+  overtimeMinutes: number;
+  totalMinutes: number;
+  withheldMinutes: number;
+  settledMinutes: number;
+  includeReimbursements: boolean;
+  reimbursementSelectable: boolean;
+  reimbursementCount: number;
+  reimbursementByCurrency: CurrencyMinorTotals;
+  withheldReimbursementByCurrency: CurrencyMinorTotals;
+  settledReimbursementByCurrency: CurrencyMinorTotals;
+}
+
+export interface SettlementSummaryTotals {
+  calendarDays: number;
+  memberCount: number;
+  selectedTimeEntryCount: number;
+  selectedReimbursementCount: number;
+  regularMinutes: number;
+  overtimeMinutes: number;
+  totalMinutes: number;
+  withheldRegularMinutes: number;
+  withheldOvertimeMinutes: number;
+  reimbursementByCurrency: CurrencyMinorTotals;
+  withheldReimbursementByCurrency: CurrencyMinorTotals;
+}
+
+export interface SettlementPreviewResponse {
+  from: DateString;
+  to: DateString;
+  ledgerTimezone: string;
+  totals: SettlementSummaryTotals;
+  /** Open (unclocked-out) time entries in range; excluded from settlement, shown as UI warning. */
+  openEntryCount: number;
+  /** Submitted (not yet approved) reimbursements in range; excluded from settlement, shown as UI warning. */
+  pendingReimbursementCount: number;
+  /** Selected items that currently have a pending change request (blocks confirm with 409 change_request_pending). */
+  pendingChangeRequestCount: number;
+  byUser: SettlementUserRow[];
+  byProject: SettlementProjectRow[];
+}
+
+export interface SettlementRecord {
+  id: Id;
+  from: DateString;
+  to: DateString;
+  note: string | null;
+  createdBy: Id;
+  createdByDisplayName: string;
+  createdAt: IsoMinute;
+  undoneAt: IsoMinute | null;
+  undoneBy: Id | null;
+  undoneByDisplayName: string | null;
+  undoReason: string | null;
+  totals: SettlementSummaryTotals;
+  byUser: SettlementUserRow[];
+  byProject: SettlementProjectRow[];
+}
+
+export interface SettlementResponse {
+  settlement: SettlementRecord;
+}
+
+export interface SettlementDetailResponse {
+  settlement: SettlementRecord;
+  timeEntryIds: Id[];
+  reimbursementIds: Id[];
 }
