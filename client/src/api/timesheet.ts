@@ -95,6 +95,73 @@ export interface SettlementDetailWithLines extends SettlementDetailResponse {
   reimbursements?: SettlementDetailReimbursement[];
 }
 
+
+// v2.8 personal work schedules & one-click overtime split (aligned 1:1 with contract #169)
+export type TimeOfDay = string;
+export type Workday = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+export interface WorkSchedule {
+  startTime: TimeOfDay;
+  endTime: TimeOfDay;
+  workdays: Workday[];
+}
+
+export const SYSTEM_DEFAULT_WORK_SCHEDULE: Readonly<WorkSchedule> = {
+  startTime: "09:00",
+  endTime: "18:00",
+  workdays: [1, 2, 3, 4, 5],
+};
+
+export type WorkScheduleSource = "project_override" | "user_default" | "system_fallback";
+
+export interface ProjectWorkScheduleOverride {
+  projectId: Id;
+  schedule: WorkSchedule;
+  updatedAt: string;
+}
+
+export interface WorkScheduleResponse {
+  defaultSchedule: WorkSchedule | null;
+  systemFallback: WorkSchedule;
+  projectOverrides: ProjectWorkScheduleOverride[];
+}
+
+export interface UpdateWorkScheduleRequest {
+  schedule: WorkSchedule | null;
+}
+
+export interface UpdateProjectWorkScheduleRequest {
+  schedule: WorkSchedule;
+}
+
+export type SplitOvertimeSegmentKind =
+  | "early_overtime"
+  | "regular"
+  | "late_overtime"
+  | "non_workday_overtime";
+
+export interface SplitOvertimeSegment {
+  startedAt: string;
+  endedAt: string;
+  durationMinutes: number;
+  isOvertime: boolean;
+  kind: SplitOvertimeSegmentKind;
+}
+
+export interface SplitOvertimeRequest {
+  dryRun?: boolean;
+  expectedVersion?: number;
+}
+
+export interface SplitOvertimeResponse {
+  dryRun: boolean;
+  sourceEntryId: Id;
+  effectiveSchedule: WorkSchedule;
+  scheduleSource: WorkScheduleSource;
+  segments: SplitOvertimeSegment[];
+  entries?: TimeEntry[];
+}
+
 export function createTimesheetApi(api: ApiClient) {
   return {
     me: () => api.get<MeResponse>("/api/me"),
@@ -157,6 +224,15 @@ export function createTimesheetApi(api: ApiClient) {
       }),
     exportMySettlementZip: (body: SettlementExportRequest) =>
       api.download("POST", "/api/me/exports/settlement.zip", body),
+    workSchedule: () => api.get<WorkScheduleResponse>("/api/me/work-schedule"),
+    updateWorkSchedule: (body: UpdateWorkScheduleRequest) =>
+      api.put<WorkScheduleResponse>("/api/me/work-schedule", body),
+    updateProjectWorkSchedule: (projectId: Id, body: UpdateProjectWorkScheduleRequest) =>
+      api.put<WorkScheduleResponse>("/api/me/work-schedule/projects/" + seg(projectId), body),
+    deleteProjectWorkSchedule: (projectId: Id) =>
+      api.delete<WorkScheduleResponse>("/api/me/work-schedule/projects/" + seg(projectId)),
+    splitOvertime: (entryId: Id, body: SplitOvertimeRequest = {}) =>
+      api.post<SplitOvertimeResponse>("/api/time-entries/" + seg(entryId) + "/split-overtime", body),
     exportMySettlementByIdZip: (id: Id, locale?: ContractLocale) =>
       api.download("GET", "/api/me/settlements/" + seg(id) + "/export.zip", undefined, {
         query: locale ? { locale } : undefined,

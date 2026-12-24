@@ -1,3 +1,5 @@
+import { SYSTEM_DEFAULT_WORK_SCHEDULE, type ProjectWorkScheduleOverride, type SplitOvertimeRequest, type WorkSchedule, type WorkScheduleResponse } from "@shared/contract";
+import { computeSplitOvertimeSegments, resolveEffectiveSchedule } from "../app/workSchedule";
 /**
  * Typed in-memory backend for the app screens: answers fetch() for the M2 endpoints exactly as contract v1.3
  * (docs/contract.md 5.3-5.6, 5.8) describes them, including the error bodies and details. Used by the page tests and
@@ -171,6 +173,24 @@ export function createMockBackend(opts: MockBackendOptions) {
     }));
   const settlements: SettlementRecord[] = [];
   const settlementLinks = new Map<string, { entryIds: string[]; reimbursementIds: string[] }>();
+  const userDefaultSchedules = new Map<string, WorkSchedule | null>();
+  const userProjectSchedules = new Map<string, Map<string, ProjectWorkScheduleOverride>>();
+  const getUserWorkSchedule = (uid: string): WorkScheduleResponse => {
+    const ovMap = userProjectSchedules.get(uid);
+    return {
+      defaultSchedule: userDefaultSchedules.get(uid) ?? null,
+      systemFallback: { ...SYSTEM_DEFAULT_WORK_SCHEDULE, workdays: [...SYSTEM_DEFAULT_WORK_SCHEDULE.workdays] },
+      projectOverrides: ovMap ? [...ovMap.values()] : [],
+    };
+  };
+  const validateWs = (ws: WorkSchedule) => {
+    if (!ws || typeof ws.startTime !== "string" || typeof ws.endTime !== "string" || ws.startTime === ws.endTime) {
+      throw new HttpError("validation_failed", { field: "schedule" });
+    }
+    if (!Array.isArray(ws.workdays) || ws.workdays.length === 0) {
+      throw new HttpError("validation_failed", { field: "workdays" });
+    }
+  };
   const state: MockState & { projects: Project[]; positions: Position[]; settlements: SettlementRecord[] } = {
     settlements,
     users: opts.state?.users ?? [],
@@ -1845,6 +1865,111 @@ export function createMockBackend(opts: MockBackendOptions) {
     }
     const memberCanUndo = (x: SettlementRecord) =>
       !x.undoneAt && x.createdBy === meId && x.byUser.length === 1 && x.byUser[0].userId === meId;
+    // ---------- v2.8 personal work schedules & one-click overtime split ----------
+    if (method === "GET" && path === "/api/me/work-schedule") {
+      return [200, getUserWorkSchedule(meId)];
+    }
+    if (method === "PUT" && path === "/api/me/work-schedule") {
+      const req = body as { schedule: WorkSchedule | null };
+      if (req.schedule === null) {
+        userDefaultSchedules.set(meId, null);
+      } else {
+        validateWs(req.schedule);
+        userDefaultSchedules.set(meId, {
+          startTime: req.schedule.startTime,
+          endTime: req.schedule.endTime,
+          workdays: [...new Set(req.schedule.workdays)].sort((a, b) => a - b),
+        });
+      }
+      return [200, getUserWorkSchedule(meId)];
+    }
+    if (method === "PUT" && /^\/api\/me\/work-schedule\/projects\/[^/]+$/.test(path)) {
+      const projectId = decodeURIComponent(path.split("/")[5]);
+      const proj = state.projects.find((pr) => pr.id === projectId);
+      if (!proj) throw new HttpError("not_found");
+      if (proj.status === "archived") throw new HttpError("project_archived");
+      const req = body as { schedule: WorkSchedule };
+      validateWs(req.schedule);
+      let ovMap = userProjectSchedules.get(meId);
+      if (!ovMap) {
+        ovMap = new Map();
+        userProjectSchedules.set(meId, ovMap);
+      }
+      ovMap.set(projectId, {
+        projectId,
+        schedule: {
+          startTime: req.schedule.startTime,
+          endTime: req.schedule.endTime,
+          workdays: [...new Set(req.schedule.workdays)].sort((a, b) => a - b),
+        },
+        updatedAt: toIsoMinute(opts.now()),
+      });
+      return [200, getUserWorkSchedule(meId)];
+    }
+    if (method === "DELETE" && /^\/api\/me\/work-schedule\/projects\/[^/]+$/.test(path)) {
+      const projectId = decodeURIComponent(path.split("/")[5]);
+      userProjectSchedules.get(meId)?.delete(projectId);
+      return [200, getUserWorkSchedule(meId)];
+    }
+    if (method === "POST" && /^\/api\/time-entries\/[^/]+\/split-overtime$/.test(path)) {
+      const entryId = decodeURIComponent(path.split("/")[3]);
+      const entry = state.entries.find((x) => x.id === entryId && x.status !== "void");
+      if (!entry) throw new HttpError("not_found");
+      if (!isAdmin && entry.userId !== meId) throw new HttpError("not_found");
+      if (entry.status !== "closed" || !entry.endedAt) throw new HttpError("entry_still_open");
+      if (entry.settled) throw new HttpError("record_settled");
+      if (entry.latestChangeRequest?.status === "pending") throw new HttpError("change_request_pending");
+      const req = (body ?? {}) as SplitOvertimeRequest;
+      if (typeof req.expectedVersion === "number" && req.expectedVersion !== entry.version) {
+        throw new HttpError("version_conflict");
+      }
+      const ws = getUserWorkSchedule(entry.userId);
+      const { schedule, source } = resolveEffectiveSchedule(ws, entry.projectId ?? null);
+      const segments = computeSplitOvertimeSegments(entry.startedAt, entry.endedAt, schedule, tz);
+      const needsSplit = segments.length >= 2 || (segments.length === 1 && segments[0].isOvertime !== Boolean(entry.isOvertime));
+      if (!needsSplit) throw new HttpError("split_not_needed");
+      const dryRun = Boolean(req.dryRun);
+      if (dryRun) {
+        return [200, { dryRun: true, sourceEntryId: entry.id, effectiveSchedule: schedule, scheduleSource: source, segments }];
+      }
+      const todayStr = localDate(opts.now(), tz);
+      const entryDate = localDate(entry.startedAt, tz);
+      if (!isAdmin && entryDate !== todayStr) {
+        throw new HttpError("direct_edit_not_allowed");
+      }
+      // Update primary segment in place (first regular segment, or first segment if all overtime)
+      const primaryIdx = Math.max(0, segments.findIndex((seg) => !seg.isOvertime));
+      const primarySeg = segments[primaryIdx];
+      const nowIso = toIsoMinute(opts.now());
+      entry.startedAt = primarySeg.startedAt;
+      entry.endedAt = primarySeg.endedAt;
+      entry.durationMinutes = primarySeg.durationMinutes;
+      entry.isOvertime = primarySeg.isOvertime;
+      entry.version += 1;
+      entry.updatedAt = nowIso;
+
+      const created: TimeEntry[] = [entry];
+      segments.forEach((seg, idx) => {
+        if (idx === primaryIdx) return;
+        const child: TimeEntry = {
+          ...entry,
+          id: `${entry.id}_ot_${idx + 1}`,
+          startedAt: seg.startedAt,
+          endedAt: seg.endedAt,
+          durationMinutes: seg.durationMinutes,
+          isOvertime: seg.isOvertime,
+          photos: [],
+          version: 1,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          latestChangeRequest: null,
+        };
+        state.entries.push(child);
+        created.push(child);
+      });
+      created.sort((a, b) => (a.startedAt < b.startedAt ? -1 : 1));
+      return [200, { dryRun: false, sourceEntryId: entry.id, effectiveSchedule: schedule, scheduleSource: source, segments, entries: created }];
+    }
     if (method === "POST" && path === "/api/me/settlements/preview") {
       const req = { ...(body as SettlementPreviewRequest), userIds: [meId] };
       return [200, buildSettlementPreview(req).preview];

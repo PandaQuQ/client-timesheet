@@ -27,6 +27,7 @@ import { useEnv } from "./env";
 import { isRedirecting } from "./errors";
 import { Back, Notice, Sheet } from "./ui";
 import { DesktopAppRow } from "./PwaInstallUi";
+import { WorkScheduleCard } from "./WorkScheduleCard";
 import type { LiveText } from "./errors";
 
 /** v1.11 + v1.14 account page copy in 4 languages (zh-CN, zh-HK, en-GB, hi). */
@@ -458,6 +459,7 @@ export function AccountPage() {
         ),
         DesktopAppRow(),
       ),
+      WorkScheduleCard({ onNotice: (n) => note.set(n) }),
     ),
     h(
       "div",
