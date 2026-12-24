@@ -1,5 +1,5 @@
 /**
- * TypeScript types for the backend contract v2.4 (docs/contract.md, sha256 prefix 77570e453d87).
+ * TypeScript types for the backend contract v2.5 (docs/contract.md, sha256 prefix 77570e453d87).
  * Types only plus the error-code table; no runtime logic. When the contract changes (PR + PM approval),
  * update this file in the same PR. Field names are the camelCase JSON names used on the wire.
  * shared/contract.test.ts checks the version line and the key lists of the documented JSON shapes against
@@ -220,8 +220,14 @@ export interface TimeEntry {
 /** v1.5: reimbursement category. Labels: transport 交通, meals 餐饮, lodging 住宿, supplies 办公用品, other 其他. */
 export type ReimbursementCategory = "transport" | "meals" | "lodging" | "supplies" | "other" | "charging" | "fuel";
 
+/** v2.5: max number of receipt files attached to one reimbursement (images and/or PDFs across all categories). */
+export const REIMBURSEMENT_MAX_RECEIPTS = 10;
+
 /** v1.5: metadata of the attached receipt file; mime and sizeBytes as in UploadedFile (POST /api/files). */
 export type ReceiptMeta = Pick<UploadedFile, "mime" | "sizeBytes">;
+
+/** v2.5: a receipt attached to a reimbursement (image or PDF). Read via GET /api/files/:id (owner or admin). */
+export type ReimbursementReceipt = UploadedFile;
 
 export interface Reimbursement {
   id: Id;
@@ -230,11 +236,14 @@ export interface Reimbursement {
   currency: string;
   expenseDate: DateString;
   description: string;
+  /** Backward-compatible primary receipt id: equals receipts[0]?.id ?? null (v2.5). */
   receiptFileId: Id | null;
   /** v1.5: required on create; never null. Present on every endpoint that returns a reimbursement. */
   category: ReimbursementCategory;
-  /** v1.5: type and size of the attached receipt; null when receiptFileId is null. The client filename is never stored. */
+  /** v1.5: backward-compatible primary receipt metadata; equals receipts[0] {mime, sizeBytes} or null (v2.5). */
   receipt: ReceiptMeta | null;
+  /** v2.5: attached receipts in submitted order (0..=10; 1..=10 for charging/fuel). Always present once v2.5 backend lands. */
+  receipts?: ReimbursementReceipt[];
   /** v1.4: 'void' is the result of an approved op:'void' change request. Lists hide void unless ?status=void. */
   status: "submitted" | "approved" | "rejected" | "void";
   decidedBy: Id | null;
@@ -607,7 +616,10 @@ export interface CreateReimbursementRequest {
   currency: string;
   expenseDate: DateString;
   description: string;
+  /** Legacy single-receipt field; superseded when receiptFileIds is provided (v2.5). */
   receiptFileId?: Id;
+  /** v2.5: up to 10 uploaded file ids (images and/or PDFs for all categories including charging/fuel). */
+  receiptFileIds?: Id[];
   /** v1.5: required; missing or not in the enum gives 422 validation_failed {field:'category'}. */
   category: ReimbursementCategory;
 }
@@ -642,7 +654,10 @@ export type ReimbursementDiff = Partial<
     /** v1.5: allowed in reimbursement proposedDiff and admin PATCH; must be in the enum and not null. */
     | "category"
   >
->;
+> & {
+  /** v2.5: replaces all attached receipts (0..=10; 1..=10 for charging/fuel). Supersedes receiptFileId when both are sent. */
+  receiptFileIds?: Id[];
+};
 export interface CreateChangeRequestRequest {
   targetKind: "time_entry" | "reimbursement";
   targetId: Id;

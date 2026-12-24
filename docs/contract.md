@@ -1,4 +1,4 @@
-# client-timesheet 后端数据模型与 API 契约（v2.4）
+# client-timesheet 后端数据模型与 API 契约（v2.5）
 
 仓库：`PandaQuQ/client-timesheet`（private）。本文只写契约，不含代码。栈：后端 Node + TS + SQLite，前端 React 18 + Vite + TS；契约本身与栈无关（REST + JSON）。
 状态：**v1.10**（v1.9 已随 #56 合入 main `7f55474`；v1.10 由 PM 2026-12-18 定，待 PM 审批。v1.9 起草时：待 PM 审批；在 v1.8 基础上为 M4 展示页只增不改补充审计 action、targetKind 和展示页规则）。之后改契约要走 PR + PM 批准。不读、不改 `/workspace/worklog`；打卡页代码复用由前端另行处理。
@@ -629,7 +629,7 @@ RFC 6238，SHA-1、6 位、30 秒、容差 ±1 步；密钥 160 位，`TOTP_ENC_
 - `POST /api/time-entries/:id/self-void`：员工和管理员都能调，需要 active 会话和 CSRF。请求体 `{expectedVersion: number}`，必填，为正整数；缺失或不是正整数返回 `422 validation_failed {field:'expectedVersion'}`。不需要 `reason`，不使用 `Idempotency-Key`。
 - 所有权：只能撤销自己的记录。记录不存在或属于别人，返回 `404 not_found`。管理员也可以对自己的记录调用；管理员作废任何人的记录仍可用 `POST /api/admin/time-entries/:id/void`。
 - 可以撤销的记录：(a) `status='open'` 的进行中记录，没有时间限制；(b) `status='closed'` 的记录，且服务器当前时刻减 `endedAt` 不超过 15 分钟，正好 15 分钟算在内。按服务器时间判断，不看客户端时间。
-- closed 记录超过 15 分钟：返回 `409 void_window_expired`，记录不变；仍可对这条记录发起修改申请。
+- closed 记录超过 15 分钟：v1.10 原返回 `409 void_window_expired`；**v2.5 起取消 15 分钟窗口限制**，普通成员可随时作废本人未归档项目、无 pending 修改申请的 `closed` 记录（见 v2.5 §3）。
 - 记录上有 pending 的修改申请：返回 `409 change_request_pending`（沿用现有错误码），记录不变。
 - `expectedVersion` 与记录当前的 `version` 不同：返回 `409 version_conflict`，记录不变。
 - 记录已经是 `void`：返回 `422 validation_failed`，`details.field = 'status'`，与管理员作废已作废记录相同。重复调用因此不会再写审计。
@@ -974,7 +974,7 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
   2. `POST /api/reimbursements/:id/change-request`（员工发起修改申请，目标 `category` 为 `charging`/`fuel`，或原单为 `charging`/`fuel` 且试图清空凭证）
   3. `PATCH /api/reimbursements/:id`（管理员直接修改报销）
 - **职位权限校验**：校验报销归属成员当前职位 `allowChargingFuel === true`；未设职位或为 `false` 一律返 `403 position_reimbursement_not_allowed`。
-- **图片凭证强制校验**：必须提供已入库且归属有效的 `receiptFileId`，并按服务端实测 MIME 校验为允许的 8 种图片格式之一（`image/jpeg`、`image/png`、`image/webp`、`image/heic`、`image/heif`、`image/avif`、`image/gif`、`image/bmp`；拒绝 `null`、空值与 `application/pdf`），不满足一律返 `422 validation_failed`（`details: { field: "receiptFileId" }`）。
+- **凭证强制校验**（v2.5 更新）：必须提供至少 1 个已入库且归属有效的凭证文件（`receiptFileIds` 或旧 `receiptFileId`，1–10 个），允许全部 9 种 `UploadedFileMime`（8 种图片格式 + `application/pdf`；v2.5 起放开 `charging` / `fuel` 的 PDF 凭证，不再拒绝 `application/pdf`；拒绝 `null` 或空数组 `[]`），不满足返 `422 validation_failed`（`details: { field: "receiptFileIds" }`，仅传旧字段时返 `"receiptFileId"`）。
 - `/s/:token` 公开展示页继续保持零金额、零报销，不暴露职位权限或报销凭证。
 
 ---
@@ -1066,9 +1066,9 @@ Panda 2026-12-21 反馈手机原图尺寸与格式受限，PM 定案升级为契
 ### 2. 允许的格式白名单与魔数校验
 
 - **图片白名单（8 种，`ImageMime`）**：`image/jpeg`、`image/png`、`image/webp`、`image/heic`、`image/heif`、`image/avif`、`image/gif`、`image/bmp`。
-  - 适用于：工时打卡/补录照片（`photoIds`）、展示页照片（`ShareSlice.photos`）、`charging` / `fuel` 报销必填图片凭证。
+  - 适用于：工时打卡/补录照片（`photoIds`）、展示页照片（`ShareSlice.photos`）。
   - **继续禁止 SVG（`image/svg+xml`）**以防 XSS。
-- **报销凭证白名单（9 种，`UploadedFileMime`）**：上述 8 种图片格式 + `application/pdf`（`charging` / `fuel` 报销仍拒绝 `application/pdf`，返 `422 validation_failed {field:'receiptFileId'}`）。
+- **报销凭证白名单（9 种，`UploadedFileMime`）**：上述 8 种图片格式 + `application/pdf`（v2.5 起所有 7 个报销类目含 `charging` / `fuel` 统一允许图片 + PDF）。
 - **魔数 / ISO-BMFF `ftyp` 校验**（继续不信任客户端 `Content-Type` 与文件名；不在白名单返 `415 unsupported_file_type`）：
   - `image/jpeg`（`.jpg`）：`FF D8 FF`
   - `image/png`（`.png`）：`89 50 4E 47 0D 0A 1A 0A`
@@ -1078,10 +1078,53 @@ Panda 2026-12-21 反馈手机原图尺寸与格式受限，PM 定案升级为契
   - `image/heic`（`.heic`）：ISO-BMFF `ftyp` box，major/compatible brand 命中 `heic` / `heix` / `hevc` / `hevx` / `heim` / `heis` / `hevm` / `hevs`
   - `image/heif`（`.heif`）：ISO-BMFF `ftyp` box，brand 命中 `mif1` / `msf1`（且未先命中 HEIC/AVIF）
   - `image/avif`（`.avif`）：ISO-BMFF `ftyp` box，brand 命中 `avif` / `avis`
-  - `application/pdf`（`.pdf`）：`%PDF-`
+  - `application/pdf`（`.pdf`）：前 1024 字节内包含 `%PDF-<数字>`（对齐 ISO 32000，兼容 UTF-8 BOM / 前导空白 / 前缀头；同时显式拒绝 `<` 开头的 HTML/XML/SVG polyglot，#146 / v2.5）
 - `GET /api/files/:id` 下载文件名仍为 `receipt-<id>.<ext>`，`<ext>` 按上表映射；`GET /api/share/:token/photos/:photoId` 返回已存 `mime`。
 
 ### 3. 前端对齐要求
 
 - 文件选择器 `accept`、前端单文件大小校验（50 MiB）与 5 语（`zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur`）提示文案同步更新。
 - 浏览器无法原生解码渲染的图片格式（例如非 Safari 浏览器下的 HEIC/HEIF），缩略图与大图预览优雅降级为占位卡片并提供点击打开/下载原图入口，不出现破图。
+
+---
+
+## v2.5 增补：单报销多凭证、全类目 PDF 与工时删除口径
+
+Panda 2026-12-24 提出工作记录删除入口、单报销多凭证、多选上传及充电/加油类目开放 PDF，PM 定案升级为契约 v2.5（只增不改，完全向后兼容存量单凭证数据与旧客户端）。
+
+### 1. 单报销多凭证（add-only，上限 10 张）
+
+- **数量与大小上限**：
+  - 常量 `REIMBURSEMENT_MAX_RECEIPTS = 10`；单条报销最多关联 **10 个**凭证文件，单个文件仍遵循 v2.4 上限（50 MiB / 52,428,800 字节）。
+  - 普通类目（`transport` / `meals` / `lodging` / `supplies` / `other`）允许 **0–10 个**凭证；`charging` / `fuel` 类目仍强制至少 **1 个**（**1–10 个**）凭证。
+- **请求字段（向后兼容旧 `receiptFileId`）**：
+  - `POST /api/reimbursements`（`CreateReimbursementRequest`）、`POST /api/change-requests` / `POST /api/reimbursements/:id/change-request`（`ReimbursementDiff`）与 `PATCH /api/admin/reimbursements/:id`（`AdminPatchReimbursementRequest`）均新增可选字段 `receiptFileIds?: Id[]`。
+  - **优先级与兼容**：同时传入 `receiptFileIds` 与旧 `receiptFileId` 时，以 `receiptFileIds` 为准；仅传旧 `receiptFileId` 时等价于 `[receiptFileId]`（修改请求传 `receiptFileId: null` 等价于 `receiptFileIds: []`）。
+  - **校验规则**：
+    - `receiptFileIds` 必须为字符串数组，长度不超过 10，不含重复 ID；每个 ID 必须已入库、MIME 在 `UploadedFileMime`（9 种）内，且属于报销所有者本人上传。
+    - 任一校验失败返回 `422 validation_failed`，`details` 为 `{ field: "receiptFileIds" }`（仅传旧字段 `receiptFileId` 触发校验失败时仍返 `{ field: "receiptFileId" }`）。
+    - `charging` / `fuel` 类目在创建或修改后最终凭证列表为空时，返 `422 validation_failed`（`field: "receiptFileIds"` 或 `"receiptFileId"`）。
+    - 修改申请与管理员 PATCH 继续遵循 v1.5 空修改规则：若最终凭证 ID 列表与当前记录完全一致且无其他字段变更，返回 `422 validation_failed { field: "body" }`。
+- **响应字段（向后兼容存量单凭证）**：
+  - `Reimbursement` JSON 新增 `receipts: UploadedFile[]`（即 `{ id, mime, sizeBytes }[]`，按提交顺序排列；无凭证为 `[]`；`shared/contract.ts` 过渡期标为可选 `receipts?: ReimbursementReceipt[]`，v2.5 后端落地后所有返回报销的接口统一携带）。
+  - 保留旧字段并由 `receipts` 派生：
+    - `receiptFileId` 始终等于 `receipts[0]?.id ?? null`
+    - `receipt` 始终等于 `receipts[0] ? { mime: receipts[0].mime, sizeBytes: receipts[0].sizeBytes } : null`
+  - **存量零迁移兼容**：历史数据仅有 `receipt_file_id`、无多凭证存储字段/关联行时，读取自动映射为 1 元素 `receipts` 数组（`receipt_file_id` 为空则 `[]`）；写入多凭证时同时将首张 ID 同步写入 `receipt_file_id`（无凭证写 `null`），确保旧读取逻辑与备份导入零丢失。
+- **审计日志**：不新增审计 action，`AUDIT_ACTIONS` 维持 **60 个**；报销创建、修改申请审批与管理员 PATCH 的 `before` / `after` 快照同步记录 `receiptFileIds`（或 `receipts`）。
+
+### 2. 全类目开放 PDF 与 PDF 魔数探测（对齐 #146）
+
+- 所有 7 个报销类目（含 `charging`、`fuel`）统一支持 9 种 `UploadedFileMime`（8 种图片 + `application/pdf`），不再对 `charging` / `fuel` 拒绝 `application/pdf`；`charging` / `fuel` 仍保留职位 `allowChargingFuel = true` 权限校验与「至少 1 张凭证」必填校验。
+- `POST /api/files` 的 PDF 魔数检测对齐 ISO 32000：在前 1024 字节内扫描 `%PDF-<数字>`（支持 UTF-8 BOM、前导空白与前缀头），并显式拒绝 `<` 开头的 HTML/XML/SVG polyglot（已随 #146 落地）。
+
+### 3. 工作记录删除与多选上传口径
+
+- **工作记录删除（软作废，不物理删除）**：
+  - 删除按钮置于单条工时记录编辑/详情页底部危险区（不放列表行防误触），需二次确认；删除后返回列表并保留原时间窗口与筛选条件。
+  - **管理员**：在个人记录详情 `#/records/:id` 与成员记录详情 `#/members/:uid/entries/:id` 均可删除，调用现有 `POST /api/admin/time-entries/:id/void`（无时间窗口限制，`reason` 必填，写 `time_entry.voided` 审计）。
+  - **普通成员**：仅可删除本人记录，调用现有 `POST /api/time-entries/:id/self-void`（v2.5 起**取消 15 分钟时间窗口限制**，允许随时作废本人 `open` 或 `closed` 记录，前提为无 pending 修改申请且所属项目未归档；不再触发 `409 void_window_expired`，错误码保留在枚举中以兼容旧客户端；写 `time_entry.self_voided` 审计）。
+  - **已归档项目只读保护**：所属项目已归档的记录，普通成员调用 `self-void` 返回 `422 validation_failed { field: "projectId" }`（或沿用只读拒绝规则）。
+- **多选上传**：
+  - 工时照片与报销凭证的 `<input type="file">` 均启用 `multiple`；一次选超剩余名额时按选择顺序截断至上限并提示；单文件超限/格式错仅独立报错该项，不阻断同批其余文件上传。
+  - 5 种语言（`zh-CN`、`zh-HK`、`en-GB`、`hi`、`ur` 含 RTL）同步覆盖删除按钮、确认交互与多凭证网格/报错文案。

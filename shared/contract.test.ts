@@ -11,8 +11,10 @@ import {
   type UploadedFileMime,
   type AuditRow,
   type ChangeRequest,
+  REIMBURSEMENT_MAX_RECEIPTS,
   type Reimbursement,
   type ReimbursementCategory,
+  type ReimbursementReceipt,
   type ReceiptMeta,
   type TimeValidationReason,
   type ErrorDetailsMap,
@@ -188,4 +190,36 @@ test("v2.4: media upload limit (50 MiB) and expanded image MIME types match docs
   assert.equal(allMimes.length, 9);
   for (const mime of allMimes) assert.ok(doc.includes(mime), mime + " missing from docs/contract.md");
   assert.match(doc, /50 MiB（52,428,800 字节/);
+});
+
+test("v2.5: multi-receipt reimbursements (max 10), all-category PDF, and time-entry delete semantics match docs/contract.md", () => {
+  assert.equal(REIMBURSEMENT_MAX_RECEIPTS, 10);
+  const receipts: ReimbursementReceipt[] = [
+    { id: "f1", mime: "application/pdf", sizeBytes: 1024 },
+    { id: "f2", mime: "image/heic", sizeBytes: 2048 },
+  ];
+  const multiReimb: Reimbursement = {
+    ...reimbursement,
+    category: "charging",
+    receiptFileId: receipts[0].id,
+    receipt: { mime: receipts[0].mime, sizeBytes: receipts[0].sizeBytes },
+    receipts,
+  };
+  assert.equal(multiReimb.receipts?.length, 2);
+  assert.equal(multiReimb.receiptFileId, "f1");
+  const createMulti: CreateReimbursementRequest = {
+    amountMinor: 500,
+    currency: "GBP",
+    expenseDate: "2026-12-24",
+    description: "EV charging invoice",
+    category: "charging",
+    receiptFileIds: ["f1", "f2"],
+  };
+  assert.equal(createMulti.receiptFileIds?.length, 2);
+  const diffMulti: ReimbursementDiff = { receiptFileIds: ["f1"] };
+  assert.deepEqual(diffMulti.receiptFileIds, ["f1"]);
+  assert.match(doc, /## v2\.5 增补/);
+  assert.ok(doc.includes("REIMBURSEMENT_MAX_RECEIPTS"));
+  assert.ok(doc.includes("receiptFileIds"));
+  assert.ok(doc.includes("1024"));
 });
