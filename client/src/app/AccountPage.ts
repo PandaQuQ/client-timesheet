@@ -30,6 +30,7 @@ import { Back, Notice, Sheet } from "./ui";
 import { DesktopAppRow } from "./PwaInstallUi";
 import { WorkScheduleCard } from "./WorkScheduleCard";
 import { PayRatesCard } from "./PayRatesCard";
+import { MfaManageSection } from "./MfaManageCard";
 import type { LiveText } from "./errors";
 
 /** v1.11 + v1.14 account page copy in 4 languages (zh-CN, zh-HK, en-GB, hi). */
@@ -386,7 +387,7 @@ export function AccountPage() {
   return h(
     "main",
     { class: "shell mid account" },
-    Show({ when: () => note(), children: (n) => Notice({ tone: n.tone, children: h("b", n.text) }) }),
+    () => { const n = note(); return n ? Notice({ tone: n.tone, children: h("b", n.text) }) : null; },
     Back({ href: back, children: () => V111_COPY.back }),
     h(
       "div",
@@ -477,11 +478,7 @@ export function AccountPage() {
           h("div", { class: "txt" }, h("h3", () => V111_COPY.password), h("p", () => V111_COPY.passwordNote)),
           h("div", { class: "act" }, h("button", { type: "button", class: "btn ghost sm", "aria-haspopup": "dialog", onClick: () => sheet.set("password") }, () => V111_COPY.changePassword)),
         ),
-        h(
-          "div",
-          { class: "setrow" },
-          h("div", { class: "txt" }, h("h3", () => V111_COPY.mfa), h("p", () => (env.me.mfa.enrolled ? V111_COPY.mfaOn : V111_COPY.mfaOff))),
-        ),
+        MfaManageSection({ onNotice: (n) => note.set(n) }),
         SignOutRow({ all: false }),
         SignOutRow({ all: true }),
       ),

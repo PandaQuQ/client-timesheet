@@ -36,6 +36,18 @@ import type {
   TimeEntryQuery,
   UploadedFile,
   UserTotals,
+  DeleteTotpRequest,
+  RecoveryCodesRegenerateRequest,
+  RecoveryCodesRegenerateResponse,
+  TotpConfirmResponse,
+  TotpEnrollResponse,
+  WebauthnAuthenticateOptionsResponse,
+  WebauthnCredentialsResponse,
+  WebauthnJson,
+  WebauthnOptionsRequest,
+  WebauthnRegisterOptionsResponse,
+  WebauthnRegisterVerifyRequest,
+  WebauthnRegisterVerifyResponse,
 } from "@shared/contract";
 import type { ApiClient } from "./client";
 
@@ -176,6 +188,24 @@ export function createTimesheetApi(api: ApiClient) {
     changePassword: (body: ChangePasswordRequest) => api.post<void>("/api/auth/password", body),
     /** POST /api/auth/logout or /logout-all. */
     logout: (all = false) => api.post<void>(all ? "/api/auth/logout-all" : "/api/auth/logout", {}),
+    // ---- 2FA management (contract 3.1 / 3.2 v1.3) ----
+    totpEnroll: () => api.post<TotpEnrollResponse>("/api/auth/totp/enroll", {}),
+    totpConfirm: (code: string) => api.post<TotpConfirmResponse>("/api/auth/totp/confirm", { code }),
+    totpRemove: (currentPassword: string) =>
+      api.delete<void>("/api/auth/totp", { currentPassword } satisfies DeleteTotpRequest),
+    listPasskeys: () => api.get<WebauthnCredentialsResponse>("/api/auth/webauthn/credentials"),
+    webauthnRegisterOptions: () =>
+      api.post<WebauthnRegisterOptionsResponse>("/api/auth/webauthn/register/options", {} satisfies WebauthnOptionsRequest),
+    webauthnRegisterVerify: (response: WebauthnJson, name?: string | null) =>
+      api.post<WebauthnRegisterVerifyResponse>("/api/auth/webauthn/register/verify", {
+        response,
+        name,
+      } satisfies WebauthnRegisterVerifyRequest),
+    deletePasskey: (id: Id) => api.delete<void>("/api/auth/webauthn/credentials/" + seg(id)),
+    webauthnAuthenticateOptions: () =>
+      api.post<WebauthnAuthenticateOptionsResponse>("/api/auth/webauthn/authenticate/options", {} satisfies WebauthnOptionsRequest),
+    regenerateRecoveryCodes: (body: RecoveryCodesRegenerateRequest) =>
+      api.post<RecoveryCodesRegenerateResponse>("/api/auth/recovery-codes/regenerate", body),
     /** v1.13: GET /api/projects (assigned active projects, or includeArchived=1 for record filters). */
     myProjects: (opts?: { includeArchived?: boolean }) =>
       api.get<MyProjectsResponse>("/api/projects", { query: opts?.includeArchived ? { includeArchived: 1 } : {} }),

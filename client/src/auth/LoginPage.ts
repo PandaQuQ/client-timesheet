@@ -238,9 +238,13 @@ function SecondStep({
   const countdown = useCountdown(env.now);
 
   const has = (m: MfaMethod) => methods === null || methods.includes(m);
-  const passkey = has("webauthn") && env.webauthn.supported();
+  const webauthnEnrolled = has("webauthn");
+  const passkeySupported = env.webauthn.supported();
+  const passkey = webauthnEnrolled && passkeySupported;
   const totp = has("totp");
-  const recoveryOk = has("recovery");
+  const noPrimaryAvailable = !passkey && !totp;
+  const webauthnUnsupportedOnly = webauthnEnrolled && !passkeySupported && !totp;
+  const recoveryOk = has("recovery") || passkey || totp || noPrimaryAvailable;
 
   const run = async (job: () => Promise<unknown>, onFail: (code: string | null) => void) => {
     busy.set(true);
@@ -302,9 +306,13 @@ function SecondStep({
   ];
 
   return () => {
-    if (mode() === "recovery") {
+    if (mode() === "recovery" || noPrimaryAvailable) {
+      const forcedFallback = noPrimaryAvailable;
       return [
-        Head({ title: () => COPY.recoveryTitle, lede: () => COPY.recoveryLede }),
+        Head({
+          title: () => (forcedFallback ? COPY.mfaTitle : COPY.recoveryTitle),
+          lede: () => (forcedFallback ? COPY.mfaLede : COPY.recoveryLede),
+        }),
         h(
           "form",
           {
@@ -316,6 +324,17 @@ function SecondStep({
             },
           },
           renderNotices(),
+          forcedFallback
+            ? Notice({
+                icon: "warn",
+                children: h("b", () => {
+                  if (webauthnUnsupportedOnly) {
+                    return has("recovery") ? COPY.passkeyUnsupportedLoginNotice : COPY.passkeyOnlyNoRecoveryNotice;
+                  }
+                  return COPY.noMfaMethodsNotice;
+                }),
+              })
+            : null,
           TextField({
             label: () => COPY.recoveryLabel,
             className: "code",
@@ -339,19 +358,22 @@ function SecondStep({
           h(
             "p",
             { class: "hintline" },
-            h(
-              "button",
-              {
-                type: "button",
-                class: "link small",
-                onClick: () => {
-                  fieldError.set(null);
-                  error.set(null);
-                  mode.set("choose");
-                },
-              },
-              () => COPY.backBtn,
-            ),
+            !forcedFallback
+              ? h(
+                  "button",
+                  {
+                    type: "button",
+                    class: "link small",
+                    onClick: () => {
+                      fieldError.set(null);
+                      error.set(null);
+                      mode.set("choose");
+                    },
+                  },
+                  () => COPY.backBtn,
+                )
+              : null,
+            fromLogin ? [!forcedFallback ? " " : "", h("a", { href: backHref }, () => COPY.backToLogin)] : null,
           ),
         ),
       ];

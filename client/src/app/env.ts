@@ -4,6 +4,7 @@ import type { AdminApi } from "../api/admin";
 import type { createClockApi } from "../api/clock";
 import type { ServerClock } from "../api/server-clock";
 import type { TimesheetApi } from "../api/timesheet";
+import type { WebauthnClient } from "../auth/webauthn";
 import { localDate } from "./time";
 
 /** Everything a page needs from the outside world; tests build one over the mock backend. */
@@ -30,6 +31,8 @@ export interface AppEnv {
   setPreferences(p: UserPreferences): void;
   /** Own profile just saved by PATCH /api/me. */
   setUser(u: SessionUser): void;
+  /** Optional WebAuthn adapter override (defaults to browserWebauthn). */
+  webauthn?: WebauthnClient;
 }
 
 let activeEnv: AppEnv | null = null;
