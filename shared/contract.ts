@@ -1260,8 +1260,46 @@ export interface SettlementResponse {
   settlement: SettlementRecord;
 }
 
+export interface SettlementDetailTimeEntry {
+  id: Id;
+  userId: Id;
+  userDisplayName: string;
+  projectId: Id | null;
+  projectName: string | null;
+  date: DateString;
+  startedAt: IsoMinute | null;
+  endedAt: IsoMinute | null;
+  durationMinutes: number;
+  isOvertime: boolean;
+  note: string | null;
+}
+
+export interface SettlementDetailReceiptFile {
+  id: Id;
+  mime: string;
+  sizeBytes: number;
+}
+
+export interface SettlementDetailReimbursement {
+  id: Id;
+  userId: Id;
+  userDisplayName: string;
+  expenseDate: DateString;
+  category: string;
+  currency: string;
+  amountMinor: number;
+  description: string;
+  receiptFileId: Id | null;
+  receiptCount: number;
+  receipts: SettlementDetailReceiptFile[];
+}
+
 export interface SettlementDetailResponse {
   settlement: SettlementRecord;
   timeEntryIds: Id[];
   reimbursementIds: Id[];
+  /** v2.7.2: inline settled time-entry rows (date DESC, startedAt DESC, id DESC; /api/me strictly sliced to caller.id). */
+  timeEntries?: SettlementDetailTimeEntry[];
+  /** v2.7.2: inline settled reimbursement rows with receipt file metadata (expenseDate DESC, id DESC; /api/me strictly sliced to caller.id). */
+  reimbursements?: SettlementDetailReimbursement[];
 }
