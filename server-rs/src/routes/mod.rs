@@ -13,6 +13,7 @@ pub mod settlements;
 pub mod shares;
 pub mod webauthn;
 pub mod work;
+pub mod work_schedule;
 
 use std::fs;
 
@@ -169,6 +170,8 @@ fn dispatch_api(state: &AppState, req: &Request) -> Result<Response, ApiError> {
         ("GET", "/api/me") | ("GET", "/api/auth/me") => me::get_me(state, req),
         ("PATCH", "/api/me") => me::patch_me(state, req),
         ("PATCH", "/api/me/preferences") => me::patch_me_preferences(state, req),
+        ("GET", "/api/me/work-schedule") => work_schedule::get_me_work_schedule(state, req),
+        ("PUT", "/api/me/work-schedule") => work_schedule::put_me_work_schedule(state, req),
         ("GET", "/api/me/totals") => reports::get_me_totals(state, req),
 
         // Auth & MFA
@@ -331,7 +334,11 @@ fn dispatch_dynamic(
 
     // /api/time-entries/:id, /self-void, and /revisions
     if let Some(rest) = path.strip_prefix("/api/time-entries/") {
-        if let Some(id) = rest.strip_suffix("/self-void") {
+        if let Some(id) = rest.strip_suffix("/split-overtime") {
+            if method == "POST" && !id.contains('/') {
+                return work_schedule::post_split_overtime(state, req, id);
+            }
+        } else if let Some(id) = rest.strip_suffix("/self-void") {
             if method == "POST" && !id.contains('/') {
                 return work::post_self_void_time_entry(state, req, id);
             }
@@ -448,6 +455,17 @@ fn dispatch_dynamic(
             }
         } else if method == "GET" && !rest.contains('/') {
             return settlements::get_admin_settlement_detail(state, req, rest);
+        }
+    }
+
+    // /api/me/work-schedule/projects/:projectId (v2.8)
+    if let Some(pid) = path.strip_prefix("/api/me/work-schedule/projects/") {
+        if !pid.is_empty() && !pid.contains('/') {
+            return match method {
+                "PUT" => work_schedule::put_me_project_work_schedule(state, req, pid),
+                "DELETE" => work_schedule::delete_me_project_work_schedule(state, req, pid),
+                _ => Err(ApiError::new("not_found")),
+            };
         }
     }
 

@@ -122,6 +122,8 @@ fn code_meta(code: &str) -> (u16, &'static str) {
         "record_settled" => (409, "该记录已结算锁定，请先撤销对应结算再修改"),
         "settlement_empty" => (409, "当前筛选与勾选下没有可结算的未结记录"),
         "settlement_already_undone" => (409, "该结算记录已撤销"),
+        "entry_still_open" => (409, "这条记录还在进行中，请先结束打卡再分割"),
+        "split_not_needed" => (409, "这条记录未跨班次边界，无需分割"),
         _ => (500, "服务器出错了，请稍后再试"),
     }
 }

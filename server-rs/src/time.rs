@@ -366,3 +366,17 @@ pub fn slice_by_local_day(start_secs: i64, end_secs: i64, tz: &str) -> Vec<(Stri
     }
     out
 }
+
+/// ISO weekday (1 = Monday .. 7 = Sunday) for `days` since 1970-01-01 (Thursday).
+pub fn iso_weekday(days: i64) -> u8 {
+    ((days + 3).rem_euclid(7) + 1) as u8
+}
+
+/// UTC Unix timestamp of local wall-clock `(days, hour, minute)` in `tz`.
+pub fn local_wall_to_utc(days: i64, hour: u32, minute: u32, tz: &str) -> i64 {
+    let wall = days * 86_400 + (hour as i64) * 3600 + (minute as i64) * 60;
+    let off1 = tz_offset_secs_at(tz, wall);
+    let cand = wall - off1;
+    let off2 = tz_offset_secs_at(tz, cand);
+    wall - off2
+}

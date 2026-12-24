@@ -2147,7 +2147,7 @@ fn latest_cr_for(
     }
 }
 
-fn has_pending_cr(store: &ledger_store::LedgerStore, target_kind: &str, target_id: &str) -> bool {
+pub(crate) fn has_pending_cr(store: &ledger_store::LedgerStore, target_kind: &str, target_id: &str) -> bool {
     store
         .scan_rows("change_requests")
         .unwrap_or_default()

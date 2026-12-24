@@ -231,5 +231,14 @@ pub fn register_all_tables(store: &mut LedgerStore) -> Result<()> {
             .with_secondary_index("srl_reimb_idx", vec!["reimbursement_id".into()], None),
     )?;
 
+    // 23. user_work_schedules (v2.8: personal default & per-project work schedules)
+    store.register_table(
+        TableSchema::new(
+            "user_work_schedules",
+            vec!["user_id".into(), "project_id".into()],
+        )
+        .with_secondary_index("uws_user_idx", vec!["user_id".into()], None),
+    )?;
+
     Ok(())
 }
