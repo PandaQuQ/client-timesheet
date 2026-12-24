@@ -893,7 +893,7 @@ pub fn post_reimbursement(state: &AppState, req: &Request) -> Result<Response, A
     row.insert("description".into(), Value::Text(description.into()));
     row.insert("incurred_on".into(), Value::Text(incurred_on.into()));
     write_receipt_ids(&mut row, &receipt_ids);
-    row.insert("status".into(), Value::Text("pending".into()));
+    row.insert("status".into(), Value::Text("submitted".into()));
     row.insert("decision_note".into(), Value::Null);
     row.insert("created_at".into(), Value::Text(now.clone()));
     row.insert("updated_at".into(), Value::Text(now));
@@ -3349,7 +3349,7 @@ pub fn get_reimbursements(state: &AppState, req: &Request) -> Result<Response, A
             }
             let st = {
                 let s = row_str(r, "status");
-                if s.is_empty() {
+                if s.is_empty() || s == "pending" {
                     "submitted"
                 } else {
                     s
