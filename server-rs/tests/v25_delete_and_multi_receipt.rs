@@ -98,7 +98,7 @@ fn json_body(resp: &Response) -> JsonValue {
     parse_json(std::str::from_utf8(&resp.body).unwrap()).unwrap()
 }
 
-fn arr_of<'a>(v: &'a JsonValue) -> &'a [JsonValue] {
+fn arr_of(v: &JsonValue) -> &[JsonValue] {
     match v {
         JsonValue::Array(a) => a.as_slice(),
         other => panic!("expected JsonValue::Array, got {:?}", other),
