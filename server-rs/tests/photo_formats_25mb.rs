@@ -134,6 +134,21 @@ fn sniff_magic_mime_covers_all_supported_formats_and_blocks_svg_and_video() {
     assert_eq!(sniff_magic_mime(&ftyp_box(b"avif", &[b"mif1", b"avif"])), Some("image/avif"));
     assert_eq!(sniff_magic_mime(&ftyp_box(b"mif1", &[b"avis"])), Some("image/avif"));
     assert_eq!(sniff_magic_mime(b"%PDF-1.7\n"), Some("application/pdf"));
+    // PDF with UTF-8 BOM
+    let mut bom_pdf = vec![0xEF, 0xBB, 0xBF];
+    bom_pdf.extend_from_slice(b"%PDF-1.4\n");
+    assert_eq!(sniff_magic_mime(&bom_pdf), Some("application/pdf"));
+    // PDF with leading whitespace / spooler bytes within first 1024 bytes (ISO 32000)
+    let mut padded_pdf = vec![b' '; 512];
+    padded_pdf.extend_from_slice(b"%PDF-2.0\n");
+    assert_eq!(sniff_magic_mime(&padded_pdf), Some("application/pdf"));
+    // PDF header beyond 1024 bytes must be rejected
+    let mut too_far_pdf = vec![b' '; 1024];
+    too_far_pdf.extend_from_slice(b"%PDF-1.7\n");
+    assert_eq!(sniff_magic_mime(&too_far_pdf), None);
+    // HTML/SVG polyglot embedding %PDF- must still be rejected
+    assert_eq!(sniff_magic_mime(b"<svg><!-- %PDF-1.7 --></svg>"), None);
+    assert_eq!(sniff_magic_mime(b"\xEF\xBB\xBF  <html>%PDF-1.7</html>"), None);
 
     // Disallowed formats
     assert_eq!(sniff_magic_mime(b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"), None);
