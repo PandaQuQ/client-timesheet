@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Allow cleartext HTTP so users can probe and connect to self-hosted LAN IP[:port] servers. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
