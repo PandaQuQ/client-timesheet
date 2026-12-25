@@ -395,12 +395,22 @@ fn v210_employee_monthly_xlsx_and_share_export_cross_month_and_typed_receipts() 
     }));
     let entries = read_zip_entries(&r_me.body);
     let sheet_xml = std::str::from_utf8(entries.get("xl/worksheets/sheet1.xml").unwrap()).unwrap();
-    let shared_xml = std::str::from_utf8(entries.get("xl/sharedStrings.xml").unwrap()).unwrap();
     let core_xml = std::str::from_utf8(entries.get("docProps/core.xml").unwrap()).unwrap();
 
-    // Zero PII from uploaded template
-    assert!(!shared_xml.contains("马彬"));
-    assert!(!core_xml.contains("Tom Chris"));
+    // Embedded template carries blank F2 and no personal author metadata
+    let tpl_entries = read_zip_entries(timesheet_server::template_xlsx::TEMPLATE_XLSX_BYTES);
+    let tpl_sheet =
+        std::str::from_utf8(tpl_entries.get("xl/worksheets/sheet1.xml").unwrap()).unwrap();
+    assert!(
+        tpl_sheet.contains(r#"<c r="F2" s="3"/>"#),
+        "embedded template F2 must be empty"
+    );
+    assert!(
+        !core_xml.contains("<dc:creator>")
+            || core_xml.contains("<dc:creator/>")
+            || core_xml.contains("<dc:creator></dc:creator>"),
+        "core.xml must not carry a personal creator name"
+    );
     assert!(sheet_xml.contains("<t>张三</t>"));
     assert!(sheet_xml.contains(r#"<c r="H2" s="3"><v>2026</v></c>"#));
     assert!(sheet_xml.contains(r#"<c r="J2" s="3"><v>12</v></c>"#));
