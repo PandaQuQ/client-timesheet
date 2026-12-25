@@ -46,6 +46,8 @@ fn spawn_test_server() -> (std::net::SocketAddr, std::path::PathBuf) {
         trusted_proxies: timesheet_server::trusted_proxies::TrustedProxies::parse("127.0.0.1,::1").unwrap(),
         webauthn_rp_id: "127.0.0.1".into(),
         webauthn_rp_name: "Test".into(),
+        android_apk_package: None,
+        android_apk_sha256: Vec::new(),
         turnstile_verify_url: None,
     };
     let state = Arc::new(AppState::open(cfg).unwrap());
@@ -161,6 +163,8 @@ fn static_assets_serve_cleanly_and_block_path_traversal() {
         trusted_proxies: timesheet_server::trusted_proxies::TrustedProxies::parse("127.0.0.1,::1").unwrap(),
         webauthn_rp_id: "127.0.0.1".into(),
         webauthn_rp_name: "Test".into(),
+        android_apk_package: None,
+        android_apk_sha256: Vec::new(),
         turnstile_verify_url: None,
     };
     let state = Arc::new(timesheet_server::state::AppState::open(cfg).unwrap());
