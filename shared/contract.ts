@@ -90,7 +90,15 @@ export const ERROR_STATUS = {
   weak_password: 422,
   validation_failed: 422,
   idempotency_key_reuse: 422,
+  /** v2.9: accessing a password-locked share page without a valid unlock cookie. */
+  share_password_required: 401,
+  /** v2.9: wrong password submitted to POST /api/share/:token/unlock. */
+  invalid_share_password: 401,
+  /** v2.9: GET /api/share/:token/export.zip when allowExport is false. */
+  share_export_disabled: 403,
   too_many_attempts: 429,
+  /** v2.9: share-page unlock brute-force limit, export rate limit, or export concurrency cap exceeded. */
+  rate_limited: 429,
   /** v1.3: unexpected server error; standard error body, no stack or internal details. */
   internal_error: 500,
 } as const;
