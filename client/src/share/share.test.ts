@@ -247,3 +247,114 @@ test("v2.9 export button: hidden when allowExport=false; handles 200, 403, 429, 
   fireEvent.click(exportBtn);
   await screen.findByRole("heading", { name: "该展示页已加密" });
 });
+
+test("v2.10: share page renders reimbursements[] with trip line, supplies label, receipt kind links, and showPhotos=false privacy", async () => {
+  const { shareReimbCopy, shareTripParts } = await import("./reimbursementsCopy");
+  for (const loc of ["zh-CN", "zh-HK", "en-GB", "hi", "ur"] as const) {
+    const c = shareReimbCopy(loc);
+    const all = [
+      c.sectionTitle,
+      c.invoicePrefix,
+      c.platformPrefix,
+      c.receiptLabel,
+      c.receiptCountText(2),
+      ...Object.values(c.categories),
+      ...Object.values(c.modes),
+    ];
+    for (const s of all) {
+      assert.equal(s.includes("·"), false, `forbidden middle dot in ${loc}: ${s}`);
+      assert.equal(s.includes("确定"), false, `forbidden 确定 in ${loc}: ${s}`);
+      assert.equal(s.includes("二步"), false, `forbidden 二步 in ${loc}: ${s}`);
+    }
+  }
+  const urTrip = shareTripParts({ transportMode: "taxi", transportFrom: "London", transportTo: "Oxford" }, "ur");
+  assert.equal(urTrip?.route, "London ← Oxford");
+
+  const sc = scenario("m4-30a");
+  const backend = backendFor(sc, () => Date.parse(sc.serverAt));
+  const baseRes = await backend.fetch("/api/share/" + M4_TOKEN);
+  const baseJson = (await baseRes.json()) as Record<string, any>;
+  const u0 = baseJson.users[0];
+
+  // 1. showPhotos = true: full transport + supplies + dual receipt links + legacy row
+  const withReimbs = {
+    ...baseJson,
+    page: { ...baseJson.page, showPhotos: true },
+    reimbursements: [
+      {
+        userKey: u0.key,
+        displayName: u0.displayName,
+        expenseDate: "2026-12-08",
+        category: "transport",
+        transportMode: "taxi",
+        transportFrom: "London",
+        transportTo: "Oxford",
+        currency: "GBP",
+        amountMinor: 4250,
+        description: "现场测试出差打车",
+        status: "approved",
+        receiptCount: 2,
+        receiptItems: [
+          { fileId: "f_inv_1", kind: "invoice", mime: "application/pdf" },
+          { fileId: "f_plat_2", kind: "platform_screenshot", mime: "image/png" },
+        ],
+      },
+      {
+        userKey: u0.key,
+        displayName: u0.displayName,
+        expenseDate: "2026-12-09",
+        category: "supplies",
+        transportMode: null,
+        transportFrom: null,
+        transportTo: null,
+        currency: "GBP",
+        amountMinor: 1200,
+        description: "临时采购测试线材",
+        status: "approved",
+        receiptCount: 1,
+        receiptItems: [{ fileId: "f_leg_3", kind: "other", mime: "image/jpeg" }],
+      },
+    ],
+  };
+
+  const fShow = (async () =>
+    new Response(JSON.stringify(withReimbs), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    })) as unknown as typeof fetch;
+
+  render(() => SharePage({ pathname: "/s/" + M4_TOKEN, f: fShow }));
+  await screen.findByText("报销明细");
+  assert.ok(document.querySelector(".share-trip-line"));
+  const text = document.body.textContent ?? "";
+  assert.match(text, /打车/);
+  assert.match(text, /London → Oxford/);
+  assert.match(text, /现场测试出差打车/);
+  assert.match(text, /临时采购 \/ 办公用品/);
+  assert.match(text, /£42\.50/);
+
+  const chips = Array.from(document.querySelectorAll("a.share-receipt-chip")) as HTMLAnchorElement[];
+  assert.equal(chips.length, 3);
+  assert.equal(chips[0].getAttribute("href"), `/api/share/${encodeURIComponent(M4_TOKEN)}/photos/f_inv_1`);
+  assert.match(chips[0].textContent ?? "", /Invoice/);
+  assert.equal(chips[1].getAttribute("href"), `/api/share/${encodeURIComponent(M4_TOKEN)}/photos/f_plat_2`);
+  assert.match(chips[1].textContent ?? "", /平台截图/);
+  assert.equal(chips[2].querySelector(".share-receipt-kind"), null);
+  cleanup();
+
+  // 2. showPhotos = false: shows receipt count only, zero photo links
+  const hiddenPhotos = {
+    ...withReimbs,
+    page: { ...baseJson.page, showPhotos: false },
+    reimbursements: withReimbs.reimbursements.map((r) => ({ ...r, receiptItems: [] })),
+  };
+  const fHide = (async () =>
+    new Response(JSON.stringify(hiddenPhotos), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    })) as unknown as typeof fetch;
+
+  render(() => SharePage({ pathname: "/s/" + M4_TOKEN, f: fHide }));
+  await screen.findByText("共 2 份凭证");
+  assert.equal(document.querySelectorAll("a.share-receipt-chip").length, 0);
+});

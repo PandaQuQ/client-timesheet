@@ -396,3 +396,85 @@ html[lang="ur"] .list .hours {
     justify-content: center;
   }
 }
+
+/* v2.10 public share reimbursements */
+.share-reimb-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.share-reimb-item {
+  padding-block: 10px;
+  border-block-start: 1px solid var(--line, rgba(0, 0, 0, 0.08));
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.share-reimb-item:first-child {
+  border-block-start: 0;
+  padding-block-start: 4px;
+}
+.share-reimb-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.share-reimb-user {
+  color: var(--muted, #666);
+  font-size: 0.9rem;
+}
+.share-reimb-amt {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+.share-trip-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  color: var(--ink, inherit);
+}
+.share-trip-mode {
+  font-weight: 600;
+}
+.share-trip-route {
+  color: var(--muted, #555);
+  overflow-wrap: anywhere;
+}
+.share-reimb-desc {
+  margin: 0;
+  font-size: 0.92rem;
+  color: var(--muted, #555);
+  overflow-wrap: anywhere;
+}
+.share-reimb-receipts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.share-receipt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-block: 4px;
+  padding-inline: 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line, rgba(0, 0, 0, 0.14));
+  font-size: 0.82rem;
+  text-decoration: none;
+  color: inherit;
+}
+.share-receipt-kind {
+  font-weight: 600;
+  margin-inline-end: 2px;
+}
+.share-reimb-rcount {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--muted, #666);
+}
