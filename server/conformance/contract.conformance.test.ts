@@ -263,7 +263,7 @@ test("conformance: full black-box v1.15 HTTP contract across all domains", async
         expenseDate: new Date().toISOString().slice(0, 10),
         amountMinor: 1550,
         currency: "GBP",
-        category: "meal",
+        category: "meals",
         description: "Client lunch",
         receiptFileId: receipt.body.id,
       },
