@@ -24,8 +24,8 @@ test("multi-select uploads images and PDF together, submits receiptFileIds, and 
   await waitFor(() => assert.ok(screen.getByText("2 / 10")));
 
   fireEvent.change(screen.getByLabelText("金额"), { target: { value: "25.00" } });
-  fireEvent.change(screen.getByLabelText("类别"), { target: { value: "transport" } });
-  fireEvent.change(screen.getByLabelText("说明"), { target: { value: "多凭证测试" } });
+  fireEvent.change(screen.getByLabelText("类别"), { target: { value: "meals" } });
+  fireEvent.change(screen.getByLabelText("具体原因"), { target: { value: "多凭证测试" } });
   fireEvent.click(screen.getByRole("button", { name: "提交报销" }));
 
   await waitFor(() => assert.match(t.hash(), /^#\/reimbursements\/01JMOCK/));

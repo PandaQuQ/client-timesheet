@@ -1,3 +1,4 @@
+import type { CreateReimbursementRequestV210 } from "../app/reimbursementV210";
 import type {
   ChangeRequestResponse,
   ChangeRequest,
@@ -229,7 +230,7 @@ export function createTimesheetApi(api: ApiClient) {
     reimbursementRevisions: (id: Id) => api.get<EntryRevisionsResponse>("/api/reimbursements/" + seg(id) + "/revisions"),
     listReimbursements: (q: ReimbursementQuery = {}) => api.get<Paged<Reimbursement>>("/api/reimbursements", { query: { ...q } }),
     getReimbursement: (id: Id) => api.get<Reimbursement>("/api/reimbursements/" + seg(id)),
-    createReimbursement: async (body: CreateReimbursementRequest) =>
+    createReimbursement: async (body: CreateReimbursementRequest | CreateReimbursementRequestV210) =>
       (await api.post<CreateReimbursementResponse>("/api/reimbursements", body)).reimbursement,
     /** G3 (approved): multipart/form-data with a single file field named "file". */
     uploadFile: (file: Blob, name: string) => {
