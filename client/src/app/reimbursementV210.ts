@@ -1,9 +1,16 @@
-import type { Id, Reimbursement, ReimbursementCategory, ReimbursementReceipt } from "@shared/contract";
+import {
+  REIMBURSEMENT_DESCRIPTION_MIN_LEN,
+  type CreateReimbursementRequest,
+  type ReceiptAttachmentInput,
+  type ReceiptKind,
+  type Reimbursement,
+  type ReimbursementCategory,
+  type ReimbursementReceipt,
+  type TransportMode,
+} from "@shared/contract";
 import { getActiveLocale, type ResolvedLocale } from "../locale";
 
-export const REIMBURSEMENT_DESCRIPTION_MIN_LEN = 4;
-
-export const TRANSPORT_MODES = [
+export const TRANSPORT_MODES: readonly TransportMode[] = [
   "train",
   "flight",
   "taxi",
@@ -14,16 +21,10 @@ export const TRANSPORT_MODES = [
   "parking",
   "toll",
   "other",
-] as const;
+];
 
-export type TransportMode = (typeof TRANSPORT_MODES)[number];
-
-export type ReceiptKind = "invoice" | "platform_screenshot" | "general";
-
-export interface ReceiptAttachmentInput {
-  fileId: Id;
-  kind: ReceiptKind;
-}
+export { REIMBURSEMENT_DESCRIPTION_MIN_LEN };
+export type { ReceiptAttachmentInput, ReceiptKind, TransportMode };
 
 export interface ReimbursementReceiptV210 extends ReimbursementReceipt {
   kind?: ReceiptKind;
@@ -36,19 +37,7 @@ export interface ReimbursementV210 extends Reimbursement {
   receipts?: ReimbursementReceiptV210[];
 }
 
-export interface CreateReimbursementRequestV210 {
-  amountMinor: number;
-  currency: string;
-  expenseDate: string;
-  description: string;
-  category: ReimbursementCategory;
-  receiptFileId?: Id;
-  receiptFileIds?: Id[];
-  receiptItems?: ReceiptAttachmentInput[];
-  transportMode?: TransportMode | null;
-  transportFrom?: string | null;
-  transportTo?: string | null;
-}
+export type CreateReimbursementRequestV210 = CreateReimbursementRequest;
 
 export interface ReimbursementV210Copy {
   reasonLabel: string;
@@ -344,4 +333,20 @@ export function formatTripParts(
   const route = from && to ? `${from}${arrow}${to}` : from || to || null;
   if (!mode && !route) return null;
   return { mode, route };
+}
+
+export function exportMonthXlsxLabel(month: string, locale: ResolvedLocale = getActiveLocale()): string {
+  if (locale === "zh-HK") return `匯出 ${month} 工時表 (.xlsx)`;
+  if (locale === "en-GB") return `Export ${month} (.xlsx)`;
+  if (locale === "hi") return `${month} तालिका (.xlsx)`;
+  if (locale === "ur") return `${month} شیٹ (.xlsx)`;
+  return `导出 ${month} 工时表 (.xlsx)`;
+}
+
+export function employeeTimesheetXlsxHref(userId: string, month: string): string {
+  return `/api/admin/exports/employee-timesheet.xlsx?userId=${encodeURIComponent(userId)}&month=${encodeURIComponent(month)}`;
+}
+
+export function myTimesheetXlsxHref(month: string): string {
+  return `/api/me/exports/timesheet.xlsx?month=${encodeURIComponent(month)}`;
 }

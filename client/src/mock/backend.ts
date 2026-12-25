@@ -1511,7 +1511,7 @@ export function createMockBackend(opts: MockBackendOptions) {
         transportFrom?: unknown;
         transportTo?: unknown;
       };
-      let transportMode: string | null = null;
+      let transportMode: import("@shared/contract").TransportMode | null = null;
       let transportFrom: string | null = null;
       let transportTo: string | null = null;
       if (b.category === "transport") {
@@ -1521,7 +1521,7 @@ export function createMockBackend(opts: MockBackendOptions) {
         const toStr = typeof extB.transportTo === "string" ? extB.transportTo.trim() : "";
         if (!fromStr || Array.from(fromStr).length > 120) throw new HttpError("validation_failed", { field: "transportFrom" });
         if (!toStr || Array.from(toStr).length > 120) throw new HttpError("validation_failed", { field: "transportTo" });
-        transportMode = extB.transportMode;
+        transportMode = extB.transportMode as import("@shared/contract").TransportMode;
         transportFrom = fromStr;
         transportTo = toStr;
       }
@@ -1562,7 +1562,7 @@ export function createMockBackend(opts: MockBackendOptions) {
       const r: MockReimbursement & {
         receiptFileIds?: Id[];
         receiptItems?: Array<{ fileId: Id; kind: "invoice" | "platform_screenshot" | "general" }>;
-        transportMode?: string | null;
+        transportMode?: import("@shared/contract").TransportMode | null;
         transportFrom?: string | null;
         transportTo?: string | null;
       } = {

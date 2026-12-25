@@ -1,3 +1,4 @@
+import { employeeTimesheetXlsxHref, exportMonthXlsxLabel } from "../reimbursementV210";
 import { Show, effect, h, onCleanup, signal } from "signal-dom";
 import type { Project, TimeEntry, UserSummary } from "@shared/contract";
 import { ApiError } from "../../api/errors";
@@ -169,10 +170,24 @@ export function MemberHours({ userId }: { userId: string }) {
           deleted ? Tag({ tone: "deleted", children: M3_COPY.deletedTag }) : null,
         ];
       }),
-      h("a", { class: "btn settle-quick-link", href: settlementsHref(userId) }, () => {
-        useLocale();
-        return APP_COPY.settlementsNavBtn;
-      }),
+      h(
+        "div",
+        { class: "actions" },
+        h(
+          "a",
+          {
+            class: "btn ghost sm",
+            "data-export-xlsx": "admin",
+            download: true,
+            href: () => employeeTimesheetXlsxHref(userId, applied().from.slice(0, 7)),
+          },
+          () => exportMonthXlsxLabel(applied().from.slice(0, 7), useLocale()),
+        ),
+        h("a", { class: "btn settle-quick-link", href: settlementsHref(userId) }, () => {
+          useLocale();
+          return APP_COPY.settlementsNavBtn;
+        }),
+      ),
     ),
     Show({
       when: () => {

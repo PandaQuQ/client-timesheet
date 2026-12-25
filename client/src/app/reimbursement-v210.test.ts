@@ -165,3 +165,43 @@ test("v2.10 review card: shows structured trip line for transport claims and omi
   await screen.findByText("London ← Coventry");
   setActiveLocale("zh-CN");
 });
+
+test("v2.10 xlsx export: RecordsPage and MemberHours render monthly .xlsx export links matching active month", async () => {
+  // 1. Employee self export on RecordsPage
+  renderApp("12a");
+  const meLink = (await waitFor(() => {
+    const el = document.querySelector('a[data-export-xlsx="me"]') as HTMLAnchorElement | null;
+    assert.ok(el);
+    return el;
+  })) as HTMLAnchorElement;
+  assert.match(meLink.getAttribute("href") ?? "", /^\/api\/me\/exports\/timesheet\.xlsx\?month=\d{4}-\d{2}$/);
+  assert.ok(meLink.hasAttribute("download"));
+
+  // Switch to lastMonth -> month query updates
+  const lastMonthBtn = screen.getByRole("button", { name: "上月" });
+  fireEvent.click(lastMonthBtn);
+  await waitFor(() => assert.equal(meLink.getAttribute("href"), "/api/me/exports/timesheet.xlsx?month=2026-11"));
+  cleanup();
+
+  // 2. Admin single-employee export on MemberHours
+  const tAdmin = renderApp("24a");
+  const empId = tAdmin.backend.state.users.find((u) => u.role === "employee")!.id;
+  const adminLink = (await waitFor(() => {
+    const el = document.querySelector('a[data-export-xlsx="admin"]') as HTMLAnchorElement | null;
+    assert.ok(el);
+    return el;
+  })) as HTMLAnchorElement;
+  assert.equal(
+    adminLink.getAttribute("href"),
+    `/api/admin/exports/employee-timesheet.xlsx?userId=${encodeURIComponent(empId)}&month=2026-12`,
+  );
+  assert.ok(adminLink.hasAttribute("download"));
+
+  fireEvent.click(screen.getByRole("button", { name: "上月" }));
+  await waitFor(() =>
+    assert.equal(
+      adminLink.getAttribute("href"),
+      `/api/admin/exports/employee-timesheet.xlsx?userId=${encodeURIComponent(empId)}&month=2026-11`,
+    ),
+  );
+});

@@ -1,3 +1,4 @@
+import { exportMonthXlsxLabel, myTimesheetXlsxHref } from "./reimbursementV210";
 import { Show, batch, effect, h, onCleanup, signal } from "signal-dom";
 import type { ChangeRequest, EntryRevision, MyProjectsResponse, TimeEntry, UserTotals } from "@shared/contract";
 import { ApiError } from "../api/errors";
@@ -219,10 +220,24 @@ export function RecordsPage() {
         "div",
         { class: "settle-head-row" },
         h("h1", () => APP_COPY.myRecords),
-        h("a", { class: "btn settle-quick-link", href: settlementsHref() }, () => {
-          useLocale();
-          return isAdmin ? APP_COPY.settlementsNavBtn : APP_COPY.memberSettlementsNavBtn;
-        }),
+        h(
+          "div",
+          { class: "actions" },
+          h(
+            "a",
+            {
+              class: "btn ghost sm",
+              "data-export-xlsx": "me",
+              download: true,
+              href: () => myTimesheetXlsxHref((applied()?.from ?? serverToday(env)).slice(0, 7)),
+            },
+            () => exportMonthXlsxLabel((applied()?.from ?? serverToday(env)).slice(0, 7), useLocale()),
+          ),
+          h("a", { class: "btn settle-quick-link", href: settlementsHref() }, () => {
+            useLocale();
+            return isAdmin ? APP_COPY.settlementsNavBtn : APP_COPY.memberSettlementsNavBtn;
+          }),
+        ),
       ),
       isAdmin ? null : h("p", { class: "lede" }, () => APP_COPY.recordsLede),
     ),
