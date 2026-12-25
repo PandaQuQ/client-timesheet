@@ -255,11 +255,39 @@ export type ReimbursementCategory = "transport" | "meals" | "lodging" | "supplie
 /** v2.5: max number of receipt files attached to one reimbursement (images and/or PDFs across all categories). */
 export const REIMBURSEMENT_MAX_RECEIPTS = 10;
 
+/** v2.10: minimum trimmed Unicode character count for reimbursement reason/description on new submissions. */
+export const REIMBURSEMENT_DESCRIPTION_MIN_LEN = 4;
+
+/** v2.10: structured transport mode required when category === "transport". */
+export type TransportMode =
+  | "train"
+  | "flight"
+  | "taxi"
+  | "bus"
+  | "subway"
+  | "ferry"
+  | "car_rental"
+  | "parking"
+  | "toll"
+  | "other";
+
+/** v2.10: receipt slot kind. Transport requires >=1 "invoice" and >=1 "platform_screenshot"; legacy/other receipts use "general". */
+export type ReceiptKind = "invoice" | "platform_screenshot" | "general";
+
+/** v2.10: typed receipt attachment item sent on create/edit. */
+export interface ReceiptAttachmentInput {
+  fileId: Id;
+  kind: ReceiptKind;
+}
+
 /** v1.5: metadata of the attached receipt file; mime and sizeBytes as in UploadedFile (POST /api/files). */
 export type ReceiptMeta = Pick<UploadedFile, "mime" | "sizeBytes">;
 
-/** v2.5: a receipt attached to a reimbursement (image or PDF). Read via GET /api/files/:id (owner or admin). */
-export type ReimbursementReceipt = UploadedFile;
+/** v2.5/v2.10: a receipt attached to a reimbursement (image or PDF). Read via GET /api/files/:id (owner or admin). */
+export interface ReimbursementReceipt extends UploadedFile {
+  /** v2.10: receipt slot kind; defaults to "general" for legacy/unclassified receipts. */
+  kind?: ReceiptKind;
+}
 
 export interface Reimbursement {
   id: Id;
@@ -272,6 +300,12 @@ export interface Reimbursement {
   receiptFileId: Id | null;
   /** v1.5: required on create; never null. Present on every endpoint that returns a reimbursement. */
   category: ReimbursementCategory;
+  /** v2.10: structured transport mode; required on new transport submissions, null for non-transport or legacy rows. */
+  transportMode?: TransportMode | null;
+  /** v2.10: transport origin (trimmed 1..=120 chars); required on new transport submissions, null for non-transport or legacy rows. */
+  transportFrom?: string | null;
+  /** v2.10: transport destination (trimmed 1..=120 chars); required on new transport submissions, null for non-transport or legacy rows. */
+  transportTo?: string | null;
   /** v1.5: backward-compatible primary receipt metadata; equals receipts[0] {mime, sizeBytes} or null (v2.5). */
   receipt: ReceiptMeta | null;
   /** v2.5: attached receipts in submitted order (0..=10; 1..=10 for charging/fuel). Always present once v2.5 backend lands. */
@@ -653,13 +687,22 @@ export interface CreateReimbursementRequest {
   amountMinor: number;
   currency: string;
   expenseDate: DateString;
+  /** v2.10: concrete finance reason; trimmed 4..=500 Unicode chars on new submissions. */
   description: string;
-  /** Legacy single-receipt field; superseded when receiptFileIds is provided (v2.5). */
+  /** Legacy single-receipt field; superseded by receiptItems / receiptFileIds. */
   receiptFileId?: Id;
-  /** v2.5: up to 10 uploaded file ids (images and/or PDFs for all categories including charging/fuel). */
+  /** v2.5: up to 10 uploaded file ids (all default to kind "general"); superseded by receiptItems when both are sent. */
   receiptFileIds?: Id[];
+  /** v2.10: up to 10 typed receipts; required for category === "transport" (>=1 "invoice" and >=1 "platform_screenshot"). */
+  receiptItems?: ReceiptAttachmentInput[];
   /** v1.5: required; missing or not in the enum gives 422 validation_failed {field:'category'}. */
   category: ReimbursementCategory;
+  /** v2.10: required when category === "transport"; ignored/null for non-transport categories. */
+  transportMode?: TransportMode | null;
+  /** v2.10: transport origin (trimmed 1..=120 chars); required when category === "transport". */
+  transportFrom?: string | null;
+  /** v2.10: transport destination (trimmed 1..=120 chars); required when category === "transport". */
+  transportTo?: string | null;
 }
 export interface CreateReimbursementResponse {
   reimbursement: Reimbursement;
@@ -727,10 +770,16 @@ export type ReimbursementDiff = Partial<
     | "receiptFileId"
     /** v1.5: allowed in reimbursement proposedDiff and admin PATCH; must be in the enum and not null. */
     | "category"
+    /** v2.10: transport structured fields; required when effective category becomes "transport". */
+    | "transportMode"
+    | "transportFrom"
+    | "transportTo"
   >
 > & {
   /** v2.5: replaces all attached receipts (0..=10; 1..=10 for charging/fuel). Supersedes receiptFileId when both are sent. */
   receiptFileIds?: Id[];
+  /** v2.10: replaces all attached receipts with explicit kinds; supersedes receiptFileIds and receiptFileId. */
+  receiptItems?: ReceiptAttachmentInput[];
 };
 
 /** v2.6: PATCH /api/time-entries/:id — employee same-day direct edit (no approval) or admin direct edit. */

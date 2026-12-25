@@ -1550,3 +1550,51 @@ Additive optional fields on both `SettlementSummaryTotals` and `SettlementUserRo
 ### 5. 安全响应头
 
 - 所有 `/api/share/:token*` 响应（含 `200`、`401`、`403`、`429` 与 `export.zip` 流）均携带 `Cache-Control: no-store` 与 `X-Robots-Tag: noindex, nofollow`。
+
+---
+
+## v2.10 增补：报销分类与双凭证增量契约 + 单员工 `.xlsx` 模板导出规范
+
+### 1. 报销分类、交通结构化字段与财务原因硬校验
+
+- **枚举兼容**：沿用既有 `ReimbursementCategory`（`transport` / `meals` / `lodging` / `supplies` / `other` / `charging` / `fuel`），不破坏线上 wire 值；UI 文案可将 `supplies` 展示为「临时采购 / 办公用品」并提示填写「采购物品 + 原因」。
+- **具体原因硬校验（`description`）**：
+  - 所有新提交报销（`POST /api/reimbursements`）及修改 `description` 的 `PATCH` / 变更申请，要求 `.trim()` 后长度 **4–500 Unicode 字符**（拒绝空白或 1–3 字敷衍文本）；不合法返回 `422 validation_failed { field: "description" }`。
+  - 既有历史记录读取、结算与导出保持 100% 向后兼容，不回溯拦截。
+- **交通类结构化字段（仅 `category === "transport"` 必填）**：
+  - `transportMode`: `"train" | "flight" | "taxi" | "bus" | "subway" | "ferry" | "car_rental" | "parking" | "toll" | "other"`；
+  - `transportFrom`: 出发地（`.trim()` 后 `1..=120` 字符）；
+  - `transportTo`: 终点（`.trim()` 后 `1..=120` 字符）；
+  - 非 `transport` 分类或历史旧记录统一返回 `null`；当新提交或编辑后有效分类为 `transport` 且任一字段缺失/超限时，返回 `422 validation_failed` 并标明对应 `field`（`transportMode` / `transportFrom` / `transportTo`）。
+
+### 2. 双凭证槽（`ReceiptKind`）与向后兼容
+
+- 新增 `ReceiptKind = "invoice" | "platform_screenshot" | "general"`：
+  - `ReimbursementReceipt`（`Reimbursement.receipts[]`）新增可选字段 `kind?: ReceiptKind`，历史未分类凭证默认返回 `"general"`。
+  - `CreateReimbursementRequest` 与 `ReimbursementDiff` 新增可选字段 `receiptItems?: Array<{ fileId: Id; kind: ReceiptKind }>`（上限 `REIMBURSEMENT_MAX_RECEIPTS = 10`，按 `fileId` 去重；存在时优先级高于 `receiptFileIds` 与 `receiptFileId`）。
+- **交通类双凭证校验**：新提交 `category === "transport"` 时，须通过 `receiptItems` 至少附带 **1 份 `invoice`（Invoice 凭证）** 与 **1 份 `platform_screenshot`（平台截图）**，缺失任一槽位返回 `422 validation_failed { field: "receiptItems" }`。
+- **其他分类**：`receiptItems` 可选；经 `receiptFileIds` / `receiptFileId` 传入的凭证默认归为 `kind: "general"`；`charging` / `fuel` 仍保留既有「至少 1 份凭证」校验。
+- **主凭证兼容**：`receiptFileId` 与 `receipt` 继续镜像 `receipts[0]`（存在 `invoice` 时可置首，或保持提交顺序首项）。
+- **导出呈现**：展示页 ZIP（`GET /api/share/:token/export.zip`）与结算导出在报销明细表增加 `交通方式`、`出发地`、`终点`、`原因说明` 列；`receipts/` 内按槽位命名（`R<YYYYMMDD>-<序号>-invoice-<后缀>.<ext>`、`R<YYYYMMDD>-<序号>-platform-<后缀>.<ext>`，普通凭证沿用 `R<YYYYMMDD>-<序号>-<后缀>.<ext>`）。
+
+### 3. 单员工 `.xlsx` 模板导出规范（格式 100% 保留、金额全留空）
+
+- **脱敏模板入仓红线**：
+  - 模板工作表为 `月度工时`（`A1:J42`，42 行 × 10 列，20 处合并单元格），入仓前（如 `server-rs/assets/monthly-timesheet-template.xlsx`）必须先清空 `F2` 示例姓名及全部金额单元格值与公式，严禁将任何个人姓名提交到公开仓库。
+- **所有金额单元格强制留空（清值且清公式，100% 保留原有边框、底色、字体、对齐、数字格式、列宽与行高）**：
+  - 清空单元格：`B5`（日费/元）、`F5`（加班元/时）、`H5`（未返元/天）、`I7`（费用合计）、`I9:I39`（当日费用）、`I40`（合计行费用）、`B41`（出勤费）、`E41`（加班费）、`H41`（未返补贴）；`B2`（供应商）保持空白。
+  - 原样保留所有非金额公式与配置：`D5=8`、`A9:A39`、`B9:B39`、`G9:G39`、`H9:H39`、`J9:J39`、`A7`、`C7`、`E7`、`G7`、`G40`、`H40`、`J40`。
+- **动态填充映射（一人一月一表 `(employee, YYYY-MM)`）**：
+  - `F2`：员工 `displayName`；
+  - `H2`：年份整数（如 `2026`）；
+  - `J2`：月份整数（`1..=12`）；
+  - 每日行 `r = day + 8`（`9..=39`，对应当月 `1..=days_in_month` 日）：汇总该员工当日（按本地起算日期归组）范围内所有 `closed` 工时段：
+    - `C{r}`（上班）：最早段本地开始时间，写 Excel 时间小数 `(hour * 60 + minute) / 1440.0`（保留 `hh:mm` 格式）；
+    - `D{r}`（下班）：最晚段本地结束时间，写 Excel 时间小数 `(hour * 60 + minute) / 1440.0`；
+    - `F{r}`（特殊情况）：若最晚段结束于次日且 `D{r} < C{r}`，填 `"跨夜"`；否则留空（若跨度 `>= 24h` 或次日 `D{r} >= C{r}` 亦留空，由模板 `J{r}` 公式自动提示 `请核对时间`）；
+    - `E{r}`（休息(分钟)）：计算 `span = round((D{r} - C{r} + (跨夜 ? 1 : 0)) * 1440)`、`work = sum(durationMinutes)`、`break = max(0, span - work)`；`break > 0` 时写入整数分钟，否则留空，使模板公式 `G{r}` 自动算得精确 `work / 60`。
+    - 无工时日期及月末后空行保持 `C{r}:F{r}` 空白。
+- **跨月拆表与导出入口**：
+  - 模板严格「一人一月一张表」；当导出区间 `[from, to]` 跨越多个自然月时，按 `(member, YYYY-MM)` 升序拆分为多张独立 `.xlsx` 文件，命名 `<safeDisplayName>-<YYYY-MM>.xlsx`（非法文件名字符清洗并去重）。
+  - 单员工单月直出入口：`GET /api/admin/exports/employee-timesheet.xlsx?userId=<id>&month=YYYY-MM`（管理员）与 `GET /api/me/exports/timesheet.xlsx?month=YYYY-MM`（本人），返回 `200 application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`。
+  - 展示页 ZIP（`GET /api/share/:token/export.zip`）：除 `share.xlsx`（汇总 + 每成员报销明细）与 `receipts/` 外，在 `timesheets/<safeDisplayName>-<YYYY-MM>.xlsx` 同步打包范围内每位成员每个涉及月份的模板工时表（严格遵循 `[from, to]`、`userIds`、`projectIds` 范围，零金额）。
