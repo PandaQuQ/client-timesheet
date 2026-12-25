@@ -19,23 +19,55 @@ pub fn post_registration_code(state: &AppState, req: &Request) -> Result<Respons
         parse_json(body_str).map_err(|_| ApiError::validation("body"))?
     };
 
-    let role = json
-        .get("role")
-        .and_then(JsonValue::as_str)
-        .unwrap_or("employee");
-    if !matches!(role, "admin" | "employee") {
-        return Err(ApiError::validation("role"));
-    }
-    let kind = json
-        .get("kind")
-        .and_then(JsonValue::as_str)
-        .unwrap_or("invite");
+    let role_field = if json.get("presetRole").is_some() {
+        "presetRole"
+    } else {
+        "role"
+    };
+    let role = match json.get("presetRole").or_else(|| json.get("role")) {
+        None | Some(JsonValue::Null) => "employee",
+        Some(JsonValue::String(s)) if matches!(s.as_str(), "admin" | "employee") => s.as_str(),
+        Some(_) => return Err(ApiError::validation(role_field)),
+    };
+    let kind = match json.get("kind") {
+        None | Some(JsonValue::Null) => "signup",
+        Some(JsonValue::String(s)) if matches!(s.as_str(), "signup" | "invite") => "signup",
+        Some(_) => return Err(ApiError::validation("kind")),
+    };
     let target_email = json
         .get("targetEmail")
         .or_else(|| json.get("email"))
         .and_then(JsonValue::as_str)
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty());
+    let preset_display_name: Option<String> = match json.get("presetDisplayName") {
+        None | Some(JsonValue::Null) => None,
+        Some(JsonValue::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                None
+            } else if trimmed.len() > 200 {
+                return Err(ApiError::validation("presetDisplayName"));
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+        Some(_) => return Err(ApiError::validation("presetDisplayName")),
+    };
+    let note: Option<String> = match json.get("note") {
+        None | Some(JsonValue::Null) => None,
+        Some(JsonValue::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                None
+            } else if trimmed.len() > 500 {
+                return Err(ApiError::validation("note"));
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+        Some(_) => return Err(ApiError::validation("note")),
+    };
     let ttl_hours = json
         .get("expiresInHours")
         .and_then(JsonValue::as_i64)
@@ -61,6 +93,22 @@ pub fn post_registration_code(state: &AppState, req: &Request) -> Result<Respons
     row.insert("code_hash".into(), Value::Text(code_hash));
     row.insert("kind".into(), Value::Text(kind.into()));
     row.insert("role".into(), Value::Text(role.into()));
+    row.insert("preset_role".into(), Value::Text(role.into()));
+    row.insert(
+        "preset_display_name".into(),
+        preset_display_name
+            .clone()
+            .map(Value::Text)
+            .unwrap_or(Value::Null),
+    );
+    row.insert(
+        "note".into(),
+        note.clone().map(Value::Text).unwrap_or(Value::Null),
+    );
+    row.insert(
+        "created_by".into(),
+        Value::Text(row_str(&authed.user, "id").into()),
+    );
     row.insert(
         "target_email".into(),
         target_email
@@ -82,6 +130,17 @@ pub fn post_registration_code(state: &AppState, req: &Request) -> Result<Respons
     row.insert("revoked_at".into(), Value::Null);
 
     let mut store = state.lock_store();
+    if let Some(ref pname) = preset_display_name {
+        let existing_users = store
+            .scan_rows("users")
+            .map_err(|_| ApiError::new("internal_error"))?;
+        if existing_users
+            .iter()
+            .any(|u| row_str(u, "status") != "deleted" && row_str(u, "display_name") == pname.as_str())
+        {
+            return Err(ApiError::new("display_name_taken"));
+        }
+    }
     assert_assignable_position(&store, preset_position_id.as_deref())?;
     let preset_pos_brief = preset_position_id
         .as_deref()
@@ -100,7 +159,10 @@ pub fn post_registration_code(state: &AppState, req: &Request) -> Result<Respons
         "regcode.created",
         "registration_code",
         &id,
-        JsonValue::obj(vec![("role", JsonValue::from(role))]),
+        JsonValue::obj(vec![
+            ("role", JsonValue::from(role)),
+            ("presetRole", JsonValue::from(role)),
+        ]),
     );
 
     Ok(Response::json(
@@ -110,6 +172,14 @@ pub fn post_registration_code(state: &AppState, req: &Request) -> Result<Respons
             ("code", JsonValue::from(raw_code)),
             ("kind", JsonValue::from(kind)),
             ("role", JsonValue::from(role)),
+            ("presetRole", JsonValue::from(role)),
+            (
+                "presetDisplayName",
+                preset_display_name
+                    .map(JsonValue::from)
+                    .unwrap_or(JsonValue::Null),
+            ),
+            ("note", note.map(JsonValue::from).unwrap_or(JsonValue::Null)),
             (
                 "targetEmail",
                 target_email.map(JsonValue::from).unwrap_or(JsonValue::Null),
@@ -129,6 +199,23 @@ pub fn post_registration_code(state: &AppState, req: &Request) -> Result<Respons
 
 pub fn get_registration_codes(state: &AppState, req: &Request) -> Result<Response, ApiError> {
     let _authed = state.require_admin(req)?;
+    let filter_kind = req.query.get("kind").map(String::as_str).filter(|s| !s.is_empty());
+    if let Some(k) = filter_kind {
+        if !matches!(k, "signup" | "password_reset") {
+            return Err(ApiError::validation("kind"));
+        }
+    }
+    let filter_status = req
+        .query
+        .get("status")
+        .map(String::as_str)
+        .filter(|s| !s.is_empty());
+    if let Some(st) = filter_status {
+        if !matches!(st, "active" | "used" | "expired" | "revoked") {
+            return Err(ApiError::validation("status"));
+        }
+    }
+
     let store = state.lock_store();
     let rows = store
         .scan_rows("registration_codes")
@@ -137,6 +224,17 @@ pub fn get_registration_codes(state: &AppState, req: &Request) -> Result<Respons
 
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
+        let raw_kind = row_str(&row, "kind");
+        let kind = if raw_kind == "password_reset" {
+            "password_reset"
+        } else {
+            "signup"
+        };
+        if let Some(k) = filter_kind {
+            if kind != k {
+                continue;
+            }
+        }
         let used_at = row_str(&row, "used_at");
         let revoked_at = row_str(&row, "revoked_at");
         let expires_at = row_str(&row, "expires_at");
@@ -149,6 +247,11 @@ pub fn get_registration_codes(state: &AppState, req: &Request) -> Result<Respons
         } else {
             "active"
         };
+        if let Some(st) = filter_status {
+            if status != st {
+                continue;
+            }
+        }
 
         let target_uid = row_str(&row, "target_user_id");
         let (used_by_status, used_by_name) = if !target_uid.is_empty() {
@@ -163,13 +266,63 @@ pub fn get_registration_codes(state: &AppState, req: &Request) -> Result<Respons
             (JsonValue::Null, JsonValue::Null)
         };
 
+        let effective_role = {
+            let pr = row_str(&row, "preset_role");
+            if !pr.is_empty() {
+                pr
+            } else {
+                let r = row_str(&row, "role");
+                if r.is_empty() { "employee" } else { r }
+            }
+        };
+        let preset_role_json = if kind == "password_reset" {
+            JsonValue::Null
+        } else {
+            JsonValue::from(effective_role)
+        };
+        let preset_name = row_str(&row, "preset_display_name");
+        let note = row_str(&row, "note");
+        let created_by = row_str(&row, "created_by");
         let target_email = row_str(&row, "target_email");
         let preset_pos_id = row_str(&row, "preset_position_id");
         let preset_pos_brief = lookup_position_brief(&store, preset_pos_id);
         items.push(JsonValue::obj(vec![
             ("id", JsonValue::from(row_str(&row, "id"))),
-            ("kind", JsonValue::from(row_str(&row, "kind"))),
-            ("role", JsonValue::from(row_str(&row, "role"))),
+            ("kind", JsonValue::from(kind)),
+            ("role", JsonValue::from(effective_role)),
+            ("presetRole", preset_role_json),
+            (
+                "presetDisplayName",
+                if preset_name.is_empty() {
+                    JsonValue::Null
+                } else {
+                    JsonValue::from(preset_name)
+                },
+            ),
+            (
+                "note",
+                if note.is_empty() {
+                    JsonValue::Null
+                } else {
+                    JsonValue::from(note)
+                },
+            ),
+            (
+                "targetUserId",
+                if target_uid.is_empty() {
+                    JsonValue::Null
+                } else {
+                    JsonValue::from(target_uid)
+                },
+            ),
+            (
+                "createdBy",
+                if created_by.is_empty() {
+                    JsonValue::Null
+                } else {
+                    JsonValue::from(created_by)
+                },
+            ),
             ("status", JsonValue::from(status)),
             (
                 "targetEmail",
@@ -290,6 +443,63 @@ pub fn delete_registration_code(
     Ok(Response::no_content())
 }
 
+fn user_mfa_enrolled(store: &ledger_store::LedgerStore, uid: &str) -> bool {
+    match store.get_row("user_totp", &[Value::Text(uid.into())]) {
+        Ok(Some(row)) => {
+            (!row_str(&row, "confirmed_at").is_empty() || !row_str(&row, "verified_at").is_empty())
+                && row_str(&row, "disabled_at").is_empty()
+        }
+        _ => false,
+    }
+}
+
+fn user_has_open_entry(store: &ledger_store::LedgerStore, uid: &str) -> bool {
+    match store.scan_rows("time_entries") {
+        Ok(rows) => rows
+            .iter()
+            .any(|e| row_str(e, "user_id") == uid && row_str(e, "status") == "open"),
+        Err(_) => false,
+    }
+}
+
+fn user_summary_json(store: &ledger_store::LedgerStore, u: &Row) -> JsonValue {
+    let uid = row_str(u, "id");
+    let pos_id = row_str(u, "position_id");
+    let pos_brief = lookup_position_brief(store, pos_id);
+    let deleted_at = row_str(u, "deleted_at");
+    JsonValue::obj(vec![
+        ("id", JsonValue::from(uid)),
+        ("email", JsonValue::from(row_str(u, "email"))),
+        ("displayName", JsonValue::from(row_str(u, "display_name"))),
+        ("role", JsonValue::from(row_str(u, "role"))),
+        ("status", JsonValue::from(row_str(u, "status"))),
+        ("timezone", JsonValue::from(row_str(u, "timezone"))),
+        ("mfaEnrolled", JsonValue::from(user_mfa_enrolled(store, uid))),
+        (
+            "hasOpenEntry",
+            JsonValue::from(user_has_open_entry(store, uid)),
+        ),
+        (
+            "positionId",
+            if pos_id.is_empty() {
+                JsonValue::Null
+            } else {
+                JsonValue::from(pos_id)
+            },
+        ),
+        ("position", pos_brief),
+        ("createdAt", JsonValue::from(row_str(u, "created_at"))),
+        (
+            "deletedAt",
+            if deleted_at.is_empty() {
+                JsonValue::Null
+            } else {
+                JsonValue::from(deleted_at)
+            },
+        ),
+    ])
+}
+
 pub fn get_users(state: &AppState, req: &Request) -> Result<Response, ApiError> {
     let _authed = state.require_admin(req)?;
     let filter_status = req.query.get("status").map(String::as_str);
@@ -319,26 +529,7 @@ pub fn get_users(state: &AppState, req: &Request) -> Result<Response, ApiError> 
                 }
             }
         }
-        let pos_id = row_str(&u, "position_id");
-        let pos_brief = lookup_position_brief(&store, pos_id);
-        users.push(JsonValue::obj(vec![
-            ("id", JsonValue::from(row_str(&u, "id"))),
-            ("email", JsonValue::from(row_str(&u, "email"))),
-            ("displayName", JsonValue::from(row_str(&u, "display_name"))),
-            ("role", JsonValue::from(row_str(&u, "role"))),
-            ("status", JsonValue::from(status)),
-            ("timezone", JsonValue::from(row_str(&u, "timezone"))),
-            (
-                "positionId",
-                if pos_id.is_empty() {
-                    JsonValue::Null
-                } else {
-                    JsonValue::from(pos_id)
-                },
-            ),
-            ("position", pos_brief),
-            ("createdAt", JsonValue::from(row_str(&u, "created_at"))),
-        ]));
+        users.push(user_summary_json(&store, &u));
     }
 
     Ok(Response::json(
@@ -352,6 +543,40 @@ pub fn patch_user(state: &AppState, req: &Request, id: &str) -> Result<Response,
     let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
     let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
 
+    let has_role = json.get("role").is_some();
+    let has_status = json.get("status").is_some();
+    let has_name = json.get("displayName").is_some();
+    let has_pos = json.get("positionId").is_some();
+    if !has_role && !has_status && !has_name && !has_pos {
+        return Err(ApiError::validation("body"));
+    }
+
+    let next_role = match json.get("role") {
+        None => None,
+        Some(JsonValue::String(s)) if matches!(s.as_str(), "admin" | "employee") => {
+            Some(s.as_str())
+        }
+        Some(_) => return Err(ApiError::validation("role")),
+    };
+    let next_status = match json.get("status") {
+        None => None,
+        Some(JsonValue::String(s)) if matches!(s.as_str(), "active" | "disabled") => {
+            Some(s.as_str())
+        }
+        Some(_) => return Err(ApiError::validation("status")),
+    };
+    let next_name = match json.get("displayName") {
+        None => None,
+        Some(JsonValue::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() || trimmed.len() > 200 {
+                return Err(ApiError::validation("displayName"));
+            }
+            Some(trimmed.to_string())
+        }
+        Some(_) => return Err(ApiError::validation("displayName")),
+    };
+
     let mut store = state.lock_store();
     let mut user = store
         .get_row("users", &[Value::Text(id.into())])
@@ -362,39 +587,117 @@ pub fn patch_user(state: &AppState, req: &Request, id: &str) -> Result<Response,
         return Err(ApiError::new("user_deleted"));
     }
 
-    if let Some(status) = json.get("status").and_then(JsonValue::as_str) {
-        if !matches!(status, "active" | "disabled") {
-            return Err(ApiError::validation("status"));
+    let old_role = row_str(&user, "role").to_string();
+    let old_status = row_str(&user, "status").to_string();
+    let old_name = row_str(&user, "display_name").to_string();
+    let old_pos = row_str(&user, "position_id").to_string();
+
+    let mut changed = false;
+    let mut role_changed = false;
+    let mut newly_disabled = false;
+
+    if let Some(r) = next_role {
+        if r != old_role {
+            user.insert("role".into(), Value::Text(r.into()));
+            user.insert(
+                "mfa_required".into(),
+                Value::Int(if r == "admin" { 1 } else { 0 }),
+            );
+            changed = true;
+            role_changed = true;
         }
-        user.insert("status".into(), Value::Text(status.into()));
     }
-    if let Some(name) = json.get("displayName").and_then(JsonValue::as_str) {
-        let trimmed = name.trim();
-        if trimmed.is_empty() || trimmed.len() > 200 {
-            return Err(ApiError::validation("displayName"));
+    if let Some(st) = next_status {
+        if st != old_status {
+            user.insert("status".into(), Value::Text(st.into()));
+            changed = true;
+            if st == "disabled" {
+                newly_disabled = true;
+            }
         }
-        user.insert("display_name".into(), Value::Text(trimmed.into()));
+    }
+    if let Some(ref name) = next_name {
+        if name.as_str() != old_name {
+            let all_users = store
+                .scan_rows("users")
+                .map_err(|_| ApiError::new("internal_error"))?;
+            if all_users.iter().any(|u| {
+                row_str(u, "id") != id
+                    && row_str(u, "status") != "deleted"
+                    && row_str(u, "display_name") == name.as_str()
+            }) {
+                return Err(ApiError::new("display_name_taken"));
+            }
+            user.insert("display_name".into(), Value::Text(name.clone()));
+            changed = true;
+        }
     }
     if let Some(pos_val) = json.get("positionId") {
         match pos_val {
             JsonValue::Null => {
-                user.insert("position_id".into(), Value::Null);
+                if !old_pos.is_empty() {
+                    user.insert("position_id".into(), Value::Null);
+                    changed = true;
+                }
             }
             JsonValue::String(s) if !s.trim().is_empty() && s.len() <= 64 => {
                 let pid = s.trim();
-                assert_assignable_position(&store, Some(pid))?;
-                user.insert("position_id".into(), Value::Text(pid.to_string()));
+                if pid != old_pos {
+                    assert_assignable_position(&store, Some(pid))?;
+                    user.insert("position_id".into(), Value::Text(pid.to_string()));
+                    changed = true;
+                }
             }
             _ => return Err(ApiError::validation("positionId")),
         }
     }
-    user.insert("updated_at".into(), Value::Text(now_iso()));
 
+    if !changed {
+        return Ok(Response::json(200, &user_summary_json(&store, &user)));
+    }
+
+    // Contract §5.2: prevent leaving zero active admins (409 last_admin).
+    let effective_role = row_str(&user, "role");
+    let effective_status = row_str(&user, "status");
+    let was_active_admin = old_role == "admin" && old_status == "active";
+    let stays_active_admin = effective_role == "admin" && effective_status == "active";
+    if was_active_admin && !stays_active_admin {
+        let active_admins = store
+            .scan_rows("users")
+            .map_err(|_| ApiError::new("internal_error"))?
+            .into_iter()
+            .filter(|u| row_str(u, "role") == "admin" && row_str(u, "status") == "active")
+            .count();
+        if active_admins <= 1 {
+            return Err(ApiError::new("last_admin"));
+        }
+    }
+
+    user.insert("updated_at".into(), Value::Text(now_iso()));
     let updated = user.clone();
+
+    let revoke_reason = if role_changed {
+        Some("role_changed")
+    } else if newly_disabled {
+        Some("disabled")
+    } else {
+        None
+    };
+    let sessions_to_revoke = if revoke_reason.is_some() {
+        store
+            .query_index_eq("sessions", "sessions_user_idx", &[Value::Text(id.into())])
+            .map_err(|_| ApiError::new("internal_error"))?
+    } else {
+        Vec::new()
+    };
+
     {
         let mut tx = store.begin_write();
         tx.put_row("users", user)
             .map_err(|_| ApiError::new("internal_error"))?;
+        for s in &sessions_to_revoke {
+            let _ = tx.delete_row("sessions", &[Value::Text(row_str(s, "id_hash").into())]);
+        }
         tx.commit().map_err(|_| ApiError::new("internal_error"))?;
         state.sync_wal_len();
     }
@@ -404,36 +707,23 @@ pub fn patch_user(state: &AppState, req: &Request, id: &str) -> Result<Response,
         "user.updated",
         "user",
         id,
-        JsonValue::obj(vec![("status", JsonValue::from(row_str(&updated, "status")))]),
+        JsonValue::obj(vec![
+            ("role", JsonValue::from(row_str(&updated, "role"))),
+            ("status", JsonValue::from(row_str(&updated, "status"))),
+        ]),
     );
-
-    let pos_id = row_str(&updated, "position_id");
-    let pos_brief = lookup_position_brief(&store, pos_id);
-    Ok(Response::json(
-        200,
-        &JsonValue::obj(vec![(
+    if let Some(reason) = revoke_reason {
+        state.append_audit(
+            &mut store,
+            Some(row_str(&authed.user, "id")),
+            "user.sessions_revoked",
             "user",
-            JsonValue::obj(vec![
-                ("id", JsonValue::from(row_str(&updated, "id"))),
-                ("email", JsonValue::from(row_str(&updated, "email"))),
-                (
-                    "displayName",
-                    JsonValue::from(row_str(&updated, "display_name")),
-                ),
-                ("role", JsonValue::from(row_str(&updated, "role"))),
-                ("status", JsonValue::from(row_str(&updated, "status"))),
-                (
-                    "positionId",
-                    if pos_id.is_empty() {
-                        JsonValue::Null
-                    } else {
-                        JsonValue::from(pos_id)
-                    },
-                ),
-                ("position", pos_brief),
-            ]),
-        )]),
-    ))
+            id,
+            JsonValue::obj(vec![("reason", JsonValue::from(reason))]),
+        );
+    }
+
+    Ok(Response::json(200, &user_summary_json(&store, &updated)))
 }
 
 pub fn delete_user(state: &AppState, req: &Request, id: &str) -> Result<Response, ApiError> {

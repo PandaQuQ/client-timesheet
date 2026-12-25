@@ -124,12 +124,27 @@ pub fn post_register(state: &AppState, req: &Request) -> Result<Response, ApiErr
     {
         return Err(ApiError::new("invalid_code"));
     }
+    if row_str(&code_row, "kind") == "password_reset" {
+        return Err(ApiError::new("invalid_code"));
+    }
     let target_email = row_str(&code_row, "target_email");
     if !target_email.is_empty() && target_email != email {
         return Err(ApiError::new("invalid_code"));
     }
 
-    let role = row_str(&code_row, "role").to_string();
+    let role = {
+        let r = row_str(&code_row, "preset_role");
+        if !r.is_empty() {
+            r.to_string()
+        } else {
+            let r2 = row_str(&code_row, "role");
+            if r2.is_empty() {
+                "employee".to_string()
+            } else {
+                r2.to_string()
+            }
+        }
+    };
     let mfa_required = if role == "admin" { 1i64 } else { 0i64 };
     let uid = new_id();
     let mut user = Row::new();
