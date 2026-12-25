@@ -2213,6 +2213,11 @@ button.chip .chip-check {
   display: flex;
   gap: 8px;
 }
+.rate-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .settled-link {
   font-size: 12px;
   color: var(--muted, #9a9a9a);

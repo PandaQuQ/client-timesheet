@@ -380,7 +380,7 @@ export function PayRatesCard({
                   formErr() ? h("p", { class: "err" }, formErr()!) : null,
                   h(
                     "div",
-                    { class: "row", style: "gap: 8px; flex-wrap: wrap;" },
+                    { class: "rate-form-actions" },
                     h(
                       "button",
                       {
