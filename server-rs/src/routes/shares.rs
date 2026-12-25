@@ -6,12 +6,23 @@ use std::fs;
 use ledger_store::{Row, Value};
 
 use crate::aes_gcm::{decrypt_totp_secret, encrypt_totp_secret};
-use crate::crypto::{base64url_encode, hmac_sha256, new_id, random_bytes, sha256_hex};
+use crate::argon2id::{hash_argon2id as hash_password, verify_argon2id as verify_password};
+use crate::crypto::{
+    base64url_encode, constant_time_eq, hmac_sha256, new_id, random_bytes, sha256_hex,
+};
 use crate::error::ApiError;
 use crate::http::{Request, Response};
 use crate::json::{parse_json, JsonValue};
 use crate::state::{row_bool, row_i64, row_str, AppState};
+use std::path::{Path, PathBuf};
+
 use crate::routes::common::ledger_timezone;
+use crate::routes::work::read_receipt_ids;
+use crate::time::tz_offset_secs_at;
+use crate::zip_xlsx::{
+    build_xlsx, extension_for_file, letter_suffix, sanitize_excel_sheet_name, XlsxCell, XlsxSheet,
+    ZipStreamWriter,
+};
 use crate::time::{
     add_days, date_to_days, days_to_date, floor_minute, format_iso, format_iso_minute,
     local_midnight_utc, now_iso, now_iso_minute, now_unix_secs, parse_iso_unix, slice_by_local_day,
@@ -19,6 +30,143 @@ use crate::time::{
 
 const SHARE_TOKEN_HKDF_INFO: &[u8] = b"share-token-enc-v1";
 const SHARE_DEFAULT_EXPIRY_SECS: i64 = 30 * 24 * 3600;
+const SHARE_UNLOCK_COOKIE_TTL_SECS: i64 = 12 * 3600;
+const SHARE_UNLOCK_HMAC_INFO: &[u8] = b"share-unlock-cookie-v1";
+
+fn share_public_headers(resp: Response) -> Response {
+    resp.with_header("Cache-Control", "no-store".into())
+        .with_header("X-Robots-Tag", "noindex, nofollow".into())
+}
+
+fn share_has_password(row: &Row) -> bool {
+    !row_str(row, "password_hash").is_empty()
+}
+
+fn share_allow_export(row: &Row) -> bool {
+    // Default to true for legacy rows without allow_export.
+    !matches!(row.get("allow_export"), Some(Value::Int(0)))
+}
+
+fn parse_share_password_opt(value: &JsonValue) -> Result<Option<String>, ApiError> {
+    match value {
+        JsonValue::Null => Ok(None),
+        JsonValue::String(s) => {
+            if s.is_empty() {
+                return Ok(None);
+            }
+            let len = s.chars().count();
+            if !(4..=128).contains(&len) {
+                return Err(ApiError::validation("password"));
+            }
+            Ok(Some(s.clone()))
+        }
+        _ => Err(ApiError::validation("password")),
+    }
+}
+
+fn share_unlock_cookie_name(token_hash: &str) -> String {
+    let prefix = token_hash.get(..16).unwrap_or(token_hash);
+    format!("share_u_{prefix}")
+}
+
+fn share_unlock_mac_hex(state: &AppState, payload: &str) -> String {
+    let key = hmac_sha256(&state.config.csrf_hmac_key, SHARE_UNLOCK_HMAC_INFO);
+    let mac = hmac_sha256(&key, payload.as_bytes());
+    let mut hex = String::with_capacity(64);
+    for b in mac {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    hex
+}
+
+fn build_share_unlock_cookie(state: &AppState, page: &Row, token_hash: &str) -> String {
+    let now = now_unix_secs();
+    let mut exp = now + SHARE_UNLOCK_COOKIE_TTL_SECS;
+    if let Some(page_exp) = parse_iso_unix(row_str(page, "expires_at")) {
+        if page_exp < exp {
+            exp = page_exp;
+        }
+    }
+    let max_age = (exp - now).max(0);
+    let prefix = token_hash.get(..16).unwrap_or(token_hash);
+    let pv = row_i64(page, "password_version").unwrap_or(0);
+    let payload = format!("v1.{prefix}.{pv}.{exp}");
+    let sig = share_unlock_mac_hex(state, &payload);
+    let name = share_unlock_cookie_name(token_hash);
+    let mut cookie =
+        format!("{name}={payload}.{sig}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}");
+    if state.config.production {
+        cookie.push_str("; Secure");
+    }
+    cookie
+}
+
+fn is_share_unlocked(state: &AppState, req: &Request, page: &Row, token_hash: &str) -> bool {
+    if !share_has_password(page) {
+        return true;
+    }
+    let name = share_unlock_cookie_name(token_hash);
+    let Some(val) = req.cookies.get(&name) else {
+        return false;
+    };
+    let parts: Vec<&str> = val.split('.').collect();
+    if parts.len() != 5 || parts[0] != "v1" {
+        return false;
+    }
+    let expected_prefix = token_hash.get(..16).unwrap_or(token_hash);
+    if parts[1] != expected_prefix {
+        return false;
+    }
+    let Ok(cookie_pv) = parts[2].parse::<i64>() else {
+        return false;
+    };
+    let current_pv = row_i64(page, "password_version").unwrap_or(0);
+    if cookie_pv != current_pv {
+        return false;
+    }
+    let Ok(exp) = parts[3].parse::<i64>() else {
+        return false;
+    };
+    if exp <= now_unix_secs() {
+        return false;
+    }
+    let payload = format!("v1.{}.{}.{}", parts[1], parts[2], parts[3]);
+    let expected_sig = share_unlock_mac_hex(state, &payload);
+    constant_time_eq(parts[4].as_bytes(), expected_sig.as_bytes())
+}
+
+fn share_locked_response() -> Response {
+    share_public_headers(Response::json(
+        401,
+        &JsonValue::obj(vec![
+            (
+                "error",
+                JsonValue::obj(vec![
+                    ("code", JsonValue::from("share_password_required")),
+                    ("message", JsonValue::from("该展示页已加密，请输入访问密码")),
+                ]),
+            ),
+            ("locked", JsonValue::Bool(true)),
+        ]),
+    ))
+}
+
+fn share_rate_limited_response(retry_after: i64, message: &str) -> Response {
+    share_public_headers(
+        Response::json(
+            429,
+            &JsonValue::obj(vec![(
+                "error",
+                JsonValue::obj(vec![
+                    ("code", JsonValue::from("rate_limited")),
+                    ("message", JsonValue::from(message)),
+                    ("retryAfter", JsonValue::Int(retry_after)),
+                ]),
+            )]),
+        )
+        .with_header("Retry-After", retry_after.to_string()),
+    )
+}
 
 /// HKDF-SHA256 with an empty salt, matching Node `hkdfSync("sha256", key, Buffer.alloc(0), info, 32)`.
 fn share_token_key(totp_enc_key: &[u8; 32]) -> [u8; 32] {
@@ -78,6 +226,17 @@ pub fn post_share_page(state: &AppState, req: &Request) -> Result<Response, ApiE
         .and_then(JsonValue::as_str)
         .ok_or_else(|| ApiError::validation("to"))?;
     let show_photos = matches!(json.get("showPhotos"), Some(JsonValue::Bool(true)));
+    let allow_export = match json.get("allowExport") {
+        None | Some(JsonValue::Null) => true,
+        Some(JsonValue::Bool(b)) => *b,
+        _ => return Err(ApiError::validation("allowExport")),
+    };
+    let password_opt = match json.get("password") {
+        None => None,
+        Some(v) => parse_share_password_opt(v)?,
+    };
+    let password_hash = password_opt.as_deref().map(hash_password);
+    let has_password = password_hash.is_some();
     let user_ids_json = json
         .get("userIds")
         .cloned()
@@ -115,6 +274,12 @@ pub fn post_share_page(state: &AppState, req: &Request) -> Result<Response, ApiE
     row.insert("from_date".into(), Value::Text(from.into()));
     row.insert("to_date".into(), Value::Text(to.into()));
     row.insert("show_photos".into(), Value::Int(if show_photos { 1 } else { 0 }));
+    row.insert("allow_export".into(), Value::Int(if allow_export { 1 } else { 0 }));
+    row.insert(
+        "password_hash".into(),
+        password_hash.map(Value::Text).unwrap_or(Value::Null),
+    );
+    row.insert("password_version".into(), Value::Int(if has_password { 1 } else { 0 }));
     row.insert("user_ids_json".into(), Value::Text(user_ids_json.to_json_string()));
     row.insert(
         "project_ids_json".into(),
@@ -153,6 +318,8 @@ pub fn post_share_page(state: &AppState, req: &Request) -> Result<Response, ApiE
             ),
             ("title", JsonValue::from(title)),
             ("showPhotos", JsonValue::Bool(show_photos)),
+            ("allowExport", JsonValue::Bool(allow_export)),
+            ("hasPassword", JsonValue::Bool(has_password)),
         ]),
     ))
 }
@@ -172,13 +339,13 @@ fn parse_id_list(raw: &str) -> Vec<String> {
     out
 }
 
-pub fn get_public_share(state: &AppState, token: &str) -> Response {
+pub fn get_public_share(state: &AppState, req: &Request, token: &str) -> Response {
     let token_hash = sha256_hex(token.as_bytes());
     let mut store = state.lock_store();
     let Ok(pages) = store.query_index_eq(
         "share_pages",
         "share_token_uniq",
-        &[Value::Text(token_hash)],
+        &[Value::Text(token_hash.clone())],
     ) else {
         return uniform_share_not_found();
     };
@@ -191,6 +358,10 @@ pub fn get_public_share(state: &AppState, token: &str) -> Response {
         || (!expires_at.is_empty() && expires_at <= now.as_str())
     {
         return uniform_share_not_found();
+    }
+
+    if !is_share_unlocked(state, req, &page, &token_hash) {
+        return share_locked_response();
     }
 
     // Best-effort access counter bump.
@@ -442,7 +613,7 @@ pub fn get_public_share(state: &AppState, token: &str) -> Response {
         .map(|name| JsonValue::obj(vec![("name", JsonValue::from(name.as_str()))]))
         .collect();
 
-    Response::json(
+    share_public_headers(Response::json(
         200,
         &JsonValue::obj(vec![
             (
@@ -454,6 +625,8 @@ pub fn get_public_share(state: &AppState, token: &str) -> Response {
                     ("timezone", JsonValue::from(tz)),
                     ("generatedAt", JsonValue::from(now_iso_minute())),
                     ("showPhotos", JsonValue::Bool(show_photos)),
+                    ("allowExport", JsonValue::Bool(share_allow_export(&page))),
+                    ("hasPassword", JsonValue::Bool(share_has_password(&page))),
                     ("projects", JsonValue::Array(page_projects)),
                 ]),
             ),
@@ -467,10 +640,10 @@ pub fn get_public_share(state: &AppState, token: &str) -> Response {
                 ]),
             ),
         ]),
-    )
+    ))
 }
 
-pub fn get_public_share_photo(state: &AppState, token: &str, photo_id: &str) -> Response {
+pub fn get_public_share_photo(state: &AppState, req: &Request, token: &str, photo_id: &str) -> Response {
     if photo_id.is_empty()
         || photo_id.len() > 64
         || !photo_id
@@ -484,7 +657,7 @@ pub fn get_public_share_photo(state: &AppState, token: &str, photo_id: &str) -> 
     let Ok(pages) = store.query_index_eq(
         "share_pages",
         "share_token_uniq",
-        &[Value::Text(token_hash)],
+        &[Value::Text(token_hash.clone())],
     ) else {
         return uniform_share_not_found();
     };
@@ -495,8 +668,13 @@ pub fn get_public_share_photo(state: &AppState, token: &str, photo_id: &str) -> 
     let expires_at = row_str(&page, "expires_at");
     if !row_str(&page, "revoked_at").is_empty()
         || (!expires_at.is_empty() && expires_at <= now.as_str())
-        || row_i64(&page, "show_photos").unwrap_or(0) == 0
     {
+        return uniform_share_not_found();
+    }
+    if !is_share_unlocked(state, req, &page, &token_hash) {
+        return share_locked_response();
+    }
+    if row_i64(&page, "show_photos").unwrap_or(0) == 0 {
         return uniform_share_not_found();
     }
 
@@ -550,12 +728,12 @@ pub fn get_public_share_photo(state: &AppState, token: &str, photo_id: &str) -> 
             mt
         }
     };
-    Response::bytes(200, mime, bytes)
+    share_public_headers(Response::bytes(200, mime, bytes))
 }
 
 /// Uniform share-page 404 WITHOUT `requestId` to prevent token/resource existence oracle leaks.
 fn uniform_share_not_found() -> Response {
-    Response::json(
+    share_public_headers(Response::json(
         404,
         &JsonValue::obj(vec![(
             "error",
@@ -564,7 +742,7 @@ fn uniform_share_not_found() -> Response {
                 ("message", JsonValue::from("找不到")),
             ]),
         )]),
-    )
+    ))
 }
 
 fn parse_id_set(raw: &str) -> BTreeSet<String> {
@@ -670,15 +848,22 @@ pub fn patch_share_page(
     let expires_field = obj.get("expiresAt");
     let show_photos_field = obj.get("showPhotos");
     let project_ids_field = obj.get("projectIds");
+    let allow_export_field = obj.get("allowExport");
+    let password_field = obj.get("password");
     if title_field.is_none()
         && expires_field.is_none()
         && show_photos_field.is_none()
         && project_ids_field.is_none()
+        && allow_export_field.is_none()
+        && password_field.is_none()
     {
         return Err(ApiError::validation("body"));
     }
     for k in obj.keys() {
-        if !matches!(k.as_str(), "title" | "expiresAt" | "showPhotos" | "projectIds") {
+        if !matches!(
+            k.as_str(),
+            "title" | "expiresAt" | "showPhotos" | "projectIds" | "allowExport" | "password"
+        ) {
             return Err(ApiError::validation(k));
         }
     }
@@ -710,6 +895,19 @@ pub fn patch_share_page(
             JsonValue::Bool(b) => Some(*b),
             _ => return Err(ApiError::validation("showPhotos")),
         }
+    } else {
+        None
+    };
+    let next_allow_export: Option<bool> = if let Some(v) = allow_export_field {
+        match v {
+            JsonValue::Bool(b) => Some(*b),
+            _ => return Err(ApiError::validation("allowExport")),
+        }
+    } else {
+        None
+    };
+    let next_password: Option<Option<String>> = if let Some(v) = password_field {
+        Some(parse_share_password_opt(v)?)
     } else {
         None
     };
@@ -777,6 +975,30 @@ pub fn patch_share_page(
         if sp != cur {
             next.insert("show_photos".into(), Value::Int(if sp { 1 } else { 0 }));
             changed = true;
+        }
+    }
+    if let Some(ae) = next_allow_export {
+        let cur = share_allow_export(&existing);
+        if ae != cur {
+            next.insert("allow_export".into(), Value::Int(if ae { 1 } else { 0 }));
+            changed = true;
+        }
+    }
+    if let Some(pwd_opt) = next_password {
+        let next_ver = row_i64(&existing, "password_version").unwrap_or(0) + 1;
+        match pwd_opt {
+            Some(plain) => {
+                next.insert("password_hash".into(), Value::Text(hash_password(&plain)));
+                next.insert("password_version".into(), Value::Int(next_ver));
+                changed = true;
+            }
+            None => {
+                if share_has_password(&existing) {
+                    next.insert("password_hash".into(), Value::Null);
+                    next.insert("password_version".into(), Value::Int(next_ver));
+                    changed = true;
+                }
+            }
         }
     }
     if let Some(pids) = next_project_ids {
@@ -980,6 +1202,8 @@ fn share_page_item_json(
         ("id", JsonValue::from(row_str(row, "id"))),
         ("shareUrl", share_url),
         ("showPhotos", JsonValue::Bool(row_i64(row, "show_photos").unwrap_or(0) != 0)),
+        ("allowExport", JsonValue::Bool(share_allow_export(row))),
+        ("hasPassword", JsonValue::Bool(share_has_password(row))),
         ("projectIds", JsonValue::Array(project_ids.into_iter().map(JsonValue::from).collect())),
         ("projects", JsonValue::Array(projects)),
         ("title", JsonValue::from(row_str(row, "title"))),
@@ -995,4 +1219,751 @@ fn share_page_item_json(
         ("lastAccessedAt", opt_str_json(row_str(row, "last_accessed_at"))),
         ("accessCount", JsonValue::Int(row_i64(row, "access_count").unwrap_or(0))),
     ])
+}
+
+struct ShareArchivePlan {
+    zip_path: String,
+    disk_path: PathBuf,
+    file_id: String,
+}
+
+struct ShareExportSlice {
+    date: String,
+    project_name: String,
+    start_hhmm: String,
+    end_hhmm: String,
+    minutes: i64,
+    is_overtime: bool,
+    note: String,
+    receipt_paths: Vec<String>,
+}
+
+struct ShareExportReimb {
+    date: String,
+    category: String,
+    currency: String,
+    amount_minor: i64,
+    note: String,
+    receipt_paths: Vec<String>,
+}
+
+fn share_round2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+fn share_format_local_hhmm(unix_secs: i64, tz: &str) -> String {
+    let local = unix_secs + tz_offset_secs_at(tz, unix_secs);
+    let secs_of_day = local.rem_euclid(86_400);
+    let h = secs_of_day / 3600;
+    let m = (secs_of_day % 3600) / 60;
+    format!("{h:02}:{m:02}")
+}
+
+fn share_sniff_file_ext(
+    files_mime: &BTreeMap<String, String>,
+    files_dir: &Path,
+    file_id: &str,
+) -> &'static str {
+    let mime = files_mime.get(file_id).map(String::as_str).unwrap_or("");
+    let prefix = fs::File::open(files_dir.join(file_id)).ok().and_then(|mut f| {
+        use std::io::Read;
+        let mut buf = [0u8; 32];
+        let n = f.read(&mut buf).ok()?;
+        Some(buf[..n].to_vec())
+    });
+    extension_for_file(mime, prefix.as_deref())
+}
+
+fn format_currency_totals(by_cur: &BTreeMap<String, i64>) -> String {
+    if by_cur.is_empty() {
+        return "0".into();
+    }
+    by_cur
+        .iter()
+        .map(|(cur, minor)| format!("{cur} {:.2}", (*minor as f64) / 100.0))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `GET /api/share/:token/export.zip`
+/// Streams a ZIP containing `share.xlsx` (Summary sheet + one dedicated sheet per in-scope member)
+/// plus all in-scope receipt/photo attachments under `receipts/` when `showPhotos` is enabled.
+/// `POST /api/share/:token/unlock`
+/// Verifies share-page password, enforces per-(IP, token) anti-bruteforce rate limiting,
+/// logs failed attempts to audit_log, and issues a token- + password-version-bound HttpOnly cookie.
+pub fn post_public_share_unlock(state: &AppState, req: &Request, token: &str) -> Response {
+    let token_hash = sha256_hex(token.as_bytes());
+    let ip = state.client_ip(req);
+    let mut store = state.lock_store();
+    let Ok(pages) = store.query_index_eq(
+        "share_pages",
+        "share_token_uniq",
+        &[Value::Text(token_hash.clone())],
+    ) else {
+        return uniform_share_not_found();
+    };
+    let Some(page) = pages.into_iter().next() else {
+        return uniform_share_not_found();
+    };
+    let now = now_iso();
+    let expires_at = row_str(&page, "expires_at");
+    if !row_str(&page, "revoked_at").is_empty()
+        || (!expires_at.is_empty() && expires_at <= now.as_str())
+    {
+        return uniform_share_not_found();
+    }
+
+    if let Err(retry_after) = state.check_share_unlock_rate_limit(&ip, &token_hash) {
+        return share_rate_limited_response(retry_after, "尝试次数过多，请稍后再试");
+    }
+
+    if !share_has_password(&page) {
+        return share_public_headers(Response::json(
+            200,
+            &JsonValue::obj(vec![
+                ("ok", JsonValue::Bool(true)),
+                ("unlocked", JsonValue::Bool(true)),
+            ]),
+        ));
+    }
+
+    let password = std::str::from_utf8(&req.body)
+        .ok()
+        .and_then(|s| parse_json(s).ok())
+        .and_then(|j| j.get("password").and_then(JsonValue::as_str).map(str::to_string))
+        .unwrap_or_default();
+
+    let stored_hash = row_str(&page, "password_hash");
+    if password.is_empty() || !verify_password(&password, stored_hash) {
+        state.record_share_unlock_failure(&ip, &token_hash);
+        state.append_audit(
+            &mut store,
+            None,
+            "share.unlock_failed",
+            "share_page",
+            row_str(&page, "id"),
+            JsonValue::obj(vec![("ip", JsonValue::from(ip))]),
+        );
+        return share_public_headers(Response::json(
+            401,
+            &JsonValue::obj(vec![(
+                "error",
+                JsonValue::obj(vec![
+                    ("code", JsonValue::from("invalid_share_password")),
+                    ("message", JsonValue::from("访问密码错误")),
+                ]),
+            )]),
+        ));
+    }
+
+    state.clear_share_unlock_failures(&ip, &token_hash);
+    let cookie = build_share_unlock_cookie(state, &page, &token_hash);
+    share_public_headers(
+        Response::json(
+            200,
+            &JsonValue::obj(vec![
+                ("ok", JsonValue::Bool(true)),
+                ("unlocked", JsonValue::Bool(true)),
+            ]),
+        )
+        .with_cookie(cookie),
+    )
+}
+
+pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str) -> Response {
+    let token_hash = sha256_hex(token.as_bytes());
+    let mut store = state.lock_store();
+    let Ok(pages) = store.query_index_eq(
+        "share_pages",
+        "share_token_uniq",
+        &[Value::Text(token_hash.clone())],
+    ) else {
+        return uniform_share_not_found();
+    };
+    let Some(page) = pages.into_iter().next() else {
+        return uniform_share_not_found();
+    };
+    let now = now_iso();
+    let expires_at = row_str(&page, "expires_at");
+    if !row_str(&page, "revoked_at").is_empty()
+        || (!expires_at.is_empty() && expires_at <= now.as_str())
+    {
+        return uniform_share_not_found();
+    }
+
+    if !is_share_unlocked(state, req, &page, &token_hash) {
+        return share_locked_response();
+    }
+    if !share_allow_export(&page) {
+        return share_public_headers(Response::json(
+            403,
+            &JsonValue::obj(vec![(
+                "error",
+                JsonValue::obj(vec![
+                    ("code", JsonValue::from("share_export_disabled")),
+                    ("message", JsonValue::from("该展示页未开启导出功能")),
+                ]),
+            )]),
+        ));
+    }
+
+    let ip = state.client_ip(req);
+    if let Err(retry_after) = state.check_and_record_share_export_rate_limit(&ip, &token_hash) {
+        return share_rate_limited_response(retry_after, "导出过于频繁，请稍后再试");
+    }
+    let Some(export_guard) = state.try_acquire_share_export_slot() else {
+        return share_rate_limited_response(5, "当前导出任务较多，请稍后再试");
+    };
+
+    let page_id = row_str(&page, "id").to_string();
+    let title = row_str(&page, "title").to_string();
+    let tz = ledger_timezone(&store);
+    let show_photos = row_i64(&page, "show_photos").unwrap_or(0) != 0;
+    let from_date = row_str(&page, "from_date").to_string();
+    let to_date = row_str(&page, "to_date").to_string();
+    let user_id_order = parse_id_list(row_str(&page, "user_ids_json"));
+    let allowed_users: BTreeSet<String> = user_id_order.iter().cloned().collect();
+    let project_id_order = parse_id_list(row_str(&page, "project_ids_json"));
+    let allowed_projects: BTreeSet<String> = project_id_order.iter().cloned().collect();
+
+    let projects_by_id: BTreeMap<String, String> = store
+        .scan_rows("projects")
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| (row_str(&p, "id").to_string(), row_str(&p, "name").to_string()))
+        .collect();
+
+    let users_by_id: BTreeMap<String, String> = store
+        .scan_rows("users")
+        .unwrap_or_default()
+        .into_iter()
+        .map(|u| {
+            (
+                row_str(&u, "id").to_string(),
+                row_str(&u, "display_name").to_string(),
+            )
+        })
+        .collect();
+
+    let mut files_mime: BTreeMap<String, String> = BTreeMap::new();
+    let mut photos_by_entry: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    if show_photos {
+        for f in store.scan_rows("files").unwrap_or_default() {
+            let fid = row_str(&f, "id").to_string();
+            let mt = row_str(&f, "mime_type");
+            let mime = if !mt.is_empty() {
+                mt.to_string()
+            } else {
+                let m = row_str(&f, "mime");
+                if m.is_empty() {
+                    "image/jpeg".to_string()
+                } else {
+                    m.to_string()
+                }
+            };
+            files_mime.insert(fid, mime);
+        }
+        let mut p_rows = store.scan_rows("time_entry_photos").unwrap_or_default();
+        p_rows.sort_by_key(|r| row_i64(r, "sort_order").unwrap_or(0));
+        for p in p_rows {
+            let eid = row_str(&p, "time_entry_id").to_string();
+            let fid = row_str(&p, "file_id").to_string();
+            photos_by_entry.entry(eid).or_default().push(fid);
+        }
+    }
+
+    let files_dir = &state.config.files_dir;
+    let mut file_plans: Vec<ShareArchivePlan> = Vec::new();
+    let mut t_seq_by_date: BTreeMap<String, usize> = BTreeMap::new();
+    let mut r_seq_by_date: BTreeMap<String, usize> = BTreeMap::new();
+    let mut entry_zip_paths: BTreeMap<String, Vec<String>> = BTreeMap::new();
+
+    // 1. Collect in-scope time entries grouped by user_id
+    let mut slices_by_user: BTreeMap<String, Vec<ShareExportSlice>> = BTreeMap::new();
+    let mut raw_entries = store.scan_rows("time_entries").unwrap_or_default();
+    raw_entries.sort_by(|a, b| {
+        row_str(a, "started_at")
+            .cmp(row_str(b, "started_at"))
+            .then_with(|| row_str(a, "id").cmp(row_str(b, "id")))
+    });
+
+    for e in &raw_entries {
+        if !row_str(e, "deleted_at").is_empty() || row_str(e, "status") == "void" {
+            continue;
+        }
+        let uid = row_str(e, "user_id");
+        if !allowed_users.contains(uid) {
+            continue;
+        }
+        let pid = row_str(e, "project_id");
+        if !allowed_projects.is_empty() && (pid.is_empty() || !allowed_projects.contains(pid)) {
+            continue;
+        }
+        let (Some(start_s), Some(end_s)) = (
+            parse_iso_unix(row_str(e, "started_at")),
+            parse_iso_unix(row_str(e, "ended_at")),
+        ) else {
+            continue;
+        };
+        if end_s <= start_s {
+            continue;
+        }
+
+        let parts = slice_by_local_day(start_s, end_s, &tz);
+        let total_parts = parts.len();
+        let in_scope_parts: Vec<(usize, String, i64)> = parts
+            .into_iter()
+            .enumerate()
+            .filter(|(_, (date, mins))| *mins > 0 && *date >= from_date && *date <= to_date)
+            .map(|(idx, (d, m))| (idx, d, m))
+            .collect();
+        if in_scope_parts.is_empty() {
+            continue;
+        }
+
+        let eid = row_str(e, "id").to_string();
+        let att_paths = if show_photos {
+            entry_zip_paths
+                .entry(eid.clone())
+                .or_insert_with(|| {
+                    let mut paths = Vec::new();
+                    if let Some(fids) = photos_by_entry.get(&eid) {
+                        if !fids.is_empty() {
+                            let ymd = in_scope_parts[0].1.replace('-', "");
+                            let seq = t_seq_by_date.entry(ymd.clone()).or_insert(0);
+                            *seq += 1;
+                            let seq_num = *seq;
+                            for (idx, fid) in fids.iter().enumerate() {
+                                let ext = share_sniff_file_ext(&files_mime, files_dir, fid);
+                                let zpath = format!(
+                                    "receipts/T{ymd}-{seq_num:02}-{}{ext}",
+                                    letter_suffix(idx)
+                                );
+                                paths.push(zpath.clone());
+                                file_plans.push(ShareArchivePlan {
+                                    zip_path: zpath,
+                                    disk_path: files_dir.join(fid),
+                                    file_id: fid.clone(),
+                                });
+                            }
+                        }
+                    }
+                    paths
+                })
+                .clone()
+        } else {
+            Vec::new()
+        };
+
+        let project_name = if pid.is_empty() {
+            String::new()
+        } else {
+            projects_by_id.get(pid).cloned().unwrap_or_default()
+        };
+        let is_overtime = row_bool(e, "is_overtime");
+        let note = row_str(e, "note").to_string();
+
+        for (pidx, date, mins) in in_scope_parts {
+            let slice_start = if pidx > 0 {
+                local_midnight_utc(&date, &tz).unwrap_or(start_s)
+            } else {
+                start_s
+            };
+            let slice_end = if pidx + 1 < total_parts {
+                add_days(&date, 1)
+                    .and_then(|nd| local_midnight_utc(&nd, &tz))
+                    .unwrap_or(end_s)
+            } else {
+                end_s
+            };
+            slices_by_user
+                .entry(uid.to_string())
+                .or_default()
+                .push(ShareExportSlice {
+                    date,
+                    project_name: project_name.clone(),
+                    start_hhmm: share_format_local_hhmm(slice_start, &tz),
+                    end_hhmm: share_format_local_hhmm(slice_end, &tz),
+                    minutes: mins,
+                    is_overtime,
+                    note: note.clone(),
+                    receipt_paths: att_paths.clone(),
+                });
+        }
+    }
+
+    // 2. Collect in-scope approved reimbursements grouped by user_id
+    let mut reimbs_by_user: BTreeMap<String, Vec<ShareExportReimb>> = BTreeMap::new();
+    let mut raw_reimbs = store.scan_rows("reimbursements").unwrap_or_default();
+    raw_reimbs.sort_by(|a, b| {
+        let da = {
+            let ed = row_str(a, "expense_date");
+            if ed.is_empty() { row_str(a, "incurred_on") } else { ed }
+        };
+        let db = {
+            let ed = row_str(b, "expense_date");
+            if ed.is_empty() { row_str(b, "incurred_on") } else { ed }
+        };
+        da.cmp(db).then_with(|| row_str(a, "id").cmp(row_str(b, "id")))
+    });
+
+    for r in &raw_reimbs {
+        if !row_str(r, "deleted_at").is_empty() {
+            continue;
+        }
+        if row_str(r, "status") != "approved" {
+            continue;
+        }
+        let uid = row_str(r, "user_id");
+        if !allowed_users.contains(uid) {
+            continue;
+        }
+        let pid = row_str(r, "project_id");
+        if !allowed_projects.is_empty() && !pid.is_empty() && !allowed_projects.contains(pid) {
+            continue;
+        }
+        let ed = {
+            let s = row_str(r, "expense_date");
+            if s.is_empty() {
+                row_str(r, "incurred_on")
+            } else {
+                s
+            }
+        };
+        if ed < from_date.as_str() || ed > to_date.as_str() {
+            continue;
+        }
+        let category = {
+            let c = row_str(r, "category");
+            if c.is_empty() { "other" } else { c }.to_string()
+        };
+        let currency = row_str(r, "currency").to_ascii_uppercase();
+        let amount_minor = row_i64(r, "amount_minor").unwrap_or(0);
+        let note = row_str(r, "note").to_string();
+
+        let mut rec_paths = Vec::new();
+        if show_photos {
+            let receipt_ids = read_receipt_ids(r);
+            if !receipt_ids.is_empty() {
+                let ymd = ed.replace('-', "");
+                let seq = r_seq_by_date.entry(ymd.clone()).or_insert(0);
+                *seq += 1;
+                let seq_num = *seq;
+                for (idx, fid) in receipt_ids.iter().enumerate() {
+                    let ext = share_sniff_file_ext(&files_mime, files_dir, fid);
+                    let zpath = format!(
+                        "receipts/R{ymd}-{seq_num:02}-{}{ext}",
+                        letter_suffix(idx)
+                    );
+                    rec_paths.push(zpath.clone());
+                    file_plans.push(ShareArchivePlan {
+                        zip_path: zpath,
+                        disk_path: files_dir.join(fid),
+                        file_id: fid.clone(),
+                    });
+                }
+            }
+        }
+
+        reimbs_by_user
+            .entry(uid.to_string())
+            .or_default()
+            .push(ShareExportReimb {
+                date: ed.to_string(),
+                category,
+                currency,
+                amount_minor,
+                note,
+                receipt_paths: rec_paths,
+            });
+    }
+
+    state.append_audit(
+        &mut store,
+        None,
+        "share.exported",
+        "share_page",
+        &page_id,
+        JsonValue::obj(vec![
+            ("ip", JsonValue::from(ip)),
+            ("showPhotos", JsonValue::Bool(show_photos)),
+            ("fileCount", JsonValue::Int(file_plans.len() as i64)),
+        ]),
+    );
+    drop(store);
+
+    // 3. Build Excel sheets: 汇总 + one dedicated worksheet per member in user_id_order
+    let mut used_sheet_names: BTreeSet<String> = BTreeSet::new();
+    let summary_sheet_name = sanitize_excel_sheet_name("汇总", &mut used_sheet_names);
+
+    let mut member_sheets: Vec<XlsxSheet> = Vec::with_capacity(user_id_order.len());
+    let mut member_summary_rows: Vec<Vec<XlsxCell>> = Vec::with_capacity(user_id_order.len());
+
+    let mut grand_regular_mins: i64 = 0;
+    let mut grand_overtime_mins: i64 = 0;
+    let mut grand_slice_count: i64 = 0;
+    let mut grand_reimb_count: i64 = 0;
+    let mut grand_reimb_by_cur: BTreeMap<String, i64> = BTreeMap::new();
+
+    for uid in &user_id_order {
+        let display_name = users_by_id
+            .get(uid)
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .unwrap_or_else(|| "成员".into());
+        let sheet_name = sanitize_excel_sheet_name(&display_name, &mut used_sheet_names);
+
+        let slices = slices_by_user.get(uid).map(Vec::as_slice).unwrap_or(&[]);
+        let reimbs = reimbs_by_user.get(uid).map(Vec::as_slice).unwrap_or(&[]);
+
+        let mut work_days: BTreeSet<&str> = BTreeSet::new();
+        let mut reg_mins: i64 = 0;
+        let mut ot_mins: i64 = 0;
+        for s in slices {
+            work_days.insert(s.date.as_str());
+            if s.is_overtime {
+                ot_mins += s.minutes;
+            } else {
+                reg_mins += s.minutes;
+            }
+        }
+        let mut reimb_by_cur: BTreeMap<String, i64> = BTreeMap::new();
+        for r in reimbs {
+            if !r.currency.is_empty() {
+                *reimb_by_cur.entry(r.currency.clone()).or_insert(0) += r.amount_minor;
+                *grand_reimb_by_cur.entry(r.currency.clone()).or_insert(0) += r.amount_minor;
+            }
+        }
+
+        grand_regular_mins += reg_mins;
+        grand_overtime_mins += ot_mins;
+        grand_slice_count += slices.len() as i64;
+        grand_reimb_count += reimbs.len() as i64;
+
+        member_summary_rows.push(vec![
+            XlsxCell::text(display_name.as_str()),
+            XlsxCell::text(sheet_name.as_str()),
+            XlsxCell::Int(work_days.len() as i64),
+            XlsxCell::Int(slices.len() as i64),
+            XlsxCell::Number(share_round2(reg_mins as f64 / 60.0)),
+            XlsxCell::Number(share_round2(ot_mins as f64 / 60.0)),
+            XlsxCell::Number(share_round2((reg_mins + ot_mins) as f64 / 60.0)),
+            XlsxCell::Int(reimbs.len() as i64),
+            XlsxCell::text(format_currency_totals(&reimb_by_cur)),
+        ]);
+
+        // Build this member's dedicated sheet
+        let mut rows: Vec<Vec<XlsxCell>> = vec![
+            vec![XlsxCell::text("成员"), XlsxCell::text(display_name.as_str())],
+            vec![
+                XlsxCell::text("日期范围"),
+                XlsxCell::text(format!("{from_date} ~ {to_date}")),
+            ],
+            vec![
+                XlsxCell::text("正常工时(小时)"),
+                XlsxCell::Number(share_round2(reg_mins as f64 / 60.0)),
+                XlsxCell::text("加班工时(小时)"),
+                XlsxCell::Number(share_round2(ot_mins as f64 / 60.0)),
+                XlsxCell::text("合计工时(小时)"),
+                XlsxCell::Number(share_round2((reg_mins + ot_mins) as f64 / 60.0)),
+            ],
+            vec![
+                XlsxCell::text("报销笔数"),
+                XlsxCell::Int(reimbs.len() as i64),
+                XlsxCell::text("报销小计"),
+                XlsxCell::text(format_currency_totals(&reimb_by_cur)),
+            ],
+            vec![],
+            vec![XlsxCell::text("工时明细")],
+            vec![
+                XlsxCell::text("日期"),
+                XlsxCell::text("项目"),
+                XlsxCell::text("开始"),
+                XlsxCell::text("结束"),
+                XlsxCell::text("时长(小时)"),
+                XlsxCell::text("加班"),
+                XlsxCell::text("备注"),
+                XlsxCell::text("凭证"),
+            ],
+        ];
+        for s in slices {
+            rows.push(vec![
+                XlsxCell::text(s.date.as_str()),
+                XlsxCell::text(s.project_name.as_str()),
+                XlsxCell::text(s.start_hhmm.as_str()),
+                XlsxCell::text(s.end_hhmm.as_str()),
+                XlsxCell::Number(share_round2(s.minutes as f64 / 60.0)),
+                XlsxCell::text(if s.is_overtime { "是" } else { "否" }),
+                XlsxCell::text(s.note.as_str()),
+                XlsxCell::text(s.receipt_paths.join("; ")),
+            ]);
+        }
+        rows.push(vec![
+            XlsxCell::text("小计"),
+            XlsxCell::text(""),
+            XlsxCell::text(""),
+            XlsxCell::text(""),
+            XlsxCell::Number(share_round2((reg_mins + ot_mins) as f64 / 60.0)),
+            XlsxCell::text(format!("加班 {:.2}h", share_round2(ot_mins as f64 / 60.0))),
+            XlsxCell::text(""),
+            XlsxCell::text(""),
+        ]);
+
+        rows.push(vec![]);
+        rows.push(vec![XlsxCell::text("报销明细")]);
+        rows.push(vec![
+            XlsxCell::text("日期"),
+            XlsxCell::text("类别"),
+            XlsxCell::text("币种"),
+            XlsxCell::text("金额"),
+            XlsxCell::text("说明"),
+            XlsxCell::text("凭证"),
+        ]);
+        for r in reimbs {
+            rows.push(vec![
+                XlsxCell::text(r.date.as_str()),
+                XlsxCell::text(r.category.as_str()),
+                XlsxCell::text(r.currency.as_str()),
+                XlsxCell::Number(share_round2(r.amount_minor as f64 / 100.0)),
+                XlsxCell::text(r.note.as_str()),
+                XlsxCell::text(r.receipt_paths.join("; ")),
+            ]);
+        }
+        rows.push(vec![
+            XlsxCell::text("小计"),
+            XlsxCell::text(""),
+            XlsxCell::text(""),
+            XlsxCell::text(format_currency_totals(&reimb_by_cur)),
+            XlsxCell::text(""),
+            XlsxCell::text(""),
+        ]);
+
+        member_sheets.push(XlsxSheet {
+            name: sheet_name,
+            rows,
+        });
+    }
+
+    let project_names_str = if project_id_order.is_empty() {
+        "全部项目".to_string()
+    } else {
+        project_id_order
+            .iter()
+            .filter_map(|pid| projects_by_id.get(pid))
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+
+    let mut summary_rows: Vec<Vec<XlsxCell>> = vec![
+        vec![XlsxCell::text("展示页标题"), XlsxCell::text(title.as_str())],
+        vec![
+            XlsxCell::text("日期范围"),
+            XlsxCell::text(format!("{from_date} ~ {to_date}")),
+        ],
+        vec![XlsxCell::text("时区"), XlsxCell::text(tz.as_str())],
+        vec![
+            XlsxCell::text("包含项目"),
+            XlsxCell::text(project_names_str.as_str()),
+        ],
+        vec![
+            XlsxCell::text("导出时间"),
+            XlsxCell::text(now_iso_minute()),
+        ],
+        vec![
+            XlsxCell::text("包含凭证"),
+            XlsxCell::text(if show_photos { "是" } else { "否" }),
+        ],
+        vec![],
+        vec![
+            XlsxCell::text("成员"),
+            XlsxCell::text("子工作表"),
+            XlsxCell::text("出勤天数"),
+            XlsxCell::text("工时条数"),
+            XlsxCell::text("正常工时(小时)"),
+            XlsxCell::text("加班工时(小时)"),
+            XlsxCell::text("合计工时(小时)"),
+            XlsxCell::text("报销笔数"),
+            XlsxCell::text("报销合计"),
+        ],
+    ];
+    summary_rows.extend(member_summary_rows);
+    summary_rows.push(vec![
+        XlsxCell::text("总计"),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+        XlsxCell::Int(grand_slice_count),
+        XlsxCell::Number(share_round2(grand_regular_mins as f64 / 60.0)),
+        XlsxCell::Number(share_round2(grand_overtime_mins as f64 / 60.0)),
+        XlsxCell::Number(share_round2(
+            (grand_regular_mins + grand_overtime_mins) as f64 / 60.0,
+        )),
+        XlsxCell::Int(grand_reimb_count),
+        XlsxCell::text(format_currency_totals(&grand_reimb_by_cur)),
+    ]);
+
+    let mut sheets = Vec::with_capacity(1 + member_sheets.len());
+    sheets.push(XlsxSheet {
+        name: summary_sheet_name,
+        rows: summary_rows,
+    });
+    sheets.extend(member_sheets);
+
+    let Ok(xlsx_bytes) = build_xlsx(&sheets) else {
+        return Response::json(
+            500,
+            &JsonValue::obj(vec![(
+                "error",
+                JsonValue::obj(vec![
+                    ("code", JsonValue::from("internal_error")),
+                    ("message", JsonValue::from("导出失败")),
+                ]),
+            )]),
+        );
+    };
+
+    let filename = format!("share-{from_date}_{to_date}.zip");
+    let safe_ascii: String = filename
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let cd = format!("attachment; filename=\"{safe_ascii}\"; filename*=UTF-8''{safe_ascii}");
+
+    share_public_headers(
+        Response::stream(200, "application/zip", move |out| {
+            let _guard = export_guard;
+            let mut zip = ZipStreamWriter::new(out);
+        zip.add_bytes("share.xlsx", &xlsx_bytes)?;
+        let mut missing = Vec::new();
+        for plan in file_plans {
+            if plan.disk_path.is_file() {
+                if zip
+                    .add_file_from_path(&plan.zip_path, &plan.disk_path)
+                    .is_err()
+                {
+                    missing.push(format!("{}\t{}", plan.zip_path, plan.file_id));
+                }
+            } else {
+                missing.push(format!("{}\t{}", plan.zip_path, plan.file_id));
+            }
+        }
+        if !missing.is_empty() {
+            let mut txt = String::from("# Missing files on disk during export\n");
+            for line in missing {
+                txt.push_str(&line);
+                txt.push('\n');
+            }
+            zip.add_bytes("missing-files.txt", txt.as_bytes())?;
+        }
+            zip.finish()?;
+            Ok(())
+        })
+        .with_header("Content-Disposition", cd),
+    )
 }

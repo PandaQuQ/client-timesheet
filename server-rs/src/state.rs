@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use ledger_store::{LedgerStore, Row, Value};
 
@@ -20,6 +21,22 @@ use crate::time::{format_iso, now_iso, now_unix_secs};
 pub const DEFAULT_ADMIN_SESSION_HOURS: i64 = 12;
 pub const DEFAULT_EMPLOYEE_SESSION_HOURS: i64 = 168; // 7 days
 pub const SEMI_SESSION_MINUTES: i64 = 15;
+pub const SHARE_UNLOCK_MAX_FAILURES: usize = 5;
+pub const SHARE_UNLOCK_WINDOW_SECS: i64 = 15 * 60;
+pub const SHARE_EXPORT_MAX_PER_WINDOW: usize = 5;
+pub const SHARE_EXPORT_WINDOW_SECS: i64 = 10 * 60;
+pub const MAX_CONCURRENT_SHARE_EXPORTS: usize = 4;
+const RATE_LIMITER_MAX_KEYS: usize = 4096;
+
+pub struct ShareExportGuard {
+    inflight: Arc<AtomicUsize>,
+}
+
+impl Drop for ShareExportGuard {
+    fn drop(&mut self) {
+        self.inflight.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct AuthedSession {
@@ -32,6 +49,9 @@ pub struct AppState {
     pub config: AppConfig,
     pub store: Mutex<LedgerStore>,
     wal_len: Mutex<u64>,
+    share_unlock_failures: Mutex<BTreeMap<String, Vec<i64>>>,
+    share_export_hits: Mutex<BTreeMap<String, Vec<i64>>>,
+    share_export_inflight: Arc<AtomicUsize>,
 }
 
 impl AppState {
@@ -44,6 +64,9 @@ impl AppState {
             config,
             store: Mutex::new(store),
             wal_len: Mutex::new(wal_len),
+            share_unlock_failures: Mutex::new(BTreeMap::new()),
+            share_export_hits: Mutex::new(BTreeMap::new()),
+            share_export_inflight: Arc::new(AtomicUsize::new(0)),
         })
     }
 
@@ -78,6 +101,97 @@ impl AppState {
     pub fn sync_wal_len(&self) {
         *self.wal_len.lock().unwrap() = Self::disk_wal_len(&self.config.data_dir);
     }
+
+    pub fn check_share_unlock_rate_limit(&self, ip: &str, token_hash: &str) -> Result<(), i64> {
+        let now = now_unix_secs();
+        let cutoff = now - SHARE_UNLOCK_WINDOW_SECS;
+        let key = format!("{ip}|{token_hash}");
+        let mut map = self.share_unlock_failures.lock().unwrap();
+        if let Some(ts) = map.get_mut(&key) {
+            ts.retain(|&t| t > cutoff);
+            if ts.len() >= SHARE_UNLOCK_MAX_FAILURES {
+                let oldest = ts[0];
+                let retry = (oldest + SHARE_UNLOCK_WINDOW_SECS - now).max(1);
+                return Err(retry);
+            }
+            if ts.is_empty() {
+                map.remove(&key);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn record_share_unlock_failure(&self, ip: &str, token_hash: &str) {
+        let now = now_unix_secs();
+        let cutoff = now - SHARE_UNLOCK_WINDOW_SECS;
+        let key = format!("{ip}|{token_hash}");
+        let mut map = self.share_unlock_failures.lock().unwrap();
+        if map.len() >= RATE_LIMITER_MAX_KEYS && !map.contains_key(&key) {
+            map.retain(|_, v| {
+                v.retain(|&t| t > cutoff);
+                !v.is_empty()
+            });
+            if map.len() >= RATE_LIMITER_MAX_KEYS {
+                map.clear();
+            }
+        }
+        let entry = map.entry(key).or_default();
+        entry.retain(|&t| t > cutoff);
+        entry.push(now);
+    }
+
+    pub fn clear_share_unlock_failures(&self, ip: &str, token_hash: &str) {
+        let key = format!("{ip}|{token_hash}");
+        self.share_unlock_failures.lock().unwrap().remove(&key);
+    }
+
+    pub fn check_and_record_share_export_rate_limit(
+        &self,
+        ip: &str,
+        token_hash: &str,
+    ) -> Result<(), i64> {
+        let now = now_unix_secs();
+        let cutoff = now - SHARE_EXPORT_WINDOW_SECS;
+        let key = format!("{ip}|{token_hash}");
+        let mut map = self.share_export_hits.lock().unwrap();
+        if map.len() >= RATE_LIMITER_MAX_KEYS && !map.contains_key(&key) {
+            map.retain(|_, v| {
+                v.retain(|&t| t > cutoff);
+                !v.is_empty()
+            });
+            if map.len() >= RATE_LIMITER_MAX_KEYS {
+                map.clear();
+            }
+        }
+        let entry = map.entry(key).or_default();
+        entry.retain(|&t| t > cutoff);
+        if entry.len() >= SHARE_EXPORT_MAX_PER_WINDOW {
+            let oldest = entry[0];
+            let retry = (oldest + SHARE_EXPORT_WINDOW_SECS - now).max(1);
+            return Err(retry);
+        }
+        entry.push(now);
+        Ok(())
+    }
+
+    pub fn try_acquire_share_export_slot(&self) -> Option<ShareExportGuard> {
+        loop {
+            let cur = self.share_export_inflight.load(Ordering::Acquire);
+            if cur >= MAX_CONCURRENT_SHARE_EXPORTS {
+                return None;
+            }
+            if self
+                .share_export_inflight
+                .compare_exchange(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                return Some(ShareExportGuard {
+                    inflight: Arc::clone(&self.share_export_inflight),
+                });
+            }
+        }
+    }
+
 
     pub fn require_admin(&self, req: &Request) -> Result<AuthedSession, ApiError> {
         let authed = self.require_session(req, &["active"])?;
