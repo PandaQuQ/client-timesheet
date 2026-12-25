@@ -47,7 +47,10 @@ export function createAuthApi(api: ApiClient) {
 
     /** Needs the current password in the JSON body (contract 3.1). */
     totpRemove: (currentPassword: string) => api.delete<void>("/api/auth/totp", { currentPassword } satisfies DeleteTotpRequest),
-    totpEnroll: () => api.post<TotpEnrollResponse>("/api/auth/totp/enroll"),
+    totpEnroll: async (): Promise<TotpEnrollResponse> => {
+      const r = await api.post<TotpEnrollResponse & { otpauthUrl?: string }>("/api/auth/totp/enroll");
+      return { secret: r.secret, otpauthUri: r.otpauthUri || r.otpauthUrl || "" };
+    },
     totpConfirm: (code: string) => api.post<TotpConfirmResponse>("/api/auth/totp/confirm", { code }),
     webauthnRegisterOptions: () =>
       api.post<WebauthnRegisterOptionsResponse>("/api/auth/webauthn/register/options", {} satisfies WebauthnOptionsRequest),

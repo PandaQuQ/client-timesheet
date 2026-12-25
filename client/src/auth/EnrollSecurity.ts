@@ -189,7 +189,12 @@ function TotpSetup({
   onCleanup(() => { disposed = true; });
 
   env.auth.totpEnroll().then(
-    (r) => { if (!disposed) enroll.set(r); },
+    (r) => {
+      if (!disposed) {
+        const otpauthUri = r.otpauthUri || (r as { otpauthUrl?: string }).otpauthUrl || "";
+        enroll.set({ secret: r.secret, otpauthUri });
+      }
+    },
     (e: unknown) => {
       if (disposed) return;
       if (e instanceof ApiError && (e.code === "unauthenticated" || e.code === "mfa_required")) return;

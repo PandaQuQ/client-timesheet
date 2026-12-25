@@ -57,11 +57,18 @@ export function MfaManageSection({
     disposed = true;
   });
 
+  const extractPasskeys = (res: unknown): WebauthnCredentialItem[] => {
+    const r = res as { items?: unknown; credentials?: unknown } | null | undefined;
+    if (Array.isArray(r?.items)) return r.items as WebauthnCredentialItem[];
+    if (Array.isArray(r?.credentials)) return r.credentials as WebauthnCredentialItem[];
+    return [];
+  };
+
   const loadPasskeys = async () => {
     try {
       const res = await env.ts.listPasskeys();
       if (!disposed) {
-        passkeys.set(res.items);
+        passkeys.set(extractPasskeys(res));
         passkeysLoaded.set(true);
       }
     } catch (err) {
@@ -77,7 +84,7 @@ export function MfaManageSection({
       if (!disposed) {
         env.me.mfa = meRes.mfa;
         mfa.set(meRes.mfa);
-        passkeys.set(pkRes.items);
+        passkeys.set(extractPasskeys(pkRes));
         passkeysLoaded.set(true);
       }
     } catch (err) {
@@ -133,7 +140,8 @@ export function MfaManageSection({
     try {
       const res = await env.ts.totpEnroll();
       if (disposed) return;
-      panel.set({ kind: "totp-enroll", rebind, secret: res.secret, otpauthUri: res.otpauthUri });
+      const otpauthUri = res.otpauthUri || (res as { otpauthUrl?: string }).otpauthUrl || "";
+      panel.set({ kind: "totp-enroll", rebind, secret: res.secret, otpauthUri });
     } catch (err) {
       if (!isRedirecting(err)) panelErr.set(mapError(err));
     } finally {
@@ -202,7 +210,15 @@ export function MfaManageSection({
     } catch (err) {
       if (err instanceof PasskeyCancelled) return;
       if (!isRedirecting(err)) {
-        panelErr.set(err instanceof ApiError ? mapError(err) : () => MFA_COPY.passkeyAddFailed);
+        const isAlreadyRegistered =
+          typeof err === "object" && err !== null && (err as { name?: unknown }).name === "InvalidStateError";
+        panelErr.set(
+          err instanceof ApiError
+            ? mapError(err)
+            : isAlreadyRegistered
+              ? () => MFA_COPY.passkeyAlreadyRegistered
+              : () => MFA_COPY.passkeyAddFailed,
+        );
       }
     } finally {
       if (!disposed) busy.set(false);
