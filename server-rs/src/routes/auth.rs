@@ -330,7 +330,7 @@ pub fn post_totp_enroll(state: &AppState, req: &Request) -> Result<Response, Api
         200,
         &JsonValue::obj(vec![
             ("secret", JsonValue::from(secret)),
-            ("otpauthUrl", JsonValue::from(otpauth_url)),
+            ("otpauthUri", JsonValue::from(otpauth_url)),
         ]),
     ))
 }

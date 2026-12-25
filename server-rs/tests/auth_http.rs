@@ -363,12 +363,19 @@ fn mfa_methods_includes_recovery_and_totp_rebind_is_non_destructive() {
         Some("{}"),
     );
     assert_eq!(enroll1.status, 200);
-    let secret1 = parse_json(&enroll1.body)
-        .unwrap()
+    let enroll1_json = parse_json(&enroll1.body).unwrap();
+    let secret1 = enroll1_json
         .get("secret")
         .and_then(JsonValue::as_str)
         .unwrap()
         .to_string();
+    assert!(
+        enroll1_json
+            .get("otpauthUri")
+            .and_then(JsonValue::as_str)
+            .is_some_and(|u| u.starts_with("otpauth://totp/")),
+        "POST /api/auth/totp/enroll must return otpauthUri per contract"
+    );
     let code1 = totp_code_at(&secret1, now_unix_secs() as u64).unwrap();
 
     let confirm1 = send_http(
@@ -390,6 +397,23 @@ fn mfa_methods_includes_recovery_and_totp_rebind_is_non_destructive() {
         .and_then(JsonValue::as_str)
         .unwrap()
         .to_string();
+
+    // GET /api/auth/webauthn/credentials must return { items, nextCursor: null } per contract.
+    let creds = send_http(
+        &addr,
+        "GET",
+        "/api/auth/webauthn/credentials",
+        None,
+        Some(&active_cookie),
+        None,
+        None,
+    );
+    assert_eq!(creds.status, 200);
+    let creds_json = parse_json(&creds.body).unwrap();
+    assert!(
+        matches!(creds_json.get("items"), Some(JsonValue::Array(_))),
+        "GET /api/auth/webauthn/credentials must return items array"
+    );
 
     // GET /api/me must list both "totp" and "recovery".
     let me = send_http(&addr, "GET", "/api/me", None, Some(&active_cookie), None, None);

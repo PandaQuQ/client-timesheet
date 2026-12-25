@@ -527,7 +527,7 @@ fn real_v1_sqlite_cutover_e2e_auth_totp_shares_idor_overnight_edit_and_webauthn(
         b"{}",
     );
     assert_eq!(wa_reg.status, 200);
-    assert!(wa_reg.json().get("options").and_then(|o| o.get("challenge")).and_then(JsonValue::as_str).is_some());
+    assert!(wa_reg.json().get("challenge").and_then(JsonValue::as_str).is_some());
 
     // 9. DELETE /api/auth/totp disables TOTP cleanly
     let del_totp = http_req(

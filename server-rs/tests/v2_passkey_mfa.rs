@@ -354,8 +354,7 @@ fn authenticate_options(addr: std::net::SocketAddr, sid: &str, csrf: &str) -> St
         b"{}",
     );
     assert_eq!(opts.status, 200, "options: {}", String::from_utf8_lossy(&opts.body));
-    let json = opts.json();
-    let options = json.get("options").unwrap();
+    let options = opts.json();
     let allow = match options.get("allowCredentials") {
         Some(JsonValue::Array(a)) => a,
         _ => panic!("allowCredentials missing"),
@@ -570,8 +569,7 @@ fn newly_registered_passkey_stores_attestation_key_and_logs_in() {
     assert_eq!(reg_opts.status, 200, "{}", String::from_utf8_lossy(&reg_opts.body));
     let reg_challenge = reg_opts
         .json()
-        .get("options")
-        .and_then(|o| o.get("challenge"))
+        .get("challenge")
         .and_then(JsonValue::as_str)
         .unwrap()
         .to_string();
@@ -650,8 +648,7 @@ fn newly_registered_passkey_stores_attestation_key_and_logs_in() {
     assert_eq!(opts.status, 200);
     let challenge = opts
         .json()
-        .get("options")
-        .and_then(|o| o.get("challenge"))
+        .get("challenge")
         .and_then(JsonValue::as_str)
         .unwrap()
         .to_string();
