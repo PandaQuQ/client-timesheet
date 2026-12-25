@@ -18,7 +18,7 @@ android {
         applicationId = "uk.co.uksev.timesheet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20004
+        versionCode = 20005
         versionName = "2.0.0"
 
         buildConfigField("String", "APP_ORIGIN", "\"$appOrigin\"")
@@ -52,4 +52,5 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-ktx:1.9.3")
+    implementation("androidx.webkit:webkit:1.12.1")
 }
