@@ -1,8 +1,34 @@
 import type { ShareResponse } from "@shared/contract";
 
+export interface ShareReceiptItem {
+  fileId: string;
+  kind?: string;
+  mime: string;
+}
+
+export interface ShareReimbursement {
+  userKey: string;
+  displayName: string;
+  expenseDate: string;
+  category: string;
+  transportMode?: string | null;
+  transportFrom?: string | null;
+  transportTo?: string | null;
+  currency: string;
+  amountMinor: number;
+  description: string;
+  status: string;
+  receiptCount: number;
+  receiptItems?: ShareReceiptItem[];
+}
+
+export type ShareData = ShareResponse & {
+  reimbursements?: ShareReimbursement[];
+};
+
 /** Public read of GET /api/share/:token (contract §6.2 + password-lock cookie). */
 export type ShareResult =
-  | { kind: "ok"; data: ShareResponse }
+  | { kind: "ok"; data: ShareData }
   | { kind: "locked" }
   | { kind: "invalid" }
   | { kind: "limited"; retryAfterSeconds?: number }
@@ -84,7 +110,7 @@ export async function fetchShare(token: string, f: typeof fetch = (...a) => fetc
   }
   if (res.ok) {
     try {
-      const data = (await res.json()) as ShareResponse;
+      const data = (await res.json()) as ShareData;
       if (
         !data ||
         typeof data !== "object" ||

@@ -5,8 +5,9 @@ import { tzDisplayName } from "../app/tz";
 import { PhotoLightbox, photoFormatBadge, type LightboxItem } from "../components/PhotoLightbox";
 import { useSlidingIndicator } from "../components/useSlidingIndicator";
 import { LanguageSwitcher } from "../components/LanguageSwitcher";
-import { useLocalLocale, useLocale } from "../locale";
-import { exportShareZip, fetchShare, sharePhotoUrl, tokenFromPath, unlockShare, type ShareResult } from "./api";
+import { getActiveLocale, useLocalLocale, useLocale } from "../locale";
+import { exportShareZip, fetchShare, sharePhotoUrl, tokenFromPath, unlockShare, type ShareReimbursement, type ShareResult } from "./api";
+import { shareCategoryLabel, shareMimeShort, shareMoney, shareReceiptKindPrefix, shareReimbCopy, shareTripParts } from "./reimbursementsCopy";
 import {
   generatedLine,
   rateLimitedMinutes,
@@ -577,6 +578,81 @@ function UserTab({
   );
 }
 
+
+function ShareReimbursementsCard({
+  items,
+  token,
+  showPhotos,
+  showUser,
+}: {
+  items: ShareReimbursement[];
+  token: string;
+  showPhotos: boolean;
+  showUser: boolean;
+}) {
+  if (items.length === 0) return null;
+  const locale = getActiveLocale();
+  const rc = shareReimbCopy(locale);
+  return h(
+    "section",
+    { class: "card share-reimb-card", "data-share-reimbursements": "" },
+    h("div", { class: "sumline" }, h("span", rc.sectionTitle), h("span", { class: "num" }, String(items.length))),
+    h(
+      "ul",
+      { class: "share-reimb-list" },
+      items.map((rb) => {
+        const trip = shareTripParts(rb, locale);
+        const receiptItems = showPhotos && Array.isArray(rb.receiptItems) ? rb.receiptItems : [];
+        return h(
+          "li",
+          { class: "share-reimb-item" },
+          h(
+            "div",
+            { class: "share-reimb-head" },
+            h("span", { class: "num share-reimb-date" }, rb.expenseDate),
+            h("span", { class: "tag mute share-reimb-cat" }, shareCategoryLabel(rb.category, locale)),
+            showUser ? h("span", { class: "share-reimb-user" }, rb.displayName) : null,
+            h("strong", { class: "num share-reimb-amt", dir: "ltr" }, shareMoney(rb.amountMinor, rb.currency)),
+          ),
+          trip
+            ? h(
+                "div",
+                { class: "share-trip-line" },
+                trip.mode ? h("span", { class: "share-trip-mode" }, trip.mode) : null,
+                trip.route ? h("span", { class: "share-trip-route" }, trip.route) : null,
+              )
+            : null,
+          rb.description ? h("p", { class: "share-reimb-desc" }, rb.description) : null,
+          receiptItems.length > 0
+            ? h(
+                "div",
+                { class: "share-reimb-receipts" },
+                receiptItems.map((it, idx) => {
+                  const prefix = shareReceiptKindPrefix(it.kind, locale);
+                  const ext = shareMimeShort(it.mime);
+                  const base = ext ? `${rc.receiptLabel} #${idx + 1} (${ext})` : `${rc.receiptLabel} #${idx + 1}`;
+                  return h(
+                    "a",
+                    {
+                      class: "share-receipt-chip",
+                      href: sharePhotoUrl(token, it.fileId),
+                      target: "_blank",
+                      rel: "noopener noreferrer",
+                    },
+                    prefix ? h("span", { class: "share-receipt-kind" }, prefix) : null,
+                    h("span", base),
+                  );
+                }),
+              )
+            : rb.receiptCount > 0
+              ? h("p", { class: "share-reimb-rcount" }, rc.receiptCountText(rb.receiptCount))
+              : null,
+        );
+      }),
+    ),
+  );
+}
+
 function ShareTabs({
   users,
   activeKey,
@@ -714,6 +790,8 @@ export function SharePage({ pathname = window.location.pathname, f }: { pathname
           () => {
             useLocale();
             const user = activeUser();
+            const allReimbs = Array.isArray(data.reimbursements) ? data.reimbursements : [];
+            const shownReimbs = user ? allReimbs.filter((r) => r.userKey === user.key) : allReimbs;
             return h(
               "div",
               { class: "fade-in stack" },
@@ -726,6 +804,12 @@ export function SharePage({ pathname = window.location.pathname, f }: { pathname
                     onOpenPhotos: openPhotos,
                   })
                 : Totals({ data, token: token ?? "", onOpenPhotos: openPhotos }),
+              ShareReimbursementsCard({
+                items: shownReimbs,
+                token: token ?? "",
+                showPhotos: Boolean(data.page.showPhotos),
+                showUser: !user && data.users.length > 1,
+              }),
             );
           },
           Show({
