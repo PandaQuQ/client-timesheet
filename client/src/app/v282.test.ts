@@ -254,3 +254,16 @@ test("v2.8.2 item 2: AccountPage renders member PayRatesCard with active rates a
   assert.match(card.textContent!, /日薪 £180\.00/);
   assert.match(card.textContent!, /加班时薪 £30\.00/);
 });
+
+test("review cards use dedicated flex header classes so name and amount never collide", async () => {
+  const css = await import("node:fs").then((fs) => fs.readFileSync(new URL("../app.css", import.meta.url), "utf8"));
+  assert.match(css, /\.review-card-head\s*\{[^}]*display:\s*flex;[^}]*justify-content:\s*space-between;[^}]*gap:\s*12px;/s);
+  assert.match(css, /\.review-card-name\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/s);
+  assert.match(css, /\.review-card-amt\s*\{[^}]*flex:\s*none;[^}]*white-space:\s*nowrap;[^}]*font-variant-numeric:\s*tabular-nums;/s);
+
+  const src = await import("node:fs").then((fs) => fs.readFileSync(new URL("./admin/ReviewPage.ts", import.meta.url), "utf8"));
+  assert.match(src, /class:\s*"review-card-head"/);
+  assert.match(src, /class:\s*"review-card-name"/);
+  assert.match(src, /class:\s*"num review-card-amt"/);
+  assert.match(src, /class:\s*"review-card-actions"/);
+});

@@ -363,7 +363,7 @@ h3 { font-size: 15px; font-weight: 600; }
 }
 .quote span { color: var(--muted); font-size: 13px; display: block; }
 .req .meta { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
-.req .meta .who2 { display: grid; gap: 2px; }
+.req .meta .who2 { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 
 .audit { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
 .audit > li { display: grid; gap: 4px; padding-block: 12px; padding-inline-start: 16px; padding-inline-end: 0; border-inline-start: var(--u-hair) solid var(--line-strong); position: relative; }
@@ -2168,6 +2168,28 @@ button.chip .chip-check {
   gap: 8px;
   margin: 12px 0 16px;
 }
+.review-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.review-card-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.review-card-amt {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+}
+.review-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
 .rate-row {
   border: 1px solid var(--border, var(--line, #2a2a2a));
   border-radius: 8px;
@@ -2189,6 +2211,11 @@ button.chip .chip-check {
 }
 .rate-seg {
   display: flex;
+  gap: 8px;
+}
+.rate-form-actions {
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .settled-link {
