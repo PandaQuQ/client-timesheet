@@ -189,11 +189,18 @@ export function createTimesheetApi(api: ApiClient) {
     /** POST /api/auth/logout or /logout-all. */
     logout: (all = false) => api.post<void>(all ? "/api/auth/logout-all" : "/api/auth/logout", {}),
     // ---- 2FA management (contract 3.1 / 3.2 v1.3) ----
-    totpEnroll: () => api.post<TotpEnrollResponse>("/api/auth/totp/enroll", {}),
+    totpEnroll: async (): Promise<TotpEnrollResponse> => {
+      const r = await api.post<TotpEnrollResponse & { otpauthUrl?: string }>("/api/auth/totp/enroll", {});
+      return { secret: r.secret, otpauthUri: r.otpauthUri || r.otpauthUrl || "" };
+    },
     totpConfirm: (code: string) => api.post<TotpConfirmResponse>("/api/auth/totp/confirm", { code }),
     totpRemove: (currentPassword: string) =>
       api.delete<void>("/api/auth/totp", { currentPassword } satisfies DeleteTotpRequest),
-    listPasskeys: () => api.get<WebauthnCredentialsResponse>("/api/auth/webauthn/credentials"),
+    listPasskeys: async (): Promise<WebauthnCredentialsResponse> => {
+      const r = await api.get<WebauthnCredentialsResponse & { credentials?: WebauthnCredentialsResponse["items"] }>("/api/auth/webauthn/credentials");
+      const items = Array.isArray(r?.items) ? r.items : Array.isArray(r?.credentials) ? r.credentials : [];
+      return { items, nextCursor: r?.nextCursor ?? null };
+    },
     webauthnRegisterOptions: () =>
       api.post<WebauthnRegisterOptionsResponse>("/api/auth/webauthn/register/options", {} satisfies WebauthnOptionsRequest),
     webauthnRegisterVerify: (response: WebauthnJson, name?: string | null) =>

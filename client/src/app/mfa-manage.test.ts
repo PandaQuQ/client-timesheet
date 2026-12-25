@@ -137,3 +137,50 @@ test("AccountPage 2FA management: employee without MFA can enroll TOTP and recei
   await screen.findByTestId("mfa-fresh-codes");
   assert.ok(screen.getByText("AAAA-1111"));
 });
+
+test("AccountPage 2FA management: accepts server-rs legacy credentials/otpauthUrl keys without breaking list or buttons", async () => {
+  const fakeWa: WebauthnClient = {
+    supported: () => true,
+    create: async () => ({ id: "cred-1", rawId: "cred-1", type: "public-key", response: {} }),
+    get: async () => ({ id: "cred-1", rawId: "cred-1", type: "public-key", response: {} }),
+  };
+  const { env } = await mountAccount({ scenario: "v110-34a", webauthn: fakeWa });
+  // Simulate legacy server-rs payloads (credentials instead of items; otpauthUrl instead of otpauthUri)
+  env.ts.listPasskeys = (async () => ({
+    credentials: [{ id: "pk-legacy", name: "Edge Mobile", createdAt: "2026-12-25T00:00:00Z", lastUsedAt: null }],
+  })) as unknown as typeof env.ts.listPasskeys;
+  env.ts.totpEnroll = (async () => ({
+    secret: "JBSWY3DPEHPK3PXP",
+    otpauthUrl: "otpauth://totp/Log:admin?secret=JBSWY3DPEHPK3PXP",
+  })) as unknown as typeof env.ts.totpEnroll;
+
+  // Remount against the patched env to exercise initial loadPasskeys + totpEnroll
+  cleanup();
+  render(() => EnvProvider({ env, children: () => AccountPage() }));
+  await screen.findByText("Edge Mobile");
+  const regenBtn = screen.getByRole("button", { name: "重新生成恢复码" }) as HTMLButtonElement;
+  assert.equal(regenBtn.disabled, false);
+
+  fireEvent.click(screen.getByRole("button", { name: "重新绑定" }));
+  await screen.findByText("JBSWY3DPEHPK3PXP");
+  assert.equal(screen.queryByText("操作失败，请稍后重试。"), null);
+});
+
+test("AccountPage 2FA management: InvalidStateError shows already-registered hint instead of generic failure", async () => {
+  const fakeWa: WebauthnClient = {
+    supported: () => true,
+    create: async () => {
+      const err = new Error("authenticator already registered");
+      err.name = "InvalidStateError";
+      throw err;
+    },
+    get: async () => ({ id: "cred-1", rawId: "cred-1", type: "public-key", response: {} }),
+  };
+  await mountAccount({ scenario: "v110-34a", webauthn: fakeWa });
+
+  fireEvent.click(screen.getByRole("button", { name: "添加通行密钥" }));
+  const addButtons = screen.getAllByRole("button", { name: "添加通行密钥" });
+  fireEvent.click(addButtons[addButtons.length - 1]);
+  await screen.findByText("当前设备已添加过通行密钥，请换一台设备或在列表中查看。");
+  assert.equal(screen.queryByText("添加通行密钥失败，请重试。"), null);
+});
