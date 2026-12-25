@@ -92,6 +92,32 @@ const ZH_CN = {
   projectsFilterHint: "不选表示包含全部项目",
   projectPrefix: "项目：",
   projectTagLabel: "项目",
+  // v2.9 password lock & in-scope export ZIP
+  lockedTag: "已加密",
+  exportOffTag: "禁导出",
+  exportSectionLabel: "导出设置",
+  allowExportToggle: "允许导出 Excel（含凭证 ZIP）",
+  allowExportHint: "开启后，外部访客可下载当前展示页范围内的工时汇总、成员子表与凭证压缩包。",
+  passwordSectionLabel: "访问密码（可选）",
+  passwordNewLabel: "设置新密码（留空则不改）",
+  passwordCreateHint: "留空表示不加密；设密后访客需输入密码才能查看或导出（4–128 个字符）。",
+  passwordEditSetHint: "当前已加密。输入新密码可改密，改密或清密后旧访客需重新解锁。",
+  passwordEditUnsetHint: "当前未加密。输入密码即可上锁（4–128 个字符）。",
+  clearPasswordToggle: "清除访问密码",
+  passwordInvalid: "访问密码需为 4–128 个字符。",
+  lockedTitle: "该展示页已加密",
+  lockedLine: "请输入访问密码以查看工时记录。",
+  passwordLabel: "访问密码",
+  passwordPlaceholder: "输入访问密码",
+  unlockBtn: "解锁查看",
+  unlockingBtn: "正在解锁…",
+  passwordRequired: "请输入访问密码。",
+  wrongPassword: "访问密码不正确，请重试。",
+  exportZip: "导出 Excel（含凭证 ZIP）",
+  exportingZip: "正在导出…",
+  exportDisabled: "该展示页未开启导出功能。",
+  exportRateLimited: "导出过于频繁，请稍后再试。",
+  exportFailed: "导出失败，请稍后再试。",
 } as const;
 
 export type ShareCopy = { [K in keyof typeof ZH_CN]: string };
@@ -182,6 +208,31 @@ const ZH_HK: ShareCopy = {
   projectsFilterHint: "不選代表包含全部項目",
   projectPrefix: "項目：",
   projectTagLabel: "項目",
+  lockedTag: "已加密",
+  exportOffTag: "禁匯出",
+  exportSectionLabel: "匯出設定",
+  allowExportToggle: "允許匯出 Excel（含憑證 ZIP）",
+  allowExportHint: "開啟後，外部訪客可下載此展示頁範圍內的工時彙總、成員子表與憑證壓縮檔。",
+  passwordSectionLabel: "存取密碼（可選）",
+  passwordNewLabel: "設定新密碼（留空則不變）",
+  passwordCreateHint: "留空代表不加密；設密後訪客須輸入密碼方可查看或匯出（4–128 個字元）。",
+  passwordEditSetHint: "目前已加密。輸入新密碼可更改密碼，改密或清密後舊訪客須重新解鎖。",
+  passwordEditUnsetHint: "目前未加密。輸入密碼即可上鎖（4–128 個字元）。",
+  clearPasswordToggle: "清除存取密碼",
+  passwordInvalid: "存取密碼須為 4–128 個字元。",
+  lockedTitle: "此展示頁已加密",
+  lockedLine: "請輸入存取密碼以查看工時紀錄。",
+  passwordLabel: "存取密碼",
+  passwordPlaceholder: "輸入存取密碼",
+  unlockBtn: "解鎖查看",
+  unlockingBtn: "正在解鎖…",
+  passwordRequired: "請輸入存取密碼。",
+  wrongPassword: "存取密碼不正確，請重試。",
+  exportZip: "匯出 Excel（含憑證 ZIP）",
+  exportingZip: "正在匯出…",
+  exportDisabled: "此展示頁未開啟匯出功能。",
+  exportRateLimited: "匯出過於頻繁，請稍後再試。",
+  exportFailed: "匯出失敗，請稍後再試。",
 };
 
 const EN_GB: ShareCopy = {
@@ -270,6 +321,31 @@ const EN_GB: ShareCopy = {
   projectsFilterHint: "Leave empty to include all projects",
   projectPrefix: "Project: ",
   projectTagLabel: "Project",
+  lockedTag: "Locked",
+  exportOffTag: "Export off",
+  exportSectionLabel: "Export",
+  allowExportToggle: "Allow Excel export (with receipt ZIP)",
+  allowExportHint: "When enabled, external viewers can download an Excel workbook with member tabs and in-scope proof files.",
+  passwordSectionLabel: "Access password (optional)",
+  passwordNewLabel: "New password (leave blank to keep current)",
+  passwordCreateHint: "Leave blank for open access. Setting a password (4–128 characters) locks both viewing and export.",
+  passwordEditSetHint: "Password protection is on. Entering a new password or clearing it signs out existing viewers immediately.",
+  passwordEditUnsetHint: "Not password-protected. Enter 4–128 characters to lock this share page.",
+  clearPasswordToggle: "Remove access password",
+  passwordInvalid: "Password must be 4 to 128 characters.",
+  lockedTitle: "This share page is locked",
+  lockedLine: "Enter the access password to view the timesheet.",
+  passwordLabel: "Access password",
+  passwordPlaceholder: "Enter access password",
+  unlockBtn: "Unlock",
+  unlockingBtn: "Unlocking…",
+  passwordRequired: "Please enter the access password.",
+  wrongPassword: "Incorrect password. Please try again.",
+  exportZip: "Export Excel (with receipt ZIP)",
+  exportingZip: "Exporting…",
+  exportDisabled: "Export is disabled for this share page.",
+  exportRateLimited: "Too many export requests. Please try again shortly.",
+  exportFailed: "Export failed. Please try again shortly.",
 };
 
 const HI: ShareCopy = {
@@ -358,6 +434,31 @@ const HI: ShareCopy = {
   projectsFilterHint: "खाली छोड़ने पर सभी प्रोजेक्ट शामिल होंगे",
   projectPrefix: "प्रोजेक्ट: ",
   projectTagLabel: "प्रोजेक्ट",
+  lockedTag: "लॉक",
+  exportOffTag: "निर्यात बंद",
+  exportSectionLabel: "निर्यात सेटिंग",
+  allowExportToggle: "Excel निर्यात की अनुमति दें (प्रमाण ZIP सहित)",
+  allowExportHint: "चालू होने पर बाहरी दर्शक इस साझा पृष्ठ की अवधि का Excel और प्रमाण ZIP डाउनलोड कर सकते हैं।",
+  passwordSectionLabel: "प्रवेश पासवर्ड (वैकल्पिक)",
+  passwordNewLabel: "नया पासवर्ड (बदलने न हों तो खाली छोड़ें)",
+  passwordCreateHint: "बिना लॉक के लिए खाली छोड़ें; पासवर्ड लगाने पर देखने और निर्यात के लिए पासवर्ड चाहिए (4–128 अक्षर)।",
+  passwordEditSetHint: "अभी पासवर्ड लगा है। नया पासवर्ड सेट करने या हटाने पर पुराने दर्शकों को फिर से अनलॉक करना होगा।",
+  passwordEditUnsetHint: "अभी पासवर्ड नहीं लगा है। लॉक करने के लिए 4–128 अक्षरों का पासवर्ड लिखें।",
+  clearPasswordToggle: "प्रवेश पासवर्ड हटाएँ",
+  passwordInvalid: "प्रवेश पासवर्ड 4 से 128 अक्षरों का होना चाहिए।",
+  lockedTitle: "यह साझा पृष्ठ लॉक है",
+  lockedLine: "कार्य समय देखने के लिए प्रवेश पासवर्ड दर्ज करें।",
+  passwordLabel: "प्रवेश पासवर्ड",
+  passwordPlaceholder: "प्रवेश पासवर्ड लिखें",
+  unlockBtn: "अनलॉक करें",
+  unlockingBtn: "अनलॉक हो रहा है…",
+  passwordRequired: "कृपया प्रवेश पासवर्ड दर्ज करें।",
+  wrongPassword: "पासवर्ड गलत है, कृपया फिर कोशिश करें।",
+  exportZip: "Excel निर्यात करें (प्रमाण ZIP सहित)",
+  exportingZip: "निर्यात हो रहा है…",
+  exportDisabled: "इस साझा पृष्ठ पर निर्यात बंद है।",
+  exportRateLimited: "निर्यात के बहुत अधिक प्रयास हो गए हैं, कृपया थोड़ी देर बाद कोशिश करें।",
+  exportFailed: "निर्यात विफल रहा, कृपया थोड़ी देर बाद फिर कोशिश करें।",
 };
 
 const UR: ShareCopy = {
@@ -446,6 +547,31 @@ const UR: ShareCopy = {
   projectsFilterHint: "تمام پروجیکٹس شامل کرنے کے لیے خالی چھوڑ دیں",
   projectPrefix: "پروجیکٹ: ",
   projectTagLabel: "پروجیکٹ",
+  lockedTag: "مقفل",
+  exportOffTag: "برآمد بند",
+  exportSectionLabel: "برآمد کی ترتیب",
+  allowExportToggle: "Excel برآمد کی اجازت دیں (ثبوت ZIP سمیت)",
+  allowExportHint: "فعال ہونے پر بیرونی ناظرین اس صفحے کی حدود کا Excel اور ثبوت ZIP ڈاؤن لوڈ کر سکتے ہیں۔",
+  passwordSectionLabel: "رسائی کا پاس ورڈ (اختیاری)",
+  passwordNewLabel: "نیا پاس ورڈ (برقرار رکھنے کے لیے خالی چھوڑیں)",
+  passwordCreateHint: "بغیر قفل کے لیے خالی چھوڑیں؛ پاس ورڈ مقرر کرنے پر دیکھنے اور برآمد کے لیے پاس ورڈ درکار ہوگا (4–128 حروف)۔",
+  passwordEditSetHint: "فی الحال پاس ورڈ لگا ہوا ہے۔ نیا پاس ورڈ رکھنے یا ہٹانے پر پرانے ناظرین کو دوبارہ ان لاک کرنا ہوگا۔",
+  passwordEditUnsetHint: "فی الحال پاس ورڈ نہیں لگا۔ مقفل کرنے کے لیے 4–128 حروف کا پاس ورڈ درج کریں۔",
+  clearPasswordToggle: "رسائی کا پاس ورڈ ہٹائیں",
+  passwordInvalid: "پاس ورڈ 4 سے 128 حروف کا ہونا چاہیے۔",
+  lockedTitle: "یہ شیئر صفحہ مقفل ہے",
+  lockedLine: "اوقاتِ کار دیکھنے کے لیے رسائی کا پاس ورڈ درج کریں۔",
+  passwordLabel: "رسائی کا پاس ورڈ",
+  passwordPlaceholder: "رسائی کا پاس ورڈ درج کریں",
+  unlockBtn: "ان لاک کریں",
+  unlockingBtn: "ان لاک ہو رہا ہے…",
+  passwordRequired: "براہِ کرم رسائی کا پاس ورڈ درج کریں۔",
+  wrongPassword: "پاس ورڈ غلط ہے، براہِ کرم دوبارہ کوشش کریں۔",
+  exportZip: "Excel برآمد کریں (ثبوت ZIP سمیت)",
+  exportingZip: "برآمد ہو رہا ہے…",
+  exportDisabled: "اس شیئر صفحے کے لیے برآمد بند ہے۔",
+  exportRateLimited: "برآمد کی کوششیں بہت زیادہ ہو گئیں، براہِ کرم تھوڑی دیر بعد کوشش کریں۔",
+  exportFailed: "برآمد ناکام رہی، براہِ کرم تھوڑی دیر بعد دوبارہ کوشش کریں۔",
 };
 
 export const SHARE_COPY_BY_LOCALE: Record<ResolvedLocale, ShareCopy> = {
@@ -599,4 +725,31 @@ export function shareSplitNote(city: string, locale: ResolvedLocale = getActiveL
   if (locale === "hi") return "आधी रात पार करने वाली शिफ़्ट " + city + " समय के अनुसार दो दिनों में विभाजित हैं।";
   if (locale === "ur") return "آدھی رات پار کرنے والی شفٹیں " + city + " کے وقت کے مطابق دو دنوں میں تقسیم ہیں۔";
   return "跨过午夜，按" + city + "时间拆到两天。";
+}
+
+export function shareRetryAfterLine(seconds: number, kind: "unlock" | "export", locale: ResolvedLocale = getActiveLocale()): string {
+  const secs = Math.max(1, Math.ceil(seconds));
+  const mins = Math.ceil(secs / 60);
+  if (secs >= 60) {
+    if (kind === "export") {
+      if (locale === "zh-HK") return "匯出過於頻繁，請 " + mins + " 分鐘後再試。";
+      if (locale === "en-GB") return "Too many export requests. Please try again in " + mins + " minute" + (mins === 1 ? "" : "s") + ".";
+      if (locale === "hi") return "निर्यात के बहुत अधिक प्रयास हो गए हैं, कृपया " + mins + " मिनट बाद कोशिश करें।";
+      if (locale === "ur") return "برآمد کی کوششیں بہت زیادہ ہو گئیں، براہِ کرم " + mins + " منٹ بعد کوشش کریں۔";
+      return "导出过于频繁，请 " + mins + " 分钟后再试。";
+    }
+    return rateLimitedMinutes(mins, locale);
+  }
+  if (kind === "export") {
+    if (locale === "zh-HK") return "匯出過於頻繁，請 " + secs + " 秒後再試。";
+    if (locale === "en-GB") return "Too many export requests. Please try again in " + secs + " second" + (secs === 1 ? "" : "s") + ".";
+    if (locale === "hi") return "निर्यात के बहुत अधिक प्रयास हो गए हैं, कृपया " + secs + " सेकंड बाद कोशिश करें।";
+    if (locale === "ur") return "برآمد کی کوششیں بہت زیادہ ہو گئیں، براہِ کرم " + secs + " سیکنڈ بعد کوشش کریں۔";
+    return "导出过于频繁，请 " + secs + " 秒后再试。";
+  }
+  if (locale === "zh-HK") return "嘗試太頻繁，請 " + secs + " 秒後再試。";
+  if (locale === "en-GB") return "Too many attempts. Please try again in " + secs + " second" + (secs === 1 ? "" : "s") + ".";
+  if (locale === "hi") return "बहुत अधिक प्रयास हो गए हैं, कृपया " + secs + " सेकंड बाद फिर कोशिश करें।";
+  if (locale === "ur") return "کوششیں بہت زیادہ ہو گئیں، براہِ کرم " + secs + " سیکنڈ بعد دوبارہ کوشش کریں۔";
+  return "尝试太频繁，请 " + secs + " 秒后再试。";
 }

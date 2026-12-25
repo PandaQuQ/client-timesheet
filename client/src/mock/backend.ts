@@ -79,6 +79,8 @@ export interface MockShare extends Omit<SharePageItem, "status"> {
   token: string;
   showPhotos?: boolean;
   legacyNoUrl?: boolean;
+  password?: string | null;
+  passwordVersion?: number;
 }
 
 export interface MockState {
@@ -705,10 +707,12 @@ export function createMockBackend(opts: MockBackendOptions) {
     return null;
   }
 
-  // ---- M4 share pages (contract v1.9 §6.1, §6.2) ----
+  // ---- M4 share pages (contract v1.9 §6.1, §6.2 + v2.9 password lock & export) ----
+  const unlockedShares = new Map<string, number>();
   const shareStatus = (p: MockShare): SharePageStatus => (p.revokedAt ? "revoked" : p.expiresAt !== null && Date.parse(p.expiresAt) <= opts.now() ? "expired" : "active");
+  const isShareUnlocked = (p: MockShare) => !p.password || unlockedShares.get(p.token) === (p.passwordVersion ?? 1);
   const shareItem = (p: MockShare): SharePageItem => {
-    const { token, legacyNoUrl, ...rest } = p;
+    const { token, legacyNoUrl, password, passwordVersion: _pv, ...rest } = p;
     const pids = p.projectIds ?? [];
     const projs = pids
       .map((id) => state.projects.find((x) => x.id === id))
@@ -720,6 +724,8 @@ export function createMockBackend(opts: MockBackendOptions) {
       projects: projs,
       shareUrl: legacyNoUrl ? null : MOCK_APP_ORIGIN + "/s/" + token,
       showPhotos: Boolean(p.showPhotos),
+      hasPassword: Boolean(password),
+      allowExport: p.allowExport !== false,
       status: shareStatus(p),
     };
   };
@@ -772,6 +778,8 @@ export function createMockBackend(opts: MockBackendOptions) {
         timezone: tz,
         generatedAt: nowMinute(),
         showPhotos: Boolean(p.showPhotos),
+        hasPassword: Boolean(p.password),
+        allowExport: p.allowExport !== false,
         projects: (p.projectIds ?? [])
           .map((id) => state.projects.find((x) => x.id === id))
           .filter((x): x is Project => Boolean(x))
@@ -796,7 +804,7 @@ export function createMockBackend(opts: MockBackendOptions) {
       return p;
     };
     if (method === "POST" && path === "/api/share-pages") {
-      const b = (body ?? {}) as { title?: unknown; userIds?: unknown; from?: unknown; to?: unknown; expiresAt?: unknown; showPhotos?: unknown; projectIds?: unknown };
+      const b = (body ?? {}) as { title?: unknown; userIds?: unknown; from?: unknown; to?: unknown; expiresAt?: unknown; showPhotos?: unknown; projectIds?: unknown; password?: unknown; allowExport?: unknown };
       const title = typeof b.title === "string" ? b.title.trim() : "";
       if ([...title].length < 1 || [...title].length > 80) throw new HttpError("validation_failed", { field: "title" });
       const ids = Array.isArray(b.userIds) && b.userIds.every((x) => typeof x === "string" && x) ? [...new Set(b.userIds as string[])] : null;
@@ -813,11 +821,17 @@ export function createMockBackend(opts: MockBackendOptions) {
       const id = newId();
       const token = "mock" + id.slice(-6) + "TokenQ7mK2xV9dL4rTn8YbH3uZc0WfA6sPjE1oGi";
       const showPhotos = b.showPhotos === undefined ? false : Boolean(b.showPhotos);
+      const allowExport = b.allowExport === undefined ? true : Boolean(b.allowExport);
+      let password: string | null = null;
+      if (b.password !== undefined && b.password !== null && b.password !== "") {
+        if (typeof b.password !== "string" || [...b.password].length < 4 || [...b.password].length > 128) throw new HttpError("validation_failed", { field: "password" });
+        password = b.password;
+      }
       const projectIds = Array.isArray(b.projectIds) ? [...new Set(b.projectIds.filter((x): x is string => typeof x === "string" && x.length > 0))] : [];
       if (projectIds.some((pid) => !state.projects.some((pr) => pr.id === pid))) throw new HttpError("validation_failed", { field: "projectIds" });
-      state.shares.unshift({ id, token, title, userIds: ids, from: b.from, to: b.to, expiresAt, showPhotos, projectIds, revokedAt: null, revokedBy: null, createdBy: meId, createdAt: nowStamp(), lastAccessedAt: null, accessCount: 0 });
+      state.shares.unshift({ id, token, title, userIds: ids, from: b.from, to: b.to, expiresAt, showPhotos, allowExport, password, passwordVersion: password ? 1 : 0, projectIds, revokedAt: null, revokedBy: null, createdBy: meId, createdAt: nowStamp(), lastAccessedAt: null, accessCount: 0 });
       audit("share.created" satisfies AuditAction, "share_page", id, null, { title, userIds: ids, from: b.from, to: b.to, expiresAt });
-      return [201, { id, token, url: MOCK_APP_ORIGIN + "/s/" + token, expiresAt } satisfies CreateSharePageResponse];
+      return [201, { id, token, url: MOCK_APP_ORIGIN + "/s/" + token, expiresAt, hasPassword: Boolean(password), allowExport } satisfies CreateSharePageResponse];
     }
     if (method === "GET" && path === "/api/share-pages") {
       const status = q.get("status");
@@ -825,8 +839,8 @@ export function createMockBackend(opts: MockBackendOptions) {
     }
     if (method === "PATCH" && (m = /^\/api\/share-pages\/([^/]+)$/.exec(path))) {
       const p = find(m[1]);
-      const b = (body ?? {}) as { title?: unknown; expiresAt?: unknown; showPhotos?: unknown; projectIds?: unknown };
-      if (b.title === undefined && b.expiresAt === undefined && b.showPhotos === undefined && b.projectIds === undefined) throw new HttpError("validation_failed", { field: "body" });
+      const b = (body ?? {}) as { title?: unknown; expiresAt?: unknown; showPhotos?: unknown; projectIds?: unknown; password?: unknown; allowExport?: unknown };
+      if (b.title === undefined && b.expiresAt === undefined && b.showPhotos === undefined && b.projectIds === undefined && b.password === undefined && b.allowExport === undefined) throw new HttpError("validation_failed", { field: "body" });
       if (b.title !== undefined) {
         const t = typeof b.title === "string" ? b.title.trim() : "";
         if ([...t].length < 1 || [...t].length > 80) throw new HttpError("validation_failed", { field: "title" });
@@ -845,6 +859,21 @@ export function createMockBackend(opts: MockBackendOptions) {
         const pids = [...new Set(b.projectIds.filter((x): x is string => typeof x === "string" && x.length > 0))];
         if (pids.some((pid) => !state.projects.some((pr) => pr.id === pid))) throw new HttpError("validation_failed", { field: "projectIds" });
         p.projectIds = pids;
+      }
+      if (b.allowExport !== undefined) {
+        if (typeof b.allowExport !== "boolean") throw new HttpError("validation_failed", { field: "allowExport" });
+        p.allowExport = b.allowExport;
+      }
+      if (b.password !== undefined) {
+        if (b.password === null || b.password === "") {
+          p.password = null;
+          p.passwordVersion = (p.passwordVersion ?? 0) + 1;
+        } else if (typeof b.password === "string" && [...b.password].length >= 4 && [...b.password].length <= 128) {
+          p.password = b.password;
+          p.passwordVersion = (p.passwordVersion ?? 0) + 1;
+        } else {
+          throw new HttpError("validation_failed", { field: "password" });
+        }
       }
       audit("share.updated" satisfies AuditAction, "share_page", p.id, null, { title: p.title, expiresAt: p.expiresAt, showPhotos: p.showPhotos });
       return [200, shareItem(p)];
@@ -996,7 +1025,31 @@ export function createMockBackend(opts: MockBackendOptions) {
   async function handle(method: string, path: string, q: URLSearchParams, headers: Record<string, string>, body: unknown): Promise<[number, unknown]> {
     let m: RegExpExecArray | null;
     let sm: RegExpExecArray | null;
-    if (method === "GET" && (sm = /^\/api\/share\/([^/]+)$/.exec(path))) return [200, shareView(decodeURIComponent(sm[1]))];
+    if (method === "GET" && (sm = /^\/api\/share\/([^/]+)$/.exec(path))) {
+      const tok = decodeURIComponent(sm[1]);
+      const sp = state.shares.find((x) => x.token === tok);
+      if (!sp || shareStatus(sp) !== "active") throw new HttpError("not_found");
+      if (!isShareUnlocked(sp)) return [401, { error: { code: "share_password_required", message: "locked" }, locked: true }];
+      return [200, shareView(tok)];
+    }
+    if (method === "POST" && (sm = /^\/api\/share\/([^/]+)\/unlock$/.exec(path))) {
+      const tok = decodeURIComponent(sm[1]);
+      const sp = state.shares.find((x) => x.token === tok);
+      if (!sp || shareStatus(sp) !== "active") throw new HttpError("not_found");
+      if (!sp.password) return [200, { ok: true, unlocked: true }];
+      const pw = typeof (body as { password?: unknown } | null)?.password === "string" ? (body as { password: string }).password : "";
+      if (!pw || pw !== sp.password) return [401, { error: { code: "invalid_share_password", message: "invalid" } }];
+      unlockedShares.set(tok, sp.passwordVersion ?? 1);
+      return [200, { ok: true, unlocked: true }];
+    }
+    if (method === "GET" && (sm = /^\/api\/share\/([^/]+)\/export\.zip$/.exec(path))) {
+      const tok = decodeURIComponent(sm[1]);
+      const sp = state.shares.find((x) => x.token === tok);
+      if (!sp || shareStatus(sp) !== "active") throw new HttpError("not_found");
+      if (!isShareUnlocked(sp)) return [401, { error: { code: "share_password_required", message: "locked" }, locked: true }];
+      if (sp.allowExport === false) return [403, { error: { code: "share_export_disabled", message: "disabled" } }];
+      return [200, { __zip: new Uint8Array([0x50, 0x4b, 0x05, 0x06]), filename: "share-export.zip" }];
+    }
     if (signedOut) throw new HttpError("unauthenticated");
     const user = me();
     const m3 = handleM3(method, path, q, body);

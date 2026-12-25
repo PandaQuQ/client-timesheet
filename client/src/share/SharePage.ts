@@ -6,7 +6,7 @@ import { PhotoLightbox, photoFormatBadge, type LightboxItem } from "../component
 import { useSlidingIndicator } from "../components/useSlidingIndicator";
 import { LanguageSwitcher } from "../components/LanguageSwitcher";
 import { useLocalLocale, useLocale } from "../locale";
-import { fetchShare, sharePhotoUrl, tokenFromPath, type ShareResult } from "./api";
+import { exportShareZip, fetchShare, sharePhotoUrl, tokenFromPath, unlockShare, type ShareResult } from "./api";
 import {
   generatedLine,
   rateLimitedMinutes,
@@ -16,6 +16,7 @@ import {
   sharePhotoCap,
   sharePhotoLabel,
   sharePhotoViewAria,
+  shareRetryAfterLine,
   shareSplitNote,
   tzLine,
 } from "./copy";
@@ -90,13 +91,113 @@ function SharePhotoStrip({
   );
 }
 
-function Header({ data }: { data: ShareResponse }) {
+function triggerShareDownload(blob: Blob, filename: string) {
+  if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function DownloadIcon() {
+  return h(
+    "svg",
+    {
+      width: 14,
+      height: 14,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": 1.8,
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true",
+    },
+    h("path", { d: "M12 3v12" }),
+    h("path", { d: "M7 10l5 5 5-5" }),
+    h("path", { d: "M5 20h14" }),
+  );
+}
+
+type ExportErr =
+  | { kind: "disabled" }
+  | { kind: "limited"; retryAfterSeconds?: number }
+  | { kind: "error" }
+  | null;
+
+function Header({
+  data,
+  token,
+  f,
+  onLocked,
+  onInvalid,
+}: {
+  data: ShareResponse;
+  token: string;
+  f?: typeof fetch;
+  onLocked(): void;
+  onInvalid(): void;
+}) {
   const tz = data.page.timezone;
   const city = tzDisplayName(tz).city;
+  const allowExport = data.page.allowExport !== false;
+  const exportBusy = signal(false);
+  const exportErr = signal<ExportErr>(null);
+
+  const onExport = async () => {
+    if (exportBusy() || !token) return;
+    exportBusy.set(true);
+    exportErr.set(null);
+    const res = await exportShareZip(token, f);
+    exportBusy.set(false);
+    if (res.kind === "ok") {
+      triggerShareDownload(res.blob, res.filename);
+      return;
+    }
+    if (res.kind === "locked") {
+      onLocked();
+      return;
+    }
+    if (res.kind === "invalid") {
+      onInvalid();
+      return;
+    }
+    if (res.kind === "disabled") {
+      exportErr.set({ kind: "disabled" });
+      return;
+    }
+    if (res.kind === "limited") {
+      exportErr.set({ kind: "limited", retryAfterSeconds: res.retryAfterSeconds });
+      return;
+    }
+    exportErr.set({ kind: "error" });
+  };
+
   return h(
     "div",
     { class: "head" },
-    h("h1", { dir: "auto" }, data.page.title),
+    h(
+      "div",
+      { class: "share-head-top" },
+      h("h1", { dir: "auto" }, data.page.title),
+      allowExport
+        ? h(
+            "button",
+            {
+              type: "button",
+              class: "btn ghost sm share-export-btn",
+              disabled: exportBusy,
+              onClick: () => void onExport(),
+            },
+            DownloadIcon(),
+            () => (exportBusy() ? C.exportingZip : C.exportZip),
+          )
+        : null,
+    ),
     h(
       "p",
       { class: "meta muted" },
@@ -112,6 +213,138 @@ function Header({ data }: { data: ShareResponse }) {
           data.page.projects.map((p) => h("span", { class: "ptag" }, p.name)),
         )
       : null,
+    Show({
+      when: exportErr,
+      children: (err) =>
+        h(
+          "p",
+          { class: "share-export-err", role: "alert" },
+          () => {
+            useLocale();
+            if (err.kind === "disabled") return C.exportDisabled;
+            if (err.kind === "limited") {
+              return err.retryAfterSeconds
+                ? shareRetryAfterLine(err.retryAfterSeconds, "export")
+                : C.exportRateLimited;
+            }
+            return C.exportFailed;
+          },
+        ),
+    }),
+  );
+}
+
+type LockErr =
+  | { kind: "required" }
+  | { kind: "wrong" }
+  | { kind: "limited"; retryAfterSeconds?: number }
+  | { kind: "error" }
+  | null;
+
+function ShareLockGate({
+  token,
+  f,
+  onUnlocked,
+  onInvalid,
+}: {
+  token: string;
+  f?: typeof fetch;
+  onUnlocked(): void;
+  onInvalid(): void;
+}) {
+  const password = signal("");
+  const busy = signal(false);
+  const err = signal<LockErr>(null);
+
+  const onInput = (e: Event) => {
+    password.set((e.target as HTMLInputElement).value);
+    if (err()) err.set(null);
+  };
+
+  const onSubmit = async (e: Event) => {
+    e.preventDefault();
+    if (busy()) return;
+    if (!password()) {
+      err.set({ kind: "required" });
+      return;
+    }
+    busy.set(true);
+    err.set(null);
+    const res = await unlockShare(token, password(), f);
+    busy.set(false);
+    if (res.kind === "ok") {
+      password.set("");
+      onUnlocked();
+      return;
+    }
+    if (res.kind === "wrong_password") {
+      err.set({ kind: "wrong" });
+      return;
+    }
+    if (res.kind === "invalid") {
+      onInvalid();
+      return;
+    }
+    if (res.kind === "limited") {
+      err.set({ kind: "limited", retryAfterSeconds: res.retryAfterSeconds });
+      return;
+    }
+    err.set({ kind: "error" });
+  };
+
+  return h(
+    "section",
+    { class: "card calm share-lock" },
+    h("h1", null, () => C.lockedTitle),
+    h("p", { class: "muted" }, () => C.lockedLine),
+    h(
+      "form",
+      { class: "share-lock-form", novalidate: true, onSubmit: (e: Event) => void onSubmit(e) },
+      h(
+        "div",
+        { class: () => (err() ? "fld err" : "fld") },
+        h("label", { for: "share-unlock-pw" }, () => C.passwordLabel),
+        h("input", {
+          id: "share-unlock-pw",
+          type: "password",
+          autocomplete: "current-password",
+          placeholder: () => C.passwordPlaceholder,
+          value: password,
+          disabled: busy,
+          onInput,
+          onChange: onInput,
+          "aria-invalid": () => (err() ? "true" : undefined),
+        }),
+      ),
+      Show({
+        when: err,
+        children: (eVal) =>
+          h(
+            "p",
+            { class: "share-lock-err", role: "alert" },
+            () => {
+              useLocale();
+              if (eVal.kind === "required") return C.passwordRequired;
+              if (eVal.kind === "wrong") return C.wrongPassword;
+              if (eVal.kind === "limited") {
+                return eVal.retryAfterSeconds
+                  ? shareRetryAfterLine(eVal.retryAfterSeconds, "unlock")
+                  : C.rateLimited;
+              }
+              return C.generic;
+            },
+          ),
+      }),
+      h(
+        "div",
+        { class: "actions" },
+        h(
+          "button",
+          { type: "submit", class: "btn", disabled: busy },
+          () => (busy() ? C.unlockingBtn : C.unlockBtn),
+        ),
+      ),
+    ),
   );
 }
 
@@ -399,6 +632,14 @@ export function SharePage({ pathname = window.location.pathname, f }: { pathname
   let disposed = false;
   onCleanup(() => { disposed = true; });
 
+  const reload = () => {
+    if (!token) return;
+    view.set({ kind: "loading" });
+    void fetchShare(token, f).then((res) => {
+      if (!disposed) view.set(res);
+    });
+  };
+
   if (token) {
     void fetchShare(token, f).then((res) => {
       if (!disposed) view.set(res);
@@ -424,7 +665,7 @@ export function SharePage({ pathname = window.location.pathname, f }: { pathname
 
   const isNarrow = () => {
     const v = view();
-    return v.kind === "invalid" || v.kind === "limited" || v.kind === "error";
+    return v.kind === "locked" || v.kind === "invalid" || v.kind === "limited" || v.kind === "error";
   };
 
   return [
@@ -441,6 +682,14 @@ export function SharePage({ pathname = window.location.pathname, f }: { pathname
         useLocale();
         const v = view();
         if (v.kind === "loading") return ShareSkeleton();
+        if (v.kind === "locked") {
+          return ShareLockGate({
+            token: token ?? "",
+            f,
+            onUnlocked: reload,
+            onInvalid: () => view.set({ kind: "invalid" }),
+          });
+        }
         if (v.kind === "invalid") return calm(C.invalid, C.invalidLine);
         if (v.kind === "limited") {
           return calm(
@@ -454,7 +703,13 @@ export function SharePage({ pathname = window.location.pathname, f }: { pathname
         const activeUser = () => data.users.find((u) => u.key === tab());
 
         return [
-          Header({ data }),
+          Header({
+            data,
+            token: token ?? "",
+            f,
+            onLocked: () => view.set({ kind: "locked" }),
+            onInvalid: () => view.set({ kind: "invalid" }),
+          }),
           ShareTabs({ users: data.users, activeKey: () => activeUser()?.key ?? "", onSelect: (k) => tab.set(k) }),
           () => {
             useLocale();

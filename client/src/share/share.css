@@ -352,3 +352,47 @@ html[lang="ur"] .list .hours {
   font-weight: 600;
   color: var(--ink-2);
 }
+
+/* ---------- v2.9 share page password lock & export ZIP ---------- */
+.share-head-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+.share-head-top h1 {
+  flex: 1 1 220px;
+  margin: 0;
+}
+.share-export-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.share-export-err,
+.share-lock-err {
+  margin: 8px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--bad, #b91c1c);
+}
+.card.calm.share-lock {
+  gap: 12px;
+}
+.share-lock-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 4px;
+}
+.share-lock-form .actions {
+  margin-top: 2px;
+}
+@media (max-width: 560px) {
+  .share-export-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
