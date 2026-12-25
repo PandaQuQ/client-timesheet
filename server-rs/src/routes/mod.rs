@@ -271,6 +271,9 @@ fn dispatch_api(state: &AppState, req: &Request) -> Result<Response, ApiError> {
             settlements::post_admin_settlement_confirm(state, req)
         }
         ("GET", "/api/admin/settlements") => settlements::get_admin_settlements(state, req),
+        ("GET", "/api/admin/exports/employee-timesheet.xlsx") => {
+            settlements::get_admin_employee_timesheet_xlsx(state, req)
+        }
         ("POST", "/api/admin/exports/settlement.zip") => {
             settlements::post_admin_export_zip(state, req)
         }
@@ -279,6 +282,7 @@ fn dispatch_api(state: &AppState, req: &Request) -> Result<Response, ApiError> {
         }
         ("POST", "/api/me/settlements") => settlements::post_me_settlement_confirm(state, req),
         ("GET", "/api/me/settlements") => settlements::get_me_settlements(state, req),
+        ("GET", "/api/me/exports/timesheet.xlsx") => settlements::get_me_timesheet_xlsx(state, req),
         ("POST", "/api/me/exports/settlement.zip") => settlements::post_me_export_zip(state, req),
         ("GET", "/api/admin/audit-log") => admin::get_audit_log(state, req),
         ("GET", "/api/admin/settings") => admin::get_admin_settings(state, req),

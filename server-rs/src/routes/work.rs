@@ -108,6 +108,282 @@ pub fn parse_receipt_ids_input(json: &JsonValue) -> Result<Option<Vec<String>>, 
     Ok(None)
 }
 
+pub const REIMBURSEMENT_DESCRIPTION_MIN_LEN: usize = 4;
+pub const REIMBURSEMENT_DESCRIPTION_MAX_LEN: usize = 500;
+pub const REIMBURSEMENT_TRANSPORT_PLACE_MAX_LEN: usize = 120;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceiptItem {
+    pub file_id: String,
+    pub kind: String,
+}
+
+pub fn is_valid_transport_mode(s: &str) -> bool {
+    matches!(
+        s,
+        "train"
+            | "flight"
+            | "taxi"
+            | "bus"
+            | "subway"
+            | "ferry"
+            | "car_rental"
+            | "parking"
+            | "toll"
+            | "other"
+    )
+}
+
+pub fn is_valid_receipt_kind(s: &str) -> bool {
+    matches!(s, "invoice" | "platform_screenshot" | "general")
+}
+
+pub fn transport_mode_label_zh(mode: &str) -> &'static str {
+    match mode {
+        "train" => "火车",
+        "flight" => "机票",
+        "taxi" => "出租车/网约车",
+        "bus" => "大巴/公交",
+        "subway" => "地铁",
+        "ferry" => "轮渡",
+        "car_rental" => "租车",
+        "parking" => "停车费",
+        "toll" => "过路费",
+        "other" => "其他",
+        _ => "",
+    }
+}
+
+/// Build typed receipt archive path inside export ZIPs (`receipts/R<YYYYMMDD>-<seq>-...`).
+pub fn receipt_archive_path(
+    ymd: &str,
+    seq_num: usize,
+    kind: &str,
+    idx: usize,
+    ext: &str,
+) -> String {
+    let suffix = crate::zip_xlsx::letter_suffix(idx);
+    match kind {
+        "invoice" => format!("receipts/R{ymd}-{seq_num:02}-invoice-{suffix}{ext}"),
+        "platform_screenshot" => format!("receipts/R{ymd}-{seq_num:02}-platform-{suffix}{ext}"),
+        _ => format!("receipts/R{ymd}-{seq_num:02}-{suffix}{ext}"),
+    }
+}
+
+/// Read typed receipt items from a reimbursement row, falling back to legacy `read_receipt_ids`
+/// with `kind = "general"` when `receipt_items_json` is absent.
+pub fn read_receipt_items(row: &Row) -> Vec<ReceiptItem> {
+    let raw_json = row_str(row, "receipt_items_json");
+    if !raw_json.is_empty() {
+        if let Ok(JsonValue::Array(arr)) = parse_json(raw_json) {
+            let mut out = Vec::new();
+            for v in arr {
+                let fid = v
+                    .get("fileId")
+                    .and_then(JsonValue::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                if fid.is_empty() || out.iter().any(|x: &ReceiptItem| x.file_id == fid) {
+                    continue;
+                }
+                let kind = v
+                    .get("kind")
+                    .and_then(JsonValue::as_str)
+                    .filter(|k| is_valid_receipt_kind(k))
+                    .unwrap_or("general");
+                out.push(ReceiptItem {
+                    file_id: fid.to_string(),
+                    kind: kind.to_string(),
+                });
+            }
+            if !out.is_empty() {
+                return out;
+            }
+        }
+    }
+    read_receipt_ids(row)
+        .into_iter()
+        .map(|file_id| ReceiptItem {
+            file_id,
+            kind: "general".into(),
+        })
+        .collect()
+}
+
+/// Persist typed receipt items alongside backward-compatible `receipt_file_ids_json` and `receipt_file_id`.
+pub fn write_receipt_items(row: &mut Row, items: &[ReceiptItem]) {
+    let ids: Vec<String> = items.iter().map(|i| i.file_id.clone()).collect();
+    write_receipt_ids(row, &ids);
+    if items.is_empty() {
+        row.insert("receipt_items_json".into(), Value::Null);
+    } else {
+        let arr: Vec<JsonValue> = items
+            .iter()
+            .map(|i| {
+                JsonValue::obj(vec![
+                    ("fileId", JsonValue::from(i.file_id.as_str())),
+                    ("kind", JsonValue::from(i.kind.as_str())),
+                ])
+            })
+            .collect();
+        row.insert(
+            "receipt_items_json".into(),
+            Value::Text(JsonValue::Array(arr).to_json_string()),
+        );
+    }
+}
+
+/// Parse `receiptItems` (preferred), falling back to `receiptFileIds` / `receiptFileId` as `kind="general"`.
+pub fn parse_receipt_items_input(json: &JsonValue) -> Result<Option<Vec<ReceiptItem>>, ApiError> {
+    if let Some(v) = json.get("receiptItems") {
+        if matches!(v, JsonValue::Null) {
+            return Ok(Some(Vec::new()));
+        }
+        let JsonValue::Array(arr) = v else {
+            return Err(ApiError::validation("receiptItems"));
+        };
+        let mut out = Vec::with_capacity(arr.len());
+        for item in arr {
+            let fid = item
+                .get("fileId")
+                .and_then(JsonValue::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| ApiError::validation("receiptItems"))?;
+            let kind = item
+                .get("kind")
+                .and_then(JsonValue::as_str)
+                .filter(|k| is_valid_receipt_kind(k))
+                .ok_or_else(|| ApiError::validation("receiptItems"))?;
+            if !out.iter().any(|x: &ReceiptItem| x.file_id == fid) {
+                out.push(ReceiptItem {
+                    file_id: fid.to_string(),
+                    kind: kind.to_string(),
+                });
+            }
+        }
+        if out.len() > MAX_REIMBURSEMENT_RECEIPTS {
+            return Err(ApiError::validation("receiptItems"));
+        }
+        return Ok(Some(out));
+    }
+    if let Some(ids) = parse_receipt_ids_input(json)? {
+        return Ok(Some(
+            ids.into_iter()
+                .map(|file_id| ReceiptItem {
+                    file_id,
+                    kind: "general".into(),
+                })
+                .collect(),
+        ));
+    }
+    Ok(None)
+}
+
+pub fn validate_reimbursement_description(raw: &str) -> Result<String, ApiError> {
+    let trimmed = raw.trim();
+    let len = trimmed.chars().count();
+    if !(REIMBURSEMENT_DESCRIPTION_MIN_LEN..=REIMBURSEMENT_DESCRIPTION_MAX_LEN).contains(&len) {
+        return Err(ApiError::validation("description"));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_transport_place(raw: Option<&str>, field: &'static str) -> Result<String, ApiError> {
+    let trimmed = raw.map(str::trim).unwrap_or("");
+    let len = trimmed.chars().count();
+    if !(1..=REIMBURSEMENT_TRANSPORT_PLACE_MAX_LEN).contains(&len) {
+        return Err(ApiError::validation(field));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Validate and normalize `transportMode` / `transportFrom` / `transportTo` for an effective category.
+pub type TransportFieldsTuple = (Option<String>, Option<String>, Option<String>);
+
+pub fn resolve_transport_fields(
+    category: &str,
+    json: &JsonValue,
+    existing: Option<&Row>,
+    enforce_transport: bool,
+) -> Result<TransportFieldsTuple, ApiError> {
+    if category != "transport" {
+        return Ok((None, None, None));
+    }
+    let raw_mode = match json.get("transportMode") {
+        Some(JsonValue::String(s)) => Some(s.trim().to_string()),
+        Some(JsonValue::Null) => None,
+        Some(_) => return Err(ApiError::validation("transportMode")),
+        None => existing
+            .map(|r| row_str(r, "transport_mode"))
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+    };
+    let raw_from = match json.get("transportFrom") {
+        Some(JsonValue::String(s)) => Some(s.trim().to_string()),
+        Some(JsonValue::Null) => None,
+        Some(_) => return Err(ApiError::validation("transportFrom")),
+        None => existing
+            .map(|r| row_str(r, "transport_from"))
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+    };
+    let raw_to = match json.get("transportTo") {
+        Some(JsonValue::String(s)) => Some(s.trim().to_string()),
+        Some(JsonValue::Null) => None,
+        Some(_) => return Err(ApiError::validation("transportTo")),
+        None => existing
+            .map(|r| row_str(r, "transport_to"))
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+    };
+    if !enforce_transport && raw_mode.is_none() && raw_from.is_none() && raw_to.is_none() {
+        return Ok((None, None, None));
+    }
+    let mode = raw_mode
+        .filter(|m| is_valid_transport_mode(m))
+        .ok_or_else(|| ApiError::validation("transportMode"))?;
+    let from = validate_transport_place(raw_from.as_deref(), "transportFrom")?;
+    let to = validate_transport_place(raw_to.as_deref(), "transportTo")?;
+    Ok((Some(mode), Some(from), Some(to)))
+}
+
+pub fn write_transport_fields(
+    row: &mut Row,
+    mode: Option<&str>,
+    from: Option<&str>,
+    to: Option<&str>,
+) {
+    row.insert(
+        "transport_mode".into(),
+        mode.map(|s| Value::Text(s.into())).unwrap_or(Value::Null),
+    );
+    row.insert(
+        "transport_from".into(),
+        from.map(|s| Value::Text(s.into())).unwrap_or(Value::Null),
+    );
+    row.insert(
+        "transport_to".into(),
+        to.map(|s| Value::Text(s.into())).unwrap_or(Value::Null),
+    );
+}
+
+pub fn assert_transport_dual_receipts(
+    category: &str,
+    items: &[ReceiptItem],
+    enforce_transport: bool,
+) -> Result<(), ApiError> {
+    if category != "transport" || !enforce_transport {
+        return Ok(());
+    }
+    let has_invoice = items.iter().any(|i| i.kind == "invoice");
+    let has_platform = items.iter().any(|i| i.kind == "platform_screenshot");
+    if !has_invoice || !has_platform {
+        return Err(ApiError::validation("receiptItems"));
+    }
+    Ok(())
+}
+
 /// Snapshot of mutable time_entry fields for audit before/after and change_request appliedBefore/appliedAfter.
 pub fn entry_audit_snapshot(row: &Row) -> JsonValue {
     JsonValue::obj(vec![
@@ -503,7 +779,7 @@ fn entry_audit_snapshot_with_photos(row: &Row, photo_ids: &[String]) -> JsonValu
 }
 
 fn reimbursement_audit_snapshot(row: &Row) -> JsonValue {
-    let receipt_ids = read_receipt_ids(row);
+    let receipt_items = read_receipt_items(row);
     JsonValue::obj(vec![
         (
             "amountMinor",
@@ -514,11 +790,34 @@ fn reimbursement_audit_snapshot(row: &Row) -> JsonValue {
         ("expenseDate", JsonValue::from(row_str(row, "incurred_on"))),
         ("description", JsonValue::from(row_str(row, "description"))),
         (
+            "transportMode",
+            opt_str_or_null(row_str(row, "transport_mode")),
+        ),
+        (
+            "transportFrom",
+            opt_str_or_null(row_str(row, "transport_from")),
+        ),
+        ("transportTo", opt_str_or_null(row_str(row, "transport_to"))),
+        (
             "receiptFileIds",
             JsonValue::Array(
-                receipt_ids
+                receipt_items
                     .iter()
-                    .map(|s| JsonValue::from(s.as_str()))
+                    .map(|i| JsonValue::from(i.file_id.as_str()))
+                    .collect(),
+            ),
+        ),
+        (
+            "receiptItems",
+            JsonValue::Array(
+                receipt_items
+                    .iter()
+                    .map(|i| {
+                        JsonValue::obj(vec![
+                            ("fileId", JsonValue::from(i.file_id.as_str())),
+                            ("kind", JsonValue::from(i.kind.as_str())),
+                        ])
+                    })
                     .collect(),
             ),
         ),
@@ -870,17 +1169,21 @@ pub fn post_reimbursement(state: &AppState, req: &Request) -> Result<Response, A
     ) {
         return Err(ApiError::validation("category"));
     }
-    let description = json
+    let description_raw = json
         .get("description")
         .and_then(JsonValue::as_str)
         .unwrap_or("");
+    let description = validate_reimbursement_description(description_raw)?;
+    let (t_mode, t_from, t_to) = resolve_transport_fields(category, &json, None, true)?;
     let incurred_on = json
         .get("incurredOn")
         .or_else(|| json.get("expenseDate"))
         .and_then(JsonValue::as_str)
         .unwrap_or("");
-    let receipt_ids = parse_receipt_ids_input(&json)?.unwrap_or_default();
+    let receipt_items = parse_receipt_items_input(&json)?.unwrap_or_default();
+    let receipt_ids: Vec<String> = receipt_items.iter().map(|i| i.file_id.clone()).collect();
     assert_reimbursement_receipts_allowed(&store, uid, category, &receipt_ids)?;
+    assert_transport_dual_receipts(category, &receipt_items, true)?;
 
     let id = new_id();
     let now = now_iso();
@@ -890,9 +1193,15 @@ pub fn post_reimbursement(state: &AppState, req: &Request) -> Result<Response, A
     row.insert("amount_minor".into(), Value::Int(amount_minor));
     row.insert("currency".into(), Value::Text(currency.into()));
     row.insert("category".into(), Value::Text(category.into()));
-    row.insert("description".into(), Value::Text(description.into()));
+    row.insert("description".into(), Value::Text(description));
     row.insert("incurred_on".into(), Value::Text(incurred_on.into()));
-    write_receipt_ids(&mut row, &receipt_ids);
+    write_transport_fields(
+        &mut row,
+        t_mode.as_deref(),
+        t_from.as_deref(),
+        t_to.as_deref(),
+    );
+    write_receipt_items(&mut row, &receipt_items);
     row.insert("status".into(), Value::Text("submitted".into()));
     row.insert("decision_note".into(), Value::Null);
     row.insert("created_at".into(), Value::Text(now.clone()));
@@ -1059,7 +1368,8 @@ pub fn patch_reimbursement(
         let d = v
             .as_str()
             .ok_or_else(|| ApiError::validation("description"))?;
-        row.insert("description".into(), Value::Text(d.into()));
+        let d = validate_reimbursement_description(d)?;
+        row.insert("description".into(), Value::Text(d));
         changed = true;
     }
     if let Some(v) = json.get("incurredOn").or_else(|| json.get("expenseDate")) {
@@ -1069,8 +1379,22 @@ pub fn patch_reimbursement(
         row.insert("incurred_on".into(), Value::Text(dt.into()));
         changed = true;
     }
-    if let Some(next_ids) = parse_receipt_ids_input(&json)? {
-        write_receipt_ids(&mut row, &next_ids);
+    let touched_transport_or_receipts = json.get("category").is_some()
+        || json.get("transportMode").is_some()
+        || json.get("transportFrom").is_some()
+        || json.get("transportTo").is_some()
+        || json.get("receiptItems").is_some()
+        || json.get("receiptFileIds").is_some()
+        || json.get("receiptFileId").is_some();
+    if let Some(next_items) = parse_receipt_items_input(&json)? {
+        write_receipt_items(&mut row, &next_items);
+        changed = true;
+    }
+    if json.get("transportMode").is_some()
+        || json.get("transportFrom").is_some()
+        || json.get("transportTo").is_some()
+        || json.get("category").is_some()
+    {
         changed = true;
     }
     let att_ids = attachment_ids.unwrap_or_default();
@@ -1091,8 +1415,21 @@ pub fn patch_reimbursement(
 
     let owner_uid = row_str(&row, "user_id").to_string();
     let eff_cat = row_str(&row, "category").to_string();
-    let eff_receipts = read_receipt_ids(&row);
+    let had_v210_transport = !row_str(&row, "transport_mode").is_empty();
+    let enforce_transport =
+        eff_cat == "transport" && (touched_transport_or_receipts || had_v210_transport);
+    let (t_mode, t_from, t_to) =
+        resolve_transport_fields(&eff_cat, &json, Some(&row), enforce_transport)?;
+    write_transport_fields(
+        &mut row,
+        t_mode.as_deref(),
+        t_from.as_deref(),
+        t_to.as_deref(),
+    );
+    let eff_items = read_receipt_items(&row);
+    let eff_receipts: Vec<String> = eff_items.iter().map(|i| i.file_id.clone()).collect();
     assert_reimbursement_receipts_allowed(&store, &owner_uid, &eff_cat, &eff_receipts)?;
+    assert_transport_dual_receipts(&eff_cat, &eff_items, enforce_transport)?;
 
     let now = now_iso();
     row.insert("updated_at".into(), Value::Text(now.clone()));
@@ -1175,20 +1512,38 @@ pub fn post_change_request(state: &AppState, req: &Request) -> Result<Response, 
             .map_err(|_| ApiError::new("internal_error"))?
             .ok_or_else(|| ApiError::new("not_found"))?;
         assert_not_settled(&reimb, "reimbursement")?;
+        if let Some(v) = diff.get("description") {
+            let d = v
+                .as_str()
+                .ok_or_else(|| ApiError::validation("description"))?;
+            validate_reimbursement_description(d)?;
+        }
         let eff_cat = diff
             .get("category")
             .and_then(JsonValue::as_str)
             .unwrap_or_else(|| row_str(&reimb, "category"));
-        let eff_receipts = match parse_receipt_ids_input(&diff)? {
-            Some(ids) => ids,
-            None => read_receipt_ids(&reimb),
+        let eff_items = match parse_receipt_items_input(&diff)? {
+            Some(items) => items,
+            None => read_receipt_items(&reimb),
         };
+        let eff_receipts: Vec<String> = eff_items.iter().map(|i| i.file_id.clone()).collect();
+        let touched_transport = diff.get("category").is_some()
+            || diff.get("transportMode").is_some()
+            || diff.get("transportFrom").is_some()
+            || diff.get("transportTo").is_some()
+            || diff.get("receiptItems").is_some()
+            || diff.get("receiptFileIds").is_some()
+            || diff.get("receiptFileId").is_some();
+        let enforce_transport = eff_cat == "transport"
+            && (touched_transport || !row_str(&reimb, "transport_mode").is_empty());
+        resolve_transport_fields(eff_cat, &diff, Some(&reimb), enforce_transport)?;
         assert_reimbursement_receipts_allowed(
             &store,
             row_str(&reimb, "user_id"),
             eff_cat,
             &eff_receipts,
         )?;
+        assert_transport_dual_receipts(eff_cat, &eff_items, enforce_transport)?;
     } else {
         let entry = store
             .get_row("time_entries", &[Value::Text(entry_id.into())])
@@ -1348,19 +1703,39 @@ pub fn post_approve_change_request(
         if let Some(cat) = diff.get("category").and_then(JsonValue::as_str) {
             reimb.insert("category".into(), Value::Text(cat.into()));
         }
-        if let Some(next_ids) = parse_receipt_ids_input(&diff)? {
-            write_receipt_ids(&mut reimb, &next_ids);
+        if let Some(next_items) = parse_receipt_items_input(&diff)? {
+            write_receipt_items(&mut reimb, &next_items);
         }
         if let Some(amt) = diff.get("amountMinor").and_then(JsonValue::as_i64) {
             reimb.insert("amount_minor".into(), Value::Int(amt));
         }
         if let Some(desc) = diff.get("description").and_then(JsonValue::as_str) {
-            reimb.insert("description".into(), Value::Text(desc.into()));
+            let clean = validate_reimbursement_description(desc)?;
+            reimb.insert("description".into(), Value::Text(clean));
         }
         let owner_uid = row_str(&reimb, "user_id").to_string();
         let eff_cat = row_str(&reimb, "category").to_string();
-        let eff_receipts = read_receipt_ids(&reimb);
+        let touched_transport = diff.get("category").is_some()
+            || diff.get("transportMode").is_some()
+            || diff.get("transportFrom").is_some()
+            || diff.get("transportTo").is_some()
+            || diff.get("receiptItems").is_some()
+            || diff.get("receiptFileIds").is_some()
+            || diff.get("receiptFileId").is_some();
+        let enforce_transport = eff_cat == "transport"
+            && (touched_transport || !row_str(&reimb, "transport_mode").is_empty());
+        let (t_mode, t_from, t_to) =
+            resolve_transport_fields(&eff_cat, &diff, Some(&reimb), enforce_transport)?;
+        write_transport_fields(
+            &mut reimb,
+            t_mode.as_deref(),
+            t_from.as_deref(),
+            t_to.as_deref(),
+        );
+        let eff_items = read_receipt_items(&reimb);
+        let eff_receipts: Vec<String> = eff_items.iter().map(|i| i.file_id.clone()).collect();
         assert_reimbursement_receipts_allowed(&store, &owner_uid, &eff_cat, &eff_receipts)?;
+        assert_transport_dual_receipts(&eff_cat, &eff_items, enforce_transport)?;
         reimb.insert("updated_at".into(), Value::Text(now.clone()));
         let after_snap = reimbursement_audit_snapshot(&reimb);
         let cr_att_ids = read_json_str_array(row_str(&cr, "attachment_file_ids_json"));
@@ -2147,7 +2522,11 @@ fn latest_cr_for(
     }
 }
 
-pub(crate) fn has_pending_cr(store: &ledger_store::LedgerStore, target_kind: &str, target_id: &str) -> bool {
+pub(crate) fn has_pending_cr(
+    store: &ledger_store::LedgerStore,
+    target_kind: &str,
+    target_id: &str,
+) -> bool {
     store
         .scan_rows("change_requests")
         .unwrap_or_default()
@@ -2312,11 +2691,11 @@ pub fn entry_json_with_store(store: &ledger_store::LedgerStore, row: &Row) -> Js
 
 pub fn reimbursement_json_with_store(store: &ledger_store::LedgerStore, row: &Row) -> JsonValue {
     let id = row_str(row, "id");
-    let receipt_ids = read_receipt_ids(row);
-    let mut receipts_arr: Vec<JsonValue> = Vec::with_capacity(receipt_ids.len());
-    for fid in &receipt_ids {
+    let receipt_items = read_receipt_items(row);
+    let mut receipts_arr: Vec<JsonValue> = Vec::with_capacity(receipt_items.len());
+    for item in &receipt_items {
         let (mime, sz) = store
-            .get_row("files", &[Value::Text(fid.clone())])
+            .get_row("files", &[Value::Text(item.file_id.clone())])
             .ok()
             .flatten()
             .map(|f| {
@@ -2335,17 +2714,17 @@ pub fn reimbursement_json_with_store(store: &ledger_store::LedgerStore, row: &Ro
             })
             .unwrap_or_else(|| (String::new(), 0));
         receipts_arr.push(JsonValue::obj(vec![
-            ("id", JsonValue::from(fid.as_str())),
+            ("id", JsonValue::from(item.file_id.as_str())),
             ("mime", JsonValue::from(mime.as_str())),
             ("sizeBytes", JsonValue::Int(sz)),
+            ("kind", JsonValue::from(item.kind.as_str())),
         ]));
     }
-    let first_id = receipt_ids.first().map(String::as_str).unwrap_or("");
-    let first_receipt = if first_id.is_empty() {
-        JsonValue::Null
-    } else {
+    let first_item = receipt_items.first();
+    let first_id = first_item.map(|i| i.file_id.as_str()).unwrap_or("");
+    let first_receipt = if let Some(first) = first_item {
         store
-            .get_row("files", &[Value::Text(first_id.into())])
+            .get_row("files", &[Value::Text(first.file_id.clone())])
             .ok()
             .flatten()
             .map(|f| {
@@ -2363,13 +2742,16 @@ pub fn reimbursement_json_with_store(store: &ledger_store::LedgerStore, row: &Ro
                 JsonValue::obj(vec![
                     ("mime", JsonValue::from(m)),
                     ("sizeBytes", JsonValue::Int(sz)),
+                    ("kind", JsonValue::from(first.kind.as_str())),
                 ])
             })
             .unwrap_or(JsonValue::Null)
+    } else {
+        JsonValue::Null
     };
-    let receipt_ids_json: Vec<JsonValue> = receipt_ids
+    let receipt_ids_json: Vec<JsonValue> = receipt_items
         .iter()
-        .map(|fid| JsonValue::from(fid.as_str()))
+        .map(|i| JsonValue::from(i.file_id.as_str()))
         .collect();
     let expense_date = {
         let ed = row_str(row, "expense_date");
@@ -2410,6 +2792,15 @@ pub fn reimbursement_json_with_store(store: &ledger_store::LedgerStore, row: &Ro
         ("receiptFileId", opt_str_or_null(first_id)),
         ("receiptFileIds", JsonValue::Array(receipt_ids_json)),
         ("category", JsonValue::from(category)),
+        (
+            "transportMode",
+            opt_str_or_null(row_str(row, "transport_mode")),
+        ),
+        (
+            "transportFrom",
+            opt_str_or_null(row_str(row, "transport_from")),
+        ),
+        ("transportTo", opt_str_or_null(row_str(row, "transport_to"))),
         ("receipt", first_receipt),
         ("receipts", JsonValue::Array(receipts_arr)),
         ("status", JsonValue::from(status)),

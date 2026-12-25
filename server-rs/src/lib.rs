@@ -10,6 +10,7 @@ pub mod migrate;
 pub mod routes;
 pub mod schema;
 pub mod state;
+pub mod template_xlsx;
 pub mod time;
 pub mod trusted_proxies;
 pub mod turnstile;

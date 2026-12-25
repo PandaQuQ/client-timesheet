@@ -346,7 +346,7 @@ fn v27_multi_user_settlement_locks_undo_and_streaming_zip_export() {
         "/api/reimbursements",
         Some(&alice_sess),
         Some(&format!(
-            r#"{{"amountMinor":2500,"currency":"GBP","category":"transport","description":"train","expenseDate":"2026-12-10","receiptFileIds":["{alice_receipt}"]}}"#
+            r#"{{"amountMinor":2500,"currency":"GBP","category":"meals","description":"client lunch","expenseDate":"2026-12-10","receiptFileIds":["{alice_receipt}"]}}"#
         )),
         &[],
     );
@@ -1296,7 +1296,13 @@ fn v271_member_self_settlement_and_isolation() {
 #[test]
 fn v282_submitted_reimbursement_filter_self_approve_and_pending_currency() {
     let (state, dir) = open_test_state("v282-reimb");
-    let admin = seed_user(&state, "admin@test.local", "Admin", "admin", "StrongPass!123");
+    let admin = seed_user(
+        &state,
+        "admin@test.local",
+        "Admin",
+        "admin",
+        "StrongPass!123",
+    );
     let admin_id = row_str(&admin, "id").to_string();
     let admin_sess = seed_session(&state, &admin);
     let receipt_id = seed_file(&state, &admin_id, "image/png", b"\x89PNG\r\n\x1a\nfake");
@@ -1308,7 +1314,7 @@ fn v282_submitted_reimbursement_filter_self_approve_and_pending_currency() {
         "/api/reimbursements",
         Some(&admin_sess),
         Some(&format!(
-            r#"{{"amountMinor":1848,"currency":"GBP","category":"transport","description":"taxi","expenseDate":"2026-12-23","receiptFileIds":["{receipt_id}"]}}"#
+            r#"{{"amountMinor":1848,"currency":"GBP","category":"meals","description":"site meal","expenseDate":"2026-12-23","receiptFileIds":["{receipt_id}"]}}"#
         )),
         &[],
     );
@@ -1377,7 +1383,8 @@ fn v282_submitted_reimbursement_filter_self_approve_and_pending_currency() {
     assert_eq!(r_prev.status, 200);
     let prev = json_of(&r_prev);
     assert_eq!(
-        prev.get("pendingReimbursementCount").and_then(JsonValue::as_i64),
+        prev.get("pendingReimbursementCount")
+            .and_then(JsonValue::as_i64),
         Some(2)
     );
     assert_eq!(
@@ -1429,7 +1436,9 @@ fn v282_submitted_reimbursement_filter_self_approve_and_pending_currency() {
     );
     assert_eq!(r_approve.status, 200);
     assert_eq!(
-        json_of(&r_approve).get("status").and_then(JsonValue::as_str),
+        json_of(&r_approve)
+            .get("status")
+            .and_then(JsonValue::as_str),
         Some("approved")
     );
 

@@ -67,11 +67,7 @@ fn make_req(
     }
 }
 
-fn seed_user_and_session(
-    state: &AppState,
-    email: &str,
-    role: &str,
-) -> (String, String, String) {
+fn seed_user_and_session(state: &AppState, email: &str, role: &str) -> (String, String, String) {
     let uid = new_id();
     let now = now_iso();
     let mut u = Row::new();
@@ -80,7 +76,10 @@ fn seed_user_and_session(
     u.insert("display_name".into(), Value::Text(email.into()));
     u.insert("role".into(), Value::Text(role.into()));
     u.insert("status".into(), Value::Text("active".into()));
-    u.insert("password_hash".into(), Value::Text(hash_password("StrongPass!2026")));
+    u.insert(
+        "password_hash".into(),
+        Value::Text(hash_password("StrongPass!2026")),
+    );
     u.insert("timezone".into(), Value::Text("Europe/London".into()));
     u.insert("locale".into(), Value::Text("auto".into()));
     u.insert("session_timeout_hours".into(), Value::Null);
@@ -158,21 +157,42 @@ fn v21_positions_crud_preset_ur_and_charging_fuel_dual_validation() {
         seed_user_and_session(&state, "eng@example.test", "employee");
 
     // 1. 3 built-in positions seeded idempotently
-    let r = dispatch(&state, &make_req("GET", "/api/admin/positions", Some(&admin_cookie), None, vec![]));
+    let r = dispatch(
+        &state,
+        &make_req(
+            "GET",
+            "/api/admin/positions",
+            Some(&admin_cookie),
+            None,
+            vec![],
+        ),
+    );
     assert_eq!(r.status, 200);
     let body = json_body(&r);
-    let JsonValue::Array(positions) = body.get("positions").unwrap() else { panic!("expected array"); };
+    let JsonValue::Array(positions) = body.get("positions").unwrap() else {
+        panic!("expected array");
+    };
     assert_eq!(positions.len(), 3);
     let driver_pos = positions
         .iter()
         .find(|p| p.get("code").and_then(JsonValue::as_str) == Some("driver_safety"))
         .unwrap();
-    assert_eq!(driver_pos.get("allowChargingFuel"), Some(&JsonValue::Bool(true)));
     assert_eq!(
-        driver_pos.get("nameI18n").and_then(|m| m.get("ur")).and_then(JsonValue::as_str),
+        driver_pos.get("allowChargingFuel"),
+        Some(&JsonValue::Bool(true))
+    );
+    assert_eq!(
+        driver_pos
+            .get("nameI18n")
+            .and_then(|m| m.get("ur"))
+            .and_then(JsonValue::as_str),
         Some("ڈرائیور / سیفٹی آپریٹر")
     );
-    let driver_pos_id = driver_pos.get("id").and_then(JsonValue::as_str).unwrap().to_string();
+    let driver_pos_id = driver_pos
+        .get("id")
+        .and_then(JsonValue::as_str)
+        .unwrap()
+        .to_string();
     let test_eng_id = positions
         .iter()
         .find(|p| p.get("code").and_then(JsonValue::as_str) == Some("test_engineer"))
@@ -183,7 +203,16 @@ fn v21_positions_crud_preset_ur_and_charging_fuel_dual_validation() {
         .to_string();
 
     // Employee blocked on admin positions
-    let emp_r = dispatch(&state, &make_req("GET", "/api/admin/positions", Some(&eng_cookie), None, vec![]));
+    let emp_r = dispatch(
+        &state,
+        &make_req(
+            "GET",
+            "/api/admin/positions",
+            Some(&eng_cookie),
+            None,
+            vec![],
+        ),
+    );
     assert_eq!(emp_r.status, 404);
 
     // Create custom position & reject duplicate name_norm
@@ -194,7 +223,9 @@ fn v21_positions_crud_preset_ur_and_charging_fuel_dual_validation() {
             "/api/admin/positions",
             Some(&admin_cookie),
             Some(&admin_csrf),
-            r#"{"name":"Fleet Ops","nameI18n":{"ur":"فلیٹ آپس"},"allowChargingFuel":true}"#.as_bytes().to_vec(),
+            r#"{"name":"Fleet Ops","nameI18n":{"ur":"فلیٹ آپس"},"allowChargingFuel":true}"#
+                .as_bytes()
+                .to_vec(),
         ),
     );
     assert_eq!(create_r.status, 201);
@@ -217,7 +248,10 @@ fn v21_positions_crud_preset_ur_and_charging_fuel_dual_validation() {
     );
     assert_eq!(dup_r.status, 409);
     assert_eq!(
-        json_body(&dup_r).get("error").and_then(|e| e.get("code")).and_then(JsonValue::as_str),
+        json_body(&dup_r)
+            .get("error")
+            .and_then(|e| e.get("code"))
+            .and_then(JsonValue::as_str),
         Some("position_name_taken")
     );
 
@@ -235,10 +269,18 @@ fn v21_positions_crud_preset_ur_and_charging_fuel_dual_validation() {
     assert_eq!(arch_r.status, 200);
     let active_only = dispatch(
         &state,
-        &make_req("GET", "/api/admin/positions?includeArchived=0", Some(&admin_cookie), None, vec![]),
+        &make_req(
+            "GET",
+            "/api/admin/positions?includeArchived=0",
+            Some(&admin_cookie),
+            None,
+            vec![],
+        ),
     );
     let ao = json_body(&active_only);
-    let JsonValue::Array(ao_arr) = ao.get("positions").unwrap() else { panic!("expected array"); };
+    let JsonValue::Array(ao_arr) = ao.get("positions").unwrap() else {
+        panic!("expected array");
+    };
     assert_eq!(ao_arr.len(), 3);
 
     let bad_assign = dispatch(
@@ -253,7 +295,10 @@ fn v21_positions_crud_preset_ur_and_charging_fuel_dual_validation() {
     );
     assert_eq!(bad_assign.status, 409);
     assert_eq!(
-        json_body(&bad_assign).get("error").and_then(|e| e.get("code")).and_then(JsonValue::as_str),
+        json_body(&bad_assign)
+            .get("error")
+            .and_then(|e| e.get("code"))
+            .and_then(JsonValue::as_str),
         Some("position_archived")
     );
 
@@ -269,7 +314,11 @@ fn v21_positions_crud_preset_ur_and_charging_fuel_dual_validation() {
         ),
     );
     assert_eq!(code_r.status, 201);
-    let raw_code = json_body(&code_r).get("code").and_then(JsonValue::as_str).unwrap().to_string();
+    let raw_code = json_body(&code_r)
+        .get("code")
+        .and_then(JsonValue::as_str)
+        .unwrap()
+        .to_string();
 
     let reg_r = dispatch(
         &state,
@@ -286,7 +335,10 @@ fn v21_positions_crud_preset_ur_and_charging_fuel_dual_validation() {
     );
     assert_eq!(reg_r.status, 201);
     assert_eq!(
-        json_body(&reg_r).get("user").and_then(|u| u.get("positionId")).and_then(JsonValue::as_str),
+        json_body(&reg_r)
+            .get("user")
+            .and_then(|u| u.get("positionId"))
+            .and_then(JsonValue::as_str),
         Some(driver_pos_id.as_str())
     );
 
@@ -330,10 +382,23 @@ fn v21_positions_crud_preset_ur_and_charging_fuel_dual_validation() {
         ),
     );
     assert_eq!(ur_r.status, 200);
-    let me_r = dispatch(&state, &make_req("GET", "/api/me", Some(&eng_cookie), None, vec![]));
+    let me_r = dispatch(
+        &state,
+        &make_req("GET", "/api/me", Some(&eng_cookie), None, vec![]),
+    );
     let me_b = json_body(&me_r);
-    assert_eq!(me_b.get("preferences").and_then(|p| p.get("locale")).and_then(JsonValue::as_str), Some("ur"));
-    assert_eq!(me_b.get("user").and_then(|u| u.get("positionId")).and_then(JsonValue::as_str), Some(test_eng_id.as_str()));
+    assert_eq!(
+        me_b.get("preferences")
+            .and_then(|p| p.get("locale"))
+            .and_then(JsonValue::as_str),
+        Some("ur")
+    );
+    assert_eq!(
+        me_b.get("user")
+            .and_then(|u| u.get("positionId"))
+            .and_then(JsonValue::as_str),
+        Some(test_eng_id.as_str())
+    );
 
     // 3. Dual validation for charging / fuel reimbursements
     let drv_png = seed_file(&state, &drv_id, "image/png");
@@ -348,12 +413,15 @@ fn v21_positions_crud_preset_ur_and_charging_fuel_dual_validation() {
             "/api/reimbursements",
             Some(&eng_cookie),
             Some(&eng_csrf),
-            format!(r#"{{"amountMinor":1200,"currency":"GBP","category":"charging","description":"ev","receiptFileId":"{eng_png}"}}"#).into_bytes(),
+            format!(r#"{{"amountMinor":1200,"currency":"GBP","category":"charging","description":"ev charging","receiptFileId":"{eng_png}"}}"#).into_bytes(),
         ),
     );
     assert_eq!(denied.status, 403);
     assert_eq!(
-        json_body(&denied).get("error").and_then(|e| e.get("code")).and_then(JsonValue::as_str),
+        json_body(&denied)
+            .get("error")
+            .and_then(|e| e.get("code"))
+            .and_then(JsonValue::as_str),
         Some("position_reimbursement_not_allowed")
     );
 
@@ -365,7 +433,8 @@ fn v21_positions_crud_preset_ur_and_charging_fuel_dual_validation() {
             "/api/reimbursements",
             Some(&drv_cookie),
             Some(&drv_csrf),
-            br#"{"amountMinor":3500,"currency":"GBP","category":"fuel","description":"petrol"}"#.to_vec(),
+            br#"{"amountMinor":3500,"currency":"GBP","category":"fuel","description":"petrol"}"#
+                .to_vec(),
         ),
     );
     assert_eq!(no_img.status, 422);
@@ -386,7 +455,7 @@ fn v21_positions_crud_preset_ur_and_charging_fuel_dual_validation() {
             "/api/reimbursements",
             Some(&drv_cookie),
             Some(&drv_csrf),
-            format!(r#"{{"amountMinor":3500,"currency":"GBP","category":"charging","description":"ev","receiptFileId":"{drv_pdf}"}}"#).into_bytes(),
+            format!(r#"{{"amountMinor":3500,"currency":"GBP","category":"charging","description":"ev charging","receiptFileId":"{drv_pdf}"}}"#).into_bytes(),
         ),
     );
     assert_eq!(pdf_r.status, 201);
@@ -399,7 +468,7 @@ fn v21_positions_crud_preset_ur_and_charging_fuel_dual_validation() {
             "/api/reimbursements",
             Some(&drv_cookie),
             Some(&drv_csrf),
-            format!(r#"{{"amountMinor":3500,"currency":"GBP","category":"charging","description":"ev","receiptFileId":"{drv_png}"}}"#).into_bytes(),
+            format!(r#"{{"amountMinor":3500,"currency":"GBP","category":"charging","description":"ev charging","receiptFileId":"{drv_png}"}}"#).into_bytes(),
         ),
     );
     assert_eq!(ok_r.status, 201);
