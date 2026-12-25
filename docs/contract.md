@@ -791,9 +791,9 @@ reimbursement JSON：`{id,userId,amountMinor,currency,expenseDate,description,re
 ### 6.1 创建与管理（M4）
 | 方法 路径 | Role | 请求 | 响应 / 错误 |
 |---|---|---|---|
-| POST /api/share-pages | admin | `{title, userIds:[...], from, to, expiresAt?(默认+30天; null=永不)}`（**v1.12**：另可带 `showPhotos?`，默认 `false`；**v1.13**：另可带 `projectIds?`） | `201 {id, token, url, expiresAt}`；**token 与 url 仅此一次**（**v1.12**：之后管理员仍可从列表的 `shareUrl` 查看，见 v1.12 第 6 项）；`400 range_invalid`、`404`（有不存在的 userId） |
+| POST /api/share-pages | admin | `{title, userIds:[...], from, to, expiresAt?(默认+30天; null=永不)}`（**v1.12**：`showPhotos?`，默认 `false`；**v1.13**：`projectIds?`；**v2.9**：`password?`、`allowExport?`，默认 `true`） | `201 {id, token, url, expiresAt}`；**token 与 url 仅此一次**（**v1.12**：之后管理员仍可从列表的 `shareUrl` 查看，见 v1.12 第 6 项）；`400 range_invalid`、`404`（有不存在的 userId） |
 | GET /api/share-pages | admin | `?status=active|expired|revoked&limit&cursor` | 元数据 + `accessCount` + `lastAccessedAt`；**不含 token**。**v1.2**：`{items:[sharePage], nextCursor}`，列表项见下 |
-| PATCH /api/share-pages/:id | admin | `{title?, expiresAt?}`（**v1.12**：另可带 `showPhotos?`；**v1.13**：另可带 `projectIds?`） | 更新后的元数据 |
+| PATCH /api/share-pages/:id | admin | `{title?, expiresAt?}`（**v1.12**：`showPhotos?`；**v1.13**：`projectIds?`；**v2.9**：`password?`（`null`/`""` 清密）、`allowExport?`） | 更新后的元数据 |
 | POST /api/share-pages/:id/revoke | admin | — | `204`，立即生效 |
 | DELETE /api/share-pages/:id | admin | — | **v2.2**：`204`；展示页不存在或已删除 → `404 not_found`；员工调用 → `404 not_found`。规则见文末「v2.2 增补：删除展示页」 |
 
@@ -1491,3 +1491,62 @@ Additive optional fields on both `SettlementSummaryTotals` and `SettlementUserRo
 - **Security & Client Validation**:
   - Never includes secrets, hostnames, internal IPs, user counts, or database details.
   - Clients validate `service === "client-timesheet" && ok === true` (via `isProbeResponse`). A 200 response from a different service (missing or mismatched `service`) is treated as "not a client-timesheet server"; network/timeout/non-200 errors are treated as "unreachable".
+
+---
+
+## v2.9 增补：展示页密码锁与范围 ZIP 导出（防滥用）
+
+面向 `/s/:token` 公开展示页补齐可选访问密码锁、解锁防爆破、范围 Excel + 凭证 ZIP 导出与并发/限频保护。
+
+### 1. 管理端创建与编辑（`/api/share-pages`）
+
+- `POST /api/share-pages` 与 `PATCH /api/share-pages/:id` 新增可选请求字段：
+  - `password?: string | null`：可选访问密码，长度 4–128 个 Unicode 码点；服务端使用 OWASP Argon2id（`m=19456, t=2, p=1`）哈希存库，**永不回传明文或哈希**。`PATCH` 传 `null` 或 `""` 表示清除密码；不满足长度或类型要求返回 `422 validation_failed {field:'password'}`。
+  - `allowExport?: boolean`：是否允许访客下载范围 ZIP，默认 `true`；非布尔值返回 `422 validation_failed {field:'allowExport'}`。
+- `GET /api/share-pages`、`POST /api/share-pages`、`PATCH /api/share-pages/:id` 及解锁后的 `GET /api/share/:token`（`page` 对象）均返回 `hasPassword: boolean` 与 `allowExport: boolean`。
+- 每次设密、改密或清密都会递增该展示页的 `password_version`，使此前签发的所有解锁 Cookie 立即失效；撤销或删除展示页同样立即失效。
+
+### 2. 锁态零泄漏拦截
+
+- 对未知、已撤销、已删除或已过期的 token，所有 `/api/share/:token*` 端点均先统一返回 `404 not_found`（不泄露 token 是否存在或是否上锁）。
+- 对有效且 `hasPassword === true`、但请求未携带有效解锁 Cookie 的展示页，`GET /api/share/:token`、`GET /api/share/:token/photos/:photoId`、`GET /api/share/:token/export.zip` 统一返回 `401`（零业务数据、零标题/成员/日期泄漏）：
+  ```json
+  {
+    "error": { "code": "share_password_required", "message": "该展示页已加密，请输入访问密码" },
+    "locked": true
+  }
+  ```
+
+### 3. 展示页解锁（`POST /api/share/:token/unlock`）
+
+- 请求体：`{ "password": "..." }`。
+- 成功（或该展示页未设密码）返回 `200 { "ok": true, "unlocked": true }`；已上锁时签发 HMAC-SHA256 签名 Cookie：
+  - 名称：`share_u_<tokenHash前16位>`；
+  - 属性：`Path=/; HttpOnly; SameSite=Lax; Max-Age=<秒>`，生产环境附加 `Secure`；
+  - 绑定字段：版本号 `v1` + `token_hash` 前 16 位 + 当前 `password_version` + 过期时间戳（最长 12 小时，且不超过展示页自身 `expiresAt`）。
+- 密码错误返回 `401 { "error": { "code": "invalid_share_password", "message": "访问密码错误" } }`，记录审计动作 `share.unlock_failed`（含按 `TRUSTED_PROXIES` 解析的客户端真实 IP）。
+- **防暴力破解**：按 `(IP, token)` 统计 15 分钟滑动窗口内失败次数，达到 **5 次** 后返回 `429`（并附 `Retry-After` 响应头）：
+  ```json
+  {
+    "error": { "code": "rate_limited", "message": "尝试次数过多，请稍后再试", "retryAfter": 900 }
+  }
+  ```
+  解锁成功后立即清除该 `(IP, token)` 的失败记录。
+
+### 4. 范围 Excel + 凭证 ZIP 导出（`GET /api/share/:token/export.zip`）
+
+- **流式响应**：`200 application/zip`，带 `Content-Disposition: attachment; filename="..."; filename*=UTF-8''...`。
+- **严格范围隔离**：只包含展示页选定的日期区间 `[from, to]`、成员列表（`userIds`）与项目筛选（`projectIds`，未设则含全部项目）内的 `closed` 工时记录与已审批报销，严禁越权带出范围外的任何记录或凭证文件。
+- **ZIP 内容**：
+  - `share.xlsx`：`汇总` 工作表 + 当前展示页范围内**每位成员独立子工作表**（工作表名做 Excel 31 字符截断、非法字符清洗与重名去重），含各成员范围内的工时、加班、已审批报销、小计及对应附件相对路径；
+  - `receipts/`：仅当展示页 `showPhotos === true` 时打包范围内工时照片（`receipts/T<YYYYMMDD>-<序号>-<后缀>.<ext>`）与已审批报销凭证（`receipts/R<YYYYMMDD>-<序号>-<后缀>.<ext>`）；若磁盘缺失个别文件，写入 `missing-files.txt` 清单而不中断流。
+- **开关控制**：当 `allowExport === false` 时返回 `403 { "error": { "code": "share_export_disabled", "message": "该展示页未开启导出功能" } }`。
+- **防导出滥用**：
+  - 按 `(IP, token)` 10 分钟滑动窗口限频 **5 次**；
+  - 全局并发导出上限 **4**（RAII 守卫在 ZIP 流结束后释放，并发满时返回 `429`，`Retry-After: 5`）；
+  - 超限均返回 `429 rate_limited`（带 `error.retryAfter` 与 `Retry-After` 头）；
+  - 每次成功进入导出流记审计动作 `share.exported`。
+
+### 5. 安全响应头
+
+- 所有 `/api/share/:token*` 响应（含 `200`、`401`、`403`、`429` 与 `export.zip` 流）均携带 `Cache-Control: no-store` 与 `X-Robots-Tag: noindex, nofollow`。
