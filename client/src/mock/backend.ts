@@ -275,12 +275,21 @@ export function createMockBackend(opts: MockBackendOptions) {
   });
   /** v1.5 receipt meta follows receiptFileId (seeded rows may carry their own meta for files not in state.files). */
   const receiptsOf = (r: MockReimbursement) => {
-    const ids = (r as MockReimbursement & { receiptFileIds?: Id[] }).receiptFileIds ?? (r.receiptFileId ? [r.receiptFileId] : []);
-    return ids.map((id) => {
+    const ext = r as MockReimbursement & {
+      receiptFileIds?: Id[];
+      receiptItems?: Array<{ fileId: Id; kind: "invoice" | "platform_screenshot" | "general" }>;
+    };
+    const items = ext.receiptItems
+      ? ext.receiptItems
+      : (ext.receiptFileIds ?? (r.receiptFileId ? [r.receiptFileId] : [])).map((fileId) => ({
+          fileId,
+          kind: "general" as const,
+        }));
+    return items.map(({ fileId: id, kind }) => {
       const f = state.files.find((x) => x.id === id);
       return f
-        ? { id: f.id, mime: f.mime, sizeBytes: f.sizeBytes }
-        : { id, mime: r.receipt?.mime ?? "application/octet-stream", sizeBytes: r.receipt?.sizeBytes ?? 0 };
+        ? { id: f.id, mime: f.mime, sizeBytes: f.sizeBytes, kind }
+        : { id, mime: r.receipt?.mime ?? "application/octet-stream", sizeBytes: r.receipt?.sizeBytes ?? 0, kind };
     });
   };
   const reimbOut = (r: MockReimbursement): MockReimbursement => {
@@ -391,7 +400,9 @@ export function createMockBackend(opts: MockBackendOptions) {
   }
 
   const ENTRY_DIFF = ["startedAt", "endedAt", "project", "note", "isOvertime"];
-  const REIMB_DIFF = ["amountMinor", "currency", "expenseDate", "description", "receiptFileId", "receiptFileIds", "category"];
+  const REIMB_DIFF = ["amountMinor", "currency", "expenseDate", "description", "receiptFileId", "receiptFileIds", "receiptItems", "category", "transportMode", "transportFrom", "transportTo"];
+  const TRANSPORT_MODE_VALUES = ["train", "flight", "taxi", "bus", "subway", "ferry", "car_rental", "parking", "toll", "other"];
+  const RECEIPT_KIND_VALUES = ["invoice", "platform_screenshot", "general"];
   const CATEGORY_VALUES = ["transport", "meals", "lodging", "supplies", "other", "charging", "fuel"];
 
   function validateReimbFields(r: Partial<MockReimbursement>) {
@@ -400,8 +411,11 @@ export function createMockBackend(opts: MockBackendOptions) {
       throw new HttpError("validation_failed", { field: "amountMinor" });
     if (r.currency !== undefined && !/^[A-Z]{3}$/.test(r.currency)) throw new HttpError("validation_failed", { field: "currency" });
     if (r.expenseDate !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(r.expenseDate)) throw new HttpError("validation_failed", { field: "expenseDate" });
-    if (r.description !== undefined && (typeof r.description !== "string" || !r.description.trim() || r.description.length > 300))
-      throw new HttpError("validation_failed", { field: "description" });
+    if (r.description !== undefined) {
+      const trimmedLen = typeof r.description === "string" ? Array.from(r.description.trim()).length : 0;
+      if (typeof r.description !== "string" || trimmedLen < 4 || trimmedLen > 500)
+        throw new HttpError("validation_failed", { field: "description" });
+    }
     if (r.receiptFileId !== undefined && r.receiptFileId !== null) {
       const f = state.files.find((x) => x.id === r.receiptFileId);
       if (!f || f.ownerUserId !== meId) throw new HttpError("validation_failed", { field: "receiptFileId" });
@@ -1490,23 +1504,68 @@ export function createMockBackend(opts: MockBackendOptions) {
         if (!pos?.allowChargingFuel) throw new HttpError("position_reimbursement_not_allowed");
       }
       validateReimbFields(b);
-      const rawIds = (b as { receiptFileIds?: unknown }).receiptFileIds;
-      let resolvedIds: Id[] = [];
-      if (rawIds !== undefined) {
-        if (!Array.isArray(rawIds) || rawIds.length > 10) throw new HttpError("validation_failed", { field: "receiptFileIds" });
-        for (const id of rawIds) {
+      const extB = b as Partial<MockReimbursement> & {
+        receiptFileIds?: unknown;
+        receiptItems?: unknown;
+        transportMode?: unknown;
+        transportFrom?: unknown;
+        transportTo?: unknown;
+      };
+      let transportMode: import("@shared/contract").TransportMode | null = null;
+      let transportFrom: string | null = null;
+      let transportTo: string | null = null;
+      if (b.category === "transport") {
+        if (typeof extB.transportMode !== "string" || !TRANSPORT_MODE_VALUES.includes(extB.transportMode))
+          throw new HttpError("validation_failed", { field: "transportMode" });
+        const fromStr = typeof extB.transportFrom === "string" ? extB.transportFrom.trim() : "";
+        const toStr = typeof extB.transportTo === "string" ? extB.transportTo.trim() : "";
+        if (!fromStr || Array.from(fromStr).length > 120) throw new HttpError("validation_failed", { field: "transportFrom" });
+        if (!toStr || Array.from(toStr).length > 120) throw new HttpError("validation_failed", { field: "transportTo" });
+        transportMode = extB.transportMode as import("@shared/contract").TransportMode;
+        transportFrom = fromStr;
+        transportTo = toStr;
+      }
+      let resolvedItems: Array<{ fileId: Id; kind: "invoice" | "platform_screenshot" | "general" }> = [];
+      if (extB.receiptItems !== undefined) {
+        if (!Array.isArray(extB.receiptItems) || extB.receiptItems.length > 10)
+          throw new HttpError("validation_failed", { field: "receiptItems" });
+        for (const item of extB.receiptItems) {
+          if (!item || typeof item !== "object") throw new HttpError("validation_failed", { field: "receiptItems" });
+          const rec = item as { fileId?: unknown; kind?: unknown };
+          if (typeof rec.fileId !== "string" || typeof rec.kind !== "string" || !RECEIPT_KIND_VALUES.includes(rec.kind))
+            throw new HttpError("validation_failed", { field: "receiptItems" });
+          const f = state.files.find((x) => x.id === rec.fileId && x.ownerUserId === meId);
+          if (!f) throw new HttpError("validation_failed", { field: "receiptItems" });
+          resolvedItems.push({ fileId: rec.fileId, kind: rec.kind as "invoice" | "platform_screenshot" | "general" });
+        }
+      } else if (extB.receiptFileIds !== undefined) {
+        if (!Array.isArray(extB.receiptFileIds) || extB.receiptFileIds.length > 10)
+          throw new HttpError("validation_failed", { field: "receiptFileIds" });
+        for (const id of extB.receiptFileIds) {
           if (typeof id !== "string") throw new HttpError("validation_failed", { field: "receiptFileIds" });
           const f = state.files.find((x) => x.id === id && x.ownerUserId === meId);
           if (!f) throw new HttpError("validation_failed", { field: "receiptFileIds" });
-          resolvedIds.push(id);
+          resolvedItems.push({ fileId: id, kind: "general" });
         }
       } else if (b.receiptFileId) {
-        resolvedIds = [b.receiptFileId];
+        resolvedItems = [{ fileId: b.receiptFileId, kind: "general" }];
       }
+      if (b.category === "transport") {
+        const hasInvoice = resolvedItems.some((x) => x.kind === "invoice");
+        const hasPlatform = resolvedItems.some((x) => x.kind === "platform_screenshot");
+        if (!hasInvoice || !hasPlatform) throw new HttpError("validation_failed", { field: "receiptItems" });
+      }
+      const resolvedIds = resolvedItems.map((x) => x.fileId);
       if (b.category && isVehicleEnergyCategory(b.category) && resolvedIds.length === 0) {
         throw new HttpError("validation_failed", { field: "receiptFileId" });
       }
-      const r: MockReimbursement & { receiptFileIds?: Id[] } = {
+      const r: MockReimbursement & {
+        receiptFileIds?: Id[];
+        receiptItems?: Array<{ fileId: Id; kind: "invoice" | "platform_screenshot" | "general" }>;
+        transportMode?: import("@shared/contract").TransportMode | null;
+        transportFrom?: string | null;
+        transportTo?: string | null;
+      } = {
         id: newId(),
         userId: meId,
         amountMinor: b.amountMinor!,
@@ -1514,8 +1573,12 @@ export function createMockBackend(opts: MockBackendOptions) {
         expenseDate: b.expenseDate!,
         description: b.description!,
         category: b.category!,
+        transportMode,
+        transportFrom,
+        transportTo,
         receiptFileId: resolvedIds[0] ?? null,
         receiptFileIds: resolvedIds,
+        receiptItems: resolvedItems,
         receipt: null,
         status: "submitted",
         decidedBy: null,
@@ -1896,6 +1959,7 @@ export function createMockBackend(opts: MockBackendOptions) {
             id: `${r.id}_f${idx + 1}`,
             mime: f.mime,
             sizeBytes: f.sizeBytes,
+            ...((f as { kind?: import("@shared/contract").ReceiptKind }).kind ? { kind: (f as { kind?: import("@shared/contract").ReceiptKind }).kind } : {}),
           }));
           return {
             id: r.id,
@@ -1906,6 +1970,9 @@ export function createMockBackend(opts: MockBackendOptions) {
             currency: r.currency,
             amountMinor: r.amountMinor,
             description: r.description,
+            ...(r.transportMode != null ? { transportMode: r.transportMode } : {}),
+            ...(r.transportFrom != null ? { transportFrom: r.transportFrom } : {}),
+            ...(r.transportTo != null ? { transportTo: r.transportTo } : {}),
             receiptFileId: receipts[0]?.id ?? null,
             receiptCount: receipts.length,
             receipts,

@@ -7,6 +7,7 @@ import { useCountdown } from "../../auth/countdown";
 import { Fld } from "../ChangeRequestSheet";
 import { AttachmentStrip, type AttachmentLike } from "../AttachmentField";
 import { APP_COPY, CATEGORY_LABEL, receiptLine, submittedStamp } from "../copy";
+import { formatTripParts, type ReimbursementV210 } from "../reimbursementV210";
 import { useEnv } from "../env";
 import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "../errors";
 import { dayLabel, fmtMinutes, hm, localDate, mdLabel, rangeLabel, stampLabel } from "../time";
@@ -457,12 +458,23 @@ function PendingReimbursementCard({
       h("strong", { class: "review-card-name" }, who),
       h("strong", { class: "num review-card-amt", dir: "ltr" }, formatMinorMoney(r.amountMinor, r.currency)),
     ),
+    () => {
+      const loc = useLocale();
+      const trip = formatTripParts(r as ReimbursementV210, loc);
+      if (!trip) return null;
+      return h(
+        "p",
+        { class: "review-trip-line", "data-trip-line": "1" },
+        trip.mode ? h("span", trip.mode) : null,
+        trip.route ? h("span", { class: trip.mode ? "gap-sep" : "" }, trip.route) : null,
+      );
+    },
     h(
       "p",
       { class: "muted", style: "margin: 4px 0 8px;" },
       h("span", { dir: "ltr" }, r.expenseDate),
       " ",
-      r.category,
+      () => { useLocale(); return CATEGORY_LABEL[r.category] ?? r.category; },
       r.description ? ` — ${r.description}` : "",
     ),
     h(

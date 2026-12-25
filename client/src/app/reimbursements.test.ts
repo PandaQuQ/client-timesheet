@@ -33,7 +33,7 @@ test("15a: submit with a receipt, then the detail page has no edit, only 申请�
   fireEvent.change(screen.getByLabelText("日期"), { target: { value: "2026-12-12" } });
   fireEvent.change(screen.getByLabelText("金额"), { target: { value: "12.5" } });
   fireEvent.change(screen.getByLabelText("类别"), { target: { value: "meals" } });
-  fireEvent.change(screen.getByLabelText("说明"), { target: { value: "午饭" } });
+  fireEvent.change(screen.getByLabelText("具体原因"), { target: { value: "现场加班午饭" } });
   const png = new Uint8Array(2048);
   png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   pickFile(new File([png], "receipt.png", { type: "image/png" }));
@@ -43,7 +43,7 @@ test("15a: submit with a receipt, then the detail page has no edit, only 申请�
   await waitFor(() => assert.match(t.hash(), /^#\/reimbursements\/01JMOCK/));
   const created = t.backend.state.reimbursements.at(-1)!;
   assert.equal(created.amountMinor, 1250);
-  assert.equal(created.description, "午饭");
+  assert.equal(created.description, "现场加班午饭");
   assert.equal(created.category, "meals");
   assert.ok(created.receiptFileId);
   await screen.findByRole("button", { name: "申请修改" });
@@ -127,7 +127,7 @@ test("15a: category and description are required, and the form page has no botto
   fireEvent.change(screen.getByLabelText("金额"), { target: { value: "3" } });
   const n = t.backend.state.reimbursements.length;
   fireEvent.click(button("提交报销"));
-  await screen.findByText("请写一下说明。");
+  await screen.findByText("财务要求填写具体原因（至少 4 个字）。");
   assert.ok(screen.getByText("请选类别。"));
   assert.equal(t.backend.state.reimbursements.length, n);
 });
