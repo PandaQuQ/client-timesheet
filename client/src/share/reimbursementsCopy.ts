@@ -18,6 +18,8 @@ const COPY: Record<ResolvedLocale, ShareReimbCopy> = {
       meals: "餐饮",
       lodging: "住宿",
       supplies: "临时采购 / 办公用品",
+      charging: "充电",
+      fuel: "加油",
       other: "其他",
     },
     modes: {
@@ -44,6 +46,8 @@ const COPY: Record<ResolvedLocale, ShareReimbCopy> = {
       meals: "餐飲",
       lodging: "住宿",
       supplies: "臨時採購 / 辦公用品",
+      charging: "充電",
+      fuel: "入油",
       other: "其他",
     },
     modes: {
@@ -70,6 +74,8 @@ const COPY: Record<ResolvedLocale, ShareReimbCopy> = {
       meals: "Meals",
       lodging: "Lodging",
       supplies: "Supplies / Ad-hoc",
+      charging: "EV Charging",
+      fuel: "Fuel",
       other: "Other",
     },
     modes: {
@@ -96,6 +102,8 @@ const COPY: Record<ResolvedLocale, ShareReimbCopy> = {
       meals: "भोजन",
       lodging: "आवास",
       supplies: "अस्थायी खरीद / कार्यालय सामग्री",
+      charging: "चार्जिंग",
+      fuel: "ईंधन",
       other: "अन्य",
     },
     modes: {
@@ -122,6 +130,8 @@ const COPY: Record<ResolvedLocale, ShareReimbCopy> = {
       meals: "کھانا",
       lodging: "رہائش",
       supplies: "عارضی خریداری / دفتری سامان",
+      charging: "ای وی چارجنگ",
+      fuel: "ایندھن",
       other: "دیگر",
     },
     modes: {

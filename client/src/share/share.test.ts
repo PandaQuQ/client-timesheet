@@ -252,6 +252,9 @@ test("v2.10: share page renders reimbursements[] with trip line, supplies label,
   const { shareReimbCopy, shareTripParts } = await import("./reimbursementsCopy");
   for (const loc of ["zh-CN", "zh-HK", "en-GB", "hi", "ur"] as const) {
     const c = shareReimbCopy(loc);
+    for (const k of ["transport", "meals", "lodging", "supplies", "charging", "fuel", "other"]) {
+      assert.ok(c.categories[k], `missing category ${k} in ${loc}`);
+    }
     const all = [
       c.sectionTitle,
       c.invoicePrefix,
