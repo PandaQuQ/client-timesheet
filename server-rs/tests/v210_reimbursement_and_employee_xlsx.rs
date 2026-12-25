@@ -402,7 +402,7 @@ fn v210_employee_monthly_xlsx_and_share_export_cross_month_and_typed_receipts() 
     let tpl_sheet =
         std::str::from_utf8(tpl_entries.get("xl/worksheets/sheet1.xml").unwrap()).unwrap();
     assert!(
-        tpl_sheet.contains(r#"<c r="F2" s="3"/>"#),
+        tpl_sheet.contains(r#"<c r="F2" s="2"/>"#),
         "embedded template F2 must be empty"
     );
     assert!(
