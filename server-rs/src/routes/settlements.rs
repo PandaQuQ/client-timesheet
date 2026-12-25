@@ -17,8 +17,15 @@ use crate::routes::common::{
     decode_cursor, encode_cursor, ledger_timezone, parse_date_range, parse_limit,
 };
 use crate::routes::pay_rates::{load_pay_rates_map, PayRateRecord};
-use crate::routes::work::{read_entry_photo_ids, read_receipt_ids};
+use crate::routes::work::{
+    format_receipt_slot_summary, read_entry_photo_ids, read_receipt_items, receipt_archive_path,
+    reimbursement_category_label_zh, reimbursement_status_label_zh, transport_mode_label_zh,
+};
 use crate::state::{row_bool, row_i64, row_str, AppState};
+use crate::template_xlsx::{
+    aggregate_month_days, build_employee_monthly_xlsx, parse_year_month, safe_timesheet_filename,
+    MonthlyTimesheetInput,
+};
 use crate::time::{
     day_span, is_valid_date, local_date_of, now_iso_minute, parse_iso_unix, tz_offset_secs_at,
 };
@@ -1972,11 +1979,11 @@ fn build_settlement_detail_lines(
             .map(|r| row_str(r, "description").to_string())
             .unwrap_or_default();
 
-        let receipt_ids = rb_row.as_ref().map(read_receipt_ids).unwrap_or_default();
-        let mut receipts_arr: Vec<JsonValue> = Vec::with_capacity(receipt_ids.len());
-        for fid in &receipt_ids {
+        let receipt_items = rb_row.as_ref().map(read_receipt_items).unwrap_or_default();
+        let mut receipts_arr: Vec<JsonValue> = Vec::with_capacity(receipt_items.len());
+        for item in &receipt_items {
             let (mime, sz) = store
-                .get_row("files", &[Value::Text(fid.clone())])
+                .get_row("files", &[Value::Text(item.file_id.clone())])
                 .ok()
                 .flatten()
                 .map(|f| {
@@ -1995,12 +2002,25 @@ fn build_settlement_detail_lines(
                 })
                 .unwrap_or_else(|| (String::new(), 0));
             receipts_arr.push(JsonValue::obj(vec![
-                ("id", JsonValue::from(fid.as_str())),
+                ("id", JsonValue::from(item.file_id.as_str())),
                 ("mime", JsonValue::from(mime.as_str())),
                 ("sizeBytes", JsonValue::Int(sz)),
+                ("kind", JsonValue::from(item.kind.as_str())),
             ]));
         }
-        let first_receipt_id = receipt_ids.first().map(String::as_str);
+        let first_receipt_id = receipt_items.first().map(|i| i.file_id.as_str());
+        let transport_mode = rb_row
+            .as_ref()
+            .map(|r| row_str(r, "transport_mode"))
+            .filter(|v| !v.is_empty());
+        let transport_from = rb_row
+            .as_ref()
+            .map(|r| row_str(r, "transport_from"))
+            .filter(|v| !v.is_empty());
+        let transport_to = rb_row
+            .as_ref()
+            .map(|r| row_str(r, "transport_to"))
+            .filter(|v| !v.is_empty());
 
         let item = JsonValue::obj(vec![
             ("id", JsonValue::from(rid)),
@@ -2011,6 +2031,22 @@ fn build_settlement_detail_lines(
             ),
             ("expenseDate", JsonValue::from(expense_date.as_str())),
             ("category", JsonValue::from(category.as_str())),
+            (
+                "transportMode",
+                transport_mode
+                    .map(JsonValue::from)
+                    .unwrap_or(JsonValue::Null),
+            ),
+            (
+                "transportFrom",
+                transport_from
+                    .map(JsonValue::from)
+                    .unwrap_or(JsonValue::Null),
+            ),
+            (
+                "transportTo",
+                transport_to.map(JsonValue::from).unwrap_or(JsonValue::Null),
+            ),
             ("currency", JsonValue::from(currency.as_str())),
             ("amountMinor", JsonValue::Int(amount_minor)),
             ("description", JsonValue::from(description.as_str())),
@@ -2554,12 +2590,19 @@ fn build_export_plan(
     let mut reimb_rows = vec![vec![
         XlsxCell::text("日期"),
         XlsxCell::text("成员"),
-        XlsxCell::text("类别"),
+        XlsxCell::text("分类"),
+        XlsxCell::text("交通方式"),
+        XlsxCell::text("出发地"),
+        XlsxCell::text("终点"),
+        XlsxCell::text("具体原因"),
         XlsxCell::text("币种"),
         XlsxCell::text("金额"),
-        XlsxCell::text("说明"),
+        XlsxCell::text("状态"),
         XlsxCell::text("已结算"),
-        XlsxCell::text("凭证"),
+        XlsxCell::text("Invoice 凭证"),
+        XlsxCell::text("平台截图"),
+        XlsxCell::text("其他凭证"),
+        XlsxCell::text("凭证数量"),
     ]];
 
     for r in &reimbs {
@@ -2575,6 +2618,8 @@ fn build_export_plan(
                 c
             }
         };
+        let cat_label = reimbursement_category_label_zh(cat);
+        let status_label = reimbursement_status_label_zh(row_str(r, "status"));
         let currency = row_str(r, "currency").to_ascii_uppercase();
         let minor = row_i64(r, "amount_minor").unwrap_or(0);
         let settled_str = if !row_str(r, "settled_by_settlement_id").is_empty() {
@@ -2586,21 +2631,46 @@ fn build_export_plan(
         let us = user_summary.entry(uid.clone()).or_default();
         *us.3.entry(currency.clone()).or_insert(0) += minor;
 
-        let mut rec_names = Vec::new();
-        let receipt_ids = read_receipt_ids(r);
-        if !receipt_ids.is_empty() {
+        let mut invoice_names = Vec::new();
+        let mut platform_names = Vec::new();
+        let mut general_names = Vec::new();
+        let mut inv_count = 0usize;
+        let mut plat_count = 0usize;
+        let mut gen_count = 0usize;
+        let receipt_items = read_receipt_items(r);
+        if !receipt_items.is_empty() {
             let ymd = ed.replace('-', "");
             let seq = r_seq_by_date.entry(ymd.clone()).or_insert(0);
             *seq += 1;
             let seq_num = *seq;
-            for (idx, fid) in receipt_ids.iter().enumerate() {
-                let ext = sniff_file_ext(store, files_dir, fid);
-                let zpath = format!("receipts/R{ymd}-{seq_num:02}-{}{ext}", letter_suffix(idx));
-                rec_names.push(zpath.clone());
+            let mut kind_counts: BTreeMap<&str, usize> = BTreeMap::new();
+            for item in &receipt_items {
+                let k_idx = {
+                    let c = kind_counts.entry(item.kind.as_str()).or_insert(0);
+                    let cur = *c;
+                    *c += 1;
+                    cur
+                };
+                let ext = sniff_file_ext(store, files_dir, &item.file_id);
+                let zpath = receipt_archive_path(&ymd, seq_num, &item.kind, k_idx, ext);
+                match item.kind.as_str() {
+                    "invoice" => {
+                        inv_count += 1;
+                        invoice_names.push(zpath.clone());
+                    }
+                    "platform_screenshot" => {
+                        plat_count += 1;
+                        platform_names.push(zpath.clone());
+                    }
+                    _ => {
+                        gen_count += 1;
+                        general_names.push(zpath.clone());
+                    }
+                }
                 file_plans.push(ArchiveFilePlan {
                     zip_path: zpath,
-                    disk_path: files_dir.join(fid),
-                    file_id: fid.clone(),
+                    disk_path: files_dir.join(&item.file_id),
+                    file_id: item.file_id.clone(),
                 });
             }
         }
@@ -2618,7 +2688,7 @@ fn build_export_plan(
                     "attachments/V{ymd}-{seq_num:02}-{}{ext}",
                     letter_suffix(idx)
                 );
-                rec_names.push(zpath.clone());
+                general_names.push(zpath.clone());
                 file_plans.push(ArchiveFilePlan {
                     zip_path: zpath,
                     disk_path: files_dir.join(fid),
@@ -2627,15 +2697,30 @@ fn build_export_plan(
             }
         }
 
+        let desc = {
+            let d = row_str(r, "description");
+            if d.is_empty() {
+                row_str(r, "note")
+            } else {
+                d
+            }
+        };
         reimb_rows.push(vec![
             XlsxCell::text(ed),
             XlsxCell::text(uname),
-            XlsxCell::text(cat),
+            XlsxCell::text(cat_label),
+            XlsxCell::text(transport_mode_label_zh(row_str(r, "transport_mode"))),
+            XlsxCell::text(row_str(r, "transport_from")),
+            XlsxCell::text(row_str(r, "transport_to")),
+            XlsxCell::text(desc),
             XlsxCell::text(currency),
             XlsxCell::Number(round2(minor as f64 / 100.0)),
-            XlsxCell::text(row_str(r, "description")),
+            XlsxCell::text(status_label),
             XlsxCell::text(settled_str),
-            XlsxCell::text(rec_names.join("; ")),
+            XlsxCell::text(invoice_names.join("; ")),
+            XlsxCell::text(platform_names.join("; ")),
+            XlsxCell::text(general_names.join("; ")),
+            XlsxCell::text(format_receipt_slot_summary(inv_count, plat_count, gen_count)),
         ]);
     }
 
@@ -2939,4 +3024,137 @@ pub fn get_me_settlement_export_zip(
     let authed = state.require_session(req, &["active"])?;
     let uid = row_str(&authed.user, "id");
     export_settlement_by_id_impl(state, id, Some(uid), "my-timesheet")
+}
+
+fn percent_encode_utf8(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(*b, b'-' | b'_' | b'.' | b'~') {
+            out.push(*b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn render_employee_timesheet_xlsx(
+    state: &AppState,
+    user_id: &str,
+    month_raw: &str,
+    tz_query: Option<&str>,
+) -> Result<Response, ApiError> {
+    let (year, month) = parse_year_month(month_raw).ok_or_else(|| ApiError::validation("month"))?;
+    let store = state.lock_store();
+    let user = store
+        .get_row("users", &[Value::Text(user_id.into())])
+        .map_err(|_| ApiError::new("internal_error"))?
+        .ok_or_else(|| ApiError::new("not_found"))?;
+    let display_name = {
+        let dn = row_str(&user, "display_name");
+        if dn.is_empty() {
+            row_str(&user, "username")
+        } else {
+            dn
+        }
+    }
+    .to_string();
+    let tz = tz_query
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && crate::time::is_valid_iana_timezone(s))
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            let utz = row_str(&user, "timezone");
+            if !utz.is_empty() && crate::time::is_valid_iana_timezone(utz) {
+                utz.to_string()
+            } else {
+                "Europe/London".to_string()
+            }
+        });
+
+    let all_entries = store.scan_rows("time_entries").unwrap_or_default();
+    let user_entries: Vec<&Row> = all_entries
+        .iter()
+        .filter(|e| {
+            row_str(e, "user_id") == user_id
+                && row_str(e, "status") == "closed"
+                && row_str(e, "deleted_at").is_empty()
+        })
+        .collect();
+    let days = aggregate_month_days(&user_entries, &tz, year, month);
+    drop(store);
+
+    let xlsx_bytes = build_employee_monthly_xlsx(&MonthlyTimesheetInput {
+        display_name: display_name.clone(),
+        year,
+        month,
+        days,
+    })
+    .map_err(|_| ApiError::new("internal_error"))?;
+
+    let mut used = BTreeSet::new();
+    let utf8_name = safe_timesheet_filename(&display_name, year, month, &mut used);
+    let ascii_fallback: String = utf8_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let cd = format!(
+        "attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{}",
+        percent_encode_utf8(&utf8_name)
+    );
+    Ok(Response::bytes(
+        200,
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        xlsx_bytes,
+    )
+    .with_header("Content-Disposition", cd)
+    .with_header("Cache-Control", "no-store".to_string()))
+}
+
+/// `GET /api/admin/exports/employee-timesheet.xlsx?userId=<id>&month=YYYY-MM[&tz=<iana>]`
+pub fn get_admin_employee_timesheet_xlsx(
+    state: &AppState,
+    req: &Request,
+) -> Result<Response, ApiError> {
+    let _admin = state.require_admin(req)?;
+    let user_id = req
+        .query
+        .get("userId")
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::validation("userId"))?;
+    let month = req
+        .query
+        .get("month")
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::validation("month"))?;
+    render_employee_timesheet_xlsx(
+        state,
+        user_id,
+        month,
+        req.query.get("tz").map(String::as_str),
+    )
+}
+
+/// `GET /api/me/exports/timesheet.xlsx?month=YYYY-MM[&tz=<iana>]`
+pub fn get_me_timesheet_xlsx(state: &AppState, req: &Request) -> Result<Response, ApiError> {
+    let authed = state.require_session(req, &["active"])?;
+    let uid = row_str(&authed.user, "id");
+    let month = req
+        .query
+        .get("month")
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::validation("month"))?;
+    render_employee_timesheet_xlsx(state, uid, month, req.query.get("tz").map(String::as_str))
 }

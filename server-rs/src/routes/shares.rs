@@ -17,15 +17,22 @@ use crate::state::{row_bool, row_i64, row_str, AppState};
 use std::path::{Path, PathBuf};
 
 use crate::routes::common::ledger_timezone;
-use crate::routes::work::read_receipt_ids;
-use crate::time::tz_offset_secs_at;
-use crate::zip_xlsx::{
-    build_xlsx, extension_for_file, letter_suffix, sanitize_excel_sheet_name, XlsxCell, XlsxSheet,
-    ZipStreamWriter,
+use crate::routes::work::{
+    format_receipt_slot_summary, read_receipt_items, receipt_archive_path,
+    reimbursement_category_label_zh, reimbursement_status_label_zh, transport_mode_label_zh,
 };
+use crate::template_xlsx::{
+    aggregate_month_days, build_employee_monthly_xlsx, months_in_date_range,
+    safe_timesheet_filename, MonthlyTimesheetInput,
+};
+use crate::time::tz_offset_secs_at;
 use crate::time::{
     add_days, date_to_days, days_to_date, floor_minute, format_iso, format_iso_minute,
     local_midnight_utc, now_iso, now_iso_minute, now_unix_secs, parse_iso_unix, slice_by_local_day,
+};
+use crate::zip_xlsx::{
+    build_xlsx, extension_for_file, letter_suffix, sanitize_excel_sheet_name, XlsxCell, XlsxSheet,
+    ZipStreamWriter,
 };
 
 const SHARE_TOKEN_HKDF_INFO: &[u8] = b"share-token-enc-v1";
@@ -177,7 +184,11 @@ fn share_token_key(totp_enc_key: &[u8; 32]) -> [u8; 32] {
 }
 
 fn encrypt_share_token(totp_enc_key: &[u8; 32], page_id: &str, token: &str) -> String {
-    encrypt_totp_secret(&share_token_key(totp_enc_key), token.as_bytes(), page_id.as_bytes())
+    encrypt_totp_secret(
+        &share_token_key(totp_enc_key),
+        token.as_bytes(),
+        page_id.as_bytes(),
+    )
 }
 
 fn decrypt_share_token(totp_enc_key: &[u8; 32], page_id: &str, stored: &str) -> Option<String> {
@@ -248,7 +259,9 @@ pub fn post_share_page(state: &AppState, req: &Request) -> Result<Response, ApiE
 
     let now = now_iso();
     let expires_at: Option<String> = match json.get("expiresAt") {
-        None => Some(format_iso(floor_minute(now_unix_secs() + SHARE_DEFAULT_EXPIRY_SECS))),
+        None => Some(format_iso(floor_minute(
+            now_unix_secs() + SHARE_DEFAULT_EXPIRY_SECS,
+        ))),
         Some(v) => parse_expires_at(v, &now)?,
     };
 
@@ -273,14 +286,26 @@ pub fn post_share_page(state: &AppState, req: &Request) -> Result<Response, ApiE
     row.insert("title".into(), Value::Text(title.into()));
     row.insert("from_date".into(), Value::Text(from.into()));
     row.insert("to_date".into(), Value::Text(to.into()));
-    row.insert("show_photos".into(), Value::Int(if show_photos { 1 } else { 0 }));
-    row.insert("allow_export".into(), Value::Int(if allow_export { 1 } else { 0 }));
+    row.insert(
+        "show_photos".into(),
+        Value::Int(if show_photos { 1 } else { 0 }),
+    );
+    row.insert(
+        "allow_export".into(),
+        Value::Int(if allow_export { 1 } else { 0 }),
+    );
     row.insert(
         "password_hash".into(),
         password_hash.map(Value::Text).unwrap_or(Value::Null),
     );
-    row.insert("password_version".into(), Value::Int(if has_password { 1 } else { 0 }));
-    row.insert("user_ids_json".into(), Value::Text(user_ids_json.to_json_string()));
+    row.insert(
+        "password_version".into(),
+        Value::Int(if has_password { 1 } else { 0 }),
+    );
+    row.insert(
+        "user_ids_json".into(),
+        Value::Text(user_ids_json.to_json_string()),
+    );
     row.insert(
         "project_ids_json".into(),
         Value::Text(project_ids_json.to_json_string()),
@@ -314,7 +339,10 @@ pub fn post_share_page(state: &AppState, req: &Request) -> Result<Response, ApiE
             ("url", JsonValue::from(url)),
             (
                 "expiresAt",
-                expires_at.clone().map(JsonValue::from).unwrap_or(JsonValue::Null),
+                expires_at
+                    .clone()
+                    .map(JsonValue::from)
+                    .unwrap_or(JsonValue::Null),
             ),
             ("title", JsonValue::from(title)),
             ("showPhotos", JsonValue::Bool(show_photos)),
@@ -388,7 +416,12 @@ pub fn get_public_share(state: &AppState, req: &Request, token: &str) -> Respons
         .scan_rows("projects")
         .unwrap_or_default()
         .into_iter()
-        .map(|p| (row_str(&p, "id").to_string(), row_str(&p, "name").to_string()))
+        .map(|p| {
+            (
+                row_str(&p, "id").to_string(),
+                row_str(&p, "name").to_string(),
+            )
+        })
         .collect();
 
     let users_by_id: BTreeMap<String, String> = store
@@ -413,7 +446,11 @@ pub fn get_public_share(state: &AppState, req: &Request, token: &str) -> Respons
                 mt.to_string()
             } else {
                 let m = row_str(&f, "mime");
-                if m.is_empty() { "image/jpeg".to_string() } else { m.to_string() }
+                if m.is_empty() {
+                    "image/jpeg".to_string()
+                } else {
+                    m.to_string()
+                }
             };
             files_mime.insert(fid, mime);
         }
@@ -613,6 +650,130 @@ pub fn get_public_share(state: &AppState, req: &Request, token: &str) -> Respons
         .map(|name| JsonValue::obj(vec![("name", JsonValue::from(name.as_str()))]))
         .collect();
 
+    // v2.10: collect in-scope approved reimbursements for share page display
+    let mut raw_pub_reimbs = store.scan_rows("reimbursements").unwrap_or_default();
+    raw_pub_reimbs.sort_by(|a, b| {
+        let da = {
+            let s = row_str(a, "expense_date");
+            if s.is_empty() {
+                row_str(a, "incurred_on")
+            } else {
+                s
+            }
+        };
+        let db = {
+            let s = row_str(b, "expense_date");
+            if s.is_empty() {
+                row_str(b, "incurred_on")
+            } else {
+                s
+            }
+        };
+        da.cmp(db)
+            .then_with(|| row_str(a, "created_at").cmp(row_str(b, "created_at")))
+    });
+    let mut reimbursements_json = Vec::new();
+    for r in &raw_pub_reimbs {
+        if !row_str(r, "deleted_at").is_empty() || row_str(r, "status") != "approved" {
+            continue;
+        }
+        let uid = row_str(r, "user_id");
+        let Some(ukey) = uid_to_key.get(uid) else {
+            continue;
+        };
+        let pid = row_str(r, "project_id");
+        if !allowed_projects.is_empty() && !pid.is_empty() && !allowed_projects.contains(pid) {
+            continue;
+        }
+        let ed = {
+            let s = row_str(r, "expense_date");
+            if s.is_empty() {
+                row_str(r, "incurred_on")
+            } else {
+                s
+            }
+        };
+        if ed < from_date.as_str() || ed > to_date.as_str() {
+            continue;
+        }
+        let display_name = users_by_id
+            .get(uid)
+            .cloned()
+            .unwrap_or_else(|| "Member".into());
+        let category = {
+            let c = row_str(r, "category");
+            if c.is_empty() { "other" } else { c }
+        };
+        let t_mode = {
+            let s = row_str(r, "transport_mode");
+            if s.is_empty() {
+                JsonValue::Null
+            } else {
+                JsonValue::from(s)
+            }
+        };
+        let t_from = {
+            let s = row_str(r, "transport_from");
+            if s.is_empty() {
+                JsonValue::Null
+            } else {
+                JsonValue::from(s)
+            }
+        };
+        let t_to = {
+            let s = row_str(r, "transport_to");
+            if s.is_empty() {
+                JsonValue::Null
+            } else {
+                JsonValue::from(s)
+            }
+        };
+        let description = {
+            let d = row_str(r, "description");
+            if d.is_empty() { row_str(r, "note") } else { d }
+        };
+        let items = read_receipt_items(r);
+        let receipt_items_json: Vec<JsonValue> = if show_photos {
+            items
+                .iter()
+                .map(|it| {
+                    let mime = files_mime
+                        .get(&it.file_id)
+                        .map(String::as_str)
+                        .unwrap_or("application/octet-stream");
+                    JsonValue::obj(vec![
+                        ("fileId", JsonValue::from(it.file_id.as_str())),
+                        ("kind", JsonValue::from(it.kind.as_str())),
+                        ("mime", JsonValue::from(mime)),
+                    ])
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        reimbursements_json.push(JsonValue::obj(vec![
+            ("userKey", JsonValue::from(ukey.as_str())),
+            ("displayName", JsonValue::from(display_name)),
+            ("expenseDate", JsonValue::from(ed)),
+            ("category", JsonValue::from(category)),
+            ("transportMode", t_mode),
+            ("transportFrom", t_from),
+            ("transportTo", t_to),
+            (
+                "currency",
+                JsonValue::from(row_str(r, "currency").to_ascii_uppercase()),
+            ),
+            (
+                "amountMinor",
+                JsonValue::Int(row_i64(r, "amount_minor").unwrap_or(0)),
+            ),
+            ("description", JsonValue::from(description)),
+            ("status", JsonValue::from("approved")),
+            ("receiptCount", JsonValue::Int(items.len() as i64)),
+            ("receiptItems", JsonValue::Array(receipt_items_json)),
+        ]));
+    }
+
     share_public_headers(Response::json(
         200,
         &JsonValue::obj(vec![
@@ -631,6 +792,7 @@ pub fn get_public_share(state: &AppState, req: &Request, token: &str) -> Respons
                 ]),
             ),
             ("users", JsonValue::Array(users_json)),
+            ("reimbursements", JsonValue::Array(reimbursements_json)),
             (
                 "totals",
                 JsonValue::obj(vec![
@@ -643,7 +805,12 @@ pub fn get_public_share(state: &AppState, req: &Request, token: &str) -> Respons
     ))
 }
 
-pub fn get_public_share_photo(state: &AppState, req: &Request, token: &str, photo_id: &str) -> Response {
+pub fn get_public_share_photo(
+    state: &AppState,
+    req: &Request,
+    token: &str,
+    photo_id: &str,
+) -> Response {
     if photo_id.is_empty()
         || photo_id.len() > 64
         || !photo_id
@@ -710,7 +877,37 @@ pub fn get_public_share_photo(state: &AppState, req: &Request, token: &str, phot
         let date = started.get(..10).unwrap_or("");
         date >= from_date && date <= to_date
     });
-    if !visible {
+    let visible_reimb = if visible {
+        true
+    } else {
+        store
+            .scan_rows("reimbursements")
+            .unwrap_or_default()
+            .into_iter()
+            .any(|r| {
+                if !row_str(&r, "deleted_at").is_empty() || row_str(&r, "status") != "approved" {
+                    return false;
+                }
+                if !allowed_users.contains(row_str(&r, "user_id")) {
+                    return false;
+                }
+                let ed = {
+                    let s = row_str(&r, "expense_date");
+                    if s.is_empty() {
+                        row_str(&r, "incurred_on")
+                    } else {
+                        s
+                    }
+                };
+                if ed < from_date || ed > to_date {
+                    return false;
+                }
+                read_receipt_items(&r)
+                    .iter()
+                    .any(|it| it.file_id == photo_id)
+            })
+    };
+    if !visible_reimb {
         return uniform_share_not_found();
     }
 
@@ -776,7 +973,12 @@ pub fn get_share_pages(state: &AppState, req: &Request) -> Result<Response, ApiE
         .scan_rows("projects")
         .unwrap_or_default()
         .into_iter()
-        .map(|p| (row_str(&p, "id").to_string(), row_str(&p, "name").to_string()))
+        .map(|p| {
+            (
+                row_str(&p, "id").to_string(),
+                row_str(&p, "name").to_string(),
+            )
+        })
         .collect();
 
     let mut rows: Vec<Row> = store
@@ -842,7 +1044,9 @@ pub fn patch_share_page(
     let authed = state.require_admin(req)?;
     let body_str = std::str::from_utf8(&req.body).map_err(|_| ApiError::validation("body"))?;
     let json = parse_json(body_str).map_err(|_| ApiError::validation("body"))?;
-    let obj = json.as_object().ok_or_else(|| ApiError::validation("body"))?;
+    let obj = json
+        .as_object()
+        .ok_or_else(|| ApiError::validation("body"))?;
 
     let title_field = obj.get("title");
     let expires_field = obj.get("expiresAt");
@@ -963,10 +1167,17 @@ pub fn patch_share_page(
     if let Some(exp_opt) = next_expires {
         let cur = {
             let s = row_str(&existing, "expires_at");
-            if s.is_empty() { None } else { Some(s.to_string()) }
+            if s.is_empty() {
+                None
+            } else {
+                Some(s.to_string())
+            }
         };
         if exp_opt != cur {
-            next.insert("expires_at".into(), exp_opt.map(Value::Text).unwrap_or(Value::Null));
+            next.insert(
+                "expires_at".into(),
+                exp_opt.map(Value::Text).unwrap_or(Value::Null),
+            );
             changed = true;
         }
     }
@@ -1004,8 +1215,8 @@ pub fn patch_share_page(
     if let Some(pids) = next_project_ids {
         let cur = parse_id_vec(row_str(&existing, "project_ids_json"));
         if pids != cur {
-            let json_str = JsonValue::Array(pids.into_iter().map(JsonValue::from).collect())
-                .to_json_string();
+            let json_str =
+                JsonValue::Array(pids.into_iter().map(JsonValue::from).collect()).to_json_string();
             next.insert("project_ids_json".into(), Value::Text(json_str));
             changed = true;
         }
@@ -1033,7 +1244,12 @@ pub fn patch_share_page(
         .scan_rows("projects")
         .unwrap_or_default()
         .into_iter()
-        .map(|p| (row_str(&p, "id").to_string(), row_str(&p, "name").to_string()))
+        .map(|p| {
+            (
+                row_str(&p, "id").to_string(),
+                row_str(&p, "name").to_string(),
+            )
+        })
         .collect();
     let out = share_page_item_json(state, &next, &now, &projects_by_id);
     Ok(Response::json(200, &out))
@@ -1169,11 +1385,19 @@ fn share_page_item_json(
 ) -> JsonValue {
     let from = {
         let f = row_str(row, "from_date");
-        if f.is_empty() { row_str(row, "range_start") } else { f }
+        if f.is_empty() {
+            row_str(row, "range_start")
+        } else {
+            f
+        }
     };
     let to = {
         let t = row_str(row, "to_date");
-        if t.is_empty() { row_str(row, "range_end") } else { t }
+        if t.is_empty() {
+            row_str(row, "range_end")
+        } else {
+            t
+        }
     };
     let user_ids = parse_id_vec(row_str(row, "user_ids_json"));
     let project_ids = parse_id_vec(row_str(row, "project_ids_json"));
@@ -1201,14 +1425,23 @@ fn share_page_item_json(
     JsonValue::obj(vec![
         ("id", JsonValue::from(row_str(row, "id"))),
         ("shareUrl", share_url),
-        ("showPhotos", JsonValue::Bool(row_i64(row, "show_photos").unwrap_or(0) != 0)),
+        (
+            "showPhotos",
+            JsonValue::Bool(row_i64(row, "show_photos").unwrap_or(0) != 0),
+        ),
         ("allowExport", JsonValue::Bool(share_allow_export(row))),
         ("hasPassword", JsonValue::Bool(share_has_password(row))),
-        ("projectIds", JsonValue::Array(project_ids.into_iter().map(JsonValue::from).collect())),
+        (
+            "projectIds",
+            JsonValue::Array(project_ids.into_iter().map(JsonValue::from).collect()),
+        ),
         ("projects", JsonValue::Array(projects)),
         ("title", JsonValue::from(row_str(row, "title"))),
         ("status", JsonValue::from(share_page_status(row, now))),
-        ("userIds", JsonValue::Array(user_ids.into_iter().map(JsonValue::from).collect())),
+        (
+            "userIds",
+            JsonValue::Array(user_ids.into_iter().map(JsonValue::from).collect()),
+        ),
         ("from", JsonValue::from(from)),
         ("to", JsonValue::from(to)),
         ("expiresAt", opt_str_json(row_str(row, "expires_at"))),
@@ -1216,8 +1449,14 @@ fn share_page_item_json(
         ("revokedBy", opt_str_json(row_str(row, "revoked_by"))),
         ("createdBy", JsonValue::from(row_str(row, "created_by"))),
         ("createdAt", JsonValue::from(row_str(row, "created_at"))),
-        ("lastAccessedAt", opt_str_json(row_str(row, "last_accessed_at"))),
-        ("accessCount", JsonValue::Int(row_i64(row, "access_count").unwrap_or(0))),
+        (
+            "lastAccessedAt",
+            opt_str_json(row_str(row, "last_accessed_at")),
+        ),
+        (
+            "accessCount",
+            JsonValue::Int(row_i64(row, "access_count").unwrap_or(0)),
+        ),
     ])
 }
 
@@ -1240,11 +1479,21 @@ struct ShareExportSlice {
 
 struct ShareExportReimb {
     date: String,
-    category: String,
+    user_name: String,
+    category_label: String,
+    transport_mode: String,
+    transport_from: String,
+    transport_to: String,
     currency: String,
     amount_minor: i64,
-    note: String,
-    receipt_paths: Vec<String>,
+    description: String,
+    status_label: String,
+    invoice_paths: Vec<String>,
+    platform_paths: Vec<String>,
+    general_paths: Vec<String>,
+    invoice_count: usize,
+    platform_count: usize,
+    general_count: usize,
 }
 
 fn share_round2(v: f64) -> f64 {
@@ -1265,12 +1514,14 @@ fn share_sniff_file_ext(
     file_id: &str,
 ) -> &'static str {
     let mime = files_mime.get(file_id).map(String::as_str).unwrap_or("");
-    let prefix = fs::File::open(files_dir.join(file_id)).ok().and_then(|mut f| {
-        use std::io::Read;
-        let mut buf = [0u8; 32];
-        let n = f.read(&mut buf).ok()?;
-        Some(buf[..n].to_vec())
-    });
+    let prefix = fs::File::open(files_dir.join(file_id))
+        .ok()
+        .and_then(|mut f| {
+            use std::io::Read;
+            let mut buf = [0u8; 32];
+            let n = f.read(&mut buf).ok()?;
+            Some(buf[..n].to_vec())
+        });
     extension_for_file(mime, prefix.as_deref())
 }
 
@@ -1330,7 +1581,11 @@ pub fn post_public_share_unlock(state: &AppState, req: &Request, token: &str) ->
     let password = std::str::from_utf8(&req.body)
         .ok()
         .and_then(|s| parse_json(s).ok())
-        .and_then(|j| j.get("password").and_then(JsonValue::as_str).map(str::to_string))
+        .and_then(|j| {
+            j.get("password")
+                .and_then(JsonValue::as_str)
+                .map(str::to_string)
+        })
         .unwrap_or_default();
 
     let stored_hash = row_str(&page, "password_hash");
@@ -1430,7 +1685,12 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
         .scan_rows("projects")
         .unwrap_or_default()
         .into_iter()
-        .map(|p| (row_str(&p, "id").to_string(), row_str(&p, "name").to_string()))
+        .map(|p| {
+            (
+                row_str(&p, "id").to_string(),
+                row_str(&p, "name").to_string(),
+            )
+        })
         .collect();
 
     let users_by_id: BTreeMap<String, String> = store
@@ -1480,6 +1740,7 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
 
     // 1. Collect in-scope time entries grouped by user_id
     let mut slices_by_user: BTreeMap<String, Vec<ShareExportSlice>> = BTreeMap::new();
+    let mut entries_by_user: BTreeMap<String, Vec<Row>> = BTreeMap::new();
     let mut raw_entries = store.scan_rows("time_entries").unwrap_or_default();
     raw_entries.sort_by(|a, b| {
         row_str(a, "started_at")
@@ -1519,6 +1780,12 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
             .collect();
         if in_scope_parts.is_empty() {
             continue;
+        }
+        if row_str(e, "status") == "closed" {
+            entries_by_user
+                .entry(uid.to_string())
+                .or_default()
+                .push(e.clone());
         }
 
         let eid = row_str(e, "id").to_string();
@@ -1598,13 +1865,22 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
     raw_reimbs.sort_by(|a, b| {
         let da = {
             let ed = row_str(a, "expense_date");
-            if ed.is_empty() { row_str(a, "incurred_on") } else { ed }
+            if ed.is_empty() {
+                row_str(a, "incurred_on")
+            } else {
+                ed
+            }
         };
         let db = {
             let ed = row_str(b, "expense_date");
-            if ed.is_empty() { row_str(b, "incurred_on") } else { ed }
+            if ed.is_empty() {
+                row_str(b, "incurred_on")
+            } else {
+                ed
+            }
         };
-        da.cmp(db).then_with(|| row_str(a, "id").cmp(row_str(b, "id")))
+        da.cmp(db)
+            .then_with(|| row_str(a, "id").cmp(row_str(b, "id")))
     });
 
     for r in &raw_reimbs {
@@ -1633,35 +1909,69 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
         if ed < from_date.as_str() || ed > to_date.as_str() {
             continue;
         }
-        let category = {
+        let cat_raw = {
             let c = row_str(r, "category");
-            if c.is_empty() { "other" } else { c }.to_string()
+            if c.is_empty() { "other" } else { c }
         };
+        let category_label = reimbursement_category_label_zh(cat_raw).to_string();
+        let status_label = reimbursement_status_label_zh(row_str(r, "status")).to_string();
+        let user_name = users_by_id
+            .get(uid)
+            .cloned()
+            .unwrap_or_else(|| "成员".into());
         let currency = row_str(r, "currency").to_ascii_uppercase();
         let amount_minor = row_i64(r, "amount_minor").unwrap_or(0);
-        let note = row_str(r, "note").to_string();
+        let description = {
+            let d = row_str(r, "description");
+            if d.is_empty() {
+                row_str(r, "note").to_string()
+            } else {
+                d.to_string()
+            }
+        };
+        let transport_mode = transport_mode_label_zh(row_str(r, "transport_mode")).to_string();
+        let transport_from = row_str(r, "transport_from").to_string();
+        let transport_to = row_str(r, "transport_to").to_string();
 
-        let mut rec_paths = Vec::new();
-        if show_photos {
-            let receipt_ids = read_receipt_ids(r);
-            if !receipt_ids.is_empty() {
-                let ymd = ed.replace('-', "");
-                let seq = r_seq_by_date.entry(ymd.clone()).or_insert(0);
-                *seq += 1;
-                let seq_num = *seq;
-                for (idx, fid) in receipt_ids.iter().enumerate() {
-                    let ext = share_sniff_file_ext(&files_mime, files_dir, fid);
-                    let zpath = format!(
-                        "receipts/R{ymd}-{seq_num:02}-{}{ext}",
-                        letter_suffix(idx)
-                    );
-                    rec_paths.push(zpath.clone());
-                    file_plans.push(ShareArchivePlan {
-                        zip_path: zpath,
-                        disk_path: files_dir.join(fid),
-                        file_id: fid.clone(),
-                    });
+        let receipt_items = read_receipt_items(r);
+        let mut invoice_paths = Vec::new();
+        let mut platform_paths = Vec::new();
+        let mut general_paths = Vec::new();
+        let mut invoice_count = 0usize;
+        let mut platform_count = 0usize;
+        let mut general_count = 0usize;
+        for item in &receipt_items {
+            match item.kind.as_str() {
+                "invoice" => invoice_count += 1,
+                "platform_screenshot" => platform_count += 1,
+                _ => general_count += 1,
+            }
+        }
+        if show_photos && !receipt_items.is_empty() {
+            let ymd = ed.replace('-', "");
+            let seq = r_seq_by_date.entry(ymd.clone()).or_insert(0);
+            *seq += 1;
+            let seq_num = *seq;
+            let mut kind_counts: BTreeMap<&str, usize> = BTreeMap::new();
+            for item in &receipt_items {
+                let k_idx = {
+                    let c = kind_counts.entry(item.kind.as_str()).or_insert(0);
+                    let cur = *c;
+                    *c += 1;
+                    cur
+                };
+                let ext = share_sniff_file_ext(&files_mime, files_dir, &item.file_id);
+                let zpath = receipt_archive_path(&ymd, seq_num, &item.kind, k_idx, ext);
+                match item.kind.as_str() {
+                    "invoice" => invoice_paths.push(zpath.clone()),
+                    "platform_screenshot" => platform_paths.push(zpath.clone()),
+                    _ => general_paths.push(zpath.clone()),
                 }
+                file_plans.push(ShareArchivePlan {
+                    zip_path: zpath,
+                    disk_path: files_dir.join(&item.file_id),
+                    file_id: item.file_id.clone(),
+                });
             }
         }
 
@@ -1670,11 +1980,21 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
             .or_default()
             .push(ShareExportReimb {
                 date: ed.to_string(),
-                category,
+                user_name,
+                category_label,
+                transport_mode,
+                transport_from,
+                transport_to,
                 currency,
                 amount_minor,
-                note,
-                receipt_paths: rec_paths,
+                description,
+                status_label,
+                invoice_paths,
+                platform_paths,
+                general_paths,
+                invoice_count,
+                platform_count,
+                general_count,
             });
     }
 
@@ -1754,7 +2074,10 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
 
         // Build this member's dedicated sheet
         let mut rows: Vec<Vec<XlsxCell>> = vec![
-            vec![XlsxCell::text("成员"), XlsxCell::text(display_name.as_str())],
+            vec![
+                XlsxCell::text("成员"),
+                XlsxCell::text(display_name.as_str()),
+            ],
             vec![
                 XlsxCell::text("日期范围"),
                 XlsxCell::text(format!("{from_date} ~ {to_date}")),
@@ -1813,27 +2136,73 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
         rows.push(vec![XlsxCell::text("报销明细")]);
         rows.push(vec![
             XlsxCell::text("日期"),
-            XlsxCell::text("类别"),
+            XlsxCell::text("分类"),
+            XlsxCell::text("交通方式"),
+            XlsxCell::text("出发地"),
+            XlsxCell::text("终点"),
+            XlsxCell::text("具体原因"),
             XlsxCell::text("币种"),
             XlsxCell::text("金额"),
-            XlsxCell::text("说明"),
-            XlsxCell::text("凭证"),
+            XlsxCell::text("状态"),
+            XlsxCell::text("Invoice 凭证"),
+            XlsxCell::text("平台截图"),
+            XlsxCell::text("其他凭证"),
+            XlsxCell::text("凭证数量"),
         ]);
         for r in reimbs {
+            let inv_cell = if show_photos {
+                r.invoice_paths.join("; ")
+            } else if r.invoice_count > 0 {
+                format!("{} 份", r.invoice_count)
+            } else {
+                String::new()
+            };
+            let plat_cell = if show_photos {
+                r.platform_paths.join("; ")
+            } else if r.platform_count > 0 {
+                format!("{} 份", r.platform_count)
+            } else {
+                String::new()
+            };
+            let gen_cell = if show_photos {
+                r.general_paths.join("; ")
+            } else if r.general_count > 0 {
+                format!("{} 份", r.general_count)
+            } else {
+                String::new()
+            };
             rows.push(vec![
                 XlsxCell::text(r.date.as_str()),
-                XlsxCell::text(r.category.as_str()),
+                XlsxCell::text(r.category_label.as_str()),
+                XlsxCell::text(r.transport_mode.as_str()),
+                XlsxCell::text(r.transport_from.as_str()),
+                XlsxCell::text(r.transport_to.as_str()),
+                XlsxCell::text(r.description.as_str()),
                 XlsxCell::text(r.currency.as_str()),
                 XlsxCell::Number(share_round2(r.amount_minor as f64 / 100.0)),
-                XlsxCell::text(r.note.as_str()),
-                XlsxCell::text(r.receipt_paths.join("; ")),
+                XlsxCell::text(r.status_label.as_str()),
+                XlsxCell::text(inv_cell),
+                XlsxCell::text(plat_cell),
+                XlsxCell::text(gen_cell),
+                XlsxCell::text(format_receipt_slot_summary(
+                    r.invoice_count,
+                    r.platform_count,
+                    r.general_count,
+                )),
             ]);
         }
         rows.push(vec![
             XlsxCell::text("小计"),
             XlsxCell::text(""),
             XlsxCell::text(""),
+            XlsxCell::text(""),
+            XlsxCell::text(""),
+            XlsxCell::text(""),
+            XlsxCell::text(""),
             XlsxCell::text(format_currency_totals(&reimb_by_cur)),
+            XlsxCell::text(""),
+            XlsxCell::text(""),
+            XlsxCell::text(""),
             XlsxCell::text(""),
             XlsxCell::text(""),
         ]);
@@ -1866,10 +2235,7 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
             XlsxCell::text("包含项目"),
             XlsxCell::text(project_names_str.as_str()),
         ],
-        vec![
-            XlsxCell::text("导出时间"),
-            XlsxCell::text(now_iso_minute()),
-        ],
+        vec![XlsxCell::text("导出时间"), XlsxCell::text(now_iso_minute())],
         vec![
             XlsxCell::text("包含凭证"),
             XlsxCell::text(if show_photos { "是" } else { "否" }),
@@ -1902,12 +2268,101 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
         XlsxCell::text(format_currency_totals(&grand_reimb_by_cur)),
     ]);
 
-    let mut sheets = Vec::with_capacity(1 + member_sheets.len());
+    // Dedicated consolidated 报销明细 sheet appended after member sheets (keeps sheet2..sheetN+1 stable)
+    let reimb_sheet_name = sanitize_excel_sheet_name("报销明细", &mut used_sheet_names);
+    let mut all_reimb_rows: Vec<Vec<XlsxCell>> = vec![vec![
+        XlsxCell::text("日期"),
+        XlsxCell::text("成员"),
+        XlsxCell::text("分类"),
+        XlsxCell::text("交通方式"),
+        XlsxCell::text("出发地"),
+        XlsxCell::text("终点"),
+        XlsxCell::text("具体原因"),
+        XlsxCell::text("币种"),
+        XlsxCell::text("金额"),
+        XlsxCell::text("状态"),
+        XlsxCell::text("Invoice 凭证"),
+        XlsxCell::text("平台截图"),
+        XlsxCell::text("其他凭证"),
+        XlsxCell::text("凭证数量"),
+    ]];
+    let mut flat_reimbs: Vec<&ShareExportReimb> = Vec::new();
+    for uid in &user_id_order {
+        if let Some(list) = reimbs_by_user.get(uid) {
+            flat_reimbs.extend(list.iter());
+        }
+    }
+    flat_reimbs.sort_by(|a, b| a.date.cmp(&b.date).then_with(|| a.user_name.cmp(&b.user_name)));
+    for r in flat_reimbs {
+        let inv_cell = if show_photos {
+            r.invoice_paths.join("; ")
+        } else if r.invoice_count > 0 {
+            format!("{} 份", r.invoice_count)
+        } else {
+            String::new()
+        };
+        let plat_cell = if show_photos {
+            r.platform_paths.join("; ")
+        } else if r.platform_count > 0 {
+            format!("{} 份", r.platform_count)
+        } else {
+            String::new()
+        };
+        let gen_cell = if show_photos {
+            r.general_paths.join("; ")
+        } else if r.general_count > 0 {
+            format!("{} 份", r.general_count)
+        } else {
+            String::new()
+        };
+        all_reimb_rows.push(vec![
+            XlsxCell::text(r.date.as_str()),
+            XlsxCell::text(r.user_name.as_str()),
+            XlsxCell::text(r.category_label.as_str()),
+            XlsxCell::text(r.transport_mode.as_str()),
+            XlsxCell::text(r.transport_from.as_str()),
+            XlsxCell::text(r.transport_to.as_str()),
+            XlsxCell::text(r.description.as_str()),
+            XlsxCell::text(r.currency.as_str()),
+            XlsxCell::Number(share_round2(r.amount_minor as f64 / 100.0)),
+            XlsxCell::text(r.status_label.as_str()),
+            XlsxCell::text(inv_cell),
+            XlsxCell::text(plat_cell),
+            XlsxCell::text(gen_cell),
+            XlsxCell::text(format_receipt_slot_summary(
+                r.invoice_count,
+                r.platform_count,
+                r.general_count,
+            )),
+        ]);
+    }
+    all_reimb_rows.push(vec![
+        XlsxCell::text("合计"),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+        XlsxCell::text(format_currency_totals(&grand_reimb_by_cur)),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+    ]);
+
+    let mut sheets = Vec::with_capacity(2 + member_sheets.len());
     sheets.push(XlsxSheet {
         name: summary_sheet_name,
         rows: summary_rows,
     });
     sheets.extend(member_sheets);
+    sheets.push(XlsxSheet {
+        name: reimb_sheet_name,
+        rows: all_reimb_rows,
+    });
 
     let Ok(xlsx_bytes) = build_xlsx(&sheets) else {
         return Response::json(
@@ -1921,6 +2376,32 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
             )]),
         );
     };
+
+    // v2.10: build per-(member, YYYY-MM) single-employee monthly template workbooks
+    let export_months = months_in_date_range(&from_date, &to_date);
+    let mut used_ts_names: BTreeSet<String> = BTreeSet::new();
+    let mut monthly_workbooks: Vec<(String, Vec<u8>)> = Vec::new();
+    for uid in &user_id_order {
+        let display_name = users_by_id
+            .get(uid)
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .unwrap_or_else(|| "成员".into());
+        let user_rows = entries_by_user.get(uid).map(Vec::as_slice).unwrap_or(&[]);
+        let row_refs: Vec<&Row> = user_rows.iter().collect();
+        for &(year, month) in &export_months {
+            let days = aggregate_month_days(&row_refs, &tz, year, month);
+            if let Ok(wb) = build_employee_monthly_xlsx(&MonthlyTimesheetInput {
+                display_name: display_name.clone(),
+                year,
+                month,
+                days,
+            }) {
+                let fname = safe_timesheet_filename(&display_name, year, month, &mut used_ts_names);
+                monthly_workbooks.push((format!("timesheets/{fname}"), wb));
+            }
+        }
+    }
 
     let filename = format!("share-{from_date}_{to_date}.zip");
     let safe_ascii: String = filename
@@ -1939,28 +2420,31 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
         Response::stream(200, "application/zip", move |out| {
             let _guard = export_guard;
             let mut zip = ZipStreamWriter::new(out);
-        zip.add_bytes("share.xlsx", &xlsx_bytes)?;
-        let mut missing = Vec::new();
-        for plan in file_plans {
-            if plan.disk_path.is_file() {
-                if zip
-                    .add_file_from_path(&plan.zip_path, &plan.disk_path)
-                    .is_err()
-                {
+            zip.add_bytes("share.xlsx", &xlsx_bytes)?;
+            for (ts_path, ts_bytes) in monthly_workbooks {
+                zip.add_bytes(&ts_path, &ts_bytes)?;
+            }
+            let mut missing = Vec::new();
+            for plan in file_plans {
+                if plan.disk_path.is_file() {
+                    if zip
+                        .add_file_from_path(&plan.zip_path, &plan.disk_path)
+                        .is_err()
+                    {
+                        missing.push(format!("{}\t{}", plan.zip_path, plan.file_id));
+                    }
+                } else {
                     missing.push(format!("{}\t{}", plan.zip_path, plan.file_id));
                 }
-            } else {
-                missing.push(format!("{}\t{}", plan.zip_path, plan.file_id));
             }
-        }
-        if !missing.is_empty() {
-            let mut txt = String::from("# Missing files on disk during export\n");
-            for line in missing {
-                txt.push_str(&line);
-                txt.push('\n');
+            if !missing.is_empty() {
+                let mut txt = String::from("# Missing files on disk during export\n");
+                for line in missing {
+                    txt.push_str(&line);
+                    txt.push('\n');
+                }
+                zip.add_bytes("missing-files.txt", txt.as_bytes())?;
             }
-            zip.add_bytes("missing-files.txt", txt.as_bytes())?;
-        }
             zip.finish()?;
             Ok(())
         })
