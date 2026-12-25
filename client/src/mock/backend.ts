@@ -1959,6 +1959,7 @@ export function createMockBackend(opts: MockBackendOptions) {
             id: `${r.id}_f${idx + 1}`,
             mime: f.mime,
             sizeBytes: f.sizeBytes,
+            ...((f as { kind?: import("@shared/contract").ReceiptKind }).kind ? { kind: (f as { kind?: import("@shared/contract").ReceiptKind }).kind } : {}),
           }));
           return {
             id: r.id,
@@ -1969,6 +1970,9 @@ export function createMockBackend(opts: MockBackendOptions) {
             currency: r.currency,
             amountMinor: r.amountMinor,
             description: r.description,
+            ...(r.transportMode != null ? { transportMode: r.transportMode } : {}),
+            ...(r.transportFrom != null ? { transportFrom: r.transportFrom } : {}),
+            ...(r.transportTo != null ? { transportTo: r.transportTo } : {}),
             receiptFileId: receipts[0]?.id ?? null,
             receiptCount: receipts.length,
             receipts,

@@ -205,3 +205,72 @@ test("v2.10 xlsx export: RecordsPage and MemberHours render monthly .xlsx export
     ),
   );
 });
+
+test("v2.10 SettlementDetailPage renders transport trip line, supplies label, and receipt kind prefixes with legacy fallback", async () => {
+  const t = renderApp("24a");
+  const empId = t.backend.state.users.find((u) => u.role === "employee")!.id;
+  t.backend.state.reimbursements.push(
+    {
+      id: "01JSETTLEV210TRANSPORT0001",
+      userId: empId,
+      expenseDate: "2026-12-10",
+      category: "transport",
+      currency: "GBP",
+      amountMinor: 4850,
+      description: "客户现场安装差旅往返火车票",
+      transportMode: "train",
+      transportFrom: "London Euston",
+      transportTo: "Manchester Piccadilly",
+      status: "approved",
+      receiptFileId: "f_inv",
+      receiptCount: 2,
+      receipts: [
+        { id: "f_inv", mime: "application/pdf", sizeBytes: 12000, kind: "invoice" } as any,
+        { id: "f_plat", mime: "image/png", sizeBytes: 8000, kind: "platform_screenshot" } as any,
+      ],
+      createdAt: "2026-12-10T10:00:00Z",
+      updatedAt: "2026-12-10T10:00:00Z",
+    } as any,
+    {
+      id: "01JSETTLEV210SUPPLIES00002",
+      userId: empId,
+      expenseDate: "2026-12-11",
+      category: "supplies",
+      currency: "GBP",
+      amountMinor: 1500,
+      description: "临时采购现场测试线材",
+      status: "approved",
+      receiptFileId: "f_legacy",
+      receiptCount: 1,
+      receipts: [{ id: "f_legacy", mime: "image/jpeg", sizeBytes: 5000 } as any],
+      createdAt: "2026-12-11T10:00:00Z",
+      updatedAt: "2026-12-11T10:00:00Z",
+    } as any,
+  );
+  const meRes = await t.backend.fetch("/api/auth/me", { method: "GET" });
+  const meJson = (await meRes.json()) as { csrfToken?: string };
+  const createRes = await t.backend.fetch("/api/admin/settlements", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-csrf-token": meJson.csrfToken ?? "mock-csrf",
+      "idempotency-key": "test-v210-settle-1",
+    },
+    body: JSON.stringify({ from: "2026-12-01", to: "2026-12-31", userIds: [empId] }),
+  });
+  const created = (await createRes.json()) as { settlement: { id: string } };
+  t.go(`#/settlements/${created.settlement.id}`);
+
+  await waitFor(() => {
+    const trip = document.querySelector(".settle-detail-trip");
+    assert.ok(trip);
+    assert.match(trip.textContent ?? "", /火车/);
+    assert.match(trip.textContent ?? "", /London Euston → Manchester Piccadilly/);
+  });
+
+  const bodyText = document.body.textContent ?? "";
+  assert.match(bodyText, /临时采购 \/ 办公用品/);
+  assert.match(bodyText, /客户现场安装差旅往返火车票/);
+  assert.match(bodyText, /Invoice 已附凭证/);
+  assert.match(bodyText, /平台截图/);
+});

@@ -7,6 +7,7 @@ import { memberEntryHref } from "./admin/ReviewPage";
 import { APP_COPY, CATEGORY_LABEL, receiptLine } from "./copy";
 import { useEnv } from "./env";
 import { isRedirecting, pageErrorText, type LiveText } from "./errors";
+import { categoryOptionLabel, formatTripParts, receiptKindPrefix, type ReceiptKind, type TransportMode } from "./reimbursementV210";
 import { settlementCopy } from "./settlementCopy";
 import { formatCurrencies, settlementsRangeHref, triggerDownload } from "./SettlementsPage";
 import { fmtMinutes, stampLabel } from "./time";
@@ -104,7 +105,8 @@ export function SettlementDetailPage({ id }: { id: Id }) {
 
   const categoryText = (cat: string): string => {
     const known = CATEGORY_LABEL[cat as ReimbursementCategory];
-    return known ?? cat;
+    if (!known) return cat;
+    return categoryOptionLabel(cat as ReimbursementCategory, known, getActiveLocale());
   };
 
   return h(
@@ -375,6 +377,20 @@ export function SettlementDetailPage({ id }: { id: Id }) {
                 { class: "settle-detail-list" },
                 ...reimbursements.map((rb) => {
                   const ownHref = rb.userId === myId ? "#/reimbursements/" + encodeURIComponent(rb.id) : null;
+                  const rbV210 = rb as typeof rb & {
+                    transportMode?: TransportMode | null;
+                    transportFrom?: string | null;
+                    transportTo?: string | null;
+                  };
+                  const tripParts = formatTripParts(rbV210, activeLocale);
+                  const tripLine = tripParts
+                    ? h(
+                        "div",
+                        { class: "review-trip-line settle-detail-trip" },
+                        tripParts.mode ? h("span", { class: "review-trip-mode" }, tripParts.mode) : null,
+                        tripParts.route ? h("span", { class: "review-trip-route" }, tripParts.route) : null,
+                      )
+                    : null;
                   const headContent = h(
                     "div",
                     { class: "settle-detail-row-top" },
@@ -395,27 +411,23 @@ export function SettlementDetailPage({ id }: { id: Id }) {
                           "a",
                           { class: "settle-detail-anchor", href: ownHref },
                           headContent,
+                          tripLine,
                           rb.description ? h("p", { class: "settle-detail-note" }, rb.description) : null,
                         )
                       : h(
                           "div",
                           { class: "settle-detail-static" },
                           headContent,
+                          tripLine,
                           rb.description ? h("p", { class: "settle-detail-note" }, rb.description) : null,
                         ),
                     rb.receipts.length > 0
                       ? h(
                           "div",
                           { class: "receipt-links settle-detail-receipts" },
-                          ...rb.receipts.map((f, idx) =>
-                            h(
-                              "a",
-                              {
-                                class: "chip settle-receipt-chip",
-                                href: "/api/files/" + encodeURIComponent(f.id),
-                                target: "_blank",
-                                rel: "noopener noreferrer",
-                              },
+                          ...rb.receipts.map((f, idx) => {
+                            const kindPrefix = receiptKindPrefix((f as typeof f & { kind?: ReceiptKind }).kind, activeLocale);
+                            const baseLabel =
                               f.sizeBytes > 0
                                 ? receiptLine(
                                     {
@@ -424,9 +436,18 @@ export function SettlementDetailPage({ id }: { id: Id }) {
                                     },
                                     activeLocale,
                                   )
-                                : `${APP_COPY.receiptAttached} #${idx + 1}`,
-                            ),
-                          ),
+                                : `${APP_COPY.receiptAttached} #${idx + 1}`;
+                            return h(
+                              "a",
+                              {
+                                class: "chip settle-receipt-chip",
+                                href: "/api/files/" + encodeURIComponent(f.id),
+                                target: "_blank",
+                                rel: "noopener noreferrer",
+                              },
+                              kindPrefix ? `${kindPrefix} ${baseLabel}` : baseLabel,
+                            );
+                          }),
                         )
                       : null,
                   );
