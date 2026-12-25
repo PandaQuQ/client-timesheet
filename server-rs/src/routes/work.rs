@@ -138,6 +138,53 @@ pub fn is_valid_receipt_kind(s: &str) -> bool {
     matches!(s, "invoice" | "platform_screenshot" | "general")
 }
 
+/// Localized Chinese display label for a reimbursement category (for Excel exports).
+pub fn reimbursement_category_label_zh(cat: &str) -> &'static str {
+    match cat {
+        "transport" => "交通",
+        "meals" => "餐饮",
+        "lodging" => "住宿",
+        "supplies" => "临时采购/办公用品",
+        "charging" => "充电",
+        "fuel" => "加油",
+        _ => "其他",
+    }
+}
+
+/// Localized Chinese display label for a reimbursement status (for Excel exports).
+pub fn reimbursement_status_label_zh(status: &str) -> &'static str {
+    match status {
+        "approved" => "已批准",
+        "submitted" | "pending" => "待审批",
+        "rejected" => "已驳回",
+        "draft" => "草稿",
+        _ => "未知",
+    }
+}
+
+/// Human-readable receipt count & slot breakdown for Excel exports.
+pub fn format_receipt_slot_summary(
+    invoice_count: usize,
+    platform_count: usize,
+    general_count: usize,
+) -> String {
+    let total = invoice_count + platform_count + general_count;
+    if total == 0 {
+        return "0 份".to_string();
+    }
+    let mut parts = Vec::new();
+    if invoice_count > 0 {
+        parts.push(format!("Invoice {invoice_count}"));
+    }
+    if platform_count > 0 {
+        parts.push(format!("平台截图 {platform_count}"));
+    }
+    if general_count > 0 {
+        parts.push(format!("常规凭证 {general_count}"));
+    }
+    format!("共 {total} 份（{}）", parts.join(" / "))
+}
+
 pub fn transport_mode_label_zh(mode: &str) -> &'static str {
     match mode {
         "train" => "火车",

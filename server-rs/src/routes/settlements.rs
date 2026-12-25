@@ -18,7 +18,8 @@ use crate::routes::common::{
 };
 use crate::routes::pay_rates::{load_pay_rates_map, PayRateRecord};
 use crate::routes::work::{
-    read_entry_photo_ids, read_receipt_items, receipt_archive_path, transport_mode_label_zh,
+    format_receipt_slot_summary, read_entry_photo_ids, read_receipt_items, receipt_archive_path,
+    reimbursement_category_label_zh, reimbursement_status_label_zh, transport_mode_label_zh,
 };
 use crate::state::{row_bool, row_i64, row_str, AppState};
 use crate::template_xlsx::{
@@ -2589,15 +2590,19 @@ fn build_export_plan(
     let mut reimb_rows = vec![vec![
         XlsxCell::text("日期"),
         XlsxCell::text("成员"),
-        XlsxCell::text("类别"),
+        XlsxCell::text("分类"),
         XlsxCell::text("交通方式"),
         XlsxCell::text("出发地"),
         XlsxCell::text("终点"),
+        XlsxCell::text("具体原因"),
         XlsxCell::text("币种"),
         XlsxCell::text("金额"),
-        XlsxCell::text("原因说明"),
+        XlsxCell::text("状态"),
         XlsxCell::text("已结算"),
-        XlsxCell::text("凭证"),
+        XlsxCell::text("Invoice 凭证"),
+        XlsxCell::text("平台截图"),
+        XlsxCell::text("其他凭证"),
+        XlsxCell::text("凭证数量"),
     ]];
 
     for r in &reimbs {
@@ -2613,6 +2618,8 @@ fn build_export_plan(
                 c
             }
         };
+        let cat_label = reimbursement_category_label_zh(cat);
+        let status_label = reimbursement_status_label_zh(row_str(r, "status"));
         let currency = row_str(r, "currency").to_ascii_uppercase();
         let minor = row_i64(r, "amount_minor").unwrap_or(0);
         let settled_str = if !row_str(r, "settled_by_settlement_id").is_empty() {
@@ -2624,7 +2631,12 @@ fn build_export_plan(
         let us = user_summary.entry(uid.clone()).or_default();
         *us.3.entry(currency.clone()).or_insert(0) += minor;
 
-        let mut rec_names = Vec::new();
+        let mut invoice_names = Vec::new();
+        let mut platform_names = Vec::new();
+        let mut general_names = Vec::new();
+        let mut inv_count = 0usize;
+        let mut plat_count = 0usize;
+        let mut gen_count = 0usize;
         let receipt_items = read_receipt_items(r);
         if !receipt_items.is_empty() {
             let ymd = ed.replace('-', "");
@@ -2641,7 +2653,20 @@ fn build_export_plan(
                 };
                 let ext = sniff_file_ext(store, files_dir, &item.file_id);
                 let zpath = receipt_archive_path(&ymd, seq_num, &item.kind, k_idx, ext);
-                rec_names.push(zpath.clone());
+                match item.kind.as_str() {
+                    "invoice" => {
+                        inv_count += 1;
+                        invoice_names.push(zpath.clone());
+                    }
+                    "platform_screenshot" => {
+                        plat_count += 1;
+                        platform_names.push(zpath.clone());
+                    }
+                    _ => {
+                        gen_count += 1;
+                        general_names.push(zpath.clone());
+                    }
+                }
                 file_plans.push(ArchiveFilePlan {
                     zip_path: zpath,
                     disk_path: files_dir.join(&item.file_id),
@@ -2663,7 +2688,7 @@ fn build_export_plan(
                     "attachments/V{ymd}-{seq_num:02}-{}{ext}",
                     letter_suffix(idx)
                 );
-                rec_names.push(zpath.clone());
+                general_names.push(zpath.clone());
                 file_plans.push(ArchiveFilePlan {
                     zip_path: zpath,
                     disk_path: files_dir.join(fid),
@@ -2672,18 +2697,30 @@ fn build_export_plan(
             }
         }
 
+        let desc = {
+            let d = row_str(r, "description");
+            if d.is_empty() {
+                row_str(r, "note")
+            } else {
+                d
+            }
+        };
         reimb_rows.push(vec![
             XlsxCell::text(ed),
             XlsxCell::text(uname),
-            XlsxCell::text(cat),
+            XlsxCell::text(cat_label),
             XlsxCell::text(transport_mode_label_zh(row_str(r, "transport_mode"))),
             XlsxCell::text(row_str(r, "transport_from")),
             XlsxCell::text(row_str(r, "transport_to")),
+            XlsxCell::text(desc),
             XlsxCell::text(currency),
             XlsxCell::Number(round2(minor as f64 / 100.0)),
-            XlsxCell::text(row_str(r, "description")),
+            XlsxCell::text(status_label),
             XlsxCell::text(settled_str),
-            XlsxCell::text(rec_names.join("; ")),
+            XlsxCell::text(invoice_names.join("; ")),
+            XlsxCell::text(platform_names.join("; ")),
+            XlsxCell::text(general_names.join("; ")),
+            XlsxCell::text(format_receipt_slot_summary(inv_count, plat_count, gen_count)),
         ]);
     }
 

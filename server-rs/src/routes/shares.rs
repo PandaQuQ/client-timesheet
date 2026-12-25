@@ -17,7 +17,10 @@ use crate::state::{row_bool, row_i64, row_str, AppState};
 use std::path::{Path, PathBuf};
 
 use crate::routes::common::ledger_timezone;
-use crate::routes::work::{read_receipt_items, receipt_archive_path, transport_mode_label_zh};
+use crate::routes::work::{
+    format_receipt_slot_summary, read_receipt_items, receipt_archive_path,
+    reimbursement_category_label_zh, reimbursement_status_label_zh, transport_mode_label_zh,
+};
 use crate::template_xlsx::{
     aggregate_month_days, build_employee_monthly_xlsx, months_in_date_range,
     safe_timesheet_filename, MonthlyTimesheetInput,
@@ -647,6 +650,130 @@ pub fn get_public_share(state: &AppState, req: &Request, token: &str) -> Respons
         .map(|name| JsonValue::obj(vec![("name", JsonValue::from(name.as_str()))]))
         .collect();
 
+    // v2.10: collect in-scope approved reimbursements for share page display
+    let mut raw_pub_reimbs = store.scan_rows("reimbursements").unwrap_or_default();
+    raw_pub_reimbs.sort_by(|a, b| {
+        let da = {
+            let s = row_str(a, "expense_date");
+            if s.is_empty() {
+                row_str(a, "incurred_on")
+            } else {
+                s
+            }
+        };
+        let db = {
+            let s = row_str(b, "expense_date");
+            if s.is_empty() {
+                row_str(b, "incurred_on")
+            } else {
+                s
+            }
+        };
+        da.cmp(db)
+            .then_with(|| row_str(a, "created_at").cmp(row_str(b, "created_at")))
+    });
+    let mut reimbursements_json = Vec::new();
+    for r in &raw_pub_reimbs {
+        if !row_str(r, "deleted_at").is_empty() || row_str(r, "status") != "approved" {
+            continue;
+        }
+        let uid = row_str(r, "user_id");
+        let Some(ukey) = uid_to_key.get(uid) else {
+            continue;
+        };
+        let pid = row_str(r, "project_id");
+        if !allowed_projects.is_empty() && !pid.is_empty() && !allowed_projects.contains(pid) {
+            continue;
+        }
+        let ed = {
+            let s = row_str(r, "expense_date");
+            if s.is_empty() {
+                row_str(r, "incurred_on")
+            } else {
+                s
+            }
+        };
+        if ed < from_date.as_str() || ed > to_date.as_str() {
+            continue;
+        }
+        let display_name = users_by_id
+            .get(uid)
+            .cloned()
+            .unwrap_or_else(|| "Member".into());
+        let category = {
+            let c = row_str(r, "category");
+            if c.is_empty() { "other" } else { c }
+        };
+        let t_mode = {
+            let s = row_str(r, "transport_mode");
+            if s.is_empty() {
+                JsonValue::Null
+            } else {
+                JsonValue::from(s)
+            }
+        };
+        let t_from = {
+            let s = row_str(r, "transport_from");
+            if s.is_empty() {
+                JsonValue::Null
+            } else {
+                JsonValue::from(s)
+            }
+        };
+        let t_to = {
+            let s = row_str(r, "transport_to");
+            if s.is_empty() {
+                JsonValue::Null
+            } else {
+                JsonValue::from(s)
+            }
+        };
+        let description = {
+            let d = row_str(r, "description");
+            if d.is_empty() { row_str(r, "note") } else { d }
+        };
+        let items = read_receipt_items(r);
+        let receipt_items_json: Vec<JsonValue> = if show_photos {
+            items
+                .iter()
+                .map(|it| {
+                    let mime = files_mime
+                        .get(&it.file_id)
+                        .map(String::as_str)
+                        .unwrap_or("application/octet-stream");
+                    JsonValue::obj(vec![
+                        ("fileId", JsonValue::from(it.file_id.as_str())),
+                        ("kind", JsonValue::from(it.kind.as_str())),
+                        ("mime", JsonValue::from(mime)),
+                    ])
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        reimbursements_json.push(JsonValue::obj(vec![
+            ("userKey", JsonValue::from(ukey.as_str())),
+            ("displayName", JsonValue::from(display_name)),
+            ("expenseDate", JsonValue::from(ed)),
+            ("category", JsonValue::from(category)),
+            ("transportMode", t_mode),
+            ("transportFrom", t_from),
+            ("transportTo", t_to),
+            (
+                "currency",
+                JsonValue::from(row_str(r, "currency").to_ascii_uppercase()),
+            ),
+            (
+                "amountMinor",
+                JsonValue::Int(row_i64(r, "amount_minor").unwrap_or(0)),
+            ),
+            ("description", JsonValue::from(description)),
+            ("status", JsonValue::from("approved")),
+            ("receiptCount", JsonValue::Int(items.len() as i64)),
+            ("receiptItems", JsonValue::Array(receipt_items_json)),
+        ]));
+    }
+
     share_public_headers(Response::json(
         200,
         &JsonValue::obj(vec![
@@ -665,6 +792,7 @@ pub fn get_public_share(state: &AppState, req: &Request, token: &str) -> Respons
                 ]),
             ),
             ("users", JsonValue::Array(users_json)),
+            ("reimbursements", JsonValue::Array(reimbursements_json)),
             (
                 "totals",
                 JsonValue::obj(vec![
@@ -749,7 +877,37 @@ pub fn get_public_share_photo(
         let date = started.get(..10).unwrap_or("");
         date >= from_date && date <= to_date
     });
-    if !visible {
+    let visible_reimb = if visible {
+        true
+    } else {
+        store
+            .scan_rows("reimbursements")
+            .unwrap_or_default()
+            .into_iter()
+            .any(|r| {
+                if !row_str(&r, "deleted_at").is_empty() || row_str(&r, "status") != "approved" {
+                    return false;
+                }
+                if !allowed_users.contains(row_str(&r, "user_id")) {
+                    return false;
+                }
+                let ed = {
+                    let s = row_str(&r, "expense_date");
+                    if s.is_empty() {
+                        row_str(&r, "incurred_on")
+                    } else {
+                        s
+                    }
+                };
+                if ed < from_date || ed > to_date {
+                    return false;
+                }
+                read_receipt_items(&r)
+                    .iter()
+                    .any(|it| it.file_id == photo_id)
+            })
+    };
+    if !visible_reimb {
         return uniform_share_not_found();
     }
 
@@ -1321,14 +1479,21 @@ struct ShareExportSlice {
 
 struct ShareExportReimb {
     date: String,
-    category: String,
+    user_name: String,
+    category_label: String,
     transport_mode: String,
     transport_from: String,
     transport_to: String,
     currency: String,
     amount_minor: i64,
     description: String,
-    receipt_paths: Vec<String>,
+    status_label: String,
+    invoice_paths: Vec<String>,
+    platform_paths: Vec<String>,
+    general_paths: Vec<String>,
+    invoice_count: usize,
+    platform_count: usize,
+    general_count: usize,
 }
 
 fn share_round2(v: f64) -> f64 {
@@ -1744,10 +1909,16 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
         if ed < from_date.as_str() || ed > to_date.as_str() {
             continue;
         }
-        let category = {
+        let cat_raw = {
             let c = row_str(r, "category");
-            if c.is_empty() { "other" } else { c }.to_string()
+            if c.is_empty() { "other" } else { c }
         };
+        let category_label = reimbursement_category_label_zh(cat_raw).to_string();
+        let status_label = reimbursement_status_label_zh(row_str(r, "status")).to_string();
+        let user_name = users_by_id
+            .get(uid)
+            .cloned()
+            .unwrap_or_else(|| "成员".into());
         let currency = row_str(r, "currency").to_ascii_uppercase();
         let amount_minor = row_i64(r, "amount_minor").unwrap_or(0);
         let description = {
@@ -1762,31 +1933,45 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
         let transport_from = row_str(r, "transport_from").to_string();
         let transport_to = row_str(r, "transport_to").to_string();
 
-        let mut rec_paths = Vec::new();
-        if show_photos {
-            let receipt_items = read_receipt_items(r);
-            if !receipt_items.is_empty() {
-                let ymd = ed.replace('-', "");
-                let seq = r_seq_by_date.entry(ymd.clone()).or_insert(0);
-                *seq += 1;
-                let seq_num = *seq;
-                let mut kind_counts: BTreeMap<&str, usize> = BTreeMap::new();
-                for item in &receipt_items {
-                    let k_idx = {
-                        let c = kind_counts.entry(item.kind.as_str()).or_insert(0);
-                        let cur = *c;
-                        *c += 1;
-                        cur
-                    };
-                    let ext = share_sniff_file_ext(&files_mime, files_dir, &item.file_id);
-                    let zpath = receipt_archive_path(&ymd, seq_num, &item.kind, k_idx, ext);
-                    rec_paths.push(zpath.clone());
-                    file_plans.push(ShareArchivePlan {
-                        zip_path: zpath,
-                        disk_path: files_dir.join(&item.file_id),
-                        file_id: item.file_id.clone(),
-                    });
+        let receipt_items = read_receipt_items(r);
+        let mut invoice_paths = Vec::new();
+        let mut platform_paths = Vec::new();
+        let mut general_paths = Vec::new();
+        let mut invoice_count = 0usize;
+        let mut platform_count = 0usize;
+        let mut general_count = 0usize;
+        for item in &receipt_items {
+            match item.kind.as_str() {
+                "invoice" => invoice_count += 1,
+                "platform_screenshot" => platform_count += 1,
+                _ => general_count += 1,
+            }
+        }
+        if show_photos && !receipt_items.is_empty() {
+            let ymd = ed.replace('-', "");
+            let seq = r_seq_by_date.entry(ymd.clone()).or_insert(0);
+            *seq += 1;
+            let seq_num = *seq;
+            let mut kind_counts: BTreeMap<&str, usize> = BTreeMap::new();
+            for item in &receipt_items {
+                let k_idx = {
+                    let c = kind_counts.entry(item.kind.as_str()).or_insert(0);
+                    let cur = *c;
+                    *c += 1;
+                    cur
+                };
+                let ext = share_sniff_file_ext(&files_mime, files_dir, &item.file_id);
+                let zpath = receipt_archive_path(&ymd, seq_num, &item.kind, k_idx, ext);
+                match item.kind.as_str() {
+                    "invoice" => invoice_paths.push(zpath.clone()),
+                    "platform_screenshot" => platform_paths.push(zpath.clone()),
+                    _ => general_paths.push(zpath.clone()),
                 }
+                file_plans.push(ShareArchivePlan {
+                    zip_path: zpath,
+                    disk_path: files_dir.join(&item.file_id),
+                    file_id: item.file_id.clone(),
+                });
             }
         }
 
@@ -1795,14 +1980,21 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
             .or_default()
             .push(ShareExportReimb {
                 date: ed.to_string(),
-                category,
+                user_name,
+                category_label,
                 transport_mode,
                 transport_from,
                 transport_to,
                 currency,
                 amount_minor,
                 description,
-                receipt_paths: rec_paths,
+                status_label,
+                invoice_paths,
+                platform_paths,
+                general_paths,
+                invoice_count,
+                platform_count,
+                general_count,
             });
     }
 
@@ -1944,26 +2136,59 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
         rows.push(vec![XlsxCell::text("报销明细")]);
         rows.push(vec![
             XlsxCell::text("日期"),
-            XlsxCell::text("类别"),
+            XlsxCell::text("分类"),
             XlsxCell::text("交通方式"),
             XlsxCell::text("出发地"),
             XlsxCell::text("终点"),
+            XlsxCell::text("具体原因"),
             XlsxCell::text("币种"),
             XlsxCell::text("金额"),
-            XlsxCell::text("原因说明"),
-            XlsxCell::text("凭证"),
+            XlsxCell::text("状态"),
+            XlsxCell::text("Invoice 凭证"),
+            XlsxCell::text("平台截图"),
+            XlsxCell::text("其他凭证"),
+            XlsxCell::text("凭证数量"),
         ]);
         for r in reimbs {
+            let inv_cell = if show_photos {
+                r.invoice_paths.join("; ")
+            } else if r.invoice_count > 0 {
+                format!("{} 份", r.invoice_count)
+            } else {
+                String::new()
+            };
+            let plat_cell = if show_photos {
+                r.platform_paths.join("; ")
+            } else if r.platform_count > 0 {
+                format!("{} 份", r.platform_count)
+            } else {
+                String::new()
+            };
+            let gen_cell = if show_photos {
+                r.general_paths.join("; ")
+            } else if r.general_count > 0 {
+                format!("{} 份", r.general_count)
+            } else {
+                String::new()
+            };
             rows.push(vec![
                 XlsxCell::text(r.date.as_str()),
-                XlsxCell::text(r.category.as_str()),
+                XlsxCell::text(r.category_label.as_str()),
                 XlsxCell::text(r.transport_mode.as_str()),
                 XlsxCell::text(r.transport_from.as_str()),
                 XlsxCell::text(r.transport_to.as_str()),
+                XlsxCell::text(r.description.as_str()),
                 XlsxCell::text(r.currency.as_str()),
                 XlsxCell::Number(share_round2(r.amount_minor as f64 / 100.0)),
-                XlsxCell::text(r.description.as_str()),
-                XlsxCell::text(r.receipt_paths.join("; ")),
+                XlsxCell::text(r.status_label.as_str()),
+                XlsxCell::text(inv_cell),
+                XlsxCell::text(plat_cell),
+                XlsxCell::text(gen_cell),
+                XlsxCell::text(format_receipt_slot_summary(
+                    r.invoice_count,
+                    r.platform_count,
+                    r.general_count,
+                )),
             ]);
         }
         rows.push(vec![
@@ -1973,7 +2198,11 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
             XlsxCell::text(""),
             XlsxCell::text(""),
             XlsxCell::text(""),
+            XlsxCell::text(""),
             XlsxCell::text(format_currency_totals(&reimb_by_cur)),
+            XlsxCell::text(""),
+            XlsxCell::text(""),
+            XlsxCell::text(""),
             XlsxCell::text(""),
             XlsxCell::text(""),
         ]);
@@ -2039,12 +2268,101 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
         XlsxCell::text(format_currency_totals(&grand_reimb_by_cur)),
     ]);
 
-    let mut sheets = Vec::with_capacity(1 + member_sheets.len());
+    // Dedicated consolidated 报销明细 sheet appended after member sheets (keeps sheet2..sheetN+1 stable)
+    let reimb_sheet_name = sanitize_excel_sheet_name("报销明细", &mut used_sheet_names);
+    let mut all_reimb_rows: Vec<Vec<XlsxCell>> = vec![vec![
+        XlsxCell::text("日期"),
+        XlsxCell::text("成员"),
+        XlsxCell::text("分类"),
+        XlsxCell::text("交通方式"),
+        XlsxCell::text("出发地"),
+        XlsxCell::text("终点"),
+        XlsxCell::text("具体原因"),
+        XlsxCell::text("币种"),
+        XlsxCell::text("金额"),
+        XlsxCell::text("状态"),
+        XlsxCell::text("Invoice 凭证"),
+        XlsxCell::text("平台截图"),
+        XlsxCell::text("其他凭证"),
+        XlsxCell::text("凭证数量"),
+    ]];
+    let mut flat_reimbs: Vec<&ShareExportReimb> = Vec::new();
+    for uid in &user_id_order {
+        if let Some(list) = reimbs_by_user.get(uid) {
+            flat_reimbs.extend(list.iter());
+        }
+    }
+    flat_reimbs.sort_by(|a, b| a.date.cmp(&b.date).then_with(|| a.user_name.cmp(&b.user_name)));
+    for r in flat_reimbs {
+        let inv_cell = if show_photos {
+            r.invoice_paths.join("; ")
+        } else if r.invoice_count > 0 {
+            format!("{} 份", r.invoice_count)
+        } else {
+            String::new()
+        };
+        let plat_cell = if show_photos {
+            r.platform_paths.join("; ")
+        } else if r.platform_count > 0 {
+            format!("{} 份", r.platform_count)
+        } else {
+            String::new()
+        };
+        let gen_cell = if show_photos {
+            r.general_paths.join("; ")
+        } else if r.general_count > 0 {
+            format!("{} 份", r.general_count)
+        } else {
+            String::new()
+        };
+        all_reimb_rows.push(vec![
+            XlsxCell::text(r.date.as_str()),
+            XlsxCell::text(r.user_name.as_str()),
+            XlsxCell::text(r.category_label.as_str()),
+            XlsxCell::text(r.transport_mode.as_str()),
+            XlsxCell::text(r.transport_from.as_str()),
+            XlsxCell::text(r.transport_to.as_str()),
+            XlsxCell::text(r.description.as_str()),
+            XlsxCell::text(r.currency.as_str()),
+            XlsxCell::Number(share_round2(r.amount_minor as f64 / 100.0)),
+            XlsxCell::text(r.status_label.as_str()),
+            XlsxCell::text(inv_cell),
+            XlsxCell::text(plat_cell),
+            XlsxCell::text(gen_cell),
+            XlsxCell::text(format_receipt_slot_summary(
+                r.invoice_count,
+                r.platform_count,
+                r.general_count,
+            )),
+        ]);
+    }
+    all_reimb_rows.push(vec![
+        XlsxCell::text("合计"),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+        XlsxCell::text(format_currency_totals(&grand_reimb_by_cur)),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+        XlsxCell::text(""),
+    ]);
+
+    let mut sheets = Vec::with_capacity(2 + member_sheets.len());
     sheets.push(XlsxSheet {
         name: summary_sheet_name,
         rows: summary_rows,
     });
     sheets.extend(member_sheets);
+    sheets.push(XlsxSheet {
+        name: reimb_sheet_name,
+        rows: all_reimb_rows,
+    });
 
     let Ok(xlsx_bytes) = build_xlsx(&sheets) else {
         return Response::json(

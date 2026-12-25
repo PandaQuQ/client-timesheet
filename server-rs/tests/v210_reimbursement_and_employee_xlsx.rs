@@ -520,16 +520,63 @@ fn v210_employee_monthly_xlsx_and_share_export_cross_month_and_typed_receipts() 
     assert!(z.contains_key("receipts/R20261202-01-invoice-a.pdf"));
     assert!(z.contains_key("receipts/R20261202-01-platform-a.png"));
 
-    // Verify share.xlsx member sheet includes new transport & reason columns
+    // Verify share.xlsx member sheet + dedicated 报销明细 sheet include full localized columns & slot breakdown
     let share_xlsx = read_zip_entries(z.get("share.xlsx").unwrap());
+    let wb_xml = std::str::from_utf8(share_xlsx.get("xl/workbook.xml").unwrap()).unwrap();
+    assert!(wb_xml.contains(r#"name="报销明细""#));
     let member_sheet =
         std::str::from_utf8(share_xlsx.get("xl/worksheets/sheet2.xml").unwrap()).unwrap();
+    assert!(member_sheet.contains("分类"));
     assert!(member_sheet.contains("交通方式"));
     assert!(member_sheet.contains("出发地"));
     assert!(member_sheet.contains("终点"));
-    assert!(member_sheet.contains("原因说明"));
+    assert!(member_sheet.contains("具体原因"));
+    assert!(member_sheet.contains("状态"));
+    assert!(member_sheet.contains("Invoice 凭证"));
+    assert!(member_sheet.contains("平台截图"));
+    assert!(member_sheet.contains("凭证数量"));
+    assert!(member_sheet.contains("交通"));
     assert!(member_sheet.contains("出租车/网约车"));
     assert!(member_sheet.contains("London"));
     assert!(member_sheet.contains("Oxford"));
     assert!(member_sheet.contains("现场测试出差打车"));
+    assert!(member_sheet.contains("已批准"));
+    assert!(member_sheet.contains("共 2 份（Invoice 1 / 平台截图 1）"));
+
+    let reimb_sheet =
+        std::str::from_utf8(share_xlsx.get("xl/worksheets/sheet3.xml").unwrap()).unwrap();
+    assert!(reimb_sheet.contains("张三"));
+    assert!(reimb_sheet.contains("交通"));
+    assert!(reimb_sheet.contains("出租车/网约车"));
+    assert!(reimb_sheet.contains("London"));
+    assert!(reimb_sheet.contains("Oxford"));
+    assert!(reimb_sheet.contains("现场测试出差打车"));
+    assert!(reimb_sheet.contains("receipts/R20261202-01-invoice-a.pdf"));
+    assert!(reimb_sheet.contains("receipts/R20261202-01-platform-a.png"));
+
+    // Public GET /api/share/:token exposes reimbursements[] with transport + receiptItems
+    let r_pub = call(&state, "GET", &format!("/api/share/{token}"), None, None);
+    assert_eq!(r_pub.status, 200);
+    let pub_j = resp_json(&r_pub);
+    let pub_reimbs = pub_j
+        .get("reimbursements")
+        .and_then(|v| match v { JsonValue::Array(a) => Some(a), _ => None })
+        .expect("public share must include reimbursements[]");
+    assert_eq!(pub_reimbs.len(), 1);
+    assert_eq!(pub_reimbs[0].get("category").and_then(JsonValue::as_str), Some("transport"));
+    assert_eq!(pub_reimbs[0].get("transportMode").and_then(JsonValue::as_str), Some("taxi"));
+    assert_eq!(pub_reimbs[0].get("transportFrom").and_then(JsonValue::as_str), Some("London"));
+    assert_eq!(pub_reimbs[0].get("transportTo").and_then(JsonValue::as_str), Some("Oxford"));
+    assert_eq!(pub_reimbs[0].get("description").and_then(JsonValue::as_str), Some("现场测试出差打车"));
+    let pub_items = pub_reimbs[0]
+        .get("receiptItems")
+        .and_then(|v| match v { JsonValue::Array(a) => Some(a), _ => None })
+        .unwrap();
+    assert_eq!(pub_items.len(), 2);
+    assert_eq!(pub_items[0].get("kind").and_then(JsonValue::as_str), Some("invoice"));
+    assert_eq!(pub_items[1].get("kind").and_then(JsonValue::as_str), Some("platform_screenshot"));
+
+    // Public photo route serves in-scope approved reimbursement receipt when showPhotos is enabled
+    let r_ph = call(&state, "GET", &format!("/api/share/{token}/photos/{inv_pdf}"), None, None);
+    assert_eq!(r_ph.status, 200);
 }
