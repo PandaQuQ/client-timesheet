@@ -35,6 +35,8 @@
 | `TURNSTILE_SITE_KEY` | Turnstile 公开站点密钥，运行时经 `GET /api/config` 下发，不在构建时写入，所以同一个镜像可用于所有部署 | 是 | 空 |
 | `WEBAUTHN_RP_ID` | 通行密钥的 RP ID，必须与最终使用的主机名一致 | 是 | 非生产：`WEBAUTHN_ORIGIN` 的主机名 |
 | `WEBAUTHN_ORIGIN` | 通行密钥校验的来源 | 否，但设置后生产环境必须是 `https://` 开头 | `APP_ORIGIN` |
+| `ANDROID_APK_PACKAGE` | Android APK 包名（如 `com.example.timesheet`），须含至少一个 `.`，用于 `/.well-known/assetlinks.json` | 否 | 空 |
+| `ANDROID_APK_SHA256` | Android APK 签名证书的 SHA-256 公钥指纹，支持逗号分隔多个（冒号十六进制或 64 位十六进制，自动规范化为大写 `XX:XX:...` 并去重）；用于 `/.well-known/assetlinks.json` 与 WebAuthn origin 白名单 | 否 | 空 |
 | `DATABASE_PATH` | SQLite 文件路径 | 否 | 镜像：`/app/data/timesheet.db`；其他情况：`data/timesheet.db` |
 | `TRUSTED_PROXIES` | 允许设置 `CF-Connecting-IP` 的连接来源地址，即 cloudflared 的地址，逗号分隔，每项可以是精确 IP 或 CIDR 网段（IPv4 或 IPv6）。只有连接的来源地址在列表内时才采用该请求头，否则按来源地址计，防止伪造来源 IP | 否 | `127.0.0.1,::1` |
 | `APP_DOWNLOAD_URL` | Android APK 下载链接（经 `GET /api/config` 下发），生产环境需为 `https://`，未配置则前端隐藏下载入口 | 否 | 空 |
@@ -71,6 +73,47 @@ openssl rand -base64 48   # 适合 CSRF_HMAC_KEY（至少 32 字节）
 ```
 
 Turnstile 的两个密钥和通行密钥相关配置来自 Panda 的 Cloudflare 设置和最终域名，不由上面的命令生成。
+
+### 3.2 Android APK 原生通行密钥（Digital Asset Links）
+
+Android 客户端壳基于系统 `WebView` + `androidx.webkit`（`WEB_AUTHENTICATION_SUPPORT_FOR_APP`）调用系统 Credential Manager 完成通行密钥注册与验证。自托管实例如需开启 Android APK 原生通行密钥，服务端须同时配置 `ANDROID_APK_PACKAGE` 与 `ANDROID_APK_SHA256`：
+
+1. **提取签名证书公钥指纹**（只使用公钥 SHA-256 指纹，切勿泄露 keystore 或私钥）：
+   ```sh
+   apksigner verify --print-certs <app-release.apk>
+   # 或
+   keytool -list -v -keystore <release.jks> -alias <alias>
+   ```
+   取证书的 `SHA-256` 指纹写入 `ANDROID_APK_SHA256`；如需同时兼容多把签名证书（例如开发签与发布签），用英文逗号分隔。格式非法时服务端在启动阶段报错退出。
+2. **Digital Asset Links 端点（`GET /.well-known/assetlinks.json`）**：
+   - 匿名可访问，仅允许 `GET` 和 `HEAD`（其他方法返回 `405 Method Not Allowed` 与 `Allow: GET, HEAD`），响应带 `Cache-Control: public, max-age=300`。
+   - `ANDROID_APK_PACKAGE` 与 `ANDROID_APK_SHA256` 均已配置时，返回标准 JSON 数组，声明 `delegate_permission/common.handle_all_urls` 与 `delegate_permission/common.get_login_creds`，目标为 `namespace: "android_app"`、`package_name` 与规范化后的 `sha256_cert_fingerprints`：
+     ```json
+     [
+       {
+         "relation": [
+           "delegate_permission/common.handle_all_urls",
+           "delegate_permission/common.get_login_creds"
+         ],
+         "target": {
+           "namespace": "android_app",
+           "package_name": "com.example.timesheet",
+           "sha256_cert_fingerprints": [
+             "AA:BB:CC:..."
+           ]
+         }
+       }
+     ]
+     ```
+   - 任一变量未配置时返回 `200 []`，不影响 Web 端通行密钥或 TOTP/恢复码登录。
+   - 前置反向代理或 Cloudflare 规则必须放行 `/.well-known/assetlinks.json` 匿名访问，且不要改写路径或返回登录页。
+3. **WebAuthn Origin 校验**：
+   - 服务端将 `ANDROID_APK_SHA256` 中的每个 32 字节指纹按无填充 Base64URL 编码，派生为 `android:apk-key-hash:<base64url_nopad>`，与 `APP_ORIGIN` 一起作为 `clientDataJSON.origin` 白名单，覆盖注册验证（`POST /api/auth/webauthn/register/verify`）、登录验证（`POST /api/auth/webauthn/authenticate/verify`）以及敏感操作二次验证（如重新生成恢复码）。
+4. **上线自检**：
+   ```sh
+   curl -fsS https://app.example.com/.well-known/assetlinks.json
+   ```
+   确认返回 HTTP `200`、`Content-Type: application/json`，且包含目标 `package_name` 与 `sha256_cert_fingerprints`。
 
 ## 4. 构建与启动
 
@@ -163,3 +206,4 @@ EOF
 - [ ] `FILES_DIR` 在持久卷上；收据文件权限为 `0600`。
 - [ ] 启动时没有出现 `config error: FILES_DIR must not be inside STATIC_DIR`；如果出现，把 `FILES_DIR` 移到 `STATIC_DIR` 之外。
 - [ ] 用 `bootstrap-admin` 创建第一个管理员。
+- [ ] （如需 Android APK 原生通行密钥）已配置 `ANDROID_APK_PACKAGE` 与 `ANDROID_APK_SHA256`，且 `https://app.example.com/.well-known/assetlinks.json` 匿名返回包含目标包名与证书 SHA-256 指纹的 JSON 数组。

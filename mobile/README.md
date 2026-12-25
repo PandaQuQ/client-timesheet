@@ -7,7 +7,8 @@ Lightweight WebView shells for `https://app.example.com` sharing the exact web U
 - Both projects build **unsigned** release packages by default. Signing happens strictly on PandaQuQ's local machine.
 
 ## Android APK (`mobile/android/`, Android 8.0+ / HarmonyOS 4 & earlier)
-- Capabilities: persistent `CookieManager`, `WebChromeClient.onShowFileChooser` (camera capture via `FileProvider` + gallery/document picker), same-origin navigation + external links in system browser, `/s/*` deep-link support, adaptive launcher icon.
+- Capabilities: persistent `CookieManager`, `WebChromeClient.onShowFileChooser` (camera capture via `FileProvider` + gallery/document picker), same-origin navigation + external links in system browser, `/s/*` deep-link support, adaptive launcher icon, native WebView Passkey support via `androidx.webkit` (`WEB_AUTHENTICATION_SUPPORT_FOR_APP`).
+- Native Passkeys require the server to configure `ANDROID_APK_PACKAGE` and `ANDROID_APK_SHA256` so `GET /.well-known/assetlinks.json` and the `android:apk-key-hash:` WebAuthn origin allowlist match the signed APK (see `docs/DEPLOY.md` §3.2).
 - Build unsigned release APK:
   ```bash
   cd mobile/android
