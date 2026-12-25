@@ -8,6 +8,8 @@ import type { IsoMinute } from "@shared/contract";
 import { toIsoMinute } from "../time";
 
 export const SHARE_TITLE_MAX = 80;
+export const SHARE_PASSWORD_MIN = 4;
+export const SHARE_PASSWORD_MAX = 128;
 export const SHARE_USER_IDS_MAX = 200;
 export const SHARE_DEFAULT_EXPIRY_DAYS = 30;
 const DAY_MS = 86_400_000;
@@ -33,3 +35,8 @@ export const expiresAtOk = (value: IsoMinute | null, nowMs: number) => {
 
 /** now + days, truncated to the whole minute (the server default for 30 days). */
 export const expiryAfterDays = (nowMs: number, days: number): IsoMinute => toIsoMinute(nowMs + days * DAY_MS);
+
+export const sharePasswordOk = (password: string) => {
+  const n = [...password].length;
+  return n >= SHARE_PASSWORD_MIN && n <= SHARE_PASSWORD_MAX;
+};

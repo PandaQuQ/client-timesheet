@@ -10,7 +10,7 @@ import { tzDisplayName, tzTimeLabel } from "../tz";
 import { Back, FieldMessage, LoadError, Loading, Notice, Sheet, Tag, type Tone } from "../ui";
 import { deleteCancel, deleteTitle, expiredLine, nowValidLine, openedLine, rangeHint, rangeLine, revokedLine, revokeTitle, SHARE_COPY as C, validUntilLine } from "../../share/copy";
 import { Chips, ConfirmSheet, CopyButton, Lines, PanelSheet, Seg, Svg } from "./m3ui";
-import { dedupeIds, expiresAtOk, expiryAfterDays, SHARE_DEFAULT_EXPIRY_DAYS, titleOk, userIdsOk } from "./shareRules";
+import { dedupeIds, expiresAtOk, expiryAfterDays, SHARE_DEFAULT_EXPIRY_DAYS, sharePasswordOk, titleOk, userIdsOk } from "./shareRules";
 import type { LiveText } from "../errors";
 
 /** v1.14: list separator and sentence stop follow the interface language. */
@@ -273,7 +273,7 @@ export function SharePagesPage(): Node {
                     { class: "list" },
                     For({
                       each: () => items() ?? [],
-                      key: (p) => `${p.id}:${p.status}:${p.title}:${p.expiresAt ?? ""}:${p.showPhotos ? 1 : 0}:${(p.projectIds ?? []).join(",")}`,
+                      key: (p) => `${p.id}:${p.status}:${p.title}:${p.expiresAt ?? ""}:${p.showPhotos ? 1 : 0}:${p.hasPassword ? 1 : 0}:${p.allowExport === false ? 0 : 1}:${(p.projectIds ?? []).join(",")}`,
                       children: (pSig) => {
                         const p = pSig();
                         const hasLink = p.status === "active" && typeof p.shareUrl === "string" && p.shareUrl.length > 0;
@@ -292,7 +292,9 @@ export function SharePagesPage(): Node {
                                 "span",
                                 { class: "tag-row" },
                                 Tag({ tone: statusTag()[p.status].tone, children: () => statusTag()[p.status].text }),
+                                p.hasPassword ? Tag({ tone: "warn", children: () => C.lockedTag }) : null,
                                 p.showPhotos ? Tag({ tone: "mute", children: () => C.withPhotosTag }) : null,
+                                p.allowExport === false ? Tag({ tone: "mute", children: () => C.exportOffTag }) : null,
                               ),
                             ),
                             h(
@@ -548,18 +550,21 @@ function CreateShareSheet(props: { users: () => UserSummary[]; projects: () => P
   const to = signal(localDate(serverNowMs(env), env.tz));
   const expiry = signal<ExpiryChoice>(SHARE_DEFAULT_EXPIRY_DAYS as ExpiryChoice);
   const showPhotos = signal(false);
+  const allowExport = signal(true);
+  const password = signal("");
   const pickedProjects = signal<string[]>([]);
-  const errs = signal<{ title?: LiveText; members?: LiveText; range?: LiveText; expiry?: LiveText }>({});
+  const errs = signal<{ title?: LiveText; members?: LiveText; range?: LiveText; expiry?: LiveText; password?: LiveText }>({});
   const error = signal<LiveText | null>(null);
   const busy = signal(false);
   const made = signal<CreateSharePageResponse | null>(null);
 
   const submit = async () => {
-    const next: { title?: LiveText; members?: LiveText; range?: LiveText; expiry?: LiveText } = {};
+    const next: { title?: LiveText; members?: LiveText; range?: LiveText; expiry?: LiveText; password?: LiveText } = {};
     const ids = dedupeIds(picked());
     if (!titleOk(title())) next.title = () => C.titleInvalid;
     if (!userIdsOk(ids)) next.members = () => C.membersInvalid;
     if (!from() || !to() || to() < from()) next.range = () => C.rangeInvalid;
+    if (password().length > 0 && !sharePasswordOk(password())) next.password = () => C.passwordInvalid;
     if (Object.keys(next).length) {
       errs.set(next);
       return;
@@ -574,6 +579,8 @@ function CreateShareSheet(props: { users: () => UserSummary[]; projects: () => P
         from: from(),
         to: to(),
         showPhotos: showPhotos(),
+        allowExport: allowExport(),
+        ...(password().length > 0 ? { password: password() } : {}),
         ...(pickedProjects().length > 0 ? { projectIds: pickedProjects() } : {}),
       };
       // 30 days is the server default: omit it. 7 and 90 days are sent as whole-minute instants.
@@ -587,6 +594,7 @@ function CreateShareSheet(props: { users: () => UserSummary[]; projects: () => P
       else if (field === "title") errs.set({ title: () => C.titleInvalid });
       else if (field === "userIds") errs.set({ members: () => C.membersInvalid });
       else if (field === "expiresAt") errs.set({ expiry: () => C.expiryInvalid });
+      else if (field === "password") errs.set({ password: () => C.passwordInvalid });
       else error.set(() => pageErrorText(e) ?? "");
     } finally {
       busy.set(false);
@@ -596,6 +604,7 @@ function CreateShareSheet(props: { users: () => UserSummary[]; projects: () => P
   const onTitleInput = (e: Event) => title.set((e.target as HTMLInputElement).value);
   const onFromInput = (e: Event) => from.set((e.target as HTMLInputElement).value);
   const onToInput = (e: Event) => to.set((e.target as HTMLInputElement).value);
+  const onPasswordInput = (e: Event) => password.set((e.target as HTMLInputElement).value);
 
   return Show({
     when: made,
@@ -773,6 +782,38 @@ function CreateShareSheet(props: { users: () => UserSummary[]; projects: () => P
                 }),
                 h("div", { class: "hint" }, () => C.showPhotosHint),
               ),
+              h(
+                "div",
+                { class: "fld chk-desc" },
+                h("span", { class: "lab" }, () => C.exportSectionLabel),
+                Check({
+                  on: allowExport,
+                  onToggle: () => allowExport.set(!allowExport()),
+                  children: h("span", null, () => C.allowExportToggle),
+                }),
+                h("div", { class: "hint" }, () => C.allowExportHint),
+              ),
+              h(
+                "div",
+                { class: () => (errs().password ? "fld err" : "fld") },
+                h("label", { for: "sp-pass" }, () => C.passwordSectionLabel),
+                h("input", {
+                  id: "sp-pass",
+                  type: "password",
+                  autocomplete: "new-password",
+                  maxlength: 128,
+                  value: password,
+                  onInput: onPasswordInput,
+                  onChange: onPasswordInput,
+                  "aria-invalid": () => (errs().password ? "true" : undefined),
+                  "aria-describedby": "sp-pass-note",
+                }),
+                Show({
+                  when: () => errs().password ?? null,
+                  children: (err) => FieldMessage({ id: "sp-pass-note", children: err }),
+                  fallback: () => h("div", { class: "hint", id: "sp-pass-note" }, () => C.passwordCreateHint),
+                }),
+              ),
               ProjectMultiSelect({
                 id: "sp-proj",
                 projects: () => shareFilterProjects(props.projects(), pickedProjects()),
@@ -851,17 +892,21 @@ function EditShareSheet(props: { page: SharePageItem; projects: () => Project[];
   const title = signal(page.title);
   const never = signal(page.expiresAt === null);
   const showPhotos = signal(Boolean(page.showPhotos));
+  const allowExport = signal(page.allowExport !== false);
+  const password = signal("");
+  const clearPassword = signal(false);
   const pickedProjects = signal<string[]>(page.projectIds ?? []);
   const base = page.expiresAt ?? expiryAfterDays(serverNowMs(env), SHARE_DEFAULT_EXPIRY_DAYS);
   const date = signal(localDate(base, env.tz));
   const time = signal(hm(base, env.tz));
-  const errs = signal<{ title?: LiveText; expiry?: LiveText }>({});
+  const errs = signal<{ title?: LiveText; expiry?: LiveText; password?: LiveText }>({});
   const error = signal<LiveText | null>(null);
   const busy = signal(false);
 
   const submit = async () => {
-    const next: { title?: LiveText; expiry?: LiveText } = {};
+    const next: { title?: LiveText; expiry?: LiveText; password?: LiveText } = {};
     if (!titleOk(title())) next.title = () => C.titleInvalid;
+    if (!clearPassword() && password().length > 0 && !sharePasswordOk(password())) next.password = () => C.passwordInvalid;
     let expiresAt: IsoMinute | null | undefined;
     if (never()) expiresAt = null;
     else if (date() && time()) expiresAt = toIsoMinute(zonedToUtcMs(date(), time(), env.tz));
@@ -881,10 +926,13 @@ function EditShareSheet(props: { page: SharePageItem; projects: () => Project[];
       if (title().trim() !== page.title) body.title = title().trim();
       if (!unchangedExpiry) body.expiresAt = expiresAt;
       if (showPhotos() !== Boolean(page.showPhotos)) body.showPhotos = showPhotos();
+      if (allowExport() !== (page.allowExport !== false)) body.allowExport = allowExport();
+      if (clearPassword()) body.password = null;
+      else if (password().length > 0) body.password = password();
       const prevPids = [...(page.projectIds ?? [])].sort().join(",");
       const nextPids = [...pickedProjects()].sort().join(",");
       if (prevPids !== nextPids) body.projectIds = pickedProjects();
-      if (body.title !== undefined || body.expiresAt !== undefined || body.showPhotos !== undefined || body.projectIds !== undefined) {
+      if (body.title !== undefined || body.expiresAt !== undefined || body.showPhotos !== undefined || body.projectIds !== undefined || body.allowExport !== undefined || body.password !== undefined) {
         await env.admin.patchSharePage(page.id, body);
       }
       props.onClose();
@@ -892,6 +940,7 @@ function EditShareSheet(props: { page: SharePageItem; projects: () => Project[];
       const field = failedField(e);
       if (field === "title") errs.set({ title: () => C.titleInvalid });
       else if (field === "expiresAt") errs.set({ expiry: () => C.expiryInvalid });
+      else if (field === "password") errs.set({ password: () => C.passwordInvalid });
       else error.set(() => pageErrorText(e) ?? "");
     } finally {
       busy.set(false);
@@ -908,6 +957,7 @@ function EditShareSheet(props: { page: SharePageItem; projects: () => Project[];
   const onTitleInput = (e: Event) => title.set((e.target as HTMLInputElement).value);
   const onDateInput = (e: Event) => date.set((e.target as HTMLInputElement).value);
   const onTimeInput = (e: Event) => time.set((e.target as HTMLInputElement).value);
+  const onPasswordInput = (e: Event) => password.set((e.target as HTMLInputElement).value);
 
   return Sheet({
     label: () => C.editTitle,
@@ -1009,6 +1059,53 @@ function EditShareSheet(props: { page: SharePageItem; projects: () => Project[];
               children: h("span", null, () => C.showPhotosToggle),
             }),
             h("div", { class: "hint" }, () => C.showPhotosHint),
+          ),
+          h(
+            "div",
+            { class: "fld chk-desc" },
+            h("span", { class: "lab" }, () => C.exportSectionLabel),
+            Check({
+              on: allowExport,
+              onToggle: () => allowExport.set(!allowExport()),
+              children: h("span", null, () => C.allowExportToggle),
+            }),
+            h("div", { class: "hint" }, () => C.allowExportHint),
+          ),
+          h(
+            "div",
+            { class: () => (errs().password ? "fld err" : "fld") },
+            h("label", { for: "se-pass" }, () => (page.hasPassword ? C.passwordNewLabel : C.passwordSectionLabel)),
+            h("input", {
+              id: "se-pass",
+              type: "password",
+              autocomplete: "new-password",
+              maxlength: 128,
+              value: password,
+              disabled: clearPassword,
+              onInput: onPasswordInput,
+              onChange: onPasswordInput,
+              "aria-invalid": () => (errs().password ? "true" : undefined),
+              "aria-describedby": "se-pass-note",
+            }),
+            Show({
+              when: () => errs().password ?? null,
+              children: (err) => FieldMessage({ id: "se-pass-note", children: err }),
+              fallback: () =>
+                h("div", { class: "hint", id: "se-pass-note" }, () =>
+                  page.hasPassword ? C.passwordEditSetHint : C.passwordEditUnsetHint,
+                ),
+            }),
+            page.hasPassword
+              ? Check({
+                  on: clearPassword,
+                  onToggle: () => {
+                    const next = !clearPassword();
+                    clearPassword.set(next);
+                    if (next) password.set("");
+                  },
+                  children: h("span", null, () => C.clearPasswordToggle),
+                })
+              : null,
           ),
           ProjectMultiSelect({
             id: "se-proj",

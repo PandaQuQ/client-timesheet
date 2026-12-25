@@ -835,6 +835,10 @@ export interface CreateSharePageRequest {
   showPhotos?: boolean;
   /** v1.13: project filter; omitted or [] = all projects (including entries without a project). */
   projectIds?: Id[];
+  /** Optional access password (4-128 chars); omitted or null = no password. */
+  password?: string | null;
+  /** Allow viewers to export in-scope Excel & receipt ZIP. Default true. */
+  allowExport?: boolean;
 }
 /** `token` and `url` appear only in this response. */
 export interface CreateSharePageResponse {
@@ -842,6 +846,8 @@ export interface CreateSharePageResponse {
   token: string;
   url: string;
   expiresAt: IsoMinute | null;
+  hasPassword?: boolean;
+  allowExport?: boolean;
 }
 export type SharePageStatus = "active" | "expired" | "revoked";
 /** v1.2: list item of GET /api/share-pages ({items, nextCursor}); PATCH returns the same shape. Never carries the token or url. */
@@ -851,6 +857,10 @@ export interface SharePageItem {
   shareUrl?: string | null;
   /** v1.12 */
   showPhotos?: boolean;
+  /** Whether an access password is set (never returns plaintext or hash). */
+  hasPassword?: boolean;
+  /** Whether in-scope ZIP/Excel export is enabled (default true). */
+  allowExport?: boolean;
   /** v1.13: selected projects, by sort_order; [] = no project filter. */
   projectIds?: Id[];
   /** v1.13 */
@@ -877,6 +887,10 @@ export interface PatchSharePageRequest {
   showPhotos?: boolean;
   /** v1.13: replaces the project filter; [] clears it. */
   projectIds?: Id[];
+  /** Set/change password (4-128 chars), or null/"" to clear. Omit to leave unchanged. */
+  password?: string | null;
+  /** Toggle in-scope ZIP/Excel export. */
+  allowExport?: boolean;
 }
 
 export interface ShareSlice {
@@ -923,6 +937,10 @@ export interface ShareResponse {
     showPhotos?: boolean;
     /** v1.13: selected project names for the header; [] = no project filter. */
     projects?: { name: string }[];
+    /** Whether this share page is password-protected. */
+    hasPassword?: boolean;
+    /** Whether in-scope ZIP/Excel export is enabled (default true). */
+    allowExport?: boolean;
   };
   users: ShareUser[];
   totals: ShareTotals;

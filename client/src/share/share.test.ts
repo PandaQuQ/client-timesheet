@@ -104,7 +104,7 @@ test("header timezone follows page.timezone: a ledger in Shanghai reads 按上�
   assert.ok(screen.getByText("数据截至 12-13 19:00"));
 });
 
-test("the page requests only GET /api/share/<token> without credentials", async () => {
+test("the page requests GET /api/share/<token> with same-origin credentials for unlock cookies", async () => {
   const seen: { url: string; init?: RequestInit }[] = [];
   const sc = scenario("m4-30a");
   const backend = backendFor(sc, () => Date.parse(sc.serverAt));
@@ -117,7 +117,7 @@ test("the page requests only GET /api/share/<token> without credentials", async 
   assert.equal(seen.length, 1);
   assert.equal(seen[0].url, "/api/share/" + M4_TOKEN);
   assert.equal(seen[0].init?.method, "GET");
-  assert.equal(seen[0].init?.credentials, "omit");
+  assert.equal(seen[0].init?.credentials, "same-origin");
 });
 
 test("duration units in the big share totals render in a smaller .dur-u span, localized live", async () => {
@@ -136,4 +136,114 @@ test("fetchShare returns error instead of crashing on malformed payload missing 
     }),
   );
   assert.deepEqual(res, { kind: "error" });
+});
+
+test("v2.9 locked share page: gate blocks business data, handles wrong password and 429, then unlocks", async () => {
+  const sc = scenario("m4-30a");
+  const backend = backendFor(sc, () => Date.parse(sc.serverAt));
+  backend.state.shares[0].password = "secret2026";
+  backend.state.shares[0].passwordVersion = 1;
+
+  let attempts = 0;
+  const f = (async (u: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(u);
+    if (url === "/api/share/" + M4_TOKEN + "/unlock" && init?.method === "POST") {
+      attempts += 1;
+      if (attempts === 2) {
+        return new Response(
+          JSON.stringify({ error: { code: "rate_limited", message: "too many", retryAfter: 120 } }),
+          { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "120" } },
+        );
+      }
+    }
+    return backend.fetch(u, init);
+  }) as typeof fetch;
+
+  render(() => SharePage({ pathname: "/s/" + M4_TOKEN, f }));
+  await screen.findByRole("heading", { name: "该展示页已加密" });
+  assert.doesNotMatch(text(), /12 月第 2 周工时|成员 B/);
+
+  // Empty submit -> inline validation
+  fireEvent.click(screen.getByRole("button", { name: "解锁查看" }));
+  assert.ok(await screen.findByText("请输入访问密码。"));
+
+  // Wrong password -> 401
+  const input = screen.getByLabelText("访问密码") as HTMLInputElement;
+  fireEvent.input(input, { target: { value: "wrong" } });
+  fireEvent.click(screen.getByRole("button", { name: "解锁查看" }));
+  assert.ok(await screen.findByText("访问密码不正确，请重试。"));
+
+  // 429 rate limited -> retryAfter minutes
+  fireEvent.input(input, { target: { value: "wrong2" } });
+  fireEvent.click(screen.getByRole("button", { name: "解锁查看" }));
+  assert.ok(await screen.findByText("尝试太频繁，请 2 分钟后再试。"));
+
+  // Correct password -> unlocks and loads data
+  fireEvent.input(input, { target: { value: "secret2026" } });
+  fireEvent.click(screen.getByRole("button", { name: "解锁查看" }));
+  await screen.findByRole("heading", { name: "12 月第 2 周工时" });
+  assert.ok(screen.getByRole("button", { name: "导出 Excel（含凭证 ZIP）" }));
+});
+
+test("v2.9 export button: hidden when allowExport=false; handles 200, 403, 429, and 401 re-lock", async () => {
+  const sc = scenario("m4-30a");
+  const backend = backendFor(sc, () => Date.parse(sc.serverAt));
+  backend.state.shares[0].allowExport = false;
+  render(() => SharePage({ pathname: "/s/" + M4_TOKEN, f: backend.fetch }));
+  await screen.findByRole("heading", { name: "12 月第 2 周工时" });
+  assert.equal(screen.queryByRole("button", { name: "导出 Excel（含凭证 ZIP）" }), null);
+  cleanup();
+
+  // allowExport=true: test 200 -> 403 -> 429 -> 401
+  const sc2 = scenario("m4-30a");
+  const backend2 = backendFor(sc2, () => Date.parse(sc2.serverAt));
+  let exportCalls = 0;
+  const seenExportCreds: Array<RequestCredentials | undefined> = [];
+  const f = (async (u: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(u);
+    if (url === "/api/share/" + M4_TOKEN + "/export.zip") {
+      exportCalls += 1;
+      seenExportCreds.push(init?.credentials);
+      if (exportCalls === 1) return backend2.fetch(u, init);
+      if (exportCalls === 2) {
+        return new Response(
+          JSON.stringify({ error: { code: "share_export_disabled", message: "disabled" } }),
+          { status: 403, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (exportCalls === 3) {
+        return new Response(
+          JSON.stringify({ error: { code: "rate_limited", message: "busy", retryAfter: 30 } }),
+          { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "30" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({ error: { code: "share_password_required", message: "locked" }, locked: true }),
+        { status: 401, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return backend2.fetch(u, init);
+  }) as typeof fetch;
+
+  render(() => SharePage({ pathname: "/s/" + M4_TOKEN, f }));
+  const exportBtn = await screen.findByRole("button", { name: "导出 Excel（含凭证 ZIP）" });
+
+  // 200 OK
+  fireEvent.click(exportBtn);
+  await waitFor(() => assert.equal(exportCalls, 1));
+  await waitFor(() => assert.equal((exportBtn as HTMLButtonElement).disabled, false));
+  assert.equal(seenExportCreds[0], "same-origin");
+  assert.equal(screen.queryByRole("alert"), null);
+
+  // 403 disabled
+  fireEvent.click(exportBtn);
+  assert.ok(await screen.findByText("该展示页未开启导出功能。"));
+
+  // 429 rate limited
+  fireEvent.click(exportBtn);
+  assert.ok(await screen.findByText("导出过于频繁，请 30 秒后再试。"));
+
+  // 401 -> transitions back to lock gate
+  fireEvent.click(exportBtn);
+  await screen.findByRole("heading", { name: "该展示页已加密" });
 });

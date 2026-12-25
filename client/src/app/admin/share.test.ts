@@ -75,7 +75,7 @@ const setField = (label: string, value: string) => fireEvent.change(within(dialo
 
 test("27a: members include disabled ones with a tag; defaults are the 30 day expiry", async () => {
   await openCreate(renderApp("m4-26a"));
-  assert.equal(within(dialog()).getAllByRole("checkbox").length, 6);
+  assert.equal(within(dialog()).getAllByRole("checkbox").length, 7);
   assert.ok(within(dialog()).getByRole("checkbox", { name: /成员 E已停用/ }));
   assert.equal(within(dialog()).getByRole("radio", { name: "30 天" }).getAttribute("aria-checked"), "true");
   assert.ok(within(dialog()).getByText("含首尾两天，按伦敦时间分天，最长 366 天。"));
@@ -345,4 +345,44 @@ test("hold to confirm: resets after a failed delete so the user can hold again t
   await waitFor(() => assert.equal(confirm.getAttribute("style"), "--hold: 0.0000"));
   await holdFor(confirm, 1300);
   await waitFor(() => assert.equal(screen.queryByText("9 月试用期工时"), null));
+});
+
+test("v2.9 admin: create with optional password and allowExport toggle, list shows tags, edit changes and clears password", async () => {
+  const t = await openCreate(renderApp("m4-26a"));
+  setField("标题", "加密导出测试");
+  pick("成员 B");
+  setField("从", "2026-12-14");
+  setField("到", "2026-12-20");
+
+  // Short password (<4 chars) rejected on client before request
+  setField("访问密码（可选）", "123");
+  fireEvent.click(within(dialog()).getByRole("button", { name: "生成链接" }));
+  assert.ok(await within(dialog()).findByText("访问密码需为 4–128 个字符。"));
+  assert.equal(t.backend.state.shares.length, 4);
+
+  // Valid password + turn off allowExport
+  setField("访问密码（可选）", "pass2026");
+  fireEvent.click(within(dialog()).getByRole("checkbox", { name: "允许导出 Excel（含凭证 ZIP）" }));
+  fireEvent.click(within(dialog()).getByRole("button", { name: "生成链接" }));
+  await screen.findByText("链接已生成");
+  fireEvent.click(within(dialog()).getByRole("button", { name: "完成" }));
+
+  // List row shows 已加密 and 禁导出 tags, never leaks plaintext password
+  await waitFor(() => assert.match(rows()[0].textContent!, /加密导出测试有效已加密禁导出/));
+  assert.doesNotMatch(document.body.textContent!, /pass2026/);
+
+  // Edit: re-enable export and clear password
+  fireEvent.click(within(rows()[0]).getByRole("button", { name: "编辑" }));
+  await screen.findByRole("dialog");
+  fireEvent.click(within(dialog()).getByRole("checkbox", { name: "允许导出 Excel（含凭证 ZIP）" }));
+  fireEvent.click(within(dialog()).getByRole("checkbox", { name: "清除访问密码" }));
+  fireEvent.click(within(dialog()).getByRole("button", { name: "保存修改" }));
+
+  await waitFor(() => {
+    const txt = rows()[0].textContent!;
+    assert.match(txt, /加密导出测试有效/);
+    assert.doesNotMatch(txt, /已加密|禁导出/);
+  });
+  assert.equal(t.backend.state.shares[0].password, null);
+  assert.equal(t.backend.state.shares[0].allowExport, true);
 });
