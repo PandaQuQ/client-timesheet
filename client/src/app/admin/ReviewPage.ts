@@ -453,9 +453,9 @@ function PendingReimbursementCard({
     { class: "card", "data-pending-reimb": r.id },
     h(
       "div",
-      { class: "row", style: "justify-content: space-between; align-items: baseline; gap: 8px;" },
-      h("strong", who),
-      h("strong", { class: "num", dir: "ltr", style: "font-size: 16px;" }, formatMinorMoney(r.amountMinor, r.currency)),
+      { class: "review-card-head" },
+      h("strong", { class: "review-card-name" }, who),
+      h("strong", { class: "num review-card-amt", dir: "ltr" }, formatMinorMoney(r.amountMinor, r.currency)),
     ),
     h(
       "p",
@@ -483,7 +483,7 @@ function PendingReimbursementCard({
     () => (err() ? h("p", { class: "err" }, err()!) : null),
     h(
       "div",
-      { class: "row", style: "gap: 8px; margin-top: 10px;" },
+      { class: "review-card-actions" },
       h(
         "button",
         {
@@ -544,8 +544,8 @@ function PayRateRequestCard({
     { class: "card", "data-pending-rate": req.id },
     h(
       "div",
-      { class: "row", style: "justify-content: space-between; align-items: baseline; gap: 8px;" },
-      h("strong", req.userDisplayName),
+      { class: "review-card-head" },
+      h("strong", { class: "review-card-name" }, req.userDisplayName),
       Tag({ tone: "warn", children: () => { useLocale(); return v282Copy().rateRequestsTitle; } }),
     ),
     h("p", { style: "margin: 6px 0 4px; font-weight: 600;" }, req.projectName),
@@ -564,7 +564,7 @@ function PayRateRequestCard({
     () => (err() ? h("p", { class: "err" }, err()!) : null),
     h(
       "div",
-      { class: "row", style: "gap: 8px; margin-top: 10px;" },
+      { class: "review-card-actions" },
       h(
         "button",
         {
