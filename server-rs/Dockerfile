@@ -37,6 +37,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY server-rs/Cargo.toml server-rs/Cargo.lock ./
 COPY server-rs/src ./src
+COPY server-rs/assets ./assets
 COPY server-rs/tests ./tests
 
 # Allow Cargo to fetch git dependencies via SSH when BuildKit --ssh is forwarded.
