@@ -70,7 +70,7 @@ pub fn get_credentials(state: &AppState, req: &Request) -> Result<Response, ApiE
     Ok(Response::json(
         200,
         &JsonValue::obj(vec![
-            ("credentials", JsonValue::Array(creds)),
+            ("items", JsonValue::Array(creds)),
             ("nextCursor", JsonValue::Null),
         ]),
     ))
@@ -220,7 +220,7 @@ pub fn post_register_options(state: &AppState, req: &Request) -> Result<Response
         ("timeout", JsonValue::Int(CHALLENGE_TTL_SECS * 1000)),
     ]);
 
-    Ok(Response::json(200, &JsonValue::obj(vec![("options", options)])))
+    Ok(Response::json(200, &options))
 }
 
 pub fn post_register_verify(state: &AppState, req: &Request) -> Result<Response, ApiError> {
@@ -470,7 +470,7 @@ pub fn post_authenticate_options(state: &AppState, req: &Request) -> Result<Resp
         ("timeout", JsonValue::Int(CHALLENGE_TTL_SECS * 1000)),
     ]);
 
-    Ok(Response::json(200, &JsonValue::obj(vec![("options", options)])))
+    Ok(Response::json(200, &options))
 }
 
 pub fn post_authenticate_verify(state: &AppState, req: &Request) -> Result<Response, ApiError> {
