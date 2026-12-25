@@ -3,7 +3,7 @@
 //! Ensures seamless login compatibility with v1.15 `@node-rs/argon2` hashes
 //! (`$argon2id$v=19$m=65536,t=3,p=1$<salt>$<hash>`) with zero external dependencies.
 
-use crate::crypto::{base64_decode_nopad, constant_time_eq};
+use crate::crypto::{base64_decode_nopad, base64_encode, constant_time_eq, random_bytes};
 
 const ARGON2_VERSION: u32 = 0x13;
 const ARGON2_TYPE_ID: u32 = 2;
@@ -16,6 +16,23 @@ const MAX_MEMORY_KIB: u32 = 262_144; // 256 MiB
 const MAX_TIME_COST: u32 = 16;
 const MAX_PARALLELISM: u32 = 16;
 const MAX_TAG_LEN: usize = 128;
+
+/// Hash a plaintext password into a PHC-formatted `$argon2id$v=19$m=19456,t=2,p=1$...` string
+/// (OWASP Argon2id recommendation: 19 MiB memory, 2 iterations, 1 lane, 16-byte random salt, 32-byte tag).
+pub fn hash_argon2id(password: &str) -> String {
+    const M_COST: u32 = 19_456;
+    const T_COST: u32 = 2;
+    const P_COST: u32 = 1;
+    const TAG_LEN: usize = 32;
+    let salt = random_bytes(16);
+    let tag = argon2id_raw(password.as_bytes(), &salt, M_COST, T_COST, P_COST, TAG_LEN)
+        .expect("fixed OWASP Argon2id parameters are always valid");
+    let salt_b64 = base64_encode(&salt);
+    let salt_nopad = salt_b64.trim_end_matches('=');
+    let tag_b64 = base64_encode(&tag);
+    let tag_nopad = tag_b64.trim_end_matches('=');
+    format!("$argon2id$v=19$m={M_COST},t={T_COST},p={P_COST}${salt_nopad}${tag_nopad}")
+}
 
 /// Verify a plaintext password against a PHC-formatted `$argon2id$v=19$...` string.
 pub fn verify_argon2id(password: &str, phc: &str) -> bool {
@@ -458,5 +475,13 @@ mod tests {
             "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d1\
              7d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923"
         );
+    }
+
+    #[test]
+    fn hash_and_verify_argon2id_roundtrip() {
+        let phc = hash_argon2id("s3cr3t-share-pass");
+        assert!(phc.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"));
+        assert!(verify_argon2id("s3cr3t-share-pass", &phc));
+        assert!(!verify_argon2id("wrong-pass", &phc));
     }
 }

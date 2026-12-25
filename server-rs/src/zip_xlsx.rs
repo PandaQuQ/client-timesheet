@@ -445,6 +445,51 @@ pub fn letter_suffix(mut idx: usize) -> String {
     out.into_iter().rev().collect()
 }
 
+
+/// Sanitize a worksheet name for Excel (max 31 chars, no `\ / ? * [ ] :`, no leading/trailing `'`,
+/// case-insensitively deduplicated against `used_lower`).
+pub fn sanitize_excel_sheet_name(raw: &str, used_lower: &mut std::collections::BTreeSet<String>) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if matches!(c, '\\' | '/' | '?' | '*' | '[' | ']' | ':') || (c as u32) < 0x20 {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('\'').trim();
+    let base: String = if trimmed.is_empty() {
+        "成员".to_string()
+    } else {
+        trimmed.chars().take(31).collect()
+    };
+    let base = base.trim_matches('\'').trim().to_string();
+    let base = if base.is_empty() {
+        "成员".to_string()
+    } else {
+        base
+    };
+
+    let lower = base.to_lowercase();
+    if used_lower.insert(lower) {
+        return base;
+    }
+    for n in 2usize.. {
+        let suffix = format!(" ({n})");
+        let max_prefix = 31usize.saturating_sub(suffix.chars().count());
+        let prefix: String = base.chars().take(max_prefix).collect();
+        let prefix = prefix.trim_end_matches('\'').trim_end();
+        let candidate = format!("{prefix}{suffix}");
+        let cand_lower = candidate.to_lowercase();
+        if used_lower.insert(cand_lower) {
+            return candidate;
+        }
+    }
+    unreachable!()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -495,5 +540,21 @@ mod tests {
         assert_eq!(letter_suffix(1), "b");
         assert_eq!(letter_suffix(25), "z");
         assert_eq!(letter_suffix(26), "aa");
+    }
+
+    #[test]
+    fn sanitizes_and_deduplicates_excel_sheet_names() {
+        let mut used = std::collections::BTreeSet::new();
+        used.insert("汇总".to_lowercase());
+        assert_eq!(sanitize_excel_sheet_name("Alice/Bob:Test?*[]", &mut used), "Alice_Bob_Test____");
+        assert_eq!(sanitize_excel_sheet_name("汇总", &mut used), "汇总 (2)");
+        assert_eq!(sanitize_excel_sheet_name("汇总", &mut used), "汇总 (3)");
+        let long = "VeryLongMemberDisplayNameExceedingThirtyOneCharacters";
+        let s1 = sanitize_excel_sheet_name(long, &mut used);
+        let s2 = sanitize_excel_sheet_name(long, &mut used);
+        assert!(s1.chars().count() <= 31);
+        assert!(s2.chars().count() <= 31);
+        assert_ne!(s1.to_lowercase(), s2.to_lowercase());
+        assert_eq!(sanitize_excel_sheet_name("", &mut used), "成员");
     }
 }

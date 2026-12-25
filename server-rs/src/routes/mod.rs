@@ -536,15 +536,25 @@ fn dispatch_dynamic(
         }
     }
 
-    // Public share routes: /api/share/:token and /api/share/:token/photos/:photoId
+    // Public share routes: /api/share/:token, /unlock, /photos/:photoId, and /export.zip
     if let Some(rest) = path.strip_prefix("/api/share/") {
-        if method == "GET" {
-            if let Some((token, photo_id)) = rest.split_once("/photos/") {
+        if method == "POST" {
+            if let Some(token) = rest.strip_suffix("/unlock") {
+                if !token.is_empty() && !token.contains('/') {
+                    return Ok(shares::post_public_share_unlock(state, req, token));
+                }
+            }
+        } else if method == "GET" {
+            if let Some(token) = rest.strip_suffix("/export.zip") {
+                if !token.is_empty() && !token.contains('/') {
+                    return Ok(shares::get_public_share_export_zip(state, req, token));
+                }
+            } else if let Some((token, photo_id)) = rest.split_once("/photos/") {
                 if !token.contains('/') && !photo_id.contains('/') {
-                    return Ok(shares::get_public_share_photo(state, token, photo_id));
+                    return Ok(shares::get_public_share_photo(state, req, token, photo_id));
                 }
             } else if !rest.contains('/') {
-                return Ok(shares::get_public_share(state, rest));
+                return Ok(shares::get_public_share(state, req, rest));
             }
         }
     }
