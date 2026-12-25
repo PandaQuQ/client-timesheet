@@ -25,6 +25,44 @@ use crate::webauthn_crypto::{
 
 const CHALLENGE_TTL_SECS: i64 = 300;
 
+pub fn get_assetlinks(state: &AppState) -> Response {
+    let body = match (
+        state.config.android_apk_package.as_deref(),
+        state.config.android_apk_sha256.is_empty(),
+    ) {
+        (Some(package_name), false) => JsonValue::Array(vec![JsonValue::obj(vec![
+            (
+                "relation",
+                JsonValue::Array(vec![
+                    JsonValue::from("delegate_permission/common.handle_all_urls"),
+                    JsonValue::from("delegate_permission/common.get_login_creds"),
+                ]),
+            ),
+            (
+                "target",
+                JsonValue::obj(vec![
+                    ("namespace", JsonValue::from("android_app")),
+                    ("package_name", JsonValue::from(package_name)),
+                    (
+                        "sha256_cert_fingerprints",
+                        JsonValue::Array(
+                            state
+                                .config
+                                .android_apk_sha256
+                                .iter()
+                                .cloned()
+                                .map(JsonValue::from)
+                                .collect(),
+                        ),
+                    ),
+                ]),
+            ),
+        ])]),
+        _ => JsonValue::Array(Vec::new()),
+    };
+    Response::json(200, &body).with_header("Cache-Control", "public, max-age=300".into())
+}
+
 pub fn get_credentials(state: &AppState, req: &Request) -> Result<Response, ApiError> {
     let authed = state.require_session(req, &["active"])?;
     let uid = row_str(&authed.user, "id");
@@ -260,7 +298,7 @@ pub fn post_register_verify(state: &AppState, req: &Request) -> Result<Response,
     if client_data.get("type").and_then(JsonValue::as_str) != Some("webauthn.create") {
         return Err(ApiError::new("invalid_mfa_code"));
     }
-    if client_data.get("origin").and_then(JsonValue::as_str) != Some(state.config.app_origin.as_str()) {
+    if !client_data.get("origin").and_then(JsonValue::as_str).is_some_and(|o| state.config.is_allowed_webauthn_origin(o)) {
         return Err(ApiError::new("invalid_mfa_code"));
     }
     let challenge = client_data
@@ -512,7 +550,7 @@ pub fn post_authenticate_verify(state: &AppState, req: &Request) -> Result<Respo
     if client_data.get("type").and_then(JsonValue::as_str) != Some("webauthn.get") {
         return Err(ApiError::new("invalid_mfa_code"));
     }
-    if client_data.get("origin").and_then(JsonValue::as_str) != Some(state.config.app_origin.as_str()) {
+    if !client_data.get("origin").and_then(JsonValue::as_str).is_some_and(|o| state.config.is_allowed_webauthn_origin(o)) {
         return Err(ApiError::new("invalid_mfa_code"));
     }
     let challenge = client_data
@@ -676,9 +714,7 @@ pub fn verify_user_assertion(
     if client_data.get("type").and_then(JsonValue::as_str) != Some("webauthn.get") {
         return Err(ApiError::new("invalid_mfa_code"));
     }
-    if client_data.get("origin").and_then(JsonValue::as_str)
-        != Some(state.config.app_origin.as_str())
-    {
+    if !client_data.get("origin").and_then(JsonValue::as_str).is_some_and(|o| state.config.is_allowed_webauthn_origin(o)) {
         return Err(ApiError::new("invalid_mfa_code"));
     }
     let challenge = client_data

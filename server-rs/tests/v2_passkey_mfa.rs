@@ -304,6 +304,8 @@ fn start(
         trusted_proxies: TrustedProxies::parse("127.0.0.1,::1").unwrap(),
         webauthn_rp_id: RP_ID.into(),
         webauthn_rp_name: "工时账本".into(),
+        android_apk_package: None,
+        android_apk_sha256: Vec::new(),
     };
     let state = Arc::new(AppState::open(cfg).unwrap());
     let state_clone = Arc::clone(&state);

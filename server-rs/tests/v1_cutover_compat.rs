@@ -396,6 +396,8 @@ fn real_v1_sqlite_cutover_e2e_auth_totp_shares_idor_overnight_edit_and_webauthn(
         trusted_proxies: TrustedProxies::parse("127.0.0.1,::1").unwrap(),
         webauthn_rp_id: "127.0.0.1".into(),
         webauthn_rp_name: "工时账本".into(),
+        android_apk_package: None,
+        android_apk_sha256: Vec::new(),
     };
     let state = Arc::new(AppState::open(cfg).unwrap());
     let state_clone = Arc::clone(&state);
@@ -606,6 +608,8 @@ fn turnstile_fail_closed_and_success_with_mock_siteverify() {
         trusted_proxies: TrustedProxies::parse("127.0.0.1,::1").unwrap(),
         webauthn_rp_id: "127.0.0.1".into(),
         webauthn_rp_name: "工时账本".into(),
+        android_apk_package: None,
+        android_apk_sha256: Vec::new(),
     };
     let state = Arc::new(AppState::open(cfg).unwrap());
     let state_clone = Arc::clone(&state);

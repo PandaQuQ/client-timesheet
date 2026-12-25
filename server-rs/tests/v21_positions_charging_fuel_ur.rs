@@ -145,6 +145,8 @@ fn v21_positions_crud_preset_ur_and_charging_fuel_dual_validation() {
         trusted_proxies: TrustedProxies::parse("127.0.0.1,::1").unwrap(),
         webauthn_rp_id: "timesheet.example.com".into(),
         webauthn_rp_name: "工时账本".into(),
+        android_apk_package: None,
+        android_apk_sha256: Vec::new(),
     };
     let state = Arc::new(AppState::open(cfg).unwrap());
 

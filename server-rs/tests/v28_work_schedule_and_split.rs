@@ -63,6 +63,8 @@ fn fresh_state(tag: &str) -> (Arc<AppState>, PathBuf) {
         trusted_proxies: TrustedProxies::parse("127.0.0.1,::1").unwrap(),
         webauthn_rp_id: "timesheet.example.com".into(),
         webauthn_rp_name: "MKPM 账本".into(),
+        android_apk_package: None,
+        android_apk_sha256: Vec::new(),
     };
     (Arc::new(AppState::open(cfg).expect("open state")), dir)
 }

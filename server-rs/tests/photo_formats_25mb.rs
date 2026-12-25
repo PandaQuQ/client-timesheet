@@ -56,6 +56,8 @@ fn open_test_state(prefix: &str) -> (Arc<AppState>, PathBuf) {
         ubuntu_download_url: None,
         webauthn_rp_id: "127.0.0.1".into(),
         webauthn_rp_name: "Test Timesheet".into(),
+        android_apk_package: None,
+        android_apk_sha256: Vec::new(),
         turnstile_site_key: String::new(),
         turnstile_secret: None,
         turnstile_verify_url: None,

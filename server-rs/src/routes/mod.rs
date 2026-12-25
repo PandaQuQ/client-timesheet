@@ -25,6 +25,13 @@ use crate::http::{Request, Response};
 use crate::state::AppState;
 
 pub fn dispatch(state: &AppState, req: &Request) -> Response {
+    if req.path == "/.well-known/assetlinks.json" {
+        if !matches!(req.method.as_str(), "GET" | "HEAD") {
+            return Response::text(405, "Method Not Allowed", base_headers())
+                .with_header("Allow", "GET, HEAD".into());
+        }
+        return webauthn::get_assetlinks(state);
+    }
     if req.path.starts_with("/api/") || req.path == "/api" {
         let req_id = new_id();
         match dispatch_api(state, req) {
