@@ -166,44 +166,116 @@ test("v2.10 review card: shows structured trip line for transport claims and omi
   setActiveLocale("zh-CN");
 });
 
-test("v2.10 xlsx export: RecordsPage and MemberHours render monthly .xlsx export links matching active month", async () => {
-  // 1. Employee self export on RecordsPage
+test("v2.10 non-share export guard: RecordsPage and MemberHours omit no-money .xlsx template buttons and keep pay-calculated settlement links", async () => {
+  // 1. Employee RecordsPage: no no-money .xlsx button, keeps pay-calculated settlement link
   renderApp("12a");
-  const meLink = (await waitFor(() => {
-    const el = document.querySelector('a[data-export-xlsx="me"]') as HTMLAnchorElement | null;
+  const meSettle = (await waitFor(() => {
+    const el = document.querySelector("a.settle-quick-link") as HTMLAnchorElement | null;
     assert.ok(el);
     return el;
   })) as HTMLAnchorElement;
-  assert.match(meLink.getAttribute("href") ?? "", /^\/api\/me\/exports\/timesheet\.xlsx\?month=\d{4}-\d{2}$/);
-  assert.ok(meLink.hasAttribute("download"));
-
-  // Switch to lastMonth -> month query updates
-  const lastMonthBtn = screen.getByRole("button", { name: "上月" });
-  fireEvent.click(lastMonthBtn);
-  await waitFor(() => assert.equal(meLink.getAttribute("href"), "/api/me/exports/timesheet.xlsx?month=2026-11"));
+  assert.equal(meSettle.getAttribute("href"), "#/settlements");
+  assert.equal(document.querySelector('a[data-export-xlsx="me"]'), null);
+  assert.equal(document.querySelector('a[href*="/api/me/exports/timesheet.xlsx"]'), null);
   cleanup();
 
-  // 2. Admin single-employee export on MemberHours
+  // 2. Admin MemberHours: no no-money .xlsx button, keeps pay-calculated settlement link for that employee
   const tAdmin = renderApp("24a");
   const empId = tAdmin.backend.state.users.find((u) => u.role === "employee")!.id;
-  const adminLink = (await waitFor(() => {
-    const el = document.querySelector('a[data-export-xlsx="admin"]') as HTMLAnchorElement | null;
+  const adminSettle = (await waitFor(() => {
+    const el = document.querySelector("a.settle-quick-link") as HTMLAnchorElement | null;
     assert.ok(el);
     return el;
   })) as HTMLAnchorElement;
-  assert.equal(
-    adminLink.getAttribute("href"),
-    `/api/admin/exports/employee-timesheet.xlsx?userId=${encodeURIComponent(empId)}&month=2026-12`,
-  );
-  assert.ok(adminLink.hasAttribute("download"));
+  assert.equal(adminSettle.getAttribute("href"), `#/settlements?userId=${encodeURIComponent(empId)}`);
+  assert.equal(document.querySelector('a[data-export-xlsx="admin"]'), null);
+  assert.equal(document.querySelector('a[href*="/api/admin/exports/employee-timesheet.xlsx"]'), null);
+});
 
-  fireEvent.click(screen.getByRole("button", { name: "上月" }));
-  await waitFor(() =>
-    assert.equal(
-      adminLink.getAttribute("href"),
-      `/api/admin/exports/employee-timesheet.xlsx?userId=${encodeURIComponent(empId)}&month=2026-11`,
-    ),
-  );
+test("regression: RecordDetail 15s tick never remounts EntryChangeSheet or wipes user input", async () => {
+  const realSetInterval = globalThis.setInterval;
+  const realClearInterval = globalThis.clearInterval;
+  const intervals = new Map<number, () => void>();
+  let nextId = 1;
+  (globalThis as unknown as { setInterval: typeof setInterval }).setInterval = ((fn: () => void, ms?: number) => {
+    if (ms === 15000) {
+      const id = 900000 + nextId++;
+      intervals.set(id, fn);
+      return id as unknown as ReturnType<typeof setInterval>;
+    }
+    return realSetInterval(fn, ms);
+  }) as typeof setInterval;
+  (globalThis as unknown as { clearInterval: typeof clearInterval }).clearInterval = ((id: ReturnType<typeof setInterval>) => {
+    if (typeof id === "number" && intervals.has(id)) {
+      intervals.delete(id);
+      return;
+    }
+    realClearInterval(id);
+  }) as typeof clearInterval;
+
+  try {
+    renderApp("13a");
+    const reqBtn = await screen.findByRole("button", { name: "申请修改" });
+    fireEvent.click(reqBtn);
+
+    const formBefore = (await waitFor(() => {
+      const f = document.querySelector("form.sheet-form") as HTMLFormElement | null;
+      assert.ok(f);
+      return f;
+    })) as HTMLFormElement;
+    const reasonBefore = formBefore.querySelector("textarea") as HTMLTextAreaElement;
+    assert.ok(reasonBefore);
+    fireEvent.input(reasonBefore, { target: { value: "忘记下班打卡，实际工作到 18:30" } });
+    assert.equal(reasonBefore.value, "忘记下班打卡，实际工作到 18:30");
+
+    // Fire all registered interval callbacks 3 times (simulating 45 seconds of ticks)
+    assert.ok(intervals.size >= 1, "expected 15s tick interval to be registered");
+    for (let i = 0; i < 3; i++) {
+      for (const cb of [...intervals.values()]) cb();
+    }
+
+    const formAfter = document.querySelector("form.sheet-form") as HTMLFormElement | null;
+    const reasonAfter = formAfter?.querySelector("textarea") as HTMLTextAreaElement | null;
+    assert.equal(formAfter, formBefore, "EntryChangeSheet form must not remount on tick");
+    assert.equal(reasonAfter, reasonBefore, "textarea DOM node must stay identical across ticks");
+    assert.equal(reasonAfter?.value, "忘记下班打卡，实际工作到 18:30", "typed reason must not be wiped");
+  } finally {
+    globalThis.setInterval = realSetInterval;
+    globalThis.clearInterval = realClearInterval;
+  }
+});
+
+test("regression: admin EditEntry changing project dropdown never remounts form or loses typed reason", async () => {
+  const t = renderApp("25a");
+  t.backend.state.projects.push({
+    id: "01JPROJTESTREG000000000001",
+    name: "Project Alpha",
+    description: null,
+    memberIds: [],
+    createdBy: t.backend.state.users[0].id,
+    status: "active",
+    createdAt: "2026-12-01T00:00:00Z",
+    updatedAt: "2026-12-01T00:00:00Z",
+  });
+  const formBefore = (await waitFor(() => {
+    const f = document.querySelector("form.sheet-form") as HTMLFormElement | null;
+    assert.ok(f);
+    return f;
+  })) as HTMLFormElement;
+
+  const reasonBefore = formBefore.querySelector("textarea") as HTMLTextAreaElement;
+  const selectBefore = formBefore.querySelector("select") as HTMLSelectElement;
+  assert.ok(reasonBefore);
+  assert.ok(selectBefore);
+
+  fireEvent.input(reasonBefore, { target: { value: "调整项目归属" } });
+  fireEvent.change(selectBefore, { target: { value: "01JPROJTESTREG000000000001" } });
+
+  const formAfter = document.querySelector("form.sheet-form") as HTMLFormElement | null;
+  const reasonAfter = formAfter?.querySelector("textarea") as HTMLTextAreaElement | null;
+  assert.equal(formAfter, formBefore, "EditEntry form must not remount when projectId changes");
+  assert.equal(reasonAfter, reasonBefore, "textarea DOM node must remain identical");
+  assert.equal(reasonAfter?.value, "调整项目归属", "typed reason must remain intact");
 });
 
 test("v2.10 SettlementDetailPage renders transport trip line, supplies label, and receipt kind prefixes with legacy fallback", async () => {
