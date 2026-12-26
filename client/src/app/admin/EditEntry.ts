@@ -367,10 +367,10 @@ export function EditEntry({
                       value: projectId,
                       onChange: (ev: Event) => projectId.set((ev.target as HTMLSelectElement).value),
                     },
-                    h("option", { value: "", selected: projectId() === "" }, () => APP_COPY.noProjectRecord),
+                    h("option", { value: "", selected: () => projectId() === "" }, () => APP_COPY.noProjectRecord),
                     () =>
                       projects().map((p) =>
-                        h("option", { value: p.id, selected: p.id === projectId() }, p.name + (p.status === "archived" ? archivedSuffix() : "")),
+                        h("option", { value: p.id, selected: () => p.id === projectId() }, p.name + (p.status === "archived" ? archivedSuffix() : "")),
                       ),
                   ),
               }),
@@ -462,7 +462,7 @@ export function EditEntry({
           "div",
           { class: "stack" },
           e.photos && e.photos.length > 0 ? PhotoGalleryCard({ photos: e.photos, showPrivacyHint: false }) : null,
-          RevisionHistoryCard({ revisions: revisions(), tz }),
+          () => RevisionHistoryCard({ revisions: revisions(), tz }),
           h(
             "div",
             { class: "card" },

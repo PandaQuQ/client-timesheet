@@ -1,4 +1,3 @@
-import { exportMonthXlsxLabel, myTimesheetXlsxHref } from "./reimbursementV210";
 import { Show, batch, effect, h, onCleanup, signal } from "signal-dom";
 import type { ChangeRequest, EntryRevision, MyProjectsResponse, TimeEntry, UserTotals } from "@shared/contract";
 import { ApiError } from "../api/errors";
@@ -220,24 +219,10 @@ export function RecordsPage() {
         "div",
         { class: "settle-head-row" },
         h("h1", () => APP_COPY.myRecords),
-        h(
-          "div",
-          { class: "actions" },
-          h(
-            "a",
-            {
-              class: "btn ghost sm",
-              "data-export-xlsx": "me",
-              download: true,
-              href: () => myTimesheetXlsxHref((applied()?.from ?? serverToday(env)).slice(0, 7)),
-            },
-            () => exportMonthXlsxLabel((applied()?.from ?? serverToday(env)).slice(0, 7), useLocale()),
-          ),
-          h("a", { class: "btn settle-quick-link", href: settlementsHref() }, () => {
-            useLocale();
-            return isAdmin ? APP_COPY.settlementsNavBtn : APP_COPY.memberSettlementsNavBtn;
-          }),
-        ),
+        h("a", { class: "btn settle-quick-link", href: settlementsHref() }, () => {
+          useLocale();
+          return isAdmin ? APP_COPY.settlementsNavBtn : APP_COPY.memberSettlementsNavBtn;
+        }),
       ),
       isAdmin ? null : h("p", { class: "lede" }, () => APP_COPY.recordsLede),
     ),
@@ -542,10 +527,12 @@ export function RecordDetail({ id }: { id: string }) {
     }
   };
 
-  return h("main", { class: "shell mid" }, () => {
-    const activeLocale = useLocale();
-    tick();
-    const e = entry();
+  return h(
+    "main",
+    { class: "shell mid" },
+    () => {
+      const activeLocale = useLocale();
+      const e = entry();
     const back = Back({ href: "#/records", children: APP_COPY.myRecords });
     if (!e || e.status === "void") {
       return [
@@ -566,7 +553,10 @@ export function RecordDetail({ id }: { id: string }) {
     const date = localDate(e.startedAt, tz);
     const endedMs = e.endedAt ? Date.parse(e.endedAt) : NaN;
     const deadlineMs = endedMs + SELF_VOID_WINDOW_MS;
-    const within15m = Number.isFinite(endedMs) && serverNowMs(env) - endedMs <= SELF_VOID_WINDOW_MS;
+    const isWithin15m = () => {
+      tick();
+      return Number.isFinite(endedMs) && serverNowMs(env) - endedMs <= SELF_VOID_WINDOW_MS;
+    };
     const canSelfVoid =
       !e.settled &&
       e.status === "closed" &&
@@ -660,7 +650,10 @@ export function RecordDetail({ id }: { id: string }) {
                   tone: "bad",
                   children: [h("b", APP_COPY.rejectedTitle), curCr?.reviewNote ? h("span", reasonLine(curCr.reviewNote, activeLocale)) : null],
                 }),
-                canSelfVoid && within15m ? h("p", { class: "hintline" }, selfVoidDeadlineLine(deadlineMs, tz)) : null,
+                () => {
+                  useLocale();
+                  return canSelfVoid && isWithin15m() ? h("p", { class: "hintline" }, selfVoidDeadlineLine(deadlineMs, tz)) : null;
+                },
                 Show({ when: () => notice(), children: (msg) => Notice({ tone: "bad", children: msg }) }),
                 isSettled
                   ? null
@@ -688,17 +681,16 @@ export function RecordDetail({ id }: { id: string }) {
             : h(
                 "div",
                 { class: "card", "data-state": status ?? "none" },
-                h(
-                  "p",
-                  { class: "hintline" },
-                  canSelfVoid && within15m
+                h("p", { class: "hintline" }, () => {
+                  useLocale();
+                  return canSelfVoid && isWithin15m()
                     ? selfVoidDeadlineLine(deadlineMs, tz)
                     : status === "withdrawn" && lcr
                       ? withdrawnLine(lcr.updatedAt, tz)
                       : canDirectEdit
                         ? APP_COPY.directEditHint
-                        : APP_COPY.recordLocked,
-                ),
+                        : APP_COPY.recordLocked;
+                }),
                 Show({ when: () => notice(), children: (msg) => Notice({ tone: "bad", children: msg }) }),
                 isSettled
                   ? null
@@ -750,47 +742,57 @@ export function RecordDetail({ id }: { id: string }) {
             ),
           )
         : null,
-      Show({
-        when: () => sheet(),
-        children: () =>
-          EntryChangeSheet({
-            entry: e,
-            direct: canDirectEdit,
-            onClose: () => sheet.set(false),
-            onDirectSaved: () => {
-              sheet.set(false);
-              infoNotice.set(() => APP_COPY.recordUpdated);
-              void load();
-            },
-            onSubmitted: (nextCr) => {
-              sheet.set(false);
-              if (nextCr) infoNotice.set(() => APP_COPY.crSubmittedWait);
-              void load();
-            },
-          }),
-      }),
-      Show({
-        when: () => voidSheet(),
-        children: () =>
-          Sheet({
-            label: () => APP_COPY.selfVoidClosedTitle,
-            onClose: () => { if (!busy.peek()) voidSheet.set(false); },
-            children: [
-              h("div", { class: "sheet-title" }, h("h2", () => APP_COPY.selfVoidClosedTitle)),
-              h(
-                "div",
-                { class: "sbody" },
-                h("p", selfVoidClosedBody(rangeLabel(e.startedAt, e.endedAt, tz), e.durationMinutes !== null ? fmtMinutes(e.durationMinutes) : null)),
-              ),
-              h(
-                "div",
-                { class: "actions end" },
-                h("button", { type: "button", class: "btn ghost", disabled: busy, onClick: () => voidSheet.set(false) }, () => APP_COPY.cancel),
-                h("button", { type: "button", class: "btn danger", disabled: busy, onClick: () => void selfVoid() }, () => APP_COPY.selfVoidAction),
-              ),
-            ],
-          }),
-      }),
     ];
-  });
+    },
+    Show({
+      when: () => sheet(),
+      children: () => {
+        const e = entry.peek();
+        if (!e || e.status === "void") return null;
+        const status = e.latestChangeRequest?.status ?? null;
+        const canDirectEdit = !Boolean(e.settled) && Boolean(e.canDirectEdit) && e.status === "closed" && status !== "pending";
+        return EntryChangeSheet({
+          entry: e,
+          direct: canDirectEdit,
+          onClose: () => sheet.set(false),
+          onDirectSaved: () => {
+            sheet.set(false);
+            infoNotice.set(() => APP_COPY.recordUpdated);
+            void load();
+          },
+          onSubmitted: (nextCr) => {
+            sheet.set(false);
+            if (nextCr) infoNotice.set(() => APP_COPY.crSubmittedWait);
+            void load();
+          },
+        });
+      },
+    }),
+    Show({
+      when: () => voidSheet(),
+      children: () => {
+        const e = entry.peek();
+        if (!e || e.status === "void") return null;
+        const tz = env.tz;
+        return Sheet({
+          label: () => APP_COPY.selfVoidClosedTitle,
+          onClose: () => { if (!busy.peek()) voidSheet.set(false); },
+          children: [
+            h("div", { class: "sheet-title" }, h("h2", () => APP_COPY.selfVoidClosedTitle)),
+            h(
+              "div",
+              { class: "sbody" },
+              h("p", selfVoidClosedBody(rangeLabel(e.startedAt, e.endedAt, tz), e.durationMinutes !== null ? fmtMinutes(e.durationMinutes) : null)),
+            ),
+            h(
+              "div",
+              { class: "actions end" },
+              h("button", { type: "button", class: "btn ghost", disabled: busy, onClick: () => voidSheet.set(false) }, () => APP_COPY.cancel),
+              h("button", { type: "button", class: "btn danger", disabled: busy, onClick: () => void selfVoid() }, () => APP_COPY.selfVoidAction),
+            ),
+          ],
+        });
+      },
+    }),
+  );
 }

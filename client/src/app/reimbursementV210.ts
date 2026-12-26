@@ -334,19 +334,3 @@ export function formatTripParts(
   if (!mode && !route) return null;
   return { mode, route };
 }
-
-export function exportMonthXlsxLabel(month: string, locale: ResolvedLocale = getActiveLocale()): string {
-  if (locale === "zh-HK") return `匯出 ${month} 工時表 (.xlsx)`;
-  if (locale === "en-GB") return `Export ${month} (.xlsx)`;
-  if (locale === "hi") return `${month} तालिका (.xlsx)`;
-  if (locale === "ur") return `${month} شیٹ (.xlsx)`;
-  return `导出 ${month} 工时表 (.xlsx)`;
-}
-
-export function employeeTimesheetXlsxHref(userId: string, month: string): string {
-  return `/api/admin/exports/employee-timesheet.xlsx?userId=${encodeURIComponent(userId)}&month=${encodeURIComponent(month)}`;
-}
-
-export function myTimesheetXlsxHref(month: string): string {
-  return `/api/me/exports/timesheet.xlsx?month=${encodeURIComponent(month)}`;
-}
