@@ -22,17 +22,17 @@ use crate::routes::work::{
     reimbursement_category_label_zh, reimbursement_status_label_zh, transport_mode_label_zh,
 };
 use crate::template_xlsx::{
-    aggregate_month_days, build_employee_monthly_xlsx, months_in_date_range,
-    safe_timesheet_filename, MonthlyTimesheetInput,
+    aggregate_month_days, build_employee_monthly_xlsx, build_template_workbook_with_extra_sheet,
+    format_year_month, months_in_date_range, safe_timesheet_filename, MonthlyTimesheetInput,
+    PlainCell, TemplateSheetSpec,
 };
-use crate::time::tz_offset_secs_at;
+use crate::time::local_date_of;
 use crate::time::{
     add_days, date_to_days, days_to_date, floor_minute, format_iso, format_iso_minute,
     local_midnight_utc, now_iso, now_iso_minute, now_unix_secs, parse_iso_unix, slice_by_local_day,
 };
 use crate::zip_xlsx::{
-    build_xlsx, extension_for_file, letter_suffix, sanitize_excel_sheet_name, XlsxCell, XlsxSheet,
-    ZipStreamWriter,
+    extension_for_file, letter_suffix, sanitize_excel_sheet_name, ZipStreamWriter,
 };
 
 const SHARE_TOKEN_HKDF_INFO: &[u8] = b"share-token-enc-v1";
@@ -1466,17 +1466,6 @@ struct ShareArchivePlan {
     file_id: String,
 }
 
-struct ShareExportSlice {
-    date: String,
-    project_name: String,
-    start_hhmm: String,
-    end_hhmm: String,
-    minutes: i64,
-    is_overtime: bool,
-    note: String,
-    receipt_paths: Vec<String>,
-}
-
 struct ShareExportReimb {
     date: String,
     user_name: String,
@@ -1498,14 +1487,6 @@ struct ShareExportReimb {
 
 fn share_round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
-}
-
-fn share_format_local_hhmm(unix_secs: i64, tz: &str) -> String {
-    let local = unix_secs + tz_offset_secs_at(tz, unix_secs);
-    let secs_of_day = local.rem_euclid(86_400);
-    let h = secs_of_day / 3600;
-    let m = (secs_of_day % 3600) / 60;
-    format!("{h:02}:{m:02}")
 }
 
 fn share_sniff_file_ext(
@@ -1537,7 +1518,7 @@ fn format_currency_totals(by_cur: &BTreeMap<String, i64>) -> String {
 }
 
 /// `GET /api/share/:token/export.zip`
-/// Streams a ZIP containing `share.xlsx` (Summary sheet + one dedicated sheet per in-scope member)
+/// Streams a ZIP containing `share.xlsx` (one monthly-template sheet per in-scope employee, or per employee-month for cross-month ranges, plus the reimbursement detail sheet)
 /// plus all in-scope receipt/photo attachments under `receipts/` when `showPhotos` is enabled.
 /// `POST /api/share/:token/unlock`
 /// Verifies share-page password, enforces per-(IP, token) anti-bruteforce rate limiting,
@@ -1671,7 +1652,6 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
     };
 
     let page_id = row_str(&page, "id").to_string();
-    let title = row_str(&page, "title").to_string();
     let tz = ledger_timezone(&store);
     let show_photos = row_i64(&page, "show_photos").unwrap_or(0) != 0;
     let from_date = row_str(&page, "from_date").to_string();
@@ -1680,18 +1660,6 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
     let allowed_users: BTreeSet<String> = user_id_order.iter().cloned().collect();
     let project_id_order = parse_id_list(row_str(&page, "project_ids_json"));
     let allowed_projects: BTreeSet<String> = project_id_order.iter().cloned().collect();
-
-    let projects_by_id: BTreeMap<String, String> = store
-        .scan_rows("projects")
-        .unwrap_or_default()
-        .into_iter()
-        .map(|p| {
-            (
-                row_str(&p, "id").to_string(),
-                row_str(&p, "name").to_string(),
-            )
-        })
-        .collect();
 
     let users_by_id: BTreeMap<String, String> = store
         .scan_rows("users")
@@ -1739,7 +1707,6 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
     let mut entry_zip_paths: BTreeMap<String, Vec<String>> = BTreeMap::new();
 
     // 1. Collect in-scope time entries grouped by user_id
-    let mut slices_by_user: BTreeMap<String, Vec<ShareExportSlice>> = BTreeMap::new();
     let mut entries_by_user: BTreeMap<String, Vec<Row>> = BTreeMap::new();
     let mut raw_entries = store.scan_rows("time_entries").unwrap_or_default();
     raw_entries.sort_by(|a, b| {
@@ -1771,12 +1738,9 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
         }
 
         let parts = slice_by_local_day(start_s, end_s, &tz);
-        let total_parts = parts.len();
-        let in_scope_parts: Vec<(usize, String, i64)> = parts
+        let in_scope_parts: Vec<(String, i64)> = parts
             .into_iter()
-            .enumerate()
-            .filter(|(_, (date, mins))| *mins > 0 && *date >= from_date && *date <= to_date)
-            .map(|(idx, (d, m))| (idx, d, m))
+            .filter(|(date, mins)| *mins > 0 && *date >= from_date && *date <= to_date)
             .collect();
         if in_scope_parts.is_empty() {
             continue;
@@ -1789,73 +1753,30 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
         }
 
         let eid = row_str(e, "id").to_string();
-        let att_paths = if show_photos {
-            entry_zip_paths
-                .entry(eid.clone())
-                .or_insert_with(|| {
-                    let mut paths = Vec::new();
-                    if let Some(fids) = photos_by_entry.get(&eid) {
-                        if !fids.is_empty() {
-                            let ymd = in_scope_parts[0].1.replace('-', "");
-                            let seq = t_seq_by_date.entry(ymd.clone()).or_insert(0);
-                            *seq += 1;
-                            let seq_num = *seq;
-                            for (idx, fid) in fids.iter().enumerate() {
-                                let ext = share_sniff_file_ext(&files_mime, files_dir, fid);
-                                let zpath = format!(
-                                    "receipts/T{ymd}-{seq_num:02}-{}{ext}",
-                                    letter_suffix(idx)
-                                );
-                                paths.push(zpath.clone());
-                                file_plans.push(ShareArchivePlan {
-                                    zip_path: zpath,
-                                    disk_path: files_dir.join(fid),
-                                    file_id: fid.clone(),
-                                });
-                            }
+        if show_photos {
+            entry_zip_paths.entry(eid.clone()).or_insert_with(|| {
+                let mut paths = Vec::new();
+                if let Some(fids) = photos_by_entry.get(&eid) {
+                    if !fids.is_empty() {
+                        let ymd = in_scope_parts[0].0.replace('-', "");
+                        let seq = t_seq_by_date.entry(ymd.clone()).or_insert(0);
+                        *seq += 1;
+                        let seq_num = *seq;
+                        for (idx, fid) in fids.iter().enumerate() {
+                            let ext = share_sniff_file_ext(&files_mime, files_dir, fid);
+                            let zpath =
+                                format!("receipts/T{ymd}-{seq_num:02}-{}{ext}", letter_suffix(idx));
+                            paths.push(zpath.clone());
+                            file_plans.push(ShareArchivePlan {
+                                zip_path: zpath,
+                                disk_path: files_dir.join(fid),
+                                file_id: fid.clone(),
+                            });
                         }
                     }
-                    paths
-                })
-                .clone()
-        } else {
-            Vec::new()
-        };
-
-        let project_name = if pid.is_empty() {
-            String::new()
-        } else {
-            projects_by_id.get(pid).cloned().unwrap_or_default()
-        };
-        let is_overtime = row_bool(e, "is_overtime");
-        let note = row_str(e, "note").to_string();
-
-        for (pidx, date, mins) in in_scope_parts {
-            let slice_start = if pidx > 0 {
-                local_midnight_utc(&date, &tz).unwrap_or(start_s)
-            } else {
-                start_s
-            };
-            let slice_end = if pidx + 1 < total_parts {
-                add_days(&date, 1)
-                    .and_then(|nd| local_midnight_utc(&nd, &tz))
-                    .unwrap_or(end_s)
-            } else {
-                end_s
-            };
-            slices_by_user
-                .entry(uid.to_string())
-                .or_default()
-                .push(ShareExportSlice {
-                    date,
-                    project_name: project_name.clone(),
-                    start_hhmm: share_format_local_hhmm(slice_start, &tz),
-                    end_hhmm: share_format_local_hhmm(slice_end, &tz),
-                    minutes: mins,
-                    is_overtime,
-                    note: note.clone(),
-                    receipt_paths: att_paths.clone(),
-                });
+                }
+                paths
+            });
         }
     }
 
@@ -2012,17 +1933,16 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
     );
     drop(store);
 
-    // 3. Build Excel sheets: 汇总 + one dedicated worksheet per member in user_id_order
+    // 3. Build share.xlsx from the monthly template: one template sheet per employee
+    //    (single-month range) or per (employee, YYYY-MM) (cross-month range), followed
+    //    by the consolidated reimbursement detail sheet.
+    let export_months = months_in_date_range(&from_date, &to_date);
+    let cross_month = export_months.len() > 1;
     let mut used_sheet_names: BTreeSet<String> = BTreeSet::new();
-    let summary_sheet_name = sanitize_excel_sheet_name("汇总", &mut used_sheet_names);
+    // Reserve the reimbursement sheet name first so it always stays stable.
+    let reimb_sheet_name = sanitize_excel_sheet_name("报销明细", &mut used_sheet_names);
 
-    let mut member_sheets: Vec<XlsxSheet> = Vec::with_capacity(user_id_order.len());
-    let mut member_summary_rows: Vec<Vec<XlsxCell>> = Vec::with_capacity(user_id_order.len());
-
-    let mut grand_regular_mins: i64 = 0;
-    let mut grand_overtime_mins: i64 = 0;
-    let mut grand_slice_count: i64 = 0;
-    let mut grand_reimb_count: i64 = 0;
+    let mut template_sheets: Vec<TemplateSheetSpec> = Vec::new();
     let mut grand_reimb_by_cur: BTreeMap<String, i64> = BTreeMap::new();
 
     for uid in &user_id_order {
@@ -2031,260 +1951,80 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
             .filter(|s| !s.is_empty())
             .cloned()
             .unwrap_or_else(|| "成员".into());
-        let sheet_name = sanitize_excel_sheet_name(&display_name, &mut used_sheet_names);
+        let user_rows = entries_by_user.get(uid).map(Vec::as_slice).unwrap_or(&[]);
+        // Closed entries whose local start date lies inside the share range.
+        let row_refs: Vec<&Row> = user_rows
+            .iter()
+            .filter(|e| {
+                parse_iso_unix(row_str(e, "started_at"))
+                    .map(|s| {
+                        let d = local_date_of(s, &tz);
+                        d.as_str() >= from_date.as_str() && d.as_str() <= to_date.as_str()
+                    })
+                    .unwrap_or(false)
+            })
+            .collect();
 
-        let slices = slices_by_user.get(uid).map(Vec::as_slice).unwrap_or(&[]);
-        let reimbs = reimbs_by_user.get(uid).map(Vec::as_slice).unwrap_or(&[]);
-
-        let mut work_days: BTreeSet<&str> = BTreeSet::new();
-        let mut reg_mins: i64 = 0;
-        let mut ot_mins: i64 = 0;
-        for s in slices {
-            work_days.insert(s.date.as_str());
-            if s.is_overtime {
-                ot_mins += s.minutes;
-            } else {
-                reg_mins += s.minutes;
+        if let Some(reimbs) = reimbs_by_user.get(uid) {
+            for r in reimbs {
+                if !r.currency.is_empty() {
+                    *grand_reimb_by_cur.entry(r.currency.clone()).or_insert(0) += r.amount_minor;
+                }
             }
         }
-        let mut reimb_by_cur: BTreeMap<String, i64> = BTreeMap::new();
-        for r in reimbs {
-            if !r.currency.is_empty() {
-                *reimb_by_cur.entry(r.currency.clone()).or_insert(0) += r.amount_minor;
-                *grand_reimb_by_cur.entry(r.currency.clone()).or_insert(0) += r.amount_minor;
+
+        let mut months_for_user: Vec<(i32, u32)> = Vec::new();
+        if cross_month {
+            for &(year, month) in &export_months {
+                if !aggregate_month_days(&row_refs, &tz, year, month).is_empty() {
+                    months_for_user.push((year, month));
+                }
             }
+            if months_for_user.is_empty() {
+                if let Some(&first) = export_months.first() {
+                    months_for_user.push(first);
+                }
+            }
+        } else if let Some(&only) = export_months.first() {
+            months_for_user.push(only);
         }
 
-        grand_regular_mins += reg_mins;
-        grand_overtime_mins += ot_mins;
-        grand_slice_count += slices.len() as i64;
-        grand_reimb_count += reimbs.len() as i64;
-
-        member_summary_rows.push(vec![
-            XlsxCell::text(display_name.as_str()),
-            XlsxCell::text(sheet_name.as_str()),
-            XlsxCell::Int(work_days.len() as i64),
-            XlsxCell::Int(slices.len() as i64),
-            XlsxCell::Number(share_round2(reg_mins as f64 / 60.0)),
-            XlsxCell::Number(share_round2(ot_mins as f64 / 60.0)),
-            XlsxCell::Number(share_round2((reg_mins + ot_mins) as f64 / 60.0)),
-            XlsxCell::Int(reimbs.len() as i64),
-            XlsxCell::text(format_currency_totals(&reimb_by_cur)),
-        ]);
-
-        // Build this member's dedicated sheet
-        let mut rows: Vec<Vec<XlsxCell>> = vec![
-            vec![
-                XlsxCell::text("成员"),
-                XlsxCell::text(display_name.as_str()),
-            ],
-            vec![
-                XlsxCell::text("日期范围"),
-                XlsxCell::text(format!("{from_date} ~ {to_date}")),
-            ],
-            vec![
-                XlsxCell::text("正常工时(小时)"),
-                XlsxCell::Number(share_round2(reg_mins as f64 / 60.0)),
-                XlsxCell::text("加班工时(小时)"),
-                XlsxCell::Number(share_round2(ot_mins as f64 / 60.0)),
-                XlsxCell::text("合计工时(小时)"),
-                XlsxCell::Number(share_round2((reg_mins + ot_mins) as f64 / 60.0)),
-            ],
-            vec![
-                XlsxCell::text("报销笔数"),
-                XlsxCell::Int(reimbs.len() as i64),
-                XlsxCell::text("报销小计"),
-                XlsxCell::text(format_currency_totals(&reimb_by_cur)),
-            ],
-            vec![],
-            vec![XlsxCell::text("工时明细")],
-            vec![
-                XlsxCell::text("日期"),
-                XlsxCell::text("项目"),
-                XlsxCell::text("开始"),
-                XlsxCell::text("结束"),
-                XlsxCell::text("时长(小时)"),
-                XlsxCell::text("加班"),
-                XlsxCell::text("备注"),
-                XlsxCell::text("凭证"),
-            ],
-        ];
-        for s in slices {
-            rows.push(vec![
-                XlsxCell::text(s.date.as_str()),
-                XlsxCell::text(s.project_name.as_str()),
-                XlsxCell::text(s.start_hhmm.as_str()),
-                XlsxCell::text(s.end_hhmm.as_str()),
-                XlsxCell::Number(share_round2(s.minutes as f64 / 60.0)),
-                XlsxCell::text(if s.is_overtime { "是" } else { "否" }),
-                XlsxCell::text(s.note.as_str()),
-                XlsxCell::text(s.receipt_paths.join("; ")),
-            ]);
+        for (year, month) in months_for_user {
+            let raw_name = if cross_month {
+                format!("{display_name} {}", format_year_month(year, month))
+            } else {
+                display_name.clone()
+            };
+            let sheet_name = sanitize_excel_sheet_name(&raw_name, &mut used_sheet_names);
+            let days = aggregate_month_days(&row_refs, &tz, year, month);
+            template_sheets.push(TemplateSheetSpec {
+                sheet_name,
+                input: MonthlyTimesheetInput {
+                    display_name: display_name.clone(),
+                    year,
+                    month,
+                    days,
+                },
+            });
         }
-        rows.push(vec![
-            XlsxCell::text("小计"),
-            XlsxCell::text(""),
-            XlsxCell::text(""),
-            XlsxCell::text(""),
-            XlsxCell::Number(share_round2((reg_mins + ot_mins) as f64 / 60.0)),
-            XlsxCell::text(format!("加班 {:.2}h", share_round2(ot_mins as f64 / 60.0))),
-            XlsxCell::text(""),
-            XlsxCell::text(""),
-        ]);
-
-        rows.push(vec![]);
-        rows.push(vec![XlsxCell::text("报销明细")]);
-        rows.push(vec![
-            XlsxCell::text("日期"),
-            XlsxCell::text("分类"),
-            XlsxCell::text("交通方式"),
-            XlsxCell::text("出发地"),
-            XlsxCell::text("终点"),
-            XlsxCell::text("具体原因"),
-            XlsxCell::text("币种"),
-            XlsxCell::text("金额"),
-            XlsxCell::text("状态"),
-            XlsxCell::text("Invoice 凭证"),
-            XlsxCell::text("平台截图"),
-            XlsxCell::text("其他凭证"),
-            XlsxCell::text("凭证数量"),
-        ]);
-        for r in reimbs {
-            let inv_cell = if show_photos {
-                r.invoice_paths.join("; ")
-            } else if r.invoice_count > 0 {
-                format!("{} 份", r.invoice_count)
-            } else {
-                String::new()
-            };
-            let plat_cell = if show_photos {
-                r.platform_paths.join("; ")
-            } else if r.platform_count > 0 {
-                format!("{} 份", r.platform_count)
-            } else {
-                String::new()
-            };
-            let gen_cell = if show_photos {
-                r.general_paths.join("; ")
-            } else if r.general_count > 0 {
-                format!("{} 份", r.general_count)
-            } else {
-                String::new()
-            };
-            rows.push(vec![
-                XlsxCell::text(r.date.as_str()),
-                XlsxCell::text(r.category_label.as_str()),
-                XlsxCell::text(r.transport_mode.as_str()),
-                XlsxCell::text(r.transport_from.as_str()),
-                XlsxCell::text(r.transport_to.as_str()),
-                XlsxCell::text(r.description.as_str()),
-                XlsxCell::text(r.currency.as_str()),
-                XlsxCell::Number(share_round2(r.amount_minor as f64 / 100.0)),
-                XlsxCell::text(r.status_label.as_str()),
-                XlsxCell::text(inv_cell),
-                XlsxCell::text(plat_cell),
-                XlsxCell::text(gen_cell),
-                XlsxCell::text(format_receipt_slot_summary(
-                    r.invoice_count,
-                    r.platform_count,
-                    r.general_count,
-                )),
-            ]);
-        }
-        rows.push(vec![
-            XlsxCell::text("小计"),
-            XlsxCell::text(""),
-            XlsxCell::text(""),
-            XlsxCell::text(""),
-            XlsxCell::text(""),
-            XlsxCell::text(""),
-            XlsxCell::text(""),
-            XlsxCell::text(format_currency_totals(&reimb_by_cur)),
-            XlsxCell::text(""),
-            XlsxCell::text(""),
-            XlsxCell::text(""),
-            XlsxCell::text(""),
-            XlsxCell::text(""),
-        ]);
-
-        member_sheets.push(XlsxSheet {
-            name: sheet_name,
-            rows,
-        });
     }
 
-    let project_names_str = if project_id_order.is_empty() {
-        "全部项目".to_string()
-    } else {
-        project_id_order
-            .iter()
-            .filter_map(|pid| projects_by_id.get(pid))
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-
-    let mut summary_rows: Vec<Vec<XlsxCell>> = vec![
-        vec![XlsxCell::text("展示页标题"), XlsxCell::text(title.as_str())],
-        vec![
-            XlsxCell::text("日期范围"),
-            XlsxCell::text(format!("{from_date} ~ {to_date}")),
-        ],
-        vec![XlsxCell::text("时区"), XlsxCell::text(tz.as_str())],
-        vec![
-            XlsxCell::text("包含项目"),
-            XlsxCell::text(project_names_str.as_str()),
-        ],
-        vec![XlsxCell::text("导出时间"), XlsxCell::text(now_iso_minute())],
-        vec![
-            XlsxCell::text("包含凭证"),
-            XlsxCell::text(if show_photos { "是" } else { "否" }),
-        ],
-        vec![],
-        vec![
-            XlsxCell::text("成员"),
-            XlsxCell::text("子工作表"),
-            XlsxCell::text("出勤天数"),
-            XlsxCell::text("工时条数"),
-            XlsxCell::text("正常工时(小时)"),
-            XlsxCell::text("加班工时(小时)"),
-            XlsxCell::text("合计工时(小时)"),
-            XlsxCell::text("报销笔数"),
-            XlsxCell::text("报销合计"),
-        ],
-    ];
-    summary_rows.extend(member_summary_rows);
-    summary_rows.push(vec![
-        XlsxCell::text("总计"),
-        XlsxCell::text(""),
-        XlsxCell::text(""),
-        XlsxCell::Int(grand_slice_count),
-        XlsxCell::Number(share_round2(grand_regular_mins as f64 / 60.0)),
-        XlsxCell::Number(share_round2(grand_overtime_mins as f64 / 60.0)),
-        XlsxCell::Number(share_round2(
-            (grand_regular_mins + grand_overtime_mins) as f64 / 60.0,
-        )),
-        XlsxCell::Int(grand_reimb_count),
-        XlsxCell::text(format_currency_totals(&grand_reimb_by_cur)),
-    ]);
-
-    // Dedicated consolidated 报销明细 sheet appended after member sheets (keeps sheet2..sheetN+1 stable)
-    let reimb_sheet_name = sanitize_excel_sheet_name("报销明细", &mut used_sheet_names);
-    let mut all_reimb_rows: Vec<Vec<XlsxCell>> = vec![vec![
-        XlsxCell::text("日期"),
-        XlsxCell::text("成员"),
-        XlsxCell::text("分类"),
-        XlsxCell::text("交通方式"),
-        XlsxCell::text("出发地"),
-        XlsxCell::text("终点"),
-        XlsxCell::text("具体原因"),
-        XlsxCell::text("币种"),
-        XlsxCell::text("金额"),
-        XlsxCell::text("状态"),
-        XlsxCell::text("Invoice 凭证"),
-        XlsxCell::text("平台截图"),
-        XlsxCell::text("其他凭证"),
-        XlsxCell::text("凭证数量"),
+    // Dedicated consolidated reimbursement sheet appended after the template sheets.
+    let mut all_reimb_rows: Vec<Vec<PlainCell>> = vec![vec![
+        PlainCell::text("日期"),
+        PlainCell::text("成员"),
+        PlainCell::text("分类"),
+        PlainCell::text("交通方式"),
+        PlainCell::text("出发地"),
+        PlainCell::text("终点"),
+        PlainCell::text("具体原因"),
+        PlainCell::text("币种"),
+        PlainCell::text("金额"),
+        PlainCell::text("状态"),
+        PlainCell::text("Invoice 凭证"),
+        PlainCell::text("平台截图"),
+        PlainCell::text("其他凭证"),
+        PlainCell::text("凭证数量"),
     ]];
     let mut flat_reimbs: Vec<&ShareExportReimb> = Vec::new();
     for uid in &user_id_order {
@@ -2292,7 +2032,11 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
             flat_reimbs.extend(list.iter());
         }
     }
-    flat_reimbs.sort_by(|a, b| a.date.cmp(&b.date).then_with(|| a.user_name.cmp(&b.user_name)));
+    flat_reimbs.sort_by(|a, b| {
+        a.date
+            .cmp(&b.date)
+            .then_with(|| a.user_name.cmp(&b.user_name))
+    });
     for r in flat_reimbs {
         let inv_cell = if show_photos {
             r.invoice_paths.join("; ")
@@ -2316,20 +2060,20 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
             String::new()
         };
         all_reimb_rows.push(vec![
-            XlsxCell::text(r.date.as_str()),
-            XlsxCell::text(r.user_name.as_str()),
-            XlsxCell::text(r.category_label.as_str()),
-            XlsxCell::text(r.transport_mode.as_str()),
-            XlsxCell::text(r.transport_from.as_str()),
-            XlsxCell::text(r.transport_to.as_str()),
-            XlsxCell::text(r.description.as_str()),
-            XlsxCell::text(r.currency.as_str()),
-            XlsxCell::Number(share_round2(r.amount_minor as f64 / 100.0)),
-            XlsxCell::text(r.status_label.as_str()),
-            XlsxCell::text(inv_cell),
-            XlsxCell::text(plat_cell),
-            XlsxCell::text(gen_cell),
-            XlsxCell::text(format_receipt_slot_summary(
+            PlainCell::text(r.date.as_str()),
+            PlainCell::text(r.user_name.as_str()),
+            PlainCell::text(r.category_label.as_str()),
+            PlainCell::text(r.transport_mode.as_str()),
+            PlainCell::text(r.transport_from.as_str()),
+            PlainCell::text(r.transport_to.as_str()),
+            PlainCell::text(r.description.as_str()),
+            PlainCell::text(r.currency.as_str()),
+            PlainCell::Number(share_round2(r.amount_minor as f64 / 100.0)),
+            PlainCell::text(r.status_label.as_str()),
+            PlainCell::text(inv_cell),
+            PlainCell::text(plat_cell),
+            PlainCell::text(gen_cell),
+            PlainCell::text(format_receipt_slot_summary(
                 r.invoice_count,
                 r.platform_count,
                 r.general_count,
@@ -2337,34 +2081,27 @@ pub fn get_public_share_export_zip(state: &AppState, req: &Request, token: &str)
         ]);
     }
     all_reimb_rows.push(vec![
-        XlsxCell::text("合计"),
-        XlsxCell::text(""),
-        XlsxCell::text(""),
-        XlsxCell::text(""),
-        XlsxCell::text(""),
-        XlsxCell::text(""),
-        XlsxCell::text(""),
-        XlsxCell::text(""),
-        XlsxCell::text(format_currency_totals(&grand_reimb_by_cur)),
-        XlsxCell::text(""),
-        XlsxCell::text(""),
-        XlsxCell::text(""),
-        XlsxCell::text(""),
-        XlsxCell::text(""),
+        PlainCell::text("合计"),
+        PlainCell::text(""),
+        PlainCell::text(""),
+        PlainCell::text(""),
+        PlainCell::text(""),
+        PlainCell::text(""),
+        PlainCell::text(""),
+        PlainCell::text(""),
+        PlainCell::text(format_currency_totals(&grand_reimb_by_cur)),
+        PlainCell::text(""),
+        PlainCell::text(""),
+        PlainCell::text(""),
+        PlainCell::text(""),
+        PlainCell::text(""),
     ]);
 
-    let mut sheets = Vec::with_capacity(2 + member_sheets.len());
-    sheets.push(XlsxSheet {
-        name: summary_sheet_name,
-        rows: summary_rows,
-    });
-    sheets.extend(member_sheets);
-    sheets.push(XlsxSheet {
-        name: reimb_sheet_name,
-        rows: all_reimb_rows,
-    });
-
-    let Ok(xlsx_bytes) = build_xlsx(&sheets) else {
+    let Ok(xlsx_bytes) = build_template_workbook_with_extra_sheet(
+        &template_sheets,
+        &reimb_sheet_name,
+        &all_reimb_rows,
+    ) else {
         return Response::json(
             500,
             &JsonValue::obj(vec![(
