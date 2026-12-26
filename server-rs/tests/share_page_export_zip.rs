@@ -410,19 +410,34 @@ fn share_page_export_zip_strict_scope_and_per_member_sheets() {
 
     let xlsx_entries = parse_zip_entries(xlsx_bytes);
     let wb_xml = String::from_utf8(xlsx_entries["xl/workbook.xml"].clone()).unwrap();
-    assert!(wb_xml.contains("name=\"汇总\""));
+    // Single-month range: share.xlsx = one monthly-template sheet per in-scope employee + 报销明细
+    assert!(!wb_xml.contains("name=\"汇总\""));
     assert!(wb_xml.contains("name=\"Alice_Dev_01\""));
     assert!(wb_xml.contains("name=\"Bob\""));
+    assert!(wb_xml.contains("name=\"报销明细\""));
     assert!(!wb_xml.contains("Charlie"));
 
+    let sheet1 = String::from_utf8(xlsx_entries["xl/worksheets/sheet1.xml"].clone()).unwrap();
+    assert!(sheet1.contains(r#"<c r="F2" s="2" t="inlineStr"><is><t>Alice/Dev:01</t></is></c>"#));
+    assert!(sheet1.contains(r#"mergeCells count="20""#));
+    assert!(sheet1.contains(r#"tabSelected="1""#));
+
     let sheet2 = String::from_utf8(xlsx_entries["xl/worksheets/sheet2.xml"].clone()).unwrap();
-    assert!(sheet2.contains("Alice OT"));
-    assert!(sheet2.contains("Train ticket"));
-    assert!(sheet2.contains("receipts/"));
+    assert!(sheet2.contains(r#"<c r="F2" s="2" t="inlineStr"><is><t>Bob</t></is></c>"#));
+    assert!(sheet2.contains(r#"mergeCells count="20""#));
+    assert!(!sheet2.contains("tabSelected"));
 
     let sheet3 = String::from_utf8(xlsx_entries["xl/worksheets/sheet3.xml"].clone()).unwrap();
-    assert!(sheet3.contains("Bob in scope"));
-    assert!(!sheet3.contains("Bob secret proj B"));
+    assert!(sheet3.contains("Invoice 凭证"));
+    assert!(sheet3.contains("Train ticket"));
+    assert!(sheet3.contains("receipts/"));
+    assert!(!xlsx_entries.contains_key("xl/worksheets/sheet4.xml"));
+
+    // Out-of-scope notes / members never leak into share.xlsx
+    for xml in [&sheet1, &sheet2, &sheet3] {
+        assert!(!xml.contains("Bob secret proj B"));
+        assert!(!xml.contains("Charlie"));
+    }
 
     // showPhotos: false excludes receipts
     let r = h.req(

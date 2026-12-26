@@ -530,39 +530,58 @@ fn v210_employee_monthly_xlsx_and_share_export_cross_month_and_typed_receipts() 
     assert!(z.contains_key("receipts/R20261202-01-invoice-a.pdf"));
     assert!(z.contains_key("receipts/R20261202-01-platform-a.png"));
 
-    // Verify share.xlsx member sheet + dedicated 报销明细 sheet include full localized columns & slot breakdown
+    // Cross-month range: share.xlsx = one monthly-template sheet per (employee, YYYY-MM) + 报销明细
     let share_xlsx = read_zip_entries(z.get("share.xlsx").unwrap());
     let wb_xml = std::str::from_utf8(share_xlsx.get("xl/workbook.xml").unwrap()).unwrap();
+    assert!(wb_xml.contains(r#"name="张三 2026-11""#), "wb={wb_xml}");
+    assert!(wb_xml.contains(r#"name="张三 2026-12""#), "wb={wb_xml}");
     assert!(wb_xml.contains(r#"name="报销明细""#));
-    let member_sheet =
+    assert!(!wb_xml.contains(r#"name="汇总""#));
+
+    let nov_sheet =
+        std::str::from_utf8(share_xlsx.get("xl/worksheets/sheet1.xml").unwrap()).unwrap();
+    assert!(nov_sheet.contains("<t>张三</t>"));
+    assert!(nov_sheet.contains(r#"<c r="J2" s="3"><v>11</v></c>"#));
+    assert!(nov_sheet.contains(r#"mergeCells count="20""#));
+
+    let dec_sheet =
         std::str::from_utf8(share_xlsx.get("xl/worksheets/sheet2.xml").unwrap()).unwrap();
-    assert!(member_sheet.contains("分类"));
-    assert!(member_sheet.contains("交通方式"));
-    assert!(member_sheet.contains("出发地"));
-    assert!(member_sheet.contains("终点"));
-    assert!(member_sheet.contains("具体原因"));
-    assert!(member_sheet.contains("状态"));
-    assert!(member_sheet.contains("Invoice 凭证"));
-    assert!(member_sheet.contains("平台截图"));
-    assert!(member_sheet.contains("凭证数量"));
-    assert!(member_sheet.contains("交通"));
-    assert!(member_sheet.contains("出租车/网约车"));
-    assert!(member_sheet.contains("London"));
-    assert!(member_sheet.contains("Oxford"));
-    assert!(member_sheet.contains("现场测试出差打车"));
-    assert!(member_sheet.contains("已批准"));
-    assert!(member_sheet.contains("共 2 份（Invoice 1 / 平台截图 1）"));
+    assert!(dec_sheet.contains("<t>张三</t>"));
+    assert!(dec_sheet.contains(r#"<c r="J2" s="3"><v>12</v></c>"#));
+    assert!(dec_sheet.contains(r#"<c r="E9" s="10"><v>60</v></c>"#));
+    assert!(dec_sheet.contains(r#"<c r="F10" s="11" t="inlineStr"><is><t>跨夜</t></is></c>"#));
+    assert!(dec_sheet.contains(r#"mergeCells count="20""#));
+    assert!(!dec_sheet.contains("tabSelected"));
 
     let reimb_sheet =
         std::str::from_utf8(share_xlsx.get("xl/worksheets/sheet3.xml").unwrap()).unwrap();
+    for header in [
+        "日期",
+        "成员",
+        "分类",
+        "交通方式",
+        "出发地",
+        "终点",
+        "具体原因",
+        "状态",
+        "Invoice 凭证",
+        "平台截图",
+        "其他凭证",
+        "凭证数量",
+    ] {
+        assert!(reimb_sheet.contains(header), "missing header {header}");
+    }
     assert!(reimb_sheet.contains("张三"));
     assert!(reimb_sheet.contains("交通"));
     assert!(reimb_sheet.contains("出租车/网约车"));
     assert!(reimb_sheet.contains("London"));
     assert!(reimb_sheet.contains("Oxford"));
     assert!(reimb_sheet.contains("现场测试出差打车"));
+    assert!(reimb_sheet.contains("已批准"));
+    assert!(reimb_sheet.contains("共 2 份（Invoice 1 / 平台截图 1）"));
     assert!(reimb_sheet.contains("receipts/R20261202-01-invoice-a.pdf"));
     assert!(reimb_sheet.contains("receipts/R20261202-01-platform-a.png"));
+    assert!(!share_xlsx.contains_key("xl/worksheets/sheet4.xml"));
 
     // Public GET /api/share/:token exposes reimbursements[] with transport + receiptItems
     let r_pub = call(&state, "GET", &format!("/api/share/{token}"), None, None);

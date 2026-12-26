@@ -298,6 +298,69 @@ fn replace_empty_cell(xml: &mut String, ref_name: &str, style_idx: &str, replace
     }
 }
 
+/// Fill the template worksheet XML for one employee-month.
+fn fill_sheet_xml(template_xml: &str, input: &MonthlyTimesheetInput) -> String {
+    let mut xml = template_xml.to_string();
+    let escaped_name = xml_escape(&input.display_name);
+    replace_empty_cell(
+        &mut xml,
+        "F2",
+        "2",
+        &format!(r#"<c r="F2" s="2" t="inlineStr"><is><t>{escaped_name}</t></is></c>"#),
+    );
+    replace_empty_cell(
+        &mut xml,
+        "H2",
+        "3",
+        &format!(r#"<c r="H2" s="3"><v>{}</v></c>"#, input.year),
+    );
+    replace_empty_cell(
+        &mut xml,
+        "J2",
+        "3",
+        &format!(r#"<c r="J2" s="3"><v>{}</v></c>"#, input.month),
+    );
+
+    for (&day, row) in &input.days {
+        if !(1..=31).contains(&day) {
+            continue;
+        }
+        let r = day + 8;
+        replace_empty_cell(
+            &mut xml,
+            &format!("C{r}"),
+            "9",
+            &format!(r#"<c r="C{r}" s="9"><v>{:.10}</v></c>"#, row.start_frac),
+        );
+        replace_empty_cell(
+            &mut xml,
+            &format!("D{r}"),
+            "9",
+            &format!(r#"<c r="D{r}" s="9"><v>{:.10}</v></c>"#, row.end_frac),
+        );
+        if row.break_minutes > 0 {
+            replace_empty_cell(
+                &mut xml,
+                &format!("E{r}"),
+                "10",
+                &format!(r#"<c r="E{r}" s="10"><v>{}</v></c>"#, row.break_minutes),
+            );
+        }
+        if let Some(sp) = row.special {
+            replace_empty_cell(
+                &mut xml,
+                &format!("F{r}"),
+                "11",
+                &format!(
+                    r#"<c r="F{r}" s="11" t="inlineStr"><is><t>{}</t></is></c>"#,
+                    xml_escape(sp)
+                ),
+            );
+        }
+    }
+    xml
+}
+
 /// Render a single-employee monthly `.xlsx` directly from the sanitized template.
 pub fn build_employee_monthly_xlsx(input: &MonthlyTimesheetInput) -> io::Result<Vec<u8>> {
     let entries = parse_stored_zip(TEMPLATE_XLSX_BYTES)?;
@@ -306,68 +369,270 @@ pub fn build_employee_monthly_xlsx(input: &MonthlyTimesheetInput) -> io::Result<
         let mut zw = ZipStreamWriter::new(&mut out);
         for (name, data) in entries {
             if name == "xl/worksheets/sheet1.xml" {
-                let mut xml = String::from_utf8(data)
+                let xml = String::from_utf8(data)
                     .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "sheet1.xml utf8"))?;
-                let escaped_name = xml_escape(&input.display_name);
-                replace_empty_cell(
-                    &mut xml,
-                    "F2",
-                    "2",
-                    &format!(r#"<c r="F2" s="2" t="inlineStr"><is><t>{escaped_name}</t></is></c>"#),
-                );
-                replace_empty_cell(
-                    &mut xml,
-                    "H2",
-                    "3",
-                    &format!(r#"<c r="H2" s="3"><v>{}</v></c>"#, input.year),
-                );
-                replace_empty_cell(
-                    &mut xml,
-                    "J2",
-                    "3",
-                    &format!(r#"<c r="J2" s="3"><v>{}</v></c>"#, input.month),
-                );
-
-                for (&day, row) in &input.days {
-                    if !(1..=31).contains(&day) {
-                        continue;
-                    }
-                    let r = day + 8;
-                    replace_empty_cell(
-                        &mut xml,
-                        &format!("C{r}"),
-                        "9",
-                        &format!(r#"<c r="C{r}" s="9"><v>{:.10}</v></c>"#, row.start_frac),
-                    );
-                    replace_empty_cell(
-                        &mut xml,
-                        &format!("D{r}"),
-                        "9",
-                        &format!(r#"<c r="D{r}" s="9"><v>{:.10}</v></c>"#, row.end_frac),
-                    );
-                    if row.break_minutes > 0 {
-                        replace_empty_cell(
-                            &mut xml,
-                            &format!("E{r}"),
-                            "10",
-                            &format!(r#"<c r="E{r}" s="10"><v>{}</v></c>"#, row.break_minutes),
-                        );
-                    }
-                    if let Some(sp) = row.special {
-                        replace_empty_cell(
-                            &mut xml,
-                            &format!("F{r}"),
-                            "11",
-                            &format!(
-                                r#"<c r="F{r}" s="11" t="inlineStr"><is><t>{}</t></is></c>"#,
-                                xml_escape(sp)
-                            ),
-                        );
-                    }
-                }
-                zw.add_bytes(&name, xml.as_bytes())?;
+                zw.add_bytes(&name, fill_sheet_xml(&xml, input).as_bytes())?;
             } else {
                 zw.add_bytes(&name, &data)?;
+            }
+        }
+        zw.finish()?;
+    }
+    Ok(out)
+}
+
+/// One employee template sheet inside a multi-sheet template workbook.
+#[derive(Debug, Clone)]
+pub struct TemplateSheetSpec {
+    pub sheet_name: String,
+    pub input: MonthlyTimesheetInput,
+}
+
+/// Cell of the plain appended worksheet (e.g. the reimbursement detail sheet).
+#[derive(Debug, Clone)]
+pub enum PlainCell {
+    Text(String),
+    Number(f64),
+    Empty,
+}
+
+impl PlainCell {
+    pub fn text(s: impl Into<String>) -> Self {
+        Self::Text(s.into())
+    }
+}
+
+fn col_letter(mut col_1based: usize) -> String {
+    let mut chars = Vec::new();
+    while col_1based > 0 {
+        let rem = (col_1based - 1) % 26;
+        chars.push((b'A' + rem as u8) as char);
+        col_1based = (col_1based - 1) / 26;
+    }
+    chars.into_iter().rev().collect()
+}
+
+/// Prefix text that spreadsheet apps could interpret as a formula.
+fn guard_formula_text(raw: &str) -> String {
+    let needs_prefix = raw
+        .chars()
+        .next()
+        .is_some_and(|c| matches!(c, '=' | '+' | '-' | '@' | '\t' | '\r'));
+    if needs_prefix {
+        format!("'{raw}")
+    } else {
+        raw.to_string()
+    }
+}
+
+/// Plain worksheet using only inline strings and the default style (no style index),
+/// so the template's `xl/styles.xml` is reused untouched.
+fn plain_sheet_xml(rows: &[Vec<PlainCell>]) -> String {
+    let mut xml = String::with_capacity(1024 + rows.len() * 128);
+    xml.push_str(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+    );
+    for (r_idx, row) in rows.iter().enumerate() {
+        let r_num = r_idx + 1;
+        xml.push_str(&format!(r#"<row r="{r_num}">"#));
+        for (c_idx, cell) in row.iter().enumerate() {
+            let cell_ref = format!("{}{r_num}", col_letter(c_idx + 1));
+            match cell {
+                PlainCell::Empty => {}
+                PlainCell::Number(v) if v.is_finite() => {
+                    xml.push_str(&format!(r#"<c r="{cell_ref}"><v>{v}</v></c>"#));
+                }
+                PlainCell::Number(_) => {}
+                PlainCell::Text(s) => {
+                    let safe = xml_escape(&guard_formula_text(s));
+                    xml.push_str(&format!(
+                        r#"<c r="{cell_ref}" t="inlineStr"><is><t xml:space="preserve">{safe}</t></is></c>"#
+                    ));
+                }
+            }
+        }
+        xml.push_str("</row>");
+    }
+    xml.push_str("</sheetData></worksheet>");
+    xml
+}
+
+fn invalid(msg: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, msg)
+}
+
+fn utf8(data: Vec<u8>, what: &str) -> io::Result<String> {
+    String::from_utf8(data).map_err(|_| invalid(what))
+}
+
+/// Give a cloned template sheet unique `xr:uid` values (`n` >= 2).
+fn uniquify_uids(xml: &str, n: usize) -> String {
+    let mut out = xml.to_string();
+    for k in 1..=9u32 {
+        let from = format!(r#"xr:uid="{{00000000-{k:04X}-0000-0000-000000000000}}""#);
+        let to = format!(r#"xr:uid="{{{n:08X}-{k:04X}-0000-0000-000000000000}}""#);
+        out = out.replace(&from, &to);
+    }
+    out
+}
+
+/// Build a workbook from the sanitized template that contains one filled template
+/// sheet per `sheets` entry (in order) followed by one plain `extra` worksheet.
+///
+/// Every template sheet keeps the template's `A1:J42` layout, styles, merges,
+/// widths, heights and non-money formulas, with all money cells left blank.
+/// Only the first sheet keeps `tabSelected="1"`. Package parts
+/// (`[Content_Types].xml`, `xl/workbook.xml`, `xl/_rels/workbook.xml.rels`,
+/// `docProps/app.xml`) are rewritten so every sheet is declared exactly once.
+pub fn build_template_workbook_with_extra_sheet(
+    sheets: &[TemplateSheetSpec],
+    extra_sheet_name: &str,
+    extra_rows: &[Vec<PlainCell>],
+) -> io::Result<Vec<u8>> {
+    let entries = parse_stored_zip(TEMPLATE_XLSX_BYTES)?;
+    let mut parts: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut order: Vec<String> = Vec::new();
+    for (name, data) in entries {
+        order.push(name.clone());
+        parts.insert(name, data);
+    }
+    let template_sheet = utf8(
+        parts
+            .get("xl/worksheets/sheet1.xml")
+            .cloned()
+            .ok_or_else(|| invalid("template sheet1.xml missing"))?,
+        "sheet1.xml utf8",
+    )?;
+
+    // Sheet list: template sheets, then the extra plain sheet. With no template
+    // sheets the extra sheet takes the first slot.
+    let mut names: Vec<String> = sheets.iter().map(|s| s.sheet_name.clone()).collect();
+    names.push(extra_sheet_name.to_string());
+    let total = names.len();
+
+    let mut sheet_xmls: Vec<String> = Vec::with_capacity(total);
+    for (idx, spec) in sheets.iter().enumerate() {
+        let n = idx + 1;
+        let mut xml = fill_sheet_xml(&template_sheet, &spec.input);
+        if n > 1 {
+            xml = xml.replacen(r#" tabSelected="1""#, "", 1);
+            xml = uniquify_uids(&xml, n);
+        }
+        sheet_xmls.push(xml);
+    }
+    sheet_xmls.push(plain_sheet_xml(extra_rows));
+
+    // Relationship ids: sheet 1 keeps rId1; further sheets use ids after the
+    // template's existing rId1..rId4.
+    let rid_for = |n: usize| if n == 1 { 1 } else { n + 3 };
+
+    // [Content_Types].xml
+    let mut ct = utf8(
+        parts
+            .remove("[Content_Types].xml")
+            .ok_or_else(|| invalid("[Content_Types].xml missing"))?,
+        "content types utf8",
+    )?;
+    let anchor = r#"<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#;
+    if !ct.contains(anchor) {
+        return Err(invalid("content types sheet1 override missing"));
+    }
+    let mut overrides = String::from(anchor);
+    for n in 2..=total {
+        overrides.push_str(&format!(
+            r#"<Override PartName="/xl/worksheets/sheet{n}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#
+        ));
+    }
+    ct = ct.replacen(anchor, &overrides, 1);
+
+    // xl/workbook.xml
+    let mut wb = utf8(
+        parts
+            .remove("xl/workbook.xml")
+            .ok_or_else(|| invalid("workbook.xml missing"))?,
+        "workbook utf8",
+    )?;
+    let wb_anchor = r#"<sheets><sheet name="月度工时" sheetId="2" r:id="rId1"/></sheets>"#;
+    if !wb.contains(wb_anchor) {
+        return Err(invalid("workbook sheets element unexpected"));
+    }
+    let mut sheet_list = String::from("<sheets>");
+    for (idx, name) in names.iter().enumerate() {
+        let n = idx + 1;
+        sheet_list.push_str(&format!(
+            r#"<sheet name="{}" sheetId="{n}" r:id="rId{}"/>"#,
+            xml_escape(name),
+            rid_for(n)
+        ));
+    }
+    sheet_list.push_str("</sheets>");
+    wb = wb.replacen(wb_anchor, &sheet_list, 1);
+
+    // xl/_rels/workbook.xml.rels
+    let mut rels = utf8(
+        parts
+            .remove("xl/_rels/workbook.xml.rels")
+            .ok_or_else(|| invalid("workbook.xml.rels missing"))?,
+        "rels utf8",
+    )?;
+    let mut extra_rels = String::new();
+    for n in 2..=total {
+        extra_rels.push_str(&format!(
+            r#"<Relationship Id="rId{}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{n}.xml"/>"#,
+            rid_for(n)
+        ));
+    }
+    if !rels.contains("</Relationships>") {
+        return Err(invalid("rels closing tag missing"));
+    }
+    rels = rels.replacen(
+        "</Relationships>",
+        &format!("{extra_rels}</Relationships>"),
+        1,
+    );
+
+    // docProps/app.xml: keep HeadingPairs / TitlesOfParts consistent with the sheet list.
+    let mut app = utf8(
+        parts
+            .remove("docProps/app.xml")
+            .ok_or_else(|| invalid("app.xml missing"))?,
+        "app utf8",
+    )?;
+    app = app.replacen(
+        "<vt:variant><vt:i4>1</vt:i4></vt:variant>",
+        &format!("<vt:variant><vt:i4>{total}</vt:i4></vt:variant>"),
+        1,
+    );
+    let titles_anchor =
+        r#"<vt:vector size="1" baseType="lpstr"><vt:lpstr>月度工时</vt:lpstr></vt:vector>"#;
+    if app.contains(titles_anchor) {
+        let mut titles = format!(r#"<vt:vector size="{total}" baseType="lpstr">"#);
+        for name in &names {
+            titles.push_str(&format!("<vt:lpstr>{}</vt:lpstr>", xml_escape(name)));
+        }
+        titles.push_str("</vt:vector>");
+        app = app.replacen(titles_anchor, &titles, 1);
+    }
+
+    let mut out = Vec::with_capacity(TEMPLATE_XLSX_BYTES.len() * total + 4096);
+    {
+        let mut zw = ZipStreamWriter::new(&mut out);
+        for name in &order {
+            match name.as_str() {
+                "[Content_Types].xml" => zw.add_bytes(name, ct.as_bytes())?,
+                "xl/workbook.xml" => zw.add_bytes(name, wb.as_bytes())?,
+                "xl/_rels/workbook.xml.rels" => zw.add_bytes(name, rels.as_bytes())?,
+                "docProps/app.xml" => zw.add_bytes(name, app.as_bytes())?,
+                "xl/worksheets/sheet1.xml" => {
+                    zw.add_bytes(name, sheet_xmls[0].as_bytes())?;
+                    for n in 2..=total {
+                        zw.add_bytes(
+                            &format!("xl/worksheets/sheet{n}.xml"),
+                            sheet_xmls[n - 1].as_bytes(),
+                        )?;
+                    }
+                }
+                _ => zw.add_bytes(name, &parts[name])?,
             }
         }
         zw.finish()?;
