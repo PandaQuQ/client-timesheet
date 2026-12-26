@@ -283,12 +283,18 @@ fn same_day_direct_edit_rules_and_revisions() {
         &format_iso(yest_end),
         "closed",
     );
+    // Place archived_id in a non-overlapping same-day slot even right after 00:00 UTC
+    let (arch_start, arch_end) = if today_start >= day_start + 1800 {
+        (today_start - 1800, today_start - 1200)
+    } else {
+        (today_end + 60, today_end + 120)
+    };
     let archived_id = seed_entry(
         &state,
         &emp_id,
         Some(&proj_archived),
-        &format_iso((today_start - 1800).max(day_start)),
-        &format_iso((today_start - 1200).max(day_start + 60)),
+        &format_iso(arch_start),
+        &format_iso(arch_end),
         "closed",
     );
     let void_id = seed_entry(
