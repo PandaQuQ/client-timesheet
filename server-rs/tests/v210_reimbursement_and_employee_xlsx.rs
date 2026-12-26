@@ -2,7 +2,7 @@
 //! 1. Reimbursement `description` hard validation (4..=500 Unicode chars)
 //! 2. `transport` structured fields (`transportMode` / `transportFrom` / `transportTo`) + dual `receiptItems` (`invoice` + `platform_screenshot`)
 //! 3. Backward compatibility with legacy reimbursement rows
-//! 4. Single-employee monthly `.xlsx` template export (`GET /api/admin/exports/employee-timesheet.xlsx`, `GET /api/me/exports/timesheet.xlsx`): zero PII, zero money values/formulas, exact daily aggregation & overnight detection
+//! 4. Money-free monthly .xlsx template is reserved for the share page export: the former personal endpoints (GET /api/admin/exports/employee-timesheet.xlsx, GET /api/me/exports/timesheet.xlsx) are no longer exposed; embedded template carries zero PII
 //! 5. Share `export.zip` cross-month `timesheets/<name>-<YYYY-MM>.xlsx` split + typed `receipts/R...-invoice-...` / `...-platform-...` naming + new columns
 
 use std::collections::{BTreeMap, HashMap};
@@ -380,7 +380,7 @@ fn v210_employee_monthly_xlsx_and_share_export_cross_month_and_typed_receipts() 
         tx.commit().unwrap();
     }
 
-    // 1. Direct self export: GET /api/me/exports/timesheet.xlsx?month=2026-12
+    // 1. Personal money-free template endpoints are removed: member/admin settlement exports stay on settlement.zip
     let r_me = call(
         &state,
         "GET",
@@ -388,50 +388,7 @@ fn v210_employee_monthly_xlsx_and_share_export_cross_month_and_typed_receipts() 
         Some(&emp_sess),
         None,
     );
-    assert_eq!(r_me.status, 200);
-    assert!(r_me.headers.iter().any(|(k, v)| {
-        k.eq_ignore_ascii_case("content-type")
-            && v == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    }));
-    let entries = read_zip_entries(&r_me.body);
-    let sheet_xml = std::str::from_utf8(entries.get("xl/worksheets/sheet1.xml").unwrap()).unwrap();
-    let core_xml = std::str::from_utf8(entries.get("docProps/core.xml").unwrap()).unwrap();
-
-    // Embedded template carries blank F2 and no personal author metadata
-    let tpl_entries = read_zip_entries(timesheet_server::template_xlsx::TEMPLATE_XLSX_BYTES);
-    let tpl_sheet =
-        std::str::from_utf8(tpl_entries.get("xl/worksheets/sheet1.xml").unwrap()).unwrap();
-    assert!(
-        tpl_sheet.contains(r#"<c r="F2" s="2"/>"#),
-        "embedded template F2 must be empty"
-    );
-    assert!(
-        !core_xml.contains("<dc:creator>")
-            || core_xml.contains("<dc:creator/>")
-            || core_xml.contains("<dc:creator></dc:creator>"),
-        "core.xml must not carry a personal creator name"
-    );
-    assert!(sheet_xml.contains("<t>张三</t>"));
-    assert!(sheet_xml.contains(r#"<c r="H2" s="3"><v>2026</v></c>"#));
-    assert!(sheet_xml.contains(r#"<c r="J2" s="3"><v>12</v></c>"#));
-    // Dec 1 -> row 9: 60 min break
-    assert!(sheet_xml.contains(r#"<c r="E9" s="10"><v>60</v></c>"#));
-    // Dec 2 -> row 10: overnight
-    assert!(sheet_xml.contains(r#"<c r="F10" s="11" t="inlineStr"><is><t>跨夜</t></is></c>"#));
-    // All money cells strictly blank (no <v> and no <f>)
-    for money_ref in [
-        "B5", "F5", "H5", "I7", "I9", "I10", "I39", "I40", "B41", "E41", "H41",
-    ] {
-        assert!(
-            !sheet_xml.contains(&format!(r#"<c r="{money_ref}" s="25"><f>"#))
-                && !sheet_xml.contains(&format!(r#"<c r="{money_ref}" s="21"><f>"#))
-                && !sheet_xml.contains(&format!(r#"<c r="{money_ref}" s="32"><f>"#)),
-            "money cell {money_ref} must have no formula"
-        );
-    }
-    assert!(sheet_xml.contains(r#"mergeCells count="20""#));
-
-    // 2. Admin direct export for employee + invalid month -> 422
+    assert_eq!(r_me.status, 404);
     let r_adm = call(
         &state,
         "GET",
@@ -439,15 +396,23 @@ fn v210_employee_monthly_xlsx_and_share_export_cross_month_and_typed_receipts() 
         Some(&admin_sess),
         None,
     );
-    assert_eq!(r_adm.status, 200);
-    let r_bad_m = call(
-        &state,
-        "GET",
-        &format!("/api/admin/exports/employee-timesheet.xlsx?userId={emp_id}&month=2026-13"),
-        Some(&admin_sess),
-        None,
+    assert_eq!(r_adm.status, 404);
+
+    // 2. Embedded template carries blank F2 and no personal author metadata
+    let tpl_entries = read_zip_entries(timesheet_server::template_xlsx::TEMPLATE_XLSX_BYTES);
+    let tpl_sheet =
+        std::str::from_utf8(tpl_entries.get("xl/worksheets/sheet1.xml").unwrap()).unwrap();
+    assert!(
+        tpl_sheet.contains(r#"<c r="F2" s="2"/>"#),
+        "embedded template F2 must be empty"
     );
-    assert_eq!(r_bad_m.status, 422);
+    let tpl_core = std::str::from_utf8(tpl_entries.get("docProps/core.xml").unwrap()).unwrap();
+    assert!(
+        !tpl_core.contains("<dc:creator>")
+            || tpl_core.contains("<dc:creator/>")
+            || tpl_core.contains("<dc:creator></dc:creator>"),
+        "core.xml must not carry a personal creator name"
+    );
 
     // 3. Seed approved transport reimbursement with dual receipts + share page spanning 2026-11-28..2026-12-05
     let inv_pdf = seed_file(&state, &emp_id, "application/pdf", b"%PDF-1.4 inv");
