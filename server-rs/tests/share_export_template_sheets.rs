@@ -594,7 +594,7 @@ fn single_month_share_export_uses_template_per_employee() {
     assert!(s4.contains("共 2 份（Invoice 1 / 平台截图 1）"));
     assert!(z.contains_key("receipts/R20261202-01-invoice-a.pdf"));
 
-    // Existing single-employee endpoints keep working.
+    // Money-free personal template endpoints are no longer exposed (template is share-page only).
     let r = call(
         &state,
         "GET",
@@ -603,7 +603,7 @@ fn single_month_share_export_uses_template_per_employee() {
         None,
         None,
     );
-    assert_eq!(r.status, 200);
+    assert_eq!(r.status, 404);
     let r = call(
         &state,
         "GET",
@@ -612,7 +612,7 @@ fn single_month_share_export_uses_template_per_employee() {
         None,
         None,
     );
-    assert_eq!(r.status, 200);
+    assert_eq!(r.status, 404);
     let r = call(
         &state,
         "GET",
