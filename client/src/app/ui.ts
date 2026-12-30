@@ -64,18 +64,30 @@ export function Diff({
   before,
   afterLabel,
   after,
+  correction,
 }: {
   beforeLabel: string;
   before: string;
   afterLabel: string;
   after: string;
+  correction?: { changed: boolean; typeBefore?: string; typeAfter?: string };
 }) {
+  const valueClass = correction ? (correction.changed ? "v is-changed" : "v is-unchanged") : "v";
   return h(
     "div",
-    { class: "diff" },
-    h("div", { class: "col before" }, h("span", { class: "k" }, beforeLabel), h("span", { class: "v" }, before)),
+    { class: correction ? "diff entry-change-diff" : "diff" },
+    h("div", { class: "col before" }, h("span", { class: "k" }, beforeLabel), h("span", { class: valueClass }, before)),
     h("div", { class: "ar" }, Arrow()),
-    h("div", { class: "col after" }, h("span", { class: "k" }, afterLabel), h("span", { class: "v" }, after)),
+    h("div", { class: "col after" }, h("span", { class: "k" }, afterLabel), h("span", { class: valueClass }, after)),
+    correction?.typeBefore && correction.typeAfter
+      ? h(
+          "div",
+          { class: "entry-change-type" },
+          h("span", correction.typeBefore),
+          " → ",
+          h("span", { class: "is-changed" }, correction.typeAfter),
+        )
+      : null,
   );
 }
 

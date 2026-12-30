@@ -1623,7 +1623,9 @@ export function createMockBackend(opts: MockBackendOptions) {
         const keys = Object.keys(diff);
         for (const k of keys) if (!allowed.includes(k)) throw new HttpError("validation_failed", { field: k });
         const changed = keys.filter((k) => { const cur = (target as unknown as Record<string, unknown>)[k]; return (k === "isOvertime" ? Boolean(cur) : cur) !== diff[k]; });
-        if (changed.length === 0) throw new HttpError("validation_failed", { field: "proposedDiff" });
+        const addedAttachments = (b as { attachmentFileIds?: unknown }).attachmentFileIds;
+        const hasAddedAttachments = b.targetKind === "time_entry" && Array.isArray(addedAttachments) && addedAttachments.length > 0;
+        if (changed.length === 0 && !hasAddedAttachments) throw new HttpError("validation_failed", { field: "proposedDiff" });
         if (b.targetKind === "time_entry") {
           const e = target as TimeEntry;
           const startedAt = (diff.startedAt as string | undefined) ?? e.startedAt;
