@@ -353,6 +353,12 @@ h3 { font-size: 15px; font-weight: 600; }
 .diff .col .v { font-size: 17px; font-weight: 700; }
 .diff .col.before .v { text-decoration: line-through; text-decoration-thickness: 1px; color: var(--muted); }
 .diff .ar { display: grid; place-items: center; color: var(--muted); }
+.diff.entry-change-diff .col .v { color: var(--muted); text-decoration: none; }
+.diff.entry-change-diff .col.before .v.is-changed { text-decoration: line-through; text-decoration-thickness: 1px; }
+.diff.entry-change-diff .col.after .v.is-changed { color: var(--ink); }
+.entry-change-type { grid-column: 1 / -1; font-size: 15px; color: var(--muted); }
+.entry-change-type .is-changed { color: var(--ink); }
+.entry-no-change { margin: 0; color: var(--muted); }
 .diffs { display: grid; gap: 8px; }
 
 .quote {

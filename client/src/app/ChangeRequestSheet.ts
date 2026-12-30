@@ -9,7 +9,7 @@ import { serverNowMs, useEnv } from "./env";
 import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "./errors";
 import { dayLabel, fmtMinutes, hm, localDate, rangeLabel, toIsoMinute } from "./time";
 import { DateTimeRangeFields, dateTimeToUtcMs } from "./DateTimeRangeFields";
-import { Diff, entryTag, FieldMessage, money, Notice, Sheet, Tag , WorkTypeSeg } from "./ui";
+import { Diff, entryTag, workTypeLabel, FieldMessage, money, Notice, Sheet, Tag , WorkTypeSeg } from "./ui";
 import { createAttachmentPicker } from "./AttachmentField";
 import type { LiveText } from "./errors";
 
@@ -94,13 +94,43 @@ export function EntryChangeSheet({
   const busy = signal(false);
   const countdown = useCountdown(env.now);
 
+  // Preserve original instants (including repeated DST hours) until the displayed fields change.
+  const initialStartTime = start.peek();
+  const initialEndDate = endDate.peek();
+  const initialEndTime = end.peek();
+  const unchangedId = "app-nochange-" + ++fldSeq;
+
   const calc = () => {
-    const startMs = dateTimeToUtcMs(startDate(), start(), tz);
-    const endMs = dateTimeToUtcMs(endDate(), end(), tz);
+    const startMs = startDate() === startDay && start() === initialStartTime ? Date.parse(entry.startedAt) : dateTimeToUtcMs(startDate(), start(), tz);
+    const endMs = entry.endedAt && endDate() === initialEndDate && end() === initialEndTime ? Date.parse(entry.endedAt) : dateTimeToUtcMs(endDate(), end(), tz);
     const rangeInvalid = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs <= startMs;
     const afterMinutes = Number.isFinite(startMs) && Number.isFinite(endMs) && !rangeInvalid ? Math.round((endMs - startMs) / 60000) : null;
     return { startMs, endMs, rangeInvalid, afterMinutes };
   };
+  const sameMinute = (ms: number, original: string | null) => {
+    if (original === null) return false;
+    const originalMs = Date.parse(original);
+    return Number.isFinite(originalMs) && toIsoMinute(ms) === toIsoMinute(originalMs);
+  };
+
+  // The required reason explains the request; it does not change the recorded work.
+  const changes = () => {
+    const { startMs, endMs } = calc();
+    const diff: { startedAt?: string; endedAt?: string; isOvertime?: boolean } = {};
+    if (Number.isFinite(startMs) && !sameMinute(startMs, entry.startedAt)) diff.startedAt = toIsoMinute(startMs);
+    if (Number.isFinite(endMs) && !sameMinute(endMs, entry.endedAt)) diff.endedAt = toIsoMinute(endMs);
+    if (isOvertime() !== Boolean(entry.isOvertime)) diff.isOvertime = isOvertime();
+    // This picker starts empty and only adds attachments for the new request.
+    const addedAttachments = new Set(attachments.readySlots().map((slot) => slot.id!));
+    const attachmentsChanged = addedAttachments.size > 0;
+    return { diff, unchanged: Object.keys(diff).length === 0 && !attachmentsChanged };
+  };
+
+  const unchanged = () => {
+    const { startMs, endMs } = calc();
+    return Number.isFinite(startMs) && Number.isFinite(endMs) && changes().unchanged;
+  };
+
   const endError = () => (calc().rangeInvalid ? APP_COPY.endBeforeStart : errors().end);
 
   const before = entry.durationMinutes ?? 0;
@@ -123,11 +153,8 @@ export function EntryChangeSheet({
     if (!Number.isFinite(endMs)) next.end = () => APP_COPY.fieldInvalid;
     else if (rangeInvalid) next.end = () => APP_COPY.endBeforeStart;
     else if (endMs > nowMinute) next.end = () => APP_COPY.notInFuture;
-    const diff: { startedAt?: string; endedAt?: string; isOvertime?: boolean } = {};
-    if (Number.isFinite(startMs) && toIsoMinute(startMs) !== entry.startedAt) diff.startedAt = toIsoMinute(startMs);
-    if (Number.isFinite(endMs) && toIsoMinute(endMs) !== entry.endedAt) diff.endedAt = toIsoMinute(endMs);
-    if (isOvertime.peek() !== Boolean(entry.isOvertime)) diff.isOvertime = isOvertime.peek();
-    if (!next.start && !next.end && Object.keys(diff).length === 0 && (!direct || attIds.length === 0)) next.form = () => APP_COPY.noChange;
+    const { diff, unchanged: noChanges } = changes();
+    if (!next.start && !next.end && noChanges) next.form = () => APP_COPY.noChange;
     errors.set(next);
     if (Object.keys(next).length) return;
     busy.set(true);
@@ -239,14 +266,26 @@ export function EntryChangeSheet({
       attachments.render(),
       () => {
         const { afterMinutes } = calc();
+        useLocale();
+        const typeChanged = isOvertime() !== Boolean(entry.isOvertime);
+        const showType = typeChanged && afterMinutes === before;
         return Diff({
           beforeLabel: APP_COPY.beforeDuration,
           before: fmtMinutes(before),
           afterLabel: APP_COPY.afterDuration,
           after: afterMinutes !== null ? fmtMinutes(afterMinutes) : "—",
+          correction: {
+            changed: afterMinutes !== null && afterMinutes !== before,
+            typeBefore: showType ? workTypeLabel(Boolean(entry.isOvertime)) : undefined,
+            typeAfter: showType ? workTypeLabel(isOvertime()) : undefined,
+          },
         });
       },
-      Show({ when: () => errors().form, children: (msg) => Notice({ tone: "bad", children: msg }) }),
+      Show({
+        when: () => unchanged() && !attachments.uploading(),
+        children: () => h("p", { id: unchangedId, class: "hint entry-no-change", role: "status" }, () => APP_COPY.noChangesYet),
+      }),
+      Show({ when: () => (unchanged() ? null : errors().form), children: (msg) => Notice({ tone: "bad", children: msg }) }),
       Show({
         when: () => countdown.locked,
         children: () => Notice({ tone: "bad", children: [() => countdown.text, h("span", { class: "cd" }, () => countdown.remainingLabel)] }),
@@ -255,7 +294,7 @@ export function EntryChangeSheet({
         "div",
         { class: "actions end" },
         h("button", { type: "button", class: "btn ghost", onClick: onClose }, () => APP_COPY.cancel),
-        h("button", { type: "submit", class: "btn", disabled: () => busy() || attachments.uploading() || countdown.locked || calc().rangeInvalid }, () => (direct ? APP_COPY.saveChanges : APP_COPY.submitRequest)),
+        h("button", { type: "submit", class: "btn", disabled: () => busy() || attachments.uploading() || countdown.locked || calc().rangeInvalid || unchanged() }, () => (direct ? APP_COPY.saveChanges : APP_COPY.submitRequest)),
       ),
     ),
   });
