@@ -522,3 +522,221 @@ fn change_request_and_admin_edit_attachments_and_file_acl() {
 
     let _ = fs::remove_dir_all(dir);
 }
+
+
+const CORRECTION_START: &str = "2026-01-12T09:00:00Z";
+const CORRECTION_END: &str = "2026-01-12T17:00:00Z";
+
+struct CorrectionFixture {
+    state: Arc<AppState>,
+    dir: PathBuf,
+    emp_cookie: String,
+    emp_csrf: String,
+    admin_cookie: String,
+    admin_csrf: String,
+    entry_id: String,
+}
+
+impl CorrectionFixture {
+    fn new(tag: &str) -> Self {
+        let (state, dir) = fresh_state(tag);
+        let (_, admin_cookie, admin_csrf) =
+            seed_user_and_session(&state, "admin@example.com", "admin", "Admin");
+        let (emp_id, emp_cookie, emp_csrf) =
+            seed_user_and_session(&state, "employee@example.com", "employee", "Employee");
+        let entry_id = seed_entry(&state, &emp_id, None, CORRECTION_START, CORRECTION_END, "closed");
+        {
+            let mut store = state.lock_store();
+            let mut row = store
+                .get_row("time_entries", &[Value::Text(entry_id.clone())])
+                .unwrap()
+                .unwrap();
+            row.insert("is_overtime".into(), Value::Int(0));
+            let mut tx = store.begin_write();
+            tx.put_row("time_entries", row).unwrap();
+            tx.commit().unwrap();
+        }
+        Self { state, dir, emp_cookie, emp_csrf, admin_cookie, admin_csrf, entry_id }
+    }
+
+    fn json(resp: &Response) -> JsonValue {
+        parse_json(std::str::from_utf8(&resp.body).unwrap()).unwrap()
+    }
+
+    fn submit(&self, diff: &str, attachments: &str, reason: &str) -> Response {
+        let entry_id = &self.entry_id;
+        api(
+            &self.state,
+            "POST",
+            "/api/change-requests",
+            &self.emp_cookie,
+            &self.emp_csrf,
+            &format!(
+                r#"{{"targetKind":"time_entry","targetId":"{entry_id}","op":"update","proposedDiff":{diff},"reason":"{reason}","attachmentFileIds":{attachments}}}"#
+            ),
+        )
+    }
+
+    fn upload(&self) -> String {
+        upload_file(&self.state, &self.emp_cookie, &self.emp_csrf, "correction.pdf", &pdf_bytes())
+    }
+
+    fn approve(&self, resp: &Response) {
+        assert_eq!(resp.status, 201, "correction failed: {}", String::from_utf8_lossy(&resp.body));
+        let j = Self::json(resp);
+        let id = j.get("changeRequest").and_then(|c| c.get("id")).and_then(JsonValue::as_str).unwrap();
+        let approved = api(
+            &self.state,
+            "POST",
+            &format!("/api/change-requests/{id}/approve"),
+            &self.admin_cookie,
+            &self.admin_csrf,
+            "{}",
+        );
+        assert_eq!(approved.status, 200, "approval failed: {}", String::from_utf8_lossy(&approved.body));
+    }
+
+    fn entry(&self) -> JsonValue {
+        let r = api(
+            &self.state,
+            "GET",
+            &format!("/api/time-entries/{}", self.entry_id),
+            &self.emp_cookie,
+            "",
+            "",
+        );
+        assert_eq!(r.status, 200);
+        Self::json(&r)
+    }
+
+    fn assert_entry(&self, start: &str, end: &str, overtime: bool) {
+        let e = self.entry();
+        assert_eq!(e.get("startedAt").and_then(JsonValue::as_str), Some(start));
+        assert_eq!(e.get("endedAt").and_then(JsonValue::as_str), Some(end));
+        assert_eq!(e.get("durationMinutes").and_then(JsonValue::as_i64), Some(480));
+        assert_eq!(e.get("isOvertime").and_then(JsonValue::as_bool), Some(overtime));
+    }
+
+    fn revision_items(&self) -> Vec<JsonValue> {
+        let r = api(
+            &self.state,
+            "GET",
+            &format!("/api/time-entries/{}/revisions", self.entry_id),
+            &self.emp_cookie,
+            "",
+            "",
+        );
+        assert_eq!(r.status, 200);
+        arr_of(Self::json(&r).get("items").unwrap()).to_vec()
+    }
+
+    fn assert_no_change(&self, r: &Response) {
+        assert_eq!(r.status, 422, "unexpected response: {}", String::from_utf8_lossy(&r.body));
+        let j = Self::json(r);
+        let error = j.get("error").unwrap();
+        assert_eq!(error.get("code").and_then(JsonValue::as_str), Some("validation_failed"));
+        assert_eq!(error.get("message").and_then(JsonValue::as_str), Some("输入不合法"));
+        assert_eq!(
+            error.get("details").and_then(|d| d.get("field")).and_then(JsonValue::as_str),
+            Some("body")
+        );
+    }
+
+    fn pending_is_absent(&self) {
+        let r = api(&self.state, "GET", "/api/change-requests", &self.emp_cookie, "", "");
+        assert_eq!(r.status, 200);
+        assert!(arr_of(Self::json(&r).get("items").unwrap()).is_empty());
+    }
+}
+
+impl Drop for CorrectionFixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn correction_same_duration_work_type_change_is_accepted() {
+    let f = CorrectionFixture::new("correction-overtime");
+    f.assert_entry(CORRECTION_START, CORRECTION_END, false);
+    let diff = format!(
+        r#"{{"startedAt":"{CORRECTION_START}","endedAt":"{CORRECTION_END}","isOvertime":true}}"#
+    );
+    f.approve(&f.submit(&diff, "[]", "change work type"));
+    f.assert_entry(CORRECTION_START, CORRECTION_END, true);
+}
+
+#[test]
+fn correction_same_duration_shifted_times_are_accepted() {
+    let f = CorrectionFixture::new("correction-shift");
+    let start = "2026-01-12T10:00:00Z";
+    let end = "2026-01-12T18:00:00Z";
+    let diff = format!(r#"{{"startedAt":"{start}","endedAt":"{end}","isOvertime":false}}"#);
+    f.approve(&f.submit(&diff, "[]", "change times"));
+    f.assert_entry(start, end, false);
+}
+
+#[test]
+fn correction_attachment_only_change_is_accepted() {
+    let f = CorrectionFixture::new("correction-attachment");
+    let attachment = f.upload();
+    let diff = format!(
+        r#"{{"startedAt":"{CORRECTION_START}","endedAt":"{CORRECTION_END}","isOvertime":false}}"#
+    );
+    let r = f.submit(&diff, &format!(r#"["{attachment}"]"#), "add attachment");
+    f.approve(&r);
+    f.assert_entry(CORRECTION_START, CORRECTION_END, false);
+    let revisions = f.revision_items();
+    assert_eq!(revisions.len(), 1);
+    let attachments = arr_of(revisions[0].get("attachments").unwrap());
+    assert_eq!(attachments.len(), 1);
+}
+
+#[test]
+fn correction_identical_record_is_rejected_as_unchanged() {
+    let f = CorrectionFixture::new("correction-identical");
+    let diff = format!(
+        r#"{{"startedAt":"{CORRECTION_START}","endedAt":"{CORRECTION_END}","isOvertime":false}}"#
+    );
+    f.assert_no_change(&f.submit(&diff, "[]", "nothing to change"));
+    f.assert_no_change(&f.submit("{}", "[]", "only a different reason"));
+    f.pending_is_absent();
+    f.assert_entry(CORRECTION_START, CORRECTION_END, false);
+    assert!(f.revision_items().is_empty());
+}
+
+#[test]
+fn direct_edit_same_duration_changes_and_unchanged_rejection() {
+    let f = CorrectionFixture::new("direct-correction");
+    let patch = |body: &str| {
+        api(
+            &f.state,
+            "PATCH",
+            &format!("/api/time-entries/{}", f.entry_id),
+            &f.admin_cookie,
+            &f.admin_csrf,
+            body,
+        )
+    };
+    let identical = format!(
+        r#"{{"startedAt":"{CORRECTION_START}","endedAt":"{CORRECTION_END}","isOvertime":false,"reason":"only a reason"}}"#
+    );
+    f.assert_no_change(&patch(&identical));
+
+    let check = |r: Response| {
+        assert_eq!(r.status, 200, "direct edit failed: {}", String::from_utf8_lossy(&r.body));
+    };
+    check(patch(r#"{"isOvertime":true}"#));
+    f.assert_entry(CORRECTION_START, CORRECTION_END, true);
+
+    let start = "2026-01-12T10:00:00Z";
+    let end = "2026-01-12T18:00:00Z";
+    check(patch(&format!(r#"{{"startedAt":"{start}","endedAt":"{end}"}}"#)));
+    f.assert_entry(start, end, true);
+
+    let admin_attachment =
+        upload_file(&f.state, &f.admin_cookie, &f.admin_csrf, "direct.pdf", &pdf_bytes());
+    check(patch(&format!(r#"{{"attachmentFileIds":["{admin_attachment}"]}}"#)));
+    f.assert_entry(start, end, true);
+    assert_eq!(f.revision_items().len(), 3);
+}
