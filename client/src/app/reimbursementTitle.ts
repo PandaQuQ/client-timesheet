@@ -57,9 +57,9 @@ function reimbursementReason(text: string, locale: string): Child {
   return result;
 }
 
-export function reimbursementTitleContent(reason: string, amountMinor: number, currency: Parameters<typeof money>[1], locale: string): Child[] {
+export function reimbursementTitleContent(reason: string, amountMinor: number, currency: Parameters<typeof money>[1], locale: string, clamp = false): Child[] {
   return [
-    h("span", { class: "reimb-detail-reason" }, reimbursementReason(reason, locale)),
+    h("span", { class: clamp ? "reimb-detail-reason reimb-change-reason-clamp" : "reimb-detail-reason" }, reimbursementReason(reason, locale)),
     h("span", { dir: "ltr", class: "ltr-iso reimb-detail-amount" }, money(amountMinor, currency)),
   ];
 }

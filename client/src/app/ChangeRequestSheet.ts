@@ -47,7 +47,15 @@ function SheetHead({ title, tag, reimbursement = false }: { title: Child | (() =
     "div",
     { class: "sec-head sheet-head" },
     reimbursement
-      ? h("h2", { class: "reimb-detail-title" }, typeof title === "function" ? () => title() : title)
+      ? h(
+          "div",
+          { class: "reimb-change-heading" },
+          h("div", { class: "reimb-change-eyebrow" }, () => {
+            useLocale();
+            return APP_COPY.requestChange;
+          }),
+          h("h2", { class: "reimb-detail-title" }, typeof title === "function" ? () => title() : title),
+        )
       : h("h2", title),
     () => {
       const t = entryTag(tag);
@@ -394,10 +402,11 @@ export function ReimbursementChangeSheet({
         reimbursement: true,
         title: () =>
           reimbursementTitleContent(
-            APP_COPY.requestChange + " " + (item.description || APP_COPY.reimbursementDefaultTitle),
+            item.description || APP_COPY.reimbursementDefaultTitle,
             item.amountMinor,
             item.currency,
             useLocale(),
+            true,
           ),
         tag: null,
       }),

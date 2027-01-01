@@ -2349,3 +2349,19 @@ button.chip .chip-check {
   line-height: 1.2;
 }
 [dir="rtl"] .reimb-detail-amount { text-align: right; }
+
+.reimb-change-heading { min-width: 0; max-width: 100%; }
+.reimb-change-eyebrow {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.sheet-head .reimb-change-reason-clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
