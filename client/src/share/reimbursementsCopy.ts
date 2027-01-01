@@ -1,6 +1,8 @@
 import { getActiveLocale, type ResolvedLocale } from "../locale";
+import { PARKING_LOCATION_LABELS, tripParts } from "../components/tripFormat";
 
 export interface ShareReimbCopy {
+  parkingLocationLabel: string;
   sectionTitle: string;
   categories: Record<string, string>;
   modes: Record<string, string>;
@@ -13,6 +15,7 @@ export interface ShareReimbCopy {
 const COPY: Record<ResolvedLocale, ShareReimbCopy> = {
   "zh-CN": {
     sectionTitle: "报销明细",
+    parkingLocationLabel: PARKING_LOCATION_LABELS["zh-CN"],
     categories: {
       transport: "交通",
       meals: "餐饮",
@@ -42,6 +45,7 @@ const COPY: Record<ResolvedLocale, ShareReimbCopy> = {
   },
   "zh-HK": {
     sectionTitle: "報銷明細",
+    parkingLocationLabel: PARKING_LOCATION_LABELS["zh-HK"],
     categories: {
       transport: "交通",
       meals: "餐飲",
@@ -71,6 +75,7 @@ const COPY: Record<ResolvedLocale, ShareReimbCopy> = {
   },
   "en-GB": {
     sectionTitle: "Reimbursements",
+    parkingLocationLabel: PARKING_LOCATION_LABELS["en-GB"],
     categories: {
       transport: "Transport",
       meals: "Meals",
@@ -100,6 +105,7 @@ const COPY: Record<ResolvedLocale, ShareReimbCopy> = {
   },
   hi: {
     sectionTitle: "प्रतिपूर्ति विवरण",
+    parkingLocationLabel: PARKING_LOCATION_LABELS["hi"],
     categories: {
       transport: "यात्रा",
       meals: "भोजन",
@@ -129,6 +135,7 @@ const COPY: Record<ResolvedLocale, ShareReimbCopy> = {
   },
   ur: {
     sectionTitle: "اخراجات کی تفصیل",
+    parkingLocationLabel: PARKING_LOCATION_LABELS["ur"],
     categories: {
       transport: "سفر",
       meals: "کھانا",
@@ -171,14 +178,7 @@ export function shareTripParts(
   r: { transportMode?: string | null; transportFrom?: string | null; transportTo?: string | null },
   locale: ResolvedLocale = getActiveLocale(),
 ): { mode: string | null; route: string | null } | null {
-  const c = shareReimbCopy(locale);
-  const mode = r.transportMode && r.transportMode in c.modes ? c.modes[r.transportMode] : null;
-  const from = r.transportFrom?.trim() || "";
-  const to = r.transportTo?.trim() || "";
-  const arrow = locale === "ur" ? " ← " : " → ";
-  const route = from && to ? `${from}${arrow}${to}` : from || to || null;
-  if (!mode && !route) return null;
-  return { mode, route };
+  return tripParts(r, shareReimbCopy(locale).modes, locale);
 }
 
 export function shareReceiptKindPrefix(kind: string | undefined, locale: ResolvedLocale = getActiveLocale()): string | null {

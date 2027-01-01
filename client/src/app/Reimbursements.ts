@@ -328,7 +328,9 @@ export function ReimbursementNew() {
     let readyIds: string[] = [];
     if (cat === "transport") {
       if (!transportMode.peek()) next.transportMode = () => reimbV210Copy().transportModeRequired;
-      if (transportMode.peek() !== "fuel") {
+      if (transportMode.peek() === "parking") {
+        if (!transportFrom.peek().trim()) next.transportFrom = () => reimbV210Copy().parkingLocationRequired;
+      } else if (transportMode.peek() !== "fuel") {
         if (!transportFrom.peek().trim()) next.transportFrom = () => reimbV210Copy().transportFromRequired;
         if (!transportTo.peek().trim()) next.transportTo = () => reimbV210Copy().transportToRequired;
       }
@@ -366,7 +368,7 @@ export function ReimbursementNew() {
           ? {
               transportMode: transportMode.peek() as TransportMode,
               transportFrom: transportMode.peek() === "fuel" ? null : transportFrom.peek().trim(),
-              transportTo: transportMode.peek() === "fuel" ? null : transportTo.peek().trim(),
+              transportTo: transportMode.peek() === "fuel" || transportMode.peek() === "parking" ? null : transportTo.peek().trim(),
             }
           : {}),
         ...(receiptItems.length > 0 ? { receiptItems, receiptFileIds: readyIds, receiptFileId: readyIds[0] } : {}),
@@ -379,7 +381,7 @@ export function ReimbursementNew() {
       else if (field === "expenseDate") errors.set({ date: () => APP_COPY.fieldInvalid });
       else if (field === "description") errors.set({ text: () => reimbV210Copy().reasonTooShort });
       else if (field === "transportMode") errors.set({ transportMode: () => reimbV210Copy().transportModeRequired });
-      else if (field === "transportFrom") errors.set({ transportFrom: () => reimbV210Copy().transportFromRequired });
+      else if (field === "transportFrom") errors.set({ transportFrom: () => (transportMode() === "parking" ? reimbV210Copy().parkingLocationRequired : reimbV210Copy().transportFromRequired) });
       else if (field === "transportTo") errors.set({ transportTo: () => reimbV210Copy().transportToRequired });
       else if (e instanceof ApiError && e.is("position_reimbursement_not_allowed")) errors.set({ category: () => APP_COPY.positionReimbursementNotAllowed });
       else if (field === "category") errors.set({ category: () => APP_COPY.categoryRequired });
@@ -594,9 +596,11 @@ export function ReimbursementNew() {
                     id,
                     value: transportMode,
                     onChange: (e: Event) => {
+                      const previousMode = transportMode.peek();
                       const nextMode = (e.target as HTMLSelectElement).value as TransportMode;
                       transportMode.set(nextMode);
-                      if (nextMode === "fuel") {
+                      const special = (m: TransportMode | "") => m === "fuel" || m === "parking";
+                      if (previousMode !== nextMode && (special(previousMode) || special(nextMode))) {
                         transportFrom.set("");
                         transportTo.set("");
                         errors.update((prev) => ({ ...prev, transportMode: undefined, transportFrom: undefined, transportTo: undefined }));
@@ -618,7 +622,32 @@ export function ReimbursementNew() {
                 ),
             }),
             Show({
-              when: () => transportMode() !== "fuel",
+              when: () => transportMode() === "parking",
+              children: () =>
+                Fld({
+                  label: () => reimbV210Copy(useLocale()).parkingLocationLabel,
+                  error: () => errors().transportFrom,
+                  children: (id, d) =>
+                    h("input", {
+                      id,
+                      type: "text",
+                      required: true,
+                      maxlength: "120",
+                      "data-parking-location": "1",
+                      value: transportFrom,
+                      onInput: (e: Event) => {
+                        transportFrom.set((e.target as HTMLInputElement).value);
+                        errors.update((prev) => ({ ...prev, transportFrom: undefined }));
+                      },
+                      onChange: (e: Event) => transportFrom.set((e.target as HTMLInputElement).value),
+                      "aria-describedby": d,
+                      "aria-required": "true",
+                      "aria-invalid": () => (errors().transportFrom ? "true" : null),
+                    }),
+                }),
+            }),
+            Show({
+              when: () => transportMode() !== "fuel" && transportMode() !== "parking",
               children: () =>
                 h(
                   "div",

@@ -408,3 +408,41 @@ test("transport fuel: share page shows the fuel label without a route when origi
   assert.equal(rows[3].querySelector(".share-trip-route"), null);
   assert.equal(rows[4].querySelector(".share-trip-route")?.textContent, "London → Oxford");
 });
+
+test("parking: share page shows a single parking location and preserves historical parking routes", async () => {
+  const sc = scenario("m4-30a");
+  const backend = backendFor(sc, () => Date.parse(sc.serverAt));
+  const baseJson = (await (await backend.fetch("/api/share/" + M4_TOKEN)).json()) as Record<string, any>;
+  const u0 = baseJson.users[0];
+  const row = {
+    userKey: u0.key,
+    displayName: u0.displayName,
+    expenseDate: "2026-12-08",
+    category: "transport",
+    transportMode: "parking",
+    currency: "GBP",
+    amountMinor: 1250,
+    description: "现场测试停车",
+    status: "approved",
+    receiptCount: 0,
+    receiptItems: [],
+  };
+  const data = {
+    ...baseJson,
+    reimbursements: [
+      { ...row, transportFrom: "NCP Euston", transportTo: null },
+      { ...row, description: "历史停车记录", transportFrom: "London", transportTo: "Oxford" },
+      { ...row, description: "现场测试加油", transportMode: "fuel", transportFrom: null, transportTo: null },
+    ],
+  };
+  const f = (async () =>
+    new Response(JSON.stringify(data), { status: 200, headers: { "Content-Type": "application/json" } })) as unknown as typeof fetch;
+  render(() => SharePage({ pathname: "/s/" + M4_TOKEN, f }));
+  await screen.findByText("停车费：NCP Euston");
+  const rows = Array.from(document.querySelectorAll(".share-reimb-item"));
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].querySelector(".share-trip-line")?.textContent, "停车费：NCP Euston");
+  assert.equal(rows[0].querySelector(".share-trip-route"), null);
+  assert.equal(rows[1].querySelector(".share-trip-route")?.textContent, "London → Oxford");
+  assert.equal(rows[2].querySelector(".share-trip-line")?.textContent, "加油费");
+});

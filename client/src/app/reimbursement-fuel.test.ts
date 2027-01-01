@@ -115,7 +115,7 @@ test("fuel transport: switching to fuel clears previous route values and sends n
 test("fuel transport: every other transport mode shows and requires origin and destination", async () => {
   const t = await openForm();
   const before = t.backend.state.reimbursements.length;
-  for (const m of TRANSPORT_MODES.filter((x) => x !== "fuel")) {
+  for (const m of TRANSPORT_MODES.filter((x) => x !== "fuel" && x !== "parking")) {
     mode("fuel");
     mode(m);
     assert.ok(screen.getByLabelText("出发地"), m);

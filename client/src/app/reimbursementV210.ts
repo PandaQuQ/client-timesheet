@@ -9,6 +9,7 @@ import {
   type TransportMode,
 } from "@shared/contract";
 import { getActiveLocale, type ResolvedLocale } from "../locale";
+import { PARKING_LOCATION_LABELS, PARKING_LOCATION_REQUIRED, tripParts } from "../components/tripFormat";
 
 export const TRANSPORT_MODES: readonly TransportMode[] = [
   "train",
@@ -57,6 +58,8 @@ export interface ReimbursementV210Copy {
   transportToPlaceholder: string;
   transportToRequired: string;
   transportTripLabel: string;
+  parkingLocationLabel: string;
+  parkingLocationRequired: string;
   invoiceSlotLabel: string;
   invoiceSlotSub: string;
   platformSlotLabel: string;
@@ -91,6 +94,8 @@ export const REIMB_V210_COPY_BY_LOCALE: Record<ResolvedLocale, ReimbursementV210
     transportToPlaceholder: "如 Birmingham",
     transportToRequired: "请填写终点。",
     transportTripLabel: "交通行程",
+    parkingLocationLabel: PARKING_LOCATION_LABELS["zh-CN"],
+    parkingLocationRequired: PARKING_LOCATION_REQUIRED["zh-CN"],
     invoiceSlotLabel: "Invoice 凭证",
     invoiceSlotSub: "PDF / 图片",
     platformSlotLabel: "平台截图",
@@ -135,6 +140,8 @@ export const REIMB_V210_COPY_BY_LOCALE: Record<ResolvedLocale, ReimbursementV210
     transportToPlaceholder: "如 Birmingham",
     transportToRequired: "請填寫終點。",
     transportTripLabel: "交通行程",
+    parkingLocationLabel: PARKING_LOCATION_LABELS["zh-HK"],
+    parkingLocationRequired: PARKING_LOCATION_REQUIRED["zh-HK"],
     invoiceSlotLabel: "Invoice 憑證",
     invoiceSlotSub: "PDF / 圖片",
     platformSlotLabel: "平台截圖",
@@ -179,6 +186,8 @@ export const REIMB_V210_COPY_BY_LOCALE: Record<ResolvedLocale, ReimbursementV210
     transportToPlaceholder: "e.g. Birmingham",
     transportToRequired: "Enter the destination.",
     transportTripLabel: "Trip",
+    parkingLocationLabel: PARKING_LOCATION_LABELS["en-GB"],
+    parkingLocationRequired: PARKING_LOCATION_REQUIRED["en-GB"],
     invoiceSlotLabel: "Invoice",
     invoiceSlotSub: "PDF / image",
     platformSlotLabel: "Platform screenshot",
@@ -223,6 +232,8 @@ export const REIMB_V210_COPY_BY_LOCALE: Record<ResolvedLocale, ReimbursementV210
     transportToPlaceholder: "जैसे Birmingham",
     transportToRequired: "कृपया गंतव्य लिखें।",
     transportTripLabel: "यात्रा",
+    parkingLocationLabel: PARKING_LOCATION_LABELS["hi"],
+    parkingLocationRequired: PARKING_LOCATION_REQUIRED["hi"],
     invoiceSlotLabel: "Invoice रसीद",
     invoiceSlotSub: "PDF / छवि",
     platformSlotLabel: "प्लेटफ़ॉर्म स्क्रीनशॉट",
@@ -267,6 +278,8 @@ export const REIMB_V210_COPY_BY_LOCALE: Record<ResolvedLocale, ReimbursementV210
     transportToPlaceholder: "مثلاً Birmingham",
     transportToRequired: "منزل درج کریں۔",
     transportTripLabel: "سفر",
+    parkingLocationLabel: PARKING_LOCATION_LABELS["ur"],
+    parkingLocationRequired: PARKING_LOCATION_REQUIRED["ur"],
     invoiceSlotLabel: "Invoice رسید",
     invoiceSlotSub: "PDF / تصویر",
     platformSlotLabel: "پلیٹ فارم اسکرین شاٹ",
@@ -331,12 +344,5 @@ export function formatTripParts(
   r: Pick<ReimbursementV210, "transportMode" | "transportFrom" | "transportTo">,
   locale: ResolvedLocale = getActiveLocale(),
 ): { mode: string | null; route: string | null } | null {
-  const c = reimbV210Copy(locale);
-  const mode = r.transportMode && r.transportMode in c.modes ? c.modes[r.transportMode] : null;
-  const from = r.transportFrom?.trim() || "";
-  const to = r.transportTo?.trim() || "";
-  const arrow = locale === "ur" ? " ← " : " → ";
-  const route = from && to ? `${from}${arrow}${to}` : from || to || null;
-  if (!mode && !route) return null;
-  return { mode, route };
+  return tripParts(r, reimbV210Copy(locale).modes, locale);
 }
