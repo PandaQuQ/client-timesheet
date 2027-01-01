@@ -130,6 +130,7 @@ pub fn is_valid_transport_mode(s: &str) -> bool {
             | "car_rental"
             | "parking"
             | "toll"
+            | "fuel"
             | "other"
     )
 }
@@ -196,6 +197,7 @@ pub fn transport_mode_label_zh(mode: &str) -> &'static str {
         "car_rental" => "租车",
         "parking" => "停车费",
         "toll" => "过路费",
+        "fuel" => "加油费",
         "other" => "其他",
         _ => "",
     }
@@ -390,9 +392,16 @@ pub fn resolve_transport_fields(
     let mode = raw_mode
         .filter(|m| is_valid_transport_mode(m))
         .ok_or_else(|| ApiError::validation("transportMode"))?;
-    let from = validate_transport_place(raw_from.as_deref(), "transportFrom")?;
-    let to = validate_transport_place(raw_to.as_deref(), "transportTo")?;
-    Ok((Some(mode), Some(from), Some(to)))
+    let place = |raw: Option<String>, field: &'static str| -> Result<Option<String>, ApiError> {
+        let trimmed = raw.as_deref().map(str::trim).unwrap_or("");
+        if mode == "fuel" && trimmed.is_empty() {
+            return Ok(None);
+        }
+        validate_transport_place(raw.as_deref(), field).map(Some)
+    };
+    let from = place(raw_from, "transportFrom")?;
+    let to = place(raw_to, "transportTo")?;
+    Ok((Some(mode), from, to))
 }
 
 pub fn write_transport_fields(

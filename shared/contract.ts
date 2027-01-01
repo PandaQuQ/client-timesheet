@@ -269,6 +269,7 @@ export type TransportMode =
   | "car_rental"
   | "parking"
   | "toll"
+  | "fuel"
   | "other";
 
 /** v2.10: receipt slot kind. Transport requires >=1 "invoice" and >=1 "platform_screenshot"; legacy/other receipts use "general". */

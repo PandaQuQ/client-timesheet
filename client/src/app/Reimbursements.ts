@@ -328,8 +328,10 @@ export function ReimbursementNew() {
     let readyIds: string[] = [];
     if (cat === "transport") {
       if (!transportMode.peek()) next.transportMode = () => reimbV210Copy().transportModeRequired;
-      if (!transportFrom.peek().trim()) next.transportFrom = () => reimbV210Copy().transportFromRequired;
-      if (!transportTo.peek().trim()) next.transportTo = () => reimbV210Copy().transportToRequired;
+      if (transportMode.peek() !== "fuel") {
+        if (!transportFrom.peek().trim()) next.transportFrom = () => reimbV210Copy().transportFromRequired;
+        if (!transportTo.peek().trim()) next.transportTo = () => reimbV210Copy().transportToRequired;
+      }
       const invIds = invoiceReceipts.peek().filter((s) => s.status === "ready" && s.id).map((s) => s.id!);
       const platIds = platformReceipts.peek().filter((s) => s.status === "ready" && s.id).map((s) => s.id!);
       if (invIds.length === 0) next.invoice = () => reimbV210Copy().invoiceRequired;
@@ -363,8 +365,8 @@ export function ReimbursementNew() {
         ...(cat === "transport"
           ? {
               transportMode: transportMode.peek() as TransportMode,
-              transportFrom: transportFrom.peek().trim(),
-              transportTo: transportTo.peek().trim(),
+              transportFrom: transportMode.peek() === "fuel" ? null : transportFrom.peek().trim(),
+              transportTo: transportMode.peek() === "fuel" ? null : transportTo.peek().trim(),
             }
           : {}),
         ...(receiptItems.length > 0 ? { receiptItems, receiptFileIds: readyIds, receiptFileId: readyIds[0] } : {}),
@@ -592,8 +594,15 @@ export function ReimbursementNew() {
                     id,
                     value: transportMode,
                     onChange: (e: Event) => {
-                      transportMode.set((e.target as HTMLSelectElement).value as TransportMode);
-                      errors.update((prev) => ({ ...prev, transportMode: undefined }));
+                      const nextMode = (e.target as HTMLSelectElement).value as TransportMode;
+                      transportMode.set(nextMode);
+                      if (nextMode === "fuel") {
+                        transportFrom.set("");
+                        transportTo.set("");
+                        errors.update((prev) => ({ ...prev, transportMode: undefined, transportFrom: undefined, transportTo: undefined }));
+                      } else {
+                        errors.update((prev) => ({ ...prev, transportMode: undefined }));
+                      }
                     },
                     "aria-describedby": d,
                     "aria-invalid": () => (errors().transportMode ? "true" : null),
@@ -608,46 +617,50 @@ export function ReimbursementNew() {
                   },
                 ),
             }),
-            h(
-              "div",
-              { class: "pair" },
-              Fld({
-                label: () => reimbV210Copy(useLocale()).transportFromLabel,
-                error: () => errors().transportFrom,
-                children: (id, d) =>
-                  h("input", {
-                    id,
-                    type: "text",
-                    maxlength: "120",
-                    placeholder: () => reimbV210Copy(useLocale()).transportFromPlaceholder,
-                    value: transportFrom,
-                    onInput: (e: Event) => {
-                      transportFrom.set((e.target as HTMLInputElement).value);
-                      errors.update((prev) => ({ ...prev, transportFrom: undefined }));
-                    },
-                    onChange: (e: Event) => transportFrom.set((e.target as HTMLInputElement).value),
-                    "aria-describedby": d,
+            Show({
+              when: () => transportMode() !== "fuel",
+              children: () =>
+                h(
+                  "div",
+                  { class: "pair" },
+                  Fld({
+                    label: () => reimbV210Copy(useLocale()).transportFromLabel,
+                    error: () => errors().transportFrom,
+                    children: (id, d) =>
+                      h("input", {
+                        id,
+                        type: "text",
+                        maxlength: "120",
+                        placeholder: () => reimbV210Copy(useLocale()).transportFromPlaceholder,
+                        value: transportFrom,
+                        onInput: (e: Event) => {
+                          transportFrom.set((e.target as HTMLInputElement).value);
+                          errors.update((prev) => ({ ...prev, transportFrom: undefined }));
+                        },
+                        onChange: (e: Event) => transportFrom.set((e.target as HTMLInputElement).value),
+                        "aria-describedby": d,
+                      }),
                   }),
-              }),
-              Fld({
-                label: () => reimbV210Copy(useLocale()).transportToLabel,
-                error: () => errors().transportTo,
-                children: (id, d) =>
-                  h("input", {
-                    id,
-                    type: "text",
-                    maxlength: "120",
-                    placeholder: () => reimbV210Copy(useLocale()).transportToPlaceholder,
-                    value: transportTo,
-                    onInput: (e: Event) => {
-                      transportTo.set((e.target as HTMLInputElement).value);
-                      errors.update((prev) => ({ ...prev, transportTo: undefined }));
-                    },
-                    onChange: (e: Event) => transportTo.set((e.target as HTMLInputElement).value),
-                    "aria-describedby": d,
+                  Fld({
+                    label: () => reimbV210Copy(useLocale()).transportToLabel,
+                    error: () => errors().transportTo,
+                    children: (id, d) =>
+                      h("input", {
+                        id,
+                        type: "text",
+                        maxlength: "120",
+                        placeholder: () => reimbV210Copy(useLocale()).transportToPlaceholder,
+                        value: transportTo,
+                        onInput: (e: Event) => {
+                          transportTo.set((e.target as HTMLInputElement).value);
+                          errors.update((prev) => ({ ...prev, transportTo: undefined }));
+                        },
+                        onChange: (e: Event) => transportTo.set((e.target as HTMLInputElement).value),
+                        "aria-describedby": d,
+                      }),
                   }),
-              }),
-            ),
+                ),
+            }),
           ),
       }),
       Fld({
