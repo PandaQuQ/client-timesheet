@@ -1520,8 +1520,9 @@ export function createMockBackend(opts: MockBackendOptions) {
         const fromStr = typeof extB.transportFrom === "string" ? extB.transportFrom.trim() : "";
         const toStr = typeof extB.transportTo === "string" ? extB.transportTo.trim() : "";
         const fuel = extB.transportMode === "fuel";
+        const parking = extB.transportMode === "parking";
         if ((!fuel && !fromStr) || Array.from(fromStr).length > 120) throw new HttpError("validation_failed", { field: "transportFrom" });
-        if ((!fuel && !toStr) || Array.from(toStr).length > 120) throw new HttpError("validation_failed", { field: "transportTo" });
+        if ((!fuel && !parking && !toStr) || Array.from(toStr).length > 120) throw new HttpError("validation_failed", { field: "transportTo" });
         transportMode = extB.transportMode as import("@shared/contract").TransportMode;
         transportFrom = fromStr || null;
         transportTo = toStr || null;
