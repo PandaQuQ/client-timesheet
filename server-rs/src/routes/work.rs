@@ -394,7 +394,8 @@ pub fn resolve_transport_fields(
         .ok_or_else(|| ApiError::validation("transportMode"))?;
     let place = |raw: Option<String>, field: &'static str| -> Result<Option<String>, ApiError> {
         let trimmed = raw.as_deref().map(str::trim).unwrap_or("");
-        if mode == "fuel" && trimmed.is_empty() {
+        let optional = mode == "fuel" || (mode == "parking" && field == "transportTo");
+        if optional && trimmed.is_empty() {
             return Ok(None);
         }
         validate_transport_place(raw.as_deref(), field).map(Some)
