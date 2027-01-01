@@ -107,7 +107,8 @@ test("correction: type comparison shows the actual types with changed and unchan
   radio("加班");
   const line = document.querySelector(".entry-change-type") as HTMLElement;
   assert.equal(line.textContent, "正常 → 加班");
-  const [oldType, newType] = Array.from(line.querySelectorAll("span"));
+  const oldType = line.querySelector(".is-unchanged")!;
+  const newType = line.querySelector(".is-changed")!;
   assert.equal(getComputedStyle(value("before")).color, "rgb(92, 99, 102)");
   assert.equal(getComputedStyle(value("after")).color, "rgb(92, 99, 102)");
   assert.equal(getComputedStyle(line).color, "rgb(92, 99, 102)");
@@ -180,4 +181,40 @@ test("correction: untouched times in the repeated DST hour remain unchanged", as
   await open(false, "2026-10-25T01:10:00Z", "2026-10-25T01:40:00Z");
   assert.ok(screen.getByText("没有改动"));
   assert.equal(submitButton().disabled, true);
+});
+
+test("correction: type-only and duration changes mark secondary and emphasised values with explicit classes", async () => {
+  await open();
+  const muted = "rgb(92, 99, 102)";
+  const body = "rgb(10, 12, 14)";
+  const assertDurationState = (changed: boolean) => {
+    const state = changed ? "is-changed" : "is-unchanged";
+    const other = changed ? "is-unchanged" : "is-changed";
+    for (const side of ["before", "after"] as const) {
+      assert.equal(value(side).classList.contains(state), true);
+      assert.equal(value(side).classList.contains(other), false);
+    }
+    assert.equal(getComputedStyle(value("before")).color, muted);
+    assert.equal(getComputedStyle(value("after")).color, changed ? body : muted);
+  };
+
+  radio("加班");
+  assertDurationState(false);
+  const line = document.querySelector(".entry-change-type")!;
+  const oldType = line.querySelector(".is-unchanged")!;
+  const arrow = line.querySelector(".type-arrow")!;
+  const newType = line.querySelector(".is-changed")!;
+  assert.equal(line.textContent, "正常 → 加班");
+  assert.deepEqual([oldType.textContent, arrow.textContent?.trim(), newType.textContent], ["正常", "→", "加班"]);
+  assert.equal(getComputedStyle(oldType).color, muted);
+  assert.equal(getComputedStyle(arrow).color, muted);
+  assert.equal(getComputedStyle(newType).color, body);
+
+  set("下班", "19:30");
+  assertDurationState(true);
+  assert.equal(document.querySelector(".entry-change-type"), null);
+
+  set("下班", "18:30");
+  assertDurationState(false);
+  assert.equal(document.querySelector(".entry-change-type")?.textContent, "正常 → 加班");
 });

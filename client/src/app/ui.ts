@@ -83,8 +83,8 @@ export function Diff({
       ? h(
           "div",
           { class: "entry-change-type" },
-          h("span", correction.typeBefore),
-          " → ",
+          h("span", { class: "is-unchanged" }, correction.typeBefore),
+          h("span", { class: "type-arrow" }, " → "),
           h("span", { class: "is-changed" }, correction.typeAfter),
         )
       : null,
