@@ -2333,3 +2333,19 @@ button.chip .chip-check {
   font-weight: 600;
   margin-inline-end: 6px;
 }
+
+.reimb-detail-title { min-width: 0; max-width: 100%; }
+.reimb-detail-reason {
+  display: block;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  hyphens: manual;
+  line-height: 1.2;
+}
+.reimb-detail-amount {
+  display: block;
+  overflow-wrap: anywhere;
+  margin-top: 4px;
+  line-height: 1.2;
+}
+[dir="rtl"] .reimb-detail-amount { text-align: right; }
