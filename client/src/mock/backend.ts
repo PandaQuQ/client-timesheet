@@ -401,7 +401,7 @@ export function createMockBackend(opts: MockBackendOptions) {
 
   const ENTRY_DIFF = ["startedAt", "endedAt", "project", "note", "isOvertime"];
   const REIMB_DIFF = ["amountMinor", "currency", "expenseDate", "description", "receiptFileId", "receiptFileIds", "receiptItems", "category", "transportMode", "transportFrom", "transportTo"];
-  const TRANSPORT_MODE_VALUES = ["train", "flight", "taxi", "bus", "subway", "ferry", "car_rental", "parking", "toll", "other"];
+  const TRANSPORT_MODE_VALUES = ["train", "flight", "taxi", "bus", "subway", "ferry", "car_rental", "parking", "toll", "fuel", "other"];
   const RECEIPT_KIND_VALUES = ["invoice", "platform_screenshot", "general"];
   const CATEGORY_VALUES = ["transport", "meals", "lodging", "supplies", "other", "charging", "fuel"];
 
@@ -1519,11 +1519,12 @@ export function createMockBackend(opts: MockBackendOptions) {
           throw new HttpError("validation_failed", { field: "transportMode" });
         const fromStr = typeof extB.transportFrom === "string" ? extB.transportFrom.trim() : "";
         const toStr = typeof extB.transportTo === "string" ? extB.transportTo.trim() : "";
-        if (!fromStr || Array.from(fromStr).length > 120) throw new HttpError("validation_failed", { field: "transportFrom" });
-        if (!toStr || Array.from(toStr).length > 120) throw new HttpError("validation_failed", { field: "transportTo" });
+        const fuel = extB.transportMode === "fuel";
+        if ((!fuel && !fromStr) || Array.from(fromStr).length > 120) throw new HttpError("validation_failed", { field: "transportFrom" });
+        if ((!fuel && !toStr) || Array.from(toStr).length > 120) throw new HttpError("validation_failed", { field: "transportTo" });
         transportMode = extB.transportMode as import("@shared/contract").TransportMode;
-        transportFrom = fromStr;
-        transportTo = toStr;
+        transportFrom = fromStr || null;
+        transportTo = toStr || null;
       }
       let resolvedItems: Array<{ fileId: Id; kind: "invoice" | "platform_screenshot" | "general" }> = [];
       if (extB.receiptItems !== undefined) {

@@ -361,3 +361,50 @@ test("v2.10: share page renders reimbursements[] with trip line, supplies label,
   await screen.findByText("共 2 份凭证");
   assert.equal(document.querySelectorAll("a.share-receipt-chip").length, 0);
 });
+
+test("transport fuel: share page shows the fuel label without a route when origin and destination are missing", async () => {
+  const sc = scenario("m4-30a");
+  const backend = backendFor(sc, () => Date.parse(sc.serverAt));
+  const baseRes = await backend.fetch("/api/share/" + M4_TOKEN);
+  const baseJson = (await baseRes.json()) as Record<string, any>;
+  const u0 = baseJson.users[0];
+  const base = {
+    userKey: u0.key,
+    displayName: u0.displayName,
+    expenseDate: "2026-12-08",
+    category: "transport",
+    transportMode: "fuel",
+    currency: "GBP",
+    amountMinor: 4250,
+    description: "现场测试往返加油",
+    status: "approved",
+    receiptCount: 0,
+    receiptItems: [],
+  };
+  const data = {
+    ...baseJson,
+    reimbursements: [
+      { ...base, transportFrom: null, transportTo: null },
+      { ...base, transportFrom: "", transportTo: "" },
+      { ...base },
+      { ...base, transportMode: "train", description: "现场测试出差火车", transportFrom: null, transportTo: null },
+      { ...base, transportMode: "taxi", description: "现场测试出差打车", transportFrom: "London", transportTo: "Oxford" },
+    ],
+  };
+  const f = (async () =>
+    new Response(JSON.stringify(data), { status: 200, headers: { "Content-Type": "application/json" } })) as unknown as typeof fetch;
+  render(() => SharePage({ pathname: "/s/" + M4_TOKEN, f }));
+  await screen.findByText("报销明细");
+  const rows = Array.from(document.querySelectorAll(".share-reimb-item"));
+  assert.equal(rows.length, 5);
+  for (const row of rows.slice(0, 3)) {
+    assert.equal(row.querySelector(".share-trip-line")?.textContent, "加油费");
+    assert.equal(row.querySelector(".share-trip-route"), null);
+    assert.doesNotMatch(row.textContent ?? "", /[→←]/);
+    assert.match(row.textContent ?? "", /£42\.50/);
+    assert.match(row.textContent ?? "", /现场测试往返加油/);
+  }
+  assert.equal(rows[3].querySelector(".share-trip-line")?.textContent, "火车");
+  assert.equal(rows[3].querySelector(".share-trip-route"), null);
+  assert.equal(rows[4].querySelector(".share-trip-route")?.textContent, "London → Oxford");
+});
