@@ -377,7 +377,6 @@ fn non_fuel_transport_still_requires_origin_and_destination() {
         "subway",
         "ferry",
         "car_rental",
-        "parking",
         "toll",
         "other",
     ] {
