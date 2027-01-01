@@ -5,6 +5,7 @@ import { useCountdown } from "../auth/countdown";
 import { APP_COPY, overlapText, CATEGORY_LABEL } from "./copy";
 import { availableReimbursementCategories, isVehicleEnergyCategory, userAllowsChargingFuel } from "./positions";
 import { useLocale } from "../locale";
+import { reimbursementTitleContent } from "./reimbursementTitle";
 import { serverNowMs, useEnv } from "./env";
 import { failedField, isRedirecting, overlapOf, pageErrorText, timeErrorText } from "./errors";
 import { dayLabel, fmtMinutes, hm, localDate, rangeLabel, toIsoMinute } from "./time";
@@ -41,11 +42,13 @@ export function Fld({ label, error, hint, children }: Field) {
   );
 }
 
-function SheetHead({ title, tag }: { title: Child | (() => Child); tag: LatestChangeRequest | null }) {
+function SheetHead({ title, tag, reimbursement = false }: { title: Child | (() => Child); tag: LatestChangeRequest | null; reimbursement?: boolean }) {
   return h(
     "div",
     { class: "sec-head sheet-head" },
-    h("h2", title),
+    reimbursement
+      ? h("h2", { class: "reimb-detail-title" }, typeof title === "function" ? () => title() : title)
+      : h("h2", title),
     () => {
       const t = entryTag(tag);
       return Tag({ tone: t.tone, children: t.text });
@@ -388,16 +391,14 @@ export function ReimbursementChangeSheet({
       "form",
       { class: "sheet-form", onSubmit: (e: Event) => void submit(e), novalidate: true },
       SheetHead({
-        title: () => {
-          const l = useLocale();
-          return (
-            APP_COPY.requestChange +
-            " " +
-            (item.description || APP_COPY.reimbursementDefaultTitle) +
-            (l === "ur" ? "، " : l === "en-GB" || l === "hi" ? ", " : "，") +
-            money(item.amountMinor, item.currency)
-          );
-        },
+        reimbursement: true,
+        title: () =>
+          reimbursementTitleContent(
+            APP_COPY.requestChange + " " + (item.description || APP_COPY.reimbursementDefaultTitle),
+            item.amountMinor,
+            item.currency,
+            useLocale(),
+          ),
         tag: null,
       }),
       h("p", { class: "hintline" }, () => APP_COPY.crSubmitHint),
